@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 canvas-proto.workspace = true
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
