@@ -539,6 +539,11 @@ pub enum StacksError {
     /// A name that is already another stack's, ignoring case (409).
     #[error("{0}")]
     Conflict(String),
+    /// The saved stack changed since the body's `expected_rev`, or was removed since it was read
+    /// (409 `stale`). The value is the stack as it is now, or `None` when it was removed (boxed, so
+    /// the error stays small enough for every caller's `Result`).
+    #[error("the stack is stale")]
+    Stale(Option<Box<Stack>>),
     /// The file could not be written (500).
     #[error("{0}")]
     Io(String),
@@ -646,7 +651,7 @@ impl Stacks {
                 dropped = true;
                 continue;
             }
-            accepted.push(Stack { rev: 0, id: stack.id.clone(), layers });
+            accepted.push(Stack { rev: stack.rev, id: stack.id.clone(), layers });
         }
         if dropped {
             // The stack that was dropped is still in the file; the first write must not erase it
@@ -735,9 +740,36 @@ impl Stacks {
     /// The file is written first: a save that cannot be written leaves the running store as it
     /// was, rather than holding a stack the next start will not see.
     pub fn put(&self, stack: Stack, known: &KnownEffects) -> Result<Stack, StacksError> {
+        self.put_checked(stack, known, None)
+    }
+
+    /// [`Stacks::put`], with the `rev` the written stack was made from (#473).
+    ///
+    /// The saved stack's own `rev` is compared under the writer lock that the save holds, so two
+    /// writes cannot both start from the same document: the one that read the older `rev` is
+    /// [`StacksError::Stale`] and nothing is written. `Ok` holds the stack with the `rev` it was
+    /// saved at. A `rev` in `stack` is ignored: the daemon sets it.
+    pub fn put_checked(
+        &self,
+        mut stack: Stack,
+        known: &KnownEffects,
+        expected_rev: Option<u64>,
+    ) -> Result<Stack, StacksError> {
         let name = stack.name().to_string();
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         let guard = read_recovering(&self.file).clone();
+        let saved = guard
+            .stacks
+            .iter()
+            .find(|existing| existing.id == stack.id)
+            .cloned();
+        match canvas_proto::rev::check_rev(expected_rev, saved.as_ref().map(|now| now.rev)) {
+            Ok(rev) => stack.rev = rev,
+            Err(canvas_proto::rev::Stale::Changed { .. }) => {
+                return Err(StacksError::Stale(saved.map(Box::new)))
+            }
+            Err(canvas_proto::rev::Stale::Removed) => return Err(StacksError::Stale(None)),
+        }
         let others: Vec<Stack> = guard
             .stacks
             .iter()
@@ -755,7 +787,7 @@ impl Stacks {
             )));
         }
         validate_stack(&stack, known, &others).map_err(StacksError::Invalid)?;
-        let parsed = Stack { rev: 0, id: stack.id.clone(), layers: stack.layers.clone() };
+        let parsed = Stack { rev: stack.rev, id: stack.id.clone(), layers: stack.layers.clone() };
         let mut file = guard.clone();
         match file.stacks.iter_mut().find(|existing| existing.id == parsed.id) {
             Some(existing) => *existing = parsed.clone(),

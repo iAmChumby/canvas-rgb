@@ -1,14 +1,15 @@
 //! The settings routes, the first-run panel and the config export/import (G10).
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use canvas_proto::api::OutputState;
 use canvas_proto::config::{ConfigFile, ExportBundle, Settings};
 use canvas_proto::fans::{FanProfile, FansStatus, HotKind, HotLimits};
+use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
 
-use crate::api::{ApiFailure, ApiResult};
+use crate::api::{ApiFailure, ApiResult, WriteFailure};
 use crate::state::App;
 
 /// `GET /api/v1/settings`.
@@ -22,20 +23,64 @@ pub async fn get_settings(State(app): State<Arc<App>>) -> Json<Settings> {
 /// The editor's Settings page. The fps, brightness, warmth and power are applied to the
 /// engine as well as saved. A body without `warmth` (a client older than #50) keeps the
 /// stored warmth: a whole-object write from an old snapshot must never reset it to off.
+///
+/// `?expected_rev=N` names the `rev` the body was made from: a save from an older one is 409 with
+/// `error` `stale` and the settings as they are now in `current`, and neither the store nor the
+/// engine changes (#473). The answer carries the `rev` it was saved at.
 pub async fn put_settings(
     State(app): State<Arc<App>>,
+    Query(query): Query<WriteQuery>,
     Json(body): Json<serde_json::Value>,
-) -> ApiResult<Json<Settings>> {
+) -> Result<Json<Settings>, WriteFailure> {
     let has_warmth = body.get("warmth").is_some();
     let mut settings: Settings = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the settings do not parse: {e}")))?;
+    let stored = app.store.read().await.config.settings.clone();
     if !has_warmth {
-        settings.warmth = app.store.read().await.config.settings.warmth;
+        settings.warmth = stored.warmth;
     }
     crate::storage::validate_settings(&settings).map_err(ApiFailure::validation)?;
 
-    let stored = app.store.read().await.config.settings.clone();
-    // Safe start (#577): a value this save leaves as it was keeps what safe start shows.
+    // The rev is checked under the store write lock the save holds, so two windows cannot both
+    // start from the same document: the one that read the older rev is `stale` and nothing is
+    // written (#473). A `rev` in the body is ignored.
+    let written = crate::store_io::store_save(
+        &app,
+        move |store| {
+            let rev = canvas_proto::rev::check_rev(
+                query.expected_rev,
+                Some(store.config.settings.rev),
+            )
+            .map_err(|_| {
+                ApiFailure::new(
+                    StatusCode::CONFLICT,
+                    canvas_proto::api::error_codes::STALE,
+                    "the settings are stale",
+                )
+            })?;
+            let mut next = settings;
+            next.rev = rev;
+            store.config.settings = next.clone();
+            Ok(next)
+        },
+        |store| {
+            store
+                .save_config()
+                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+        },
+    )
+    .await;
+    let settings = match written {
+        Ok(settings) => settings,
+        Err(failure) if failure.code == canvas_proto::api::error_codes::STALE => {
+            let current = app.store.read().await.config.settings.clone();
+            return Err(WriteFailure::changed("settings", &current));
+        }
+        Err(failure) => return Err(WriteFailure::Api(failure)),
+    };
+
+    // The engine takes the saved values, so what it shows and what the file holds agree. Safe
+    // start (#577): a value this save leaves as it was keeps what safe start shows.
     app.owner_chose_output(settings.power != stored.power, settings.brightness != stored.brightness);
     app.engine.set_fps(settings.fps);
     app.engine.set_brightness(app.effective_output(&settings).1);
@@ -45,21 +90,6 @@ pub async fn put_settings(
     if settings.power != stored.power {
         crate::api::output::apply_power(&app, settings.power)?;
     }
-
-    let persisted = settings.clone();
-    crate::store_io::store_save(
-        &app,
-        |store| {
-            store.config.settings = persisted;
-            Ok(())
-        },
-        |store| {
-            store
-                .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
-        },
-    )
-    .await?;
 
     Ok(Json(settings))
 }
@@ -378,6 +408,20 @@ pub async fn config_import(
             )));
         }
         patterns.push(pattern.clone());
+    }
+
+    // The import saves over the stacks and patterns that are already there, so each one's `rev`
+    // goes up (#473): a window that read the old document is refused on its next save instead of
+    // putting the old one back over the import. A document new to this machine keeps the bundle's.
+    let old_stacks = app.stacks.all();
+    for stack in &mut stacks {
+        let now = old_stacks.iter().find(|old| old.id == stack.id).map(|old| old.rev);
+        stack.rev = crate::storage::bumped_rev(now, stack.rev);
+    }
+    let old_patterns = app.patterns.all();
+    for pattern in &mut patterns {
+        let now = old_patterns.iter().find(|old| old.id == pattern.id).map(|old| old.rev);
+        pattern.rev = crate::storage::bumped_rev(now, pattern.rev);
     }
 
     let home = app.store.read().await.home.clone();

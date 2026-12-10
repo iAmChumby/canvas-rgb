@@ -3018,3 +3018,21 @@ fn r6_a_stuck_header_keeps_retrying_until_it_is_released() {
     assert!(!r.chip.manual(SYS_FAN1));
     assert!(header(&r.fans.status(), "sys_fan1").on_bios);
 }
+
+#[test]
+fn a_header_mode_change_raises_the_active_profiles_rev_473() {
+    // #473 review: the header PATCH writes the active profile, so a profile PUT made from the rev
+    // before it must see a newer rev (and be refused as stale), not silently put the old header back.
+    let t0 = Instant::now();
+    let r = rig(FansFile::default(), t0);
+    let mut fans = r.fans;
+    let active = fans.status().active_profile;
+    let before = store::load_fans(&paths::fans_path(r.dir.path())).unwrap().map_or(0, |f| {
+        f.profiles.iter().find(|p| p.name == active).map_or(0, |p| p.rev)
+    });
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let saved = store::load_fans(&paths::fans_path(r.dir.path())).unwrap().unwrap();
+    let after = saved.profiles.iter().find(|p| p.name == active).unwrap();
+    assert_eq!(after.headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 50 }));
+    assert_eq!(after.rev, before + 1, "the header write raised the profile's rev");
+}

@@ -1522,10 +1522,22 @@ impl FanController {
     }
 
     /// Creates or replaces a profile after validating every mode in it.
+    ///
+    /// The saved `rev` is the service's own (#473): a `rev` in the request is ignored, and the
+    /// daemon sets it before it sends. The daemon reads the same saved profile, so its answer and
+    /// this copy carry the same `rev`.
     pub fn put_profile(&mut self, profile: FanProfile, now: Instant) -> Result<(), FanError> {
         validate_profile(&profile, self.config.floor_percent)?;
         self.check_headers(&profile.headers)?;
         let active = profile.name == self.config.active_profile;
+        let rev = self
+            .config
+            .profiles
+            .iter()
+            .find(|p| p.name == profile.name)
+            .map_or(1, |saved| saved.rev.saturating_add(1));
+        let mut profile = profile;
+        profile.rev = rev;
         match self.config.profiles.iter_mut().find(|p| p.name == profile.name) {
             Some(existing) => *existing = profile,
             None => self.config.profiles.push(profile),
@@ -1581,6 +1593,10 @@ impl FanController {
             .find(|p| p.name == active)
             .ok_or_else(|| FanError::NotFound(format!("no profile named {active}")))?;
         profile.headers.insert(header.to_string(), mode);
+        // #473: a header write is a saved change to the active profile, so its rev goes up and a
+        // profile PUT made from the rev before it is refused as stale instead of putting the old
+        // header back.
+        profile.rev = profile.rev.saturating_add(1);
         self.persist()?;
         if let Some(ch) = self.chip.as_ref().and_then(|c| c.channels().iter().position(|s| s.id == header)) {
             self.apply_header(ch, now);

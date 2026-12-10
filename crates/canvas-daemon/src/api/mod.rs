@@ -277,6 +277,65 @@ impl axum::response::IntoResponse for ApiFailure {
 /// The result type every handler returns.
 pub type ApiResult<T> = Result<T, ApiFailure>;
 
+/// A whole-document write's failure: the API's usual error, or the `409` that means its `rev` is
+/// stale (#473, the Conflicts flow).
+///
+/// A stale save answers `409` with `error` [`canvas_proto::api::error_codes::STALE`] and a
+/// [`canvas_proto::rev::StaleWrite`] body whose `current` is the document as it is now (`null` when
+/// it was removed). The other `409`s keep [`canvas_proto::api::error_codes::CONFLICT`], so a client
+/// tells them apart by the `error` code, never by the status.
+pub enum WriteFailure {
+    /// Any other failure, answered as the API always answers it.
+    Api(ApiFailure),
+    /// The document changed in another window (`current` is it as it is now) or was removed.
+    Stale { message: String, current: serde_json::Value },
+}
+
+impl WriteFailure {
+    /// A save made from an older `rev`: `current` is the document as it is now.
+    pub fn changed<T: serde::Serialize>(what: &str, current: &T) -> Self {
+        Self::Stale {
+            message: format!(
+                "this {what} was changed in another window; its current state is in `current`"
+            ),
+            current: serde_json::to_value(current).unwrap_or(serde_json::Value::Null),
+        }
+    }
+
+    /// A save made from a `rev` for a document that was removed in another window.
+    pub fn removed(what: &str) -> Self {
+        Self::Stale {
+            message: format!("this {what} was removed in another window"),
+            current: serde_json::Value::Null,
+        }
+    }
+}
+
+impl From<ApiFailure> for WriteFailure {
+    fn from(failure: ApiFailure) -> Self {
+        Self::Api(failure)
+    }
+}
+
+impl axum::response::IntoResponse for WriteFailure {
+    fn into_response(self) -> axum::response::Response {
+        match self {
+            Self::Api(failure) => axum::response::IntoResponse::into_response(failure),
+            Self::Stale { message, current } => (
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(canvas_proto::rev::StaleWrite {
+                    error: canvas_proto::api::error_codes::STALE.to_string(),
+                    message,
+                    // `Some(null)` and `None` both write `"current": null`; the document's place
+                    // is always there, so a reader's own shape never changes.
+                    current: Some(current),
+                }),
+            )
+                .into_response(),
+        }
+    }
+}
+
 /// Reads the boolean query parameter `key` from the raw query: `true` or `1` is on; `false`, `0` or
 /// no `key` is off. Any other value, or `key` given twice, is a validation error in the API's JSON
 /// shape (a typed extractor would answer with axum's plain-text 400). One rule for every flag

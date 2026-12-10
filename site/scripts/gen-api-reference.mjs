@@ -594,6 +594,7 @@ const QUERY_PARAM_INFO = {
   token: { value: "$TOKEN", type: "string", meaning: "The API token, in the query string because a browser cannot set a header on a WebSocket handshake." },
   stack: { value: "true", type: "boolean", meaning: "True streams the stack preview engine." },
   group: { value: "everything", type: "string", meaning: "The id of a group in the active scene. The default scene's only group has the id everything." },
+  "WriteQuery.expected_rev": { value: "1", example: false, type: "number", meaning: "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does." },
 };
 
 /**
@@ -1237,6 +1238,7 @@ const FIELD_MEANINGS = {
   "array of DisplayStatus.config": "How the display is set.",
   "array of DisplayStatus.info": "What the display is.",
   "array of DisplayStatus.shown": "The value shown on the display, when one has been written.",
+  "WriteQuery.expected_rev": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
 };
 
 /**
@@ -1808,7 +1810,9 @@ function rustStruct(name) {
 /** Reads `pub struct Name { pub field: Type }` from the spine and the api handler files. */
 function parseStructFields() {
   const fields = new Map();
-  const sources = [API_RS];
+  // The query structs live beside their routes (`DeleteStackQuery` and the others) or in the spine
+  // (`WriteQuery`, in `rev.rs`, is the query of the four whole-document PUTs, #473).
+  const sources = [API_RS, path.join(PROTO_SRC, "rev.rs")];
   for (const file of fs.readdirSync(API_DIR).filter((f) => f.endsWith(".rs"))) {
     sources.push(path.join(API_DIR, file));
   }
@@ -2403,7 +2407,13 @@ const EXAMPLE_NOTES = {
 /** One copy-pasteable curl example for a route and method. */
 function curlExample(entry, method) {
   const path = entry.path.replace(/\{(\w+)\}/g, "<$1>");
-  const params = entry.queryParams[method] || [];
+  // A parameter marked `example: false` is published with its meaning but left out of the URL:
+  // `expected_rev` names the rev of one saved document, so no one value fits a copy-paste example.
+  const queryType = entry.queryType[method] || "";
+  const params = (entry.queryParams[method] || []).filter((p) => {
+    const info = QUERY_PARAM_INFO[`${queryType}.${p.name}`] || QUERY_PARAM_INFO[p.name] || {};
+    return info.example !== false;
+  });
   const websocket = entry.responseType[method] === "WebSocket (binary frames)";
   const query = params.length ? `?${params.map((p) => `${p.name}=${p.value}`).join("&")}` : "";
   const scheme = websocket ? "ws" : "http";

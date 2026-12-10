@@ -4,7 +4,7 @@
 //! `validate_profile` FIRST, so a value below the floor is refused with 422
 //! `validation` before the daemon says anything to the service.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use canvas_proto::api::{FanProfileName, PutFanHot};
 use canvas_proto::config::FansFile;
@@ -12,9 +12,10 @@ use canvas_proto::fans::{
     hot_limit_status, validate_hot_limits, validate_mode, validate_profile, FanMode, FanProfile, FansStatus,
     HotKind,
 };
+use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
 
-use crate::api::{ApiFailure, ApiResult};
+use crate::api::{ApiFailure, ApiResult, WriteFailure};
 use crate::state::App;
 
 /// The floor the daemon validates against. The service may report its own.
@@ -340,17 +341,21 @@ pub(crate) fn expect_ok(response: canvas_proto::pipe::PipeResponse) -> Result<()
 
 /// `PUT /api/v1/fans/profiles/{name}`.
 ///
-/// Creates or replaces a profile. The profile is validated first.
+/// Creates or replaces a profile. The profile is validated first. `?expected_rev=N` names the
+/// `rev` the body was made from: a save from an older one is 409 with `error` `stale` and the
+/// profile as it is now in `current` (#473). The answer carries the `rev` it was saved at.
 pub async fn put_profile(
     State(app): State<Arc<App>>,
     Path(name): Path<String>,
+    Query(query): Query<WriteQuery>,
     Json(profile): Json<FanProfile>,
-) -> ApiResult<Json<FanProfile>> {
+) -> Result<Json<FanProfile>, WriteFailure> {
     if profile.name != name {
         return Err(ApiFailure::validation(format!(
             "the profile name in the body ({}) does not match the path ({name})",
             profile.name
-        )));
+        ))
+        .into());
     }
     let floor = configured_floor(&app).await;
     validate_profile(&profile, floor).map_err(|e| ApiFailure::validation(e.to_string()))?;
@@ -366,6 +371,25 @@ pub async fn put_profile(
     // config the write is refused with 503, instead of saving the profile and then answering that
     // nothing was changed. Its `floor_percent` is the service's own, so it is kept as is.
     let mut next = base_fans_config(&app).await?;
+
+    // The saved profile's `rev` is the service's own config, read under this same lock, so two
+    // windows cannot both start from the same document (#473). A `rev` in the body is ignored.
+    let saved = next
+        .profiles
+        .iter()
+        .find(|p| p.name == profile.name)
+        .cloned();
+    let mut profile = profile;
+    match canvas_proto::rev::check_rev(query.expected_rev, saved.as_ref().map(|p| p.rev)) {
+        Ok(rev) => profile.rev = rev,
+        Err(canvas_proto::rev::Stale::Changed { .. }) => {
+            return Err(WriteFailure::changed(
+                "fan profile",
+                saved.as_ref().expect("a changed rev means a saved profile"),
+            ))
+        }
+        Err(canvas_proto::rev::Stale::Removed) => return Err(WriteFailure::removed("fan profile")),
+    }
 
     let put_response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutProfile {
         profile: profile.clone(),

@@ -747,7 +747,7 @@ async fn stacks_round_trip_and_a_broken_file_never_stops_the_daemon() {
     assert_eq!(reread.home, harness.home.path);
     let fresh = canvas_daemon::stacks::Stacks::new(&harness.home.path);
     fresh.reload(&harness.app.user_effects);
-    assert_eq!(fresh.all(), vec![saved.clone()]);
+    assert_eq!(fresh.all(), vec![Stack { rev: 1, ..saved.clone() }], "a save is rev 1, and a load keeps it");
 
     // A corrupt file is quarantined and the daemon starts with none.
     let corrupt = TempHome::new("t1-corrupt");
@@ -6632,3 +6632,109 @@ fn slow_column_leaves(clock: &ManualClock) -> LeafBuilder {
     })
 }
 
+
+
+// ---------------------------------------------------------------- #473: the save carries a rev
+
+/// A PUT of a stack with the `expected_rev` the two windows read, through the real router.
+async fn put_stack_expecting(
+    harness: &Harness,
+    stack: &Stack,
+    expected_rev: Option<u64>,
+) -> (StatusCode, serde_json::Value) {
+    let body = serde_json::to_string(stack).expect("a stack writes");
+    let path = match expected_rev {
+        Some(rev) => format!("{}?expected_rev={rev}", stack_path(&stack.id)),
+        None => stack_path(&stack.id),
+    };
+    let response = harness
+        .router
+        .clone()
+        .oneshot(request_with_body("PUT", &path, &body))
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    (status, json(response).await)
+}
+
+/// Two editor windows read the same stack, then both save. The second is refused with `stale` and
+/// the stack it missed, and its own change is never written (#473).
+#[tokio::test]
+async fn a_stack_save_from_an_older_rev_is_stale_and_carries_the_saved_stack() {
+    let harness = build("rev-stale");
+    let base = stack("stack:Two windows", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &base).await, StatusCode::OK);
+    let read = harness.app.stacks.get("stack:Two windows").expect("the stack saved");
+    assert_eq!(read.rev, 1, "a first save is rev 1");
+
+    // Both windows read rev 1, then each changes one value.
+    let mut window_a = read.clone();
+    window_a.layers[0].opacity = 40;
+    let mut window_b = read.clone();
+    window_b.layers[0].opacity = 90;
+
+    let (status, answer) = put_stack_expecting(&harness, &window_a, Some(1)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["rev"], 1 + 1, "the save lands at rev 2: {answer}");
+
+    let (status, answer) = put_stack_expecting(&harness, &window_b, Some(1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"]["rev"], 2, "the body carries the stack as it is now: {answer}");
+    assert_eq!(answer["current"]["layers"][0]["opacity"], 40, "current is the other window's save");
+
+    let stored = harness.app.stacks.get("stack:Two windows").expect("the stack is there");
+    assert_eq!(stored.layers[0].opacity, 40, "the stale window's change is not saved");
+}
+
+/// The CLI and any client older than #473 send no `expected_rev`: the write still wins, and the
+/// rev still goes up.
+#[tokio::test]
+async fn a_stack_save_without_a_rev_still_wins_and_raises_the_rev() {
+    let harness = build("rev-absent");
+    let mut once = stack("stack:No rev", vec![layer("l1", "solid")]);
+    let (status, first) = put_stack_expecting(&harness, &once, None).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["rev"], 1);
+    once.layers[0].opacity = 60;
+    let (status, second) = put_stack_expecting(&harness, &once, None).await;
+    assert_eq!(status, StatusCode::OK, "a save with no expected_rev is never refused: {second}");
+    assert_eq!(second["rev"], 2);
+    assert_eq!(second["layers"][0]["opacity"], 60);
+}
+
+/// The query string is read by the real router: `?expected_rev=3` on a stack at rev 3 saves, and
+/// one the same shape at rev 1 is stale.
+#[tokio::test]
+async fn the_expected_rev_query_parses_through_the_router() {
+    let harness = build("rev-query");
+    let mut stack = stack("stack:Parsed", vec![layer("l1", "solid")]);
+    // Rev 1, 2, then 3.
+    for _ in 0..3 {
+        let (status, _) = put_stack_expecting(&harness, &stack, None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let mut at_three = stack.clone();
+    at_three.layers[0].opacity = 70;
+    let (status, answer) = put_stack_expecting(&harness, &at_three, Some(3)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["rev"], 4, "{answer}");
+
+    stack.layers[0].opacity = 10;
+    let (status, answer) = put_stack_expecting(&harness, &stack, Some(1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"], "stale");
+}
+
+/// A stack read from the file keeps its saved rev, so a daemon restart never forgets it (#473).
+#[tokio::test]
+async fn a_stack_loaded_from_disk_keeps_its_rev() {
+    let home = TempHome::new("rev-reload");
+    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] };
+    canvas_daemon::stacks::write_file(&home.path, std::slice::from_ref(&saved))
+        .expect("stacks.json is written");
+    let harness = harness_at(home);
+    let loaded = harness.app.stacks.get("stack:Kept").expect("the stack loads");
+    assert_eq!(loaded.rev, 7, "a load carries the saved rev, never resets it");
+    assert_eq!(loaded, saved);
+}

@@ -10,9 +10,10 @@ use canvas_proto::api::{
     DeletePatternQuery, DeletePatternResponse, PatternsResponse,
 };
 use canvas_proto::pattern::{Pattern, PATTERN_ID_PREFIX};
+use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
 
-use crate::api::{effects, ApiFailure, ApiResult};
+use crate::api::{effects, ApiFailure, ApiResult, WriteFailure};
 use crate::state::App;
 use crate::patterns::PatternsError;
 
@@ -36,14 +37,17 @@ pub async fn get_pattern(
 /// `PUT /api/v1/patterns/{id}`.
 ///
 /// The whole document in, the saved pattern out. The path id is `pattern:<name>` or the bare
-/// name; a body whose id differs from the path is a 422, because a save never renames. 409 when
-/// the name is another pattern's, ignoring case; 422 for a pattern that breaks a rule, with the
-/// sentence. A PUT of a new name creates it: 404 is not used.
+/// name; a body whose id differs from the path is a 422, because a save never renames.
+/// `?expected_rev=N` names the `rev` the body was made from: a save from an older one is 409 with
+/// `error` `stale` and the pattern as it is now in `current` (#473). 409 `conflict` when the name
+/// is another pattern's, ignoring case; 422 for a pattern that breaks a rule, with the sentence. A
+/// PUT of a new name creates it: 404 is not used. The answer carries the `rev` it was saved at.
 pub async fn put_pattern(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
+    Query(query): Query<WriteQuery>,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
-) -> ApiResult<Json<Pattern>> {
+) -> Result<Json<Pattern>, WriteFailure> {
     // The body is read as bytes, so a body that is not a pattern is answered with the API's own
     // error shape and its reason, not axum's plain text.
     let bytes = crate::api::limited_body(body, effects::IMPORT_BODY_LIMIT)?;
@@ -59,27 +63,37 @@ pub async fn put_pattern(
         return Err(ApiFailure::validation(format!(
             "the pattern's id in the body ({}) does not match the path ({canonical})",
             pattern.id
-        )));
+        ))
+        .into());
     }
 
     // The file is written on a blocking thread: the write syncs to disk (#241).
     let patterns = Arc::clone(&app.patterns);
-    let saved = tokio::task::spawn_blocking(move || patterns.put(pattern))
+    let expected_rev = query.expected_rev;
+    let saved = tokio::task::spawn_blocking(move || patterns.put_checked(pattern, expected_rev))
         .await
         .map_err(|e| ApiFailure::internal(format!("the pattern save did not finish: {e}")))?
-        .map_err(|error| match error {
-        PatternsError::Invalid(message) => ApiFailure::validation(message),
-        PatternsError::Conflict(message) => ApiFailure::conflict(message),
-        PatternsError::Io(message) => {
-            ApiFailure::internal(format!("could not save the pattern: {message}"))
-        }
-    })?;
+        .map_err(pattern_failure)?;
     tracing::info!(pattern = %saved.id, "a pattern was saved");
     // A saved pattern is live at once: every group of the active scene that plays it takes the new
     // colours, and a group that held the old document takes the new one. The store is written, so
     // the change never depends on a later scene save.
     crate::scenes::pattern_changed(&app, &saved.id).await;
     Ok(Json(saved))
+}
+
+/// Why a pattern save failed, as the route answers it: a stale `rev` carries the pattern as it is
+/// now.
+fn pattern_failure(error: PatternsError) -> WriteFailure {
+    match error {
+        PatternsError::Invalid(message) => ApiFailure::validation(message).into(),
+        PatternsError::Conflict(message) => ApiFailure::conflict(message).into(),
+        PatternsError::Stale(Some(current)) => WriteFailure::changed("pattern", &*current),
+        PatternsError::Stale(None) => WriteFailure::removed("pattern"),
+        PatternsError::Io(message) => {
+            ApiFailure::internal(format!("could not save the pattern: {message}")).into()
+        }
+    }
 }
 
 /// `DELETE /api/v1/patterns/{id}`.

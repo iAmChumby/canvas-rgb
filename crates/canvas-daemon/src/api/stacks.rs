@@ -10,10 +10,11 @@ use canvas_proto::api::{
     DeleteStackQuery, DeleteStackResponse, StackDetail, StackLayerState, StackLayerStatus,
     StackSummary, StacksResponse,
 };
+use canvas_proto::rev::WriteQuery;
 use canvas_proto::stack::{Stack, STACK_ID_PREFIX};
 use std::sync::Arc;
 
-use crate::api::{effects, ApiFailure, ApiResult};
+use crate::api::{effects, ApiFailure, ApiResult, WriteFailure};
 use crate::state::App;
 use crate::stacks::{KnownEffects, StacksError};
 
@@ -111,14 +112,17 @@ fn layer_statuses(app: &Arc<App>, stack: &Stack, group: Option<&str>) -> Vec<Sta
 
 /// `PUT /api/v1/stacks/{id}`.
 ///
-/// The whole document in, the saved stack out. 409 when the name is another stack's, ignoring
-/// case; 422 for a name, a layer id, a cap or a value that breaks the rules; 404 is not used: a
-/// PUT of a new stack creates it.
+/// The whole document in, the saved stack out. `?expected_rev=N` names the `rev` the body was
+/// made from: a save from an older one is `409` with `error` `stale` and the stack as it is now in
+/// `current` (this is the Conflicts flow, #473). 409 `conflict` when the name is another stack's,
+/// ignoring case; 422 for a name, a layer id, a cap or a value that breaks the rules; 404 is not
+/// used: a PUT of a new stack creates it. The answer carries the `rev` the stack was saved at.
 pub async fn put_stack(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
+    Query(query): Query<WriteQuery>,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
-) -> ApiResult<Json<Stack>> {
+) -> Result<Json<Stack>, WriteFailure> {
     // The body is read as bytes, so a body that is not a stack is answered with the API's own
     // error shape and its reason (an unknown blend mode, say), not axum's plain text.
     let bytes = crate::api::limited_body(body, effects::IMPORT_BODY_LIMIT)?;
@@ -136,7 +140,8 @@ pub async fn put_stack(
         return Err(ApiFailure::validation(format!(
             "the stack's id in the body ({}) does not match the path ({canonical})",
             stack.id
-        )));
+        ))
+        .into());
     }
 
     let known = KnownEffects::from_user(&app.user_effects);
@@ -160,16 +165,11 @@ pub async fn put_stack(
         .map_err(ApiFailure::validation)?;
     // The file is written on a blocking thread: the write syncs to disk (#241).
     let stacks = Arc::clone(&app.stacks);
-    let saved = tokio::task::spawn_blocking(move || stacks.put(stack, &known))
+    let expected_rev = query.expected_rev;
+    let saved = tokio::task::spawn_blocking(move || stacks.put_checked(stack, &known, expected_rev))
         .await
         .map_err(|e| ApiFailure::internal(format!("the stack save did not finish: {e}")))?
-        .map_err(|error| match error {
-        StacksError::Invalid(message) => ApiFailure::validation(message),
-        StacksError::Conflict(message) => ApiFailure::conflict(message),
-        StacksError::Io(message) => {
-            ApiFailure::internal(format!("could not save the stack: {message}"))
-        }
-    })?;
+        .map_err(stack_failure)?;
 
     // A save of the stack that is on the engine updates its live values, so a blend or an
     // opacity shows at once; a changed structure waits for the activation that Save also does.
@@ -183,6 +183,19 @@ pub async fn put_stack(
     }
     tracing::info!(stack = %saved.id, layers = saved.layers.len(), "a stack was saved");
     Ok(Json(saved))
+}
+
+/// Why a stack save failed, as the route answers it: a stale `rev` carries the stack as it is now.
+fn stack_failure(error: StacksError) -> WriteFailure {
+    match error {
+        StacksError::Invalid(message) => ApiFailure::validation(message).into(),
+        StacksError::Conflict(message) => ApiFailure::conflict(message).into(),
+        StacksError::Stale(Some(current)) => WriteFailure::changed("stack", &*current),
+        StacksError::Stale(None) => WriteFailure::removed("stack"),
+        StacksError::Io(message) => {
+            ApiFailure::internal(format!("could not save the stack: {message}")).into()
+        }
+    }
 }
 
 /// `DELETE /api/v1/stacks/{id}`.
