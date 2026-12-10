@@ -217,9 +217,9 @@ impl Default for Motion {
 pub struct Pattern {
     /// [`PATTERN_ID_PREFIX`] + the name. A save never renames.
     pub id: String,
-    /// Bumped by every saved change; a write names the `rev` it was made from (#473, see
-    /// [`crate::rev`]). The daemon sets it: a `rev` in a written body is ignored. Saved before #473:
-    /// loads as `0`.
+    /// Goes up by one with every saved change. A write names the `rev` it was made from as
+    /// `expected_rev`, and a stale one is refused. The daemon sets it, so a `rev` in a written body
+    /// is ignored; a document saved before revisions existed loads as `0` (see `crate::rev`).
     #[serde(default)]
     #[ts(as = "Option<u32>", optional)]
     pub rev: u64,
