@@ -666,14 +666,23 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLSpanElement>(null);
   /**
-   * The `rev` each profile this window saved is at (#473). The fans status names the profiles
-   * but carries no revisions, so the one a save answers with is the revision the next save
-   * names; a profile this window has never saved has none, and its first save checks nothing.
+   * The `rev` each profile this window saved is at (#473). The fans status also carries each
+   * profile's revision as the service held it when the headers on screen were read; a Save names
+   * the newer of the two (revisions only go up), so a poll that lags this window's own save never
+   * makes it refuse itself, and a profile this window has never saved still names the revision of
+   * the headers it shows. A service older than #473 sends no revisions: then the first save names
+   * none and checks nothing.
    */
   const revs = useRef(new Map<string, number>());
 
   const current = (): Record<string, FanMode> =>
     Object.fromEntries(fans.headers.map((h) => [h.id, h.mode]));
+
+  /** The revision a save of `name` names: the newer of the status's and this window's last save. */
+  const revFor = (name: string): number | undefined => {
+    const known = [fans.profile_revs?.[name], revs.current.get(name)].filter((r): r is number => r !== undefined);
+    return known.length > 0 ? Math.max(...known) : undefined;
+  };
 
   const remember = (saved: FanProfile) => {
     if (saved.rev !== undefined) revs.current.set(saved.name, saved.rev);
@@ -688,7 +697,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
     const name = fans.active_profile;
     setErr(null);
     try {
-      const saved = await api.putFanProfile(name, { name, headers: current() }, revs.current.get(name));
+      const saved = await api.putFanProfile(name, { name, headers: current() }, revFor(name));
       remember(saved);
       await refreshFans();
       notify(`${name} saved`);
