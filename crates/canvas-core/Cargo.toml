@@ -20,4 +20,4 @@ canvas-html.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Media", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Media", "Win32_System_Threading"] }
