@@ -390,7 +390,7 @@ fn with_area(mut layer: StackLayer, area: LayerArea) -> StackLayer {
 }
 
 fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-    Stack { id: id.to_string(), layers }
+    Stack { rev: 0, id: id.to_string(), layers }
 }
 
 /// A clock the tests move by hand: `Instant` plus a millisecond offset.

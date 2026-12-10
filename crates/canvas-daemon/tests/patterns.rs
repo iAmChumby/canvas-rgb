@@ -174,6 +174,7 @@ fn pattern(name: &str) -> Pattern {
     let mut colors = vec![Rgb8::BLACK; LEDS as usize];
     colors[0] = rgb(RED);
     Pattern {
+        rev: 0,
         id: format!("pattern:{name}"),
         built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
@@ -907,6 +908,7 @@ fn pattern_with(name: &str, leds: u32, lit: Rgb8) -> Pattern {
     let mut colors = vec![Rgb8::BLACK; leds as usize];
     colors[0] = lit;
     Pattern {
+        rev: 0,
         id: format!("pattern:{name}"),
         built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Ring, grid: None },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
@@ -1747,6 +1749,7 @@ const RUN: &str = "pattern:Run";
 fn run_pattern(motion: Motion) -> Pattern {
     let colors: Vec<Rgb8> = (0..26).map(|i| Rgb8::new(10 * i as u8 + 5, 0, 7)).collect();
     Pattern {
+        rev: 0,
         id: RUN.into(),
         built_on: BuiltOn { led_count: 26, arrangement: Arrangement::Ring, grid: None },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],

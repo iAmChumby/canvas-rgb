@@ -135,6 +135,7 @@ impl Effect for PatternBench {
 fn bench_pattern() -> Pattern {
     let colors = (0..LEDS).map(|i| Rgb8::new((i % 256) as u8, (i / 256) as u8, 1)).collect();
     Pattern {
+        rev: 0,
         id: "pattern:bench".into(),
         built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Strip, grid: None },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: Default::default() }],
