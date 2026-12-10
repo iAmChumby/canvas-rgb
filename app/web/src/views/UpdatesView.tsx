@@ -9,7 +9,9 @@ import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { UpdatesShape } from "@/components/LoadShapes";
 import { canUpdate, openLogsFolder, tauriHost, updateCheckNow, updateDismissUpdated, updateInstall, updateSkip } from "@/lib/host";
 import { caught, type Failure } from "@/lib/errors";
+import { BUNDLED_RELEASES, whatsNewReleases } from "@/lib/releaseHistory";
 import { refreshUpdate, useSnap } from "@/lib/store";
+import { cameFromVersion, readSeenVersion, rememberVersion } from "@/lib/updateFrom";
 import { sendUpdate } from "@/lib/updateActions";
 import {
   KEY_LABELS,
@@ -26,7 +28,7 @@ import {
 } from "@/lib/updateWords";
 import type { UpdateState } from "@/proto/UpdateState";
 import { BarContextMirror, PageTitle } from "@/shell/PageHeader";
-import { WhatsNewPanel } from "@/views/updates/ReleaseNotes";
+import { WhatsNewHistory, WhatsNewPanel } from "@/views/updates/ReleaseNotes";
 
 /** How long the tray has to answer before the page says that it did not. */
 export const TRAY_TIMEOUT_MS = 5000;
@@ -103,6 +105,22 @@ export function UpdatesView() {
   // The tray clones updated_to on every state push; the dismiss is sent once per release.
   const dismissedFor = useRef<string | null>(null);
 
+  // The version this build replaced (#595): the one the editor last ran at, remembered across a
+  // restart, since the tray's state names only the version running and the one installed. Read
+  // once, kept for the visit, so What's new can list the releases an update skipped. A missing
+  // memory (first run, storage refused) leaves the page exactly as it was.
+  const [cameFrom, setCameFrom] = useState<string | null>(null);
+  const seenVersion = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const current = u?.current_version;
+    if (!current) return;
+    if (seenVersion.current === undefined) seenVersion.current = readSeenVersion();
+    const from = cameFromVersion(seenVersion.current, current);
+    if (from) setCameFrom(from);
+    rememberVersion(current);
+    seenVersion.current = current;
+  }, [u?.current_version]);
+
   // Opening What's new counts as seen: this page dismisses `updated_to` through the same command
   // the banner's × sends, so the marker stays gone. The notes stay on screen for the visit.
   useEffect(() => {
@@ -149,6 +167,16 @@ export function UpdatesView() {
 
   const avail = u.available;
   const notesOf = avail ?? u.updated_to ?? seenNotes;
+  // What's new covers the whole move: from the running version up to the one offered, or, after
+  // an install, from the remembered previous version up to the running one (#595).
+  const from = avail ? u.current_version : cameFrom;
+  const to = avail ? avail.version : u.current_version;
+  const history = whatsNewReleases(
+    from,
+    to,
+    BUNDLED_RELEASES,
+    notesOf ? { version: notesOf.version, date: notesOf.pub_date ?? null, notes: notesOf.notes } : null,
+  );
   const acts = canUpdate();
   const busy = isInstalling(u);
 
@@ -239,8 +267,12 @@ export function UpdatesView() {
         </div>
 
         <div className="stack rd-updates-notes">
-          {notesOf && (
-            <WhatsNewPanel version={notesOf.version} date={notesOf.pub_date} notes={notesOf.notes} />
+          {history.length > 0 ? (
+            <WhatsNewHistory releases={history} />
+          ) : (
+            notesOf && (
+              <WhatsNewPanel version={notesOf.version} date={notesOf.pub_date} notes={notesOf.notes} />
+            )
           )}
         </div>
       </div>
