@@ -37,7 +37,6 @@ import {
   getUpdateState,
   isDemo,
   openLogsFolder,
-  setEditor,
   setUpdateChannel,
   updateCheckNow,
   updateInstall,
@@ -180,7 +179,6 @@ describe("a preview inside the tray", () => {
       await updateSetAuto(false);
       await getTrayPrefs();
       await setUpdateChannel("experimental" as Parameters<typeof setUpdateChannel>[0]);
-      await setEditor("web" as Parameters<typeof setEditor>[0]);
       await openLogsFolder();
     });
 

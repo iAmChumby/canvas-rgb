@@ -6,6 +6,9 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Removed
+
+- Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
 ### Fixed
 
 - Credits: the page scrolls on a desktop window instead of cutting off everything below the first panel. (#596)

@@ -38,7 +38,7 @@ The website under `site/` is out of scope for this audit: it is not shipped in t
 
 - **HTML effects.** User effects run in a QuickJS context with no browser engine. The globals installed for a script are `window`, `document`, `console`, `Math`, `performance`, `requestAnimationFrame`, `setTimeout`, canvas helpers and the property values — there is no `fetch`, `XMLHttpRequest`, `WebSocket` or module loader. Scripts are evaluated as plain scripts, not modules with imports. Evidence: `crates/canvas-html/src/js.rs:138-164`, `crates/canvas-html/src/lib.rs:425-429`, `crates/canvas-html/Cargo.toml:13`.
 - **Dependencies.** No Cargo manifest enables a telemetry, analytics or crash-reporting feature. `ureq` (CLI and tray) and `reqwest` (used only to set the updater's redirect policy) are ordinary HTTP clients aimed at the addresses above. Evidence: `crates/canvas-daemon/Cargo.toml:38`, `app/src-tauri/Cargo.toml:30,33,39` and `crates/canvas-html/Cargo.toml:12`.
-- **NVML.** The service loads `nvml.dll` from System32 at run time to read GPU temperature and fan speed. It is a local driver DLL, not a network client; the daemon never loads it. Evidence: `crates/canvas-svc/src/temps.rs:22,42-47`; `docs/gpui-editor.md:46`.
+- **NVML.** The service loads `nvml.dll` from System32 at run time to read GPU temperature and fan speed. It is a local driver DLL, not a network client; the daemon never loads it. Evidence: `crates/canvas-svc/src/temps.rs:22,42-47`; `docs/archive/gpui/gpui-editor.md:46`.
 
 ## UNKNOWN
 
