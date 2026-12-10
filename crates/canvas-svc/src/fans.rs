@@ -1593,6 +1593,10 @@ impl FanController {
             .find(|p| p.name == active)
             .ok_or_else(|| FanError::NotFound(format!("no profile named {active}")))?;
         profile.headers.insert(header.to_string(), mode);
+        // #473: a header write is a saved change to the active profile, so its rev goes up and a
+        // profile PUT made from the rev before it is refused as stale instead of putting the old
+        // header back.
+        profile.rev = profile.rev.saturating_add(1);
         self.persist()?;
         if let Some(ch) = self.chip.as_ref().and_then(|c| c.channels().iter().position(|s| s.id == header)) {
             self.apply_header(ch, now);
