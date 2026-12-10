@@ -2,13 +2,12 @@
 
 use canvas_proto::api::DiagBundle;
 use canvas_proto::consts;
-use canvas_proto::tauri::{ApiConfig, EditorChoice, TrayPrefs};
+use canvas_proto::tauri::ApiConfig;
 use std::path::PathBuf;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::api;
-use crate::{gpui_editor, update};
 
 /// Every error string that reaches the editor passes through the shared scrubber (R6). The
 /// tray builds no error text of its own that carries a folder or a user name.
@@ -135,25 +134,6 @@ pub fn open_service_logs_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
         return Err(scrub_error(reason));
     }
     app.opener().open_path(dir.to_string_lossy().into_owned(), None::<&str>).map_err(scrub_error)
-}
-
-/// `set_editor`: chooses the editor the tray opens (#202).
-///
-/// Only an experimental build has the choice: a stable build refuses it, and the pref it has is
-/// ignored (React always opens there). The tray keeps the choice, and the open editor closes
-/// and the other one opens on the same page.
-#[tauri::command]
-pub fn set_editor<R: Runtime>(app: AppHandle<R>, editor: EditorChoice) -> Result<TrayPrefs, String> {
-    let Some(ctl) = update::try_controller(&app) else {
-        return Err("the tray is not ready yet".to_string());
-    };
-    // The editor that is open now, before the pref changes.
-    let previous = gpui_editor::effective_editor(&app);
-    let prefs = ctl.set_editor(editor)?;
-    if previous != editor {
-        crate::editor::switch_editor(&app, editor, crate::editor::last_page().as_deref());
-    }
-    Ok(prefs)
 }
 
 /// What the tray can put in a report when the daemon is down (item 3, R9): its own version and

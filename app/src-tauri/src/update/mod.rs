@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use canvas_proto::tauri::{
-    CheckFailReason, EditorChoice, TrayPrefs, UpdateChannel, UpdateInfo, UpdatePhase, UpdateState,
+    CheckFailReason, TrayPrefs, UpdateChannel, UpdateInfo, UpdatePhase, UpdateState,
     AFTER_UPDATE_ARG, EVT_UPDATE_STATE,
 };
 use semver::Version;
@@ -312,32 +312,6 @@ impl Controller {
             }
         });
         prefs
-    }
-
-    /// Sets the editor the tray opens, keeps it in the prefs file and returns the new prefs.
-    ///
-    /// Only an experimental build has the choice (#202): a stable build refuses it, and the
-    /// pref it has is ignored. The same choice again is not written again: the file is only
-    /// rewritten when the choice really changes.
-    pub fn set_editor(&self, editor: EditorChoice) -> Result<TrayPrefs, String> {
-        if !self.is_experimental() {
-            return Err("the editor choice is only there on experimental builds".to_string());
-        }
-        let (current, prefs) = {
-            let inner = self.lock();
-            (inner.prefs.editor, TrayPrefs { editor, ..inner.prefs.clone() })
-        };
-        if current != editor {
-            self.write_prefs(&prefs, "the editor");
-        }
-        self.change(|i| i.prefs = prefs.clone());
-        Ok(prefs)
-    }
-
-    /// True when this build is an experimental one: its version carries a pre-release part
-    /// (`0.8.5-dev.12`). A stable build has no editor choice.
-    pub fn is_experimental(&self) -> bool {
-        !self.current.pre.is_empty()
     }
 
     /// Writes the prefs file. Never through a junction or a symlink, and never over a file the

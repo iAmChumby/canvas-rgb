@@ -6,6 +6,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Removed
+
+- Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
+
 ## [0.21.1] - 2026-11-28
 
 ### Fixed
