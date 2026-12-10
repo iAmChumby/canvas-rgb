@@ -428,7 +428,23 @@ or acts as if a step worked without checking that it did.
   after `Io` is asserted in `a_failed_read_drops_the_kept_values` (`tests/peripherals.rs`).
   Sibling search: the 8BitDo adapter already maps link failures to `Io` (`io_failure`); the
   ROYUAN keyboard (`royuan.rs`) and the CHIONE display (`chione.rs`) still report a failed HID
-  write as `Protocol`: [#570](https://github.com/iAmChumby/canvas-rgb/issues/570).
+  write as `Protocol`: [#570](https://github.com/iAmChumby/canvas-rgb/issues/570). Fixed in #570:
+  every adapter that talks HID now shares one helper, `io_failure` in
+  `crates/canvas-adapters/src/link.rs` (the 8BitDo and the X6 use it too), and a failed HID call
+  is `Io`: the ROYUAN's direct-mode report on a connect, the direct report a resume arms, and the
+  whole-board colour write; the CHIONE's query write and read, the display write and the ack read.
+  Tests on each adapter's fake: `a_dead_handle_on_the_colour_write_is_io_570`,
+  `a_dead_handle_on_the_connect_report_is_io_570`,
+  `a_dead_handle_on_the_direct_report_is_io_570`, `a_failed_query_write_is_io_570`,
+  `a_failed_query_read_is_io_570` and `a_failed_ack_read_is_io_and_drops_the_device_570`, each red
+  on the old mapping (`Protocol("unplugged")`) and green after. **The rule:** a HID call that
+  returns an error is the link, `AdapterError::Io`; a reply with the wrong bytes or length, a
+  checksum that does not match, or a request the device answered and refused stays `Protocol`.
+  Left: an `open()` failure stays `Protocol` (Windows could not open the collection: another
+  program holds it, as with the X6's `not_opened`); a short write stays `Protocol` (a length
+  error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
+  connection on purpose, because falling back to the whole-board colour is what recovers the
+  board (#312), and the colour write that follows reports `Io`.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 

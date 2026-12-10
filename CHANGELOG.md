@@ -11,6 +11,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Credits: the page scrolls on a desktop window instead of cutting off everything below the first panel. (#596)
 - Help & About: the Restart in safe start and Release notes keys no longer touch. (#596)
 - Devices: in a wide, short window a long device name or sub-line grows its row instead of drawing over the row below, and an ARGB header's state ("8 LEDs · shown 8 times") wraps instead of running under its Set up key. (#597)
+- Devices: a failed HID call on the ROYUAN keyboard or the CHIONE display is reported as a link failure (`Io`) instead of a protocol error, so the log and the error a caller reads say the device stopped answering rather than that it refused the request, and a device that is gone is handled as gone. (#570)
 
 ## [0.21.1] - 2026-11-28
 
