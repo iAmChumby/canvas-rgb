@@ -3036,3 +3036,18 @@ fn a_header_mode_change_raises_the_active_profiles_rev_473() {
     assert_eq!(after.headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 50 }));
     assert_eq!(after.rev, before + 1, "the header write raised the profile's rev");
 }
+
+#[test]
+fn the_status_carries_each_profiles_rev_473() {
+    // #473: the editor's Save names the revision of the headers it shows, so the status the
+    // headers come from carries every profile's rev, and a header write raises the active one's.
+    let t0 = Instant::now();
+    let r = rig(FansFile::default(), t0);
+    let mut fans = r.fans;
+    let status = fans.status();
+    assert_eq!(status.profile_revs.len(), status.profiles.len(), "{status:?}");
+    let before = status.profile_revs[&status.active_profile];
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let after = fans.status();
+    assert_eq!(after.profile_revs[&after.active_profile], before + 1);
+}

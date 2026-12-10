@@ -1726,6 +1726,7 @@ impl FanController {
             temps,
             active_profile: self.config.active_profile.clone(),
             profiles: self.config.profiles.iter().map(|p| p.name.clone()).collect(),
+            profile_revs: self.config.profiles.iter().map(|p| (p.name.clone(), p.rev)).collect(),
             floor_percent: self.config.floor_percent,
             hot: self.hot_statuses(),
         }

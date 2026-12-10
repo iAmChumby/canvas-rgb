@@ -4,7 +4,7 @@ import { NotifyHost, dismissNotifications } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
 import { CONFLICT_MESSAGE } from "@/lib/staleWrite";
-import { patchSnap, refreshFans } from "@/lib/store";
+import { getSnap, patchSnap, refreshFans } from "@/lib/store";
 import { FansView } from "@/views/FansView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import type { FanProfile } from "@/proto/FanProfile";
@@ -79,16 +79,18 @@ async function page() {
 const saveKey = () => screen.getByRole("button", { name: "Save Default" });
 
 describe("the fan profile Save and a profile another window saved (#473)", () => {
-  it("names the revision its last save answered with, and none before it", async () => {
+  it("names the revision of the headers it shows, then the one its last save answered with", async () => {
     await page();
     const write = vi.spyOn(api, "putFanProfile");
     const sentRev = (call: number) => write.mock.calls[call]?.[2] as number | undefined;
+    const shown = getSnap().fans?.profile_revs?.["Default"];
+    expect(shown).toBeTypeOf("number");
 
     fireEvent.click(saveKey());
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-    // The fans status names the profiles but carries no revisions, so a page that has not saved
-    // this profile yet has none to name: the first save checks nothing.
-    expect(sentRev(0)).toBeUndefined();
+    // The fans status carries each profile's revision, so even a first save from this window
+    // names the revision of the headers on screen and another window's newer save is refused.
+    expect(sentRev(0)).toBe(shown);
 
     // The answer carries the saved profile's revision, and the next Save names it.
     const saved = await (write.mock.results[0]?.value as Promise<FanProfile>);
@@ -134,5 +136,27 @@ describe("the fan profile Save and a profile another window saved (#473)", () =>
     expect(await screen.findByText("the fan service is busy")).toBeTruthy();
     expect(menu.textContent).toContain("the fan service is busy");
     expect(screen.queryByText(CONFLICT_MESSAGE)).toBeNull();
+  });
+});
+
+describe("a fan profile never saved from this window (#473)", () => {
+  it("is refused when another window saved it after this status was read", async () => {
+    await page();
+    // Another window saved Default after the status this window shows was read: the daemon
+    // answers the save, which names the status's revision, as stale.
+    const write = vi.spyOn(api, "putFanProfile").mockRejectedValueOnce(
+      new ApiFailure(409, "stale", "the fan profile changed in another window", undefined, undefined, {
+        error: "stale",
+        message: "the fan profile changed in another window",
+        current: { name: "Default", rev: 4, headers: {} },
+      }),
+    );
+
+    const shown = getSnap().fans?.profile_revs?.["Default"];
+    expect(shown).toBeTypeOf("number");
+    fireEvent.click(saveKey());
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]?.[2]).toBe(shown);
+    expect((await screen.findAllByText(CONFLICT_MESSAGE)).length).toBeGreaterThan(0);
   });
 });

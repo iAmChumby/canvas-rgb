@@ -9,8 +9,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Removed
 
 - Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
+
 ### Fixed
 
+- Fans: a fan profile saved from a window that never saved it before is now checked too, so another window's newer save of it is refused with "changed in another window" instead of being overwritten. (#473)
 - Phone pages: the page bar (Save, Apply, Revert) stays under the top while the page scrolls, so a change made far down a page can still be saved. (#591)
 - Credits: the page scrolls on a desktop window instead of cutting off everything below the first panel. (#596)
 - Help & About: the Restart in safe start and Release notes keys no longer touch. (#596)
