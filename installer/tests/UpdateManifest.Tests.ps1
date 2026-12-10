@@ -1098,10 +1098,10 @@ try {
         # The lockfile pins the CLI exactly and carries integrity hashes.
         $dir2 = Join-Path $PSScriptRoot '..\..\tools\signer'
         $pkg = Get-Content -LiteralPath (Join-Path $dir2 'package.json') -Raw | ConvertFrom-Json
-        Assert-Equal $pkg.dependencies.'@tauri-apps/cli' '2.12.4' 'package.json pins the CLI exactly'
+        Assert-Equal $pkg.dependencies.'@tauri-apps/cli' '2.12.6' 'package.json pins the CLI exactly'
         # (Regex, not ConvertFrom-Json: Windows PowerShell 5.1 cannot read the lockfile's "" root key.)
         $lock = Get-Content -LiteralPath (Join-Path $dir2 'package-lock.json') -Raw
-        Assert-True ($lock -match '(?s)"node_modules/@tauri-apps/cli": \{\s*"version": "2\.12\.4",\s*"resolved": "https://registry\.npmjs\.org/[^"]+",\s*"integrity": "sha512-') 'lockfile resolves the CLI to 2.12.4 with an integrity hash'
+        Assert-True ($lock -match '(?s)"node_modules/@tauri-apps/cli": \{\s*"version": "2\.12\.6",\s*"resolved": "https://registry\.npmjs\.org/[^"]+",\s*"integrity": "sha512-') 'lockfile resolves the CLI to 2.12.6 with an integrity hash'
         # Publish gets both artifacts and uploads the same four files.
         Assert-True ($jobs['publish'] -match 'needs: \[build, sign\]') 'publish needs build and sign'
         Assert-True ($jobs['publish'].Contains('name: signature') -and $jobs['publish'].Contains('name: installer')) 'publish downloads both artifacts'

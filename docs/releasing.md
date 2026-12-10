@@ -108,7 +108,7 @@ sees the key; it uploads the unsigned setup exe and its `.sha256`. The `sign` jo
 with `contents: read` and `timeout-minutes: 10`. It checks out only `tools/signer`, `CHANGELOG.md` and
 `tools/make-update-manifest.ps1`, downloads the build artifact, verifies the exe against its `.sha256`,
 then runs `npm ci --ignore-scripts --prefix tools/signer`. `tools/signer/package.json` pins
-`@tauri-apps/cli` to exactly 2.12.4 and `package-lock.json` carries the integrity hashes, so the CLI
+`@tauri-apps/cli` to exactly 2.12.6 and `package-lock.json` carries the integrity hashes, so the CLI
 is the audited package, with no install scripts and no `npx` download. The step calls
 `tools/signer/node_modules/.bin/tauri.cmd signer sign` directly, then `make-update-manifest.ps1`, and uploads
 the `.sig`, `latest.json` and `release-notes.md` as the `signature` artifact. The `publish` job (the only one with
