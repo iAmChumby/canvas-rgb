@@ -175,7 +175,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | @fontsource-variable/schibsted-grotesk | npm, prod | 5.3.0 | OFL-1.1 | approved (baseline 2026-11-05) |
 | @lezer/highlight | npm, prod | 1.2.5 | MIT | approved (baseline 2026-11-05) |
 | @phosphor-icons/react | npm, prod | 2.1.10 | MIT | approved (baseline 2026-11-05) |
-| @tauri-apps/cli | npm, prod | 2.12.4 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
+| @tauri-apps/cli | npm, prod | 2.12.6 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | @testing-library/dom | npm, dev | 10.4.2 | MIT | approved (baseline 2026-11-05) |
 | @testing-library/react | npm, dev | 16.3.3 | MIT | approved (baseline 2026-11-05) |
 | @types/node | npm, dev | 26.6.6 | MIT | approved (baseline 2026-11-05) |
