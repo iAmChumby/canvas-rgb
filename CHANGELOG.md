@@ -9,6 +9,9 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Removed
 
 - Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
+### Fixed
+
+- Devices: a failed HID call on the ROYUAN keyboard or the CHIONE display is reported as a link failure (`Io`) instead of a protocol error, so the log and the error a caller reads say the device stopped answering rather than that it refused the request, and a device that is gone is handled as gone. (#570)
 
 ## [0.21.1] - 2026-11-28
 
