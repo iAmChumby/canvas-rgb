@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { startSync, useSnap, getSnap, patchSnap, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
+import { startSync, useSnap, getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
 import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
 import { onNavigate } from "@/lib/host";
@@ -137,7 +137,8 @@ function Frame({ children }: { children: ReactNode }) {
     try {
       await api.patchOutput({ power: paused ? "running" : "paused", brightness: null, warmth: null });
       patchSnap({ status: { ...snap, power: paused ? "running" : "paused" } });
-      await refreshStatus();
+      // The pause is saved in the settings too: this window must hold their new `rev` (#473).
+      await refreshAfterOutput();
     } catch (e) {
       notify(messageOf(e), "down");
     }
