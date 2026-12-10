@@ -3,6 +3,7 @@
 
 import { apiConfig, request, requestBinary, type RequestOptions } from "@/lib/api";
 import { isDemo } from "@/lib/host";
+import { writeQuery } from "@/lib/staleWrite";
 import { routes } from "@/proto/routes";
 import type { Status } from "@/proto/Status";
 import type { About } from "@/proto/About";
@@ -233,8 +234,13 @@ export const api = {
   stacks: () => request<StacksResponse>("GET", routes.stacks),
   /** One stack and what each of its layers is doing. */
   stack: (id: string) => request<StackDetail>("GET", routes.stack(id)),
-  /** The whole document in, the saved stack out (409 on a taken name, 422 on a broken value). */
-  putStack: (id: string, body: Stack) => request<Stack>("PUT", routes.stack(id), body),
+  /**
+   * The whole document in, the saved stack out (409 on a taken name, 422 on a broken value).
+   * `expectedRev` is the `rev` the stack was read at: a stack another window changed is refused
+   * with `409` `stale` and the stack as it is now (#473).
+   */
+  putStack: (id: string, body: Stack, expectedRev?: number) =>
+    request<Stack>("PUT", writeQuery(routes.stack(id), expectedRev), body),
   /** Removes a stack and what points at it; `force` is needed while it runs. */
   deleteStack: (id: string, force = false) =>
     request<DeleteStackResponse>("DELETE", `${routes.stack(id)}${force ? "?force=true" : ""}`),
@@ -256,8 +262,13 @@ export const api = {
   patterns: () => request<PatternsResponse>("GET", PATTERNS),
   /** One pattern, by its `pattern:` id or its bare name. */
   pattern: (id: string) => request<Pattern>("GET", patternPath(id)),
-  /** The whole document in, the saved pattern out (409 on a taken name, 422 on a broken frame). */
-  putPattern: (id: string, body: Pattern) => request<Pattern>("PUT", patternPath(id), body),
+  /**
+   * The whole document in, the saved pattern out (409 on a taken name, 422 on a broken frame).
+   * `expectedRev` is the `rev` the pattern was read at: one another window changed is refused
+   * with `409` `stale` and the pattern as it is now (#473).
+   */
+  putPattern: (id: string, body: Pattern, expectedRev?: number) =>
+    request<Pattern>("PUT", writeQuery(patternPath(id), expectedRev), body),
   /** Removes a pattern and its favourite; `force` is needed while a scene still plays it. */
   deletePattern: (id: string, force = false) =>
     request<DeletePatternResponse>(
@@ -358,12 +369,14 @@ export const api = {
   fanProfile: () => request<FanProfileName>("GET", routes.fanProfile),
   switchFanProfile: (name: string) =>
     request<FanProfileName>("PATCH", routes.fanProfile, { name }),
-  putFanProfile: (name: string, profile: FanProfile) =>
-    request<FanProfile>("PUT", routes.fanProfiles(name), profile),
+  putFanProfile: (name: string, profile: FanProfile, expectedRev?: number) =>
+    request<FanProfile>("PUT", writeQuery(routes.fanProfiles(name), expectedRev), profile),
   deleteFanProfile: (name: string) => request<unknown>("DELETE", routes.fanProfiles(name)),
 
   settings: () => request<Settings>("GET", routes.settings),
-  putSettings: (body: Settings) => request<Settings>("PUT", routes.settings, body),
+  /** The whole settings in, saved at the `rev` they were read at (#473). */
+  putSettings: (body: Settings, expectedRev?: number) =>
+    request<Settings>("PUT", writeQuery(routes.settings, expectedRev), body),
 
   /** The endpoints to pick from and what the current choice resolved to (#166). */
   audioSources: () => request<AudioSources>("GET", routes.audioSources),

@@ -356,6 +356,16 @@ function seededPatterns(scenario: Set<string>): Record<string, Pattern> {
   return { [intake.id]: intake, [underglow.id]: underglow };
 }
 
+/** A seeded document's first revision (#473): a demo file that was saved once. */
+const SEEDED_REV = 1;
+
+/** Gives every seeded document a `rev`, as the daemon's files carry one. */
+function revved<T extends { rev?: number }>(docs: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(docs).map(([id, doc]) => [id, { ...doc, rev: doc.rev ?? SEEDED_REV }]),
+  );
+}
+
 function initialState(): DemoState {
   const s = scenario();
   const effects: Record<string, DemoEffect> = {};
@@ -404,8 +414,8 @@ function initialState(): DemoState {
     }
   }
   const everyDevice = DEVICES.map((d) => ({ ...d, zones: d.zones.map((z) => ({ ...z })) }));
-  const stacks = seededStacks(s, effects);
-  const patterns = seededPatterns(s);
+  const stacks = revved(seededStacks(s, effects));
+  const patterns = revved(seededPatterns(s));
   const chainScenarios = applyChainScenarios(
     DEMO_CHAINS.map((chain) => structuredClone(chain)),
     sceneScenarios.lights,
@@ -427,7 +437,7 @@ function initialState(): DemoState {
     chainScenarios.lights,
   );
   return {
-    settings: { ...INITIAL_SETTINGS },
+    settings: { ...INITIAL_SETTINGS, rev: SEEDED_REV },
     onboardingComplete: onboarded,
     held: foundOnRescan() ? everyDevice : [],
     devices: chainZoneLengths(
@@ -450,7 +460,7 @@ function initialState(): DemoState {
     fanModes,
     fanFloor: 20,
     fanHotLimits: { cpu_c: null, gpu_c: null, board_c: null },
-    fanProfiles: FAN_PROFILES.map((p) => ({ ...p, headers: { ...p.headers } })),
+    fanProfiles: FAN_PROFILES.map((p) => ({ ...p, rev: p.rev ?? SEEDED_REV, headers: { ...p.headers } })),
     activeProfile: profile?.name ?? "Default",
     fanOverrides: {},
     zonePanel: s.has("first-run"),
@@ -1966,6 +1976,8 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (b.power) s.settings.power = b.power;
       if (typeof b.brightness === "number") s.settings.brightness = Math.max(0, Math.min(100, b.brightness));
       if (typeof b.warmth === "number") s.settings.warmth = b.warmth;
+      // The daemon saves an output change in the settings, so their revision moves with it (#473).
+      s.settings.rev = (s.settings.rev ?? 0) + 1;
       return out();
     }
     return bad();
@@ -2488,7 +2500,13 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (clash) fail(409, "conflict", `${name} is already another pattern's name, ignoring case`);
       // The whole document is kept: a second frame, a motion other than none and any later field
       // go back out as they came in, as the daemon's file keeps them.
-      s.patterns[next.id] = structuredClone(next);
+      // The demo's documents carry a revision, as the daemon's do (#473). The query is not
+      // checked here: the demo answers like a daemon older than #473, so preview mode never
+      // refuses a save, and a page that names a revision still gets the next one back.
+      s.patterns[next.id] = structuredClone({
+        ...next,
+        rev: (s.patterns[next.id]?.rev ?? 0) + 1,
+      });
       return structuredClone(s.patterns[next.id]);
     }
     if (seg.length === 2 && method === "DELETE") {
@@ -2617,7 +2635,11 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         (stack) => stack.id !== next.id && stack.id.slice("stack:".length).toLowerCase() === name.toLowerCase(),
       );
       if (clash) fail(409, "conflict", `${name} is already another stack's name, ignoring case`);
-      s.stacks[next.id] = { id: next.id, layers: next.layers.map((layer) => ({ ...layer, props: { ...layer.props } })) };
+      s.stacks[next.id] = {
+        id: next.id,
+        rev: (s.stacks[next.id]?.rev ?? 0) + 1,
+        layers: next.layers.map((layer) => ({ ...layer, props: { ...layer.props } })),
+      };
       (globalThis as { __stackSaves?: unknown[] }).__stackSaves?.push({ at: Date.now(), id: next.id, layers: next.layers.length, areas: next.layers.map((layer) => layer.area) });
       return s.stacks[next.id];
     }
@@ -2724,9 +2746,10 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       }
       for (const [header, mode] of Object.entries(profile.headers)) validateMode(header, mode, s.fanFloor);
       const idx = s.fanProfiles.findIndex((p) => p.name === name);
-      if (idx < 0) s.fanProfiles.push(profile);
-      else s.fanProfiles[idx] = profile;
-      return profile;
+      const saved: FanProfile = { ...profile, rev: (idx < 0 ? 0 : (s.fanProfiles[idx]?.rev ?? 0)) + 1 };
+      if (idx < 0) s.fanProfiles.push(saved);
+      else s.fanProfiles[idx] = saved;
+      return saved;
     }
     return bad();
   }
@@ -2766,7 +2789,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (next.warmth < 1800 || next.warmth > 6500) {
         fail(422, "validation", `warmth must be 1800..=6500 K, got ${next.warmth}`);
       }
-      s.settings = next;
+      s.settings = { ...next, rev: (s.settings.rev ?? 0) + 1 };
       return { ...s.settings };
     }
     return bad();
@@ -2862,7 +2885,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (bundle.schema_version !== SCHEMA_VERSION) {
         fail(422, "validation", `unsupported config version ${bundle.schema_version}; this build reads version ${SCHEMA_VERSION}`);
       }
-      s.settings = { ...bundle.settings };
+      s.settings = { ...bundle.settings, rev: (s.settings.rev ?? 0) + 1 };
       return { ok: true };
     }
     return bad();

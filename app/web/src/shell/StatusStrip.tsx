@@ -11,7 +11,7 @@ import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
 import { links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
-import { patchSnap, refreshStatus, useSnap } from "@/lib/store";
+import { patchSnap, refreshAfterOutput, refreshStatus, useSnap } from "@/lib/store";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetName";
 import { StripSlot } from "@/shell/PageHeader";
@@ -193,7 +193,8 @@ export function StatusStrip({
     try {
       await api.patchOutput({ power: paused ? "running" : "paused", brightness: null, warmth: null });
       patchSnap({ status: { ...status, power: paused ? "running" : "paused" } });
-      await refreshStatus();
+      // The pause is saved in the settings too: this window must hold their new `rev` (#473).
+      await refreshAfterOutput();
     } catch (e) {
       notify(messageOf(e), "down");
     } finally {
