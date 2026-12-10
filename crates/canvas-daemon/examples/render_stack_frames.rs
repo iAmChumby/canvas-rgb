@@ -75,6 +75,7 @@ fn warm_flame(palette: &str, intensity: f64, cooling: f64) -> Stack {
     let mut white = Props::new();
     white.insert("temperature".into(), PropValue::Number(2700.0));
     Stack {
+        rev: 0,
         id: "stack:Warm flame".into(),
         layers: vec![StackLayer {
             id: "l1".into(),

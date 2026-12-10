@@ -278,7 +278,7 @@ fn fans_file_from_status(status: &FansStatus) -> canvas_proto::config::FansFile 
             .filter(|h| &h.id == name)
             .map(|h| (h.id.clone(), h.mode.clone()))
             .collect();
-        fans.profiles.push(FanProfile { name: name.clone(), headers });
+        fans.profiles.push(FanProfile { rev: 0, name: name.clone(), headers });
     }
     fans
 }

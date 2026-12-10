@@ -11,7 +11,13 @@ export type Pattern = {
 /**
  * [`PATTERN_ID_PREFIX`] + the name. A save never renames.
  */
-id: string, built_on: BuiltOn, frames: Array<Frame>, motion: Motion, 
+id: string, 
+/**
+ * Bumped by every saved change; a write names the `rev` it was made from (#473, see
+ * [`crate::rev`]). The daemon sets it: a `rev` in a written body is ignored. Saved before #473:
+ * loads as `0`.
+ */
+rev?: number, built_on: BuiltOn, frames: Array<Frame>, motion: Motion, 
 /**
  * How the frames play (#468). `None` loops.
  */

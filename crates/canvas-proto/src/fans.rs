@@ -68,6 +68,12 @@ pub enum FanMode {
 #[ts(export)]
 pub struct FanProfile {
     pub name: String,
+    /// Bumped by every saved change; a write names the `rev` it was made from (#473, see
+    /// [`crate::rev`]). The daemon sets it: a `rev` in a written body is ignored. Saved before #473:
+    /// loads as `0`.
+    #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
+    pub rev: u64,
     /// Headers not listed stay on BIOS.
     pub headers: BTreeMap<HeaderId, FanMode>,
 }

@@ -3,6 +3,12 @@ import type { FanMode } from "./FanMode";
 
 export type FanProfile = { name: string, 
 /**
+ * Bumped by every saved change; a write names the `rev` it was made from (#473, see
+ * [`crate::rev`]). The daemon sets it: a `rev` in a written body is ignored. Saved before #473:
+ * loads as `0`.
+ */
+rev?: number, 
+/**
  * Headers not listed stay on BIOS.
  */
 headers: { [key in string]: FanMode }, };

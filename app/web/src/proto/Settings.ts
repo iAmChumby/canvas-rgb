@@ -29,4 +29,10 @@ boot_color: Rgb8 | null, brightness: number, power: Power,
  * [`crate::consts::WARMTH_OFF`] it changes nothing; below, every effect is shifted
  * warmer ([`crate::color::warmth_gains`]). Configs saved before it load as off.
  */
-warmth: number, };
+warmth: number, 
+/**
+ * Bumped by every saved change; a write names the `rev` it was made from (#473, see
+ * [`crate::rev`]). The daemon sets it: a `rev` in a written body is ignored. Saved before #473:
+ * loads as `0`.
+ */
+rev?: number, };

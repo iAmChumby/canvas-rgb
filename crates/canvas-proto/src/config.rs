@@ -61,6 +61,12 @@ pub struct Settings {
     /// warmer ([`crate::color::warmth_gains`]). Configs saved before it load as off.
     #[serde(default = "warmth_off")]
     pub warmth: u16,
+    /// Bumped by every saved change; a write names the `rev` it was made from (#473, see
+    /// [`crate::rev`]). The daemon sets it: a `rev` in a written body is ignored. Saved before #473:
+    /// loads as `0`.
+    #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
+    pub rev: u64,
 }
 
 fn warmth_off() -> u16 {
@@ -77,6 +83,7 @@ impl Default for Settings {
             brightness: 100,
             power: Power::Running,
             warmth: crate::consts::WARMTH_OFF,
+            rev: 0,
         }
     }
 }
@@ -181,8 +188,8 @@ impl Default for FansFile {
             floor_percent: DEFAULT_FLOOR_PERCENT,
             active_profile: "Default".into(),
             profiles: vec![
-                FanProfile { name: "Default".into(), headers: BTreeMap::new() },
-                FanProfile { name: "Quiet".into(), headers: BTreeMap::new() },
+                FanProfile { rev: 0, name: "Default".into(), headers: BTreeMap::new() },
+                FanProfile { rev: 0, name: "Quiet".into(), headers: BTreeMap::new() },
             ],
             boot_color: None,
             hot_limits: crate::fans::HotLimits::default(),

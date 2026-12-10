@@ -82,6 +82,7 @@ mod tests {
 
     fn pattern(name: &str, built_on: BuiltOn) -> Pattern {
         Pattern {
+            rev: 0,
             id: format!("pattern:{name}"),
             built_on,
             frames: vec![Frame {

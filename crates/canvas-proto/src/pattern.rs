@@ -217,6 +217,12 @@ impl Default for Motion {
 pub struct Pattern {
     /// [`PATTERN_ID_PREFIX`] + the name. A save never renames.
     pub id: String,
+    /// Bumped by every saved change; a write names the `rev` it was made from (#473, see
+    /// [`crate::rev`]). The daemon sets it: a `rev` in a written body is ignored. Saved before #473:
+    /// loads as `0`.
+    #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
+    pub rev: u64,
     pub built_on: BuiltOn,
     pub frames: Vec<Frame>,
     #[serde(default = "Motion::none")]
@@ -429,6 +435,7 @@ mod tests {
 
     fn pattern(leds: u32, frames: usize) -> Pattern {
         Pattern {
+            rev: 0,
             id: "pattern:Sunrise".into(),
             built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Ring, grid: None },
             frames: (0..frames)
@@ -621,6 +628,7 @@ mod tests {
 
     fn pattern_with_frames(frames: Vec<(u32, Option<Transition>)>, playback: Option<Playback>) -> Pattern {
         Pattern {
+            rev: 0,
             id: "pattern:Frames".into(),
             built_on: BuiltOn { led_count: 1, arrangement: Arrangement::Single, grid: None },
             frames: frames
