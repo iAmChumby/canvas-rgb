@@ -552,9 +552,16 @@ html[data-motion="reduced"] *::after {
    everywhere and appears in none of these rules: it never gives way.
    The context (1) and the secondary keys (5) have no fixed width at which they leave: the strip
    measures what each page needs (shell/barFit.ts) and they stay whenever they fit.
-   1150 px: the now-playing detail (2), the status words (3) and the power words (7) step down,
-   and the primary key keeps only its verb. 900 px: a segmented switch (6) becomes a dropdown of
-   its active value. */
+   Every step below has its own threshold, in rank order, and each number is measured, not chosen
+   (item 3 of the design; the arithmetic is in the pull request). `data-measure` gives every part
+   its natural width, so the number under each rule is the widest row that still fits once the
+   steps above it have been taken:
+     1022 px  the now-playing detail (2)        1023 needed with the context gone
+      928 px  the status words (3)               929 needed with the detail gone
+      900 px  the segmented switch (6)           inside (838, 928]; see the rule
+      838 px  the power words (7)               839 needed with the words gone
+      746 px  the primary key keeps its verb (8) 747 needed with the power words gone
+   The name a person typed (4) is cut in JS, between the secondary keys and the primary. */
 /* B11: one rule. The rail deck owns now playing while it is on screen; the strip owns it while
    the deck is collapsed. The two are never drawn together. */
 :root[data-now-where="rail"] .strip-now {
@@ -573,10 +580,17 @@ html[data-motion="reduced"] *::after {
   display: none;
 }
 
-@container strip (max-width: 1150px) {
-  .strip-now-detail,
-  .strip-mark-text,
-  .strip-power-text {
+/* Rank 2: the now-playing detail. It is in the status popover one click away (R10). */
+@container strip (max-width: 1022px) {
+  .strip-now-detail {
+    display: none;
+  }
+}
+
+/* Rank 3: the status words, and the unsent-changes words with them (R2). The mark keeps its icon
+   and the button's own label keeps the sentence. */
+@container strip (max-width: 928px) {
+  .strip-mark-text {
     display: none;
   }
 
@@ -607,27 +621,38 @@ html[data-motion="reduced"] *::after {
   .rd-actions .rd-peri-pending::after {
     content: attr(data-count);
   }
-
-  /* Rank 8: the primary key keeps only its verb. */
-  .rd-actions [data-bar-primary] .rd-btn-text {
-    font-size: 0;
-  }
-  .rd-actions [data-bar-primary] .rd-btn-text::after {
-    content: attr(data-short);
-    font-size: var(--t14);
-  }
 }
 
 @container strip (max-width: 900px) {
   /* The scene's name stays visible at 768 and on a phone (B11); only the detail steps down. */
 
   /* Rank 6: the profile switch becomes a dropdown whose visible text is the active value and
-     whose accessible name names the control ("Fan profile: Quiet"). */
+     whose accessible name names the control ("Fan profile: Quiet"). The measured window is
+     (838, 928]: below 838 the power words go first (rank 7), and from 928 up the words are still
+     in the row. Any value inside it holds; 900 is where the switch already changed shape. */
   .rd-actions .rd-profile-segments {
     display: none;
   }
   .rd-actions .rd-profile-dropdown {
     display: inline-flex;
+  }
+}
+
+/* Rank 7: the power words. The key keeps its icon and its own label ("Pause lights"). */
+@container strip (max-width: 838px) {
+  .strip-power-text {
+    display: none;
+  }
+}
+
+/* Rank 8: the primary key keeps only its verb ("Save", "New", "Apply"). It is never removed. */
+@container strip (max-width: 746px) {
+  .rd-actions [data-bar-primary] .rd-btn-text {
+    font-size: 0;
+  }
+  .rd-actions [data-bar-primary] .rd-btn-text::after {
+    content: attr(data-short);
+    font-size: var(--t14);
   }
 }
 
@@ -5859,6 +5884,9 @@ button.chip:hover {
     justify-content: center;
     width: 40px;
     padding: 0;
+    /* The row is its own size container here: the value it can hold is a fact about this 40 px
+       row, not about the window, and the window is what the viewport rule said (#586 R4). */
+    container: rail-item / inline-size;
   }
 
   .rail-label {
@@ -7923,6 +7951,16 @@ button.chip:hover {
   white-space: nowrap;
 }
 
+/* A row too narrow to hold a value beside its name has none: the icon rail is navigation, not a
+   panel, and the page says the rest. The rule reads the row's own width (`container: rail-item`,
+   set where the row has that width), not the window's (#586 R4); the measurement on the value
+   decides whether it is drawn whole (#586 R5). */
+@container rail-item (max-width: 90px) {
+  .rail-value {
+    display: none;
+  }
+}
+
 .rail-value[data-fits="false"] {
   visibility: hidden;
 }
@@ -8220,9 +8258,9 @@ button.chip:hover {
 }
 
 /* The icon rail has no room for the values, the deck or the engine's line: it is a strip of
-   icons, and the page says the rest. */
+   icons, and the page says the rest. The value itself is not named here: it is measured in JS
+   (Rail.tsx, RailValue) and drawn whole or not at all (#586 R5). */
 @media (min-width: 721px) and (max-width: 1279px) {
-  .rail-value,
   .rail-version,
   .rail-deck,
   .rail-status,
@@ -8232,7 +8270,9 @@ button.chip:hover {
 }
 
 /* The phone keeps its bottom tab bar. The deck stays on the desktop rail: a second band of
-   controls above the dock would take a fifth of every page. */
+   controls above the dock would take a fifth of every page. The value has no row of its own in
+   the dock — the dock is navigation, and its link is a grid of two rows (icon, name) — so the
+   phone says what is playing in the page. The full rail measures the value instead (#586 R5). */
 @media (max-width: 720px) {
   .rail-value,
   .rail-version,

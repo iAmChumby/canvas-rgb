@@ -435,6 +435,20 @@ export const MEASURE = () => {
   const playing = document.querySelector(".strip-swatch")?.getAttribute("aria-label") ?? "";
   const nameCopies = [...document.querySelectorAll(".strip-effect-name, .rd-scenes-context b, .status-body-line, .rail-value")]
     .filter((el) => drawn(el) && norm(el.textContent).includes(playing)).map(label);
+  // The width each part of the row takes, for the thresholds the stylesheet keys on (#586 item 3).
+  // A part a container rule has already hidden reports null; the widest sizes give full measures.
+  const partWidth = (sel) => {
+    const el = document.querySelector(`.strip-inner ${sel}`);
+    return el && drawn(el) ? Math.round(el.getBoundingClientRect().width) : null;
+  };
+  const needs = {
+    brand: partWidth(".strip-brand"), title: partWidth(".rd-title"), context: partWidth(".rd-context"),
+    now: partWidth(".strip-now"), nowName: partWidth(".strip-effect-name"), nowDetail: partWidth(".strip-now-detail"),
+    mark: partWidth(".strip-mark"), markText: partWidth(".strip-mark-text"),
+    actions: partWidth(".rd-actions"), secondary: partWidth(".rd-secondary"), primary: partWidth("[data-bar-primary]"),
+    controls: partWidth(".strip-controls"), powerWords: partWidth(".strip-power-text"),
+    gap: Math.round(parseFloat(getComputedStyle(document.querySelector(".strip-row")).columnGap) || 0),
+  };
   return {
     vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight,
     scrollY: Math.round(scroller.scrollTop),
@@ -467,11 +481,53 @@ export const MEASURE = () => {
     },
     clip,
     classIssues,
+    needs,
   };
 };
 
 export const USER_TITLE_FLOOR = 12;
-/** At 960 px and up a page must fit; at phone width only these pages fit on main (B14). */
+/**
+ * What each part of the row needs, with every step of the priority order undone (#586 item 3).
+ * The container rules hide the detail, the status words and the power words before this runs, so
+ * a probe that read the drawn row would always measure zero for them. Here every part is put back
+ * and allowed its natural width, which is the number each threshold is derived from. Nothing is
+ * judged from this: it is the arithmetic, recorded beside the measurement.
+ */
+export const PROBE = () => {
+  const strip = document.querySelector(".strip");
+  const row = document.querySelector(".strip-row");
+  if (!strip || !row) return null;
+  const style = document.createElement("style");
+  style.textContent = `
+    .strip[data-probe] .strip-now { display: inline-flex !important; }
+    .strip[data-probe] .strip-now-text { display: inline-flex !important; }
+    .strip[data-probe] .strip-now-detail { display: inline !important; }
+    .strip[data-probe] .strip-mark-text { display: inline !important; }
+    .strip[data-probe] .strip-power-text { display: inline !important; }
+    .strip[data-probe] .rd-actions .rd-secondary { display: inline-flex !important; }
+    .strip[data-probe] .rd-actions .rd-overflow { display: none !important; }
+    .strip[data-probe] .rd-actions [data-bar-primary] .rd-btn-text { font-size: var(--t14) !important; }
+    .strip[data-probe] .rd-actions [data-bar-primary] .rd-btn-text::after { content: none !important; }`;
+  document.head.appendChild(style);
+  strip.dataset.probe = "";
+  strip.dataset.measure = "";
+  const width = (sel) => {
+    const el = document.querySelector(`.strip-inner ${sel}`);
+    return el ? Math.round(el.getBoundingClientRect().width) : 0;
+  };
+  const out = {
+    brand: width(".strip-brand"), title: width(".rd-title"), context: width(".rd-context"),
+    now: width(".strip-now"), nowDetail: width(".strip-now-detail"),
+    mark: width(".strip-mark"), markText: width(".strip-mark-text"),
+    actions: width(".rd-actions"), secondary: width(".rd-secondary"), primary: width("[data-bar-primary]"),
+    controls: width(".strip-controls"), powerWords: width(".strip-power-text"),
+    gap: Math.round(parseFloat(getComputedStyle(row).columnGap) || 0),
+  };
+  delete strip.dataset.measure;
+  delete strip.dataset.probe;
+  style.remove();
+  return out;
+};/** At 960 px and up a page must fit; at phone width only these pages fit on main (B14). */
 const NO_SCROLL_AT_PHONE = new Set(["scenes", "displays"]);
 /** The secondary keys each page's overflow state must find a home for. */
 const OVERFLOW_ACTIONS = { effects: ["Import", "Back to"], builder: ["Revert", "Back to"], peripherals: ["Revert"] };
@@ -685,12 +741,11 @@ async function main() {
   const failures = [];
   const widths = [];
   let checks = 0;
-  const note = (raw, state, size, scheme, extra = []) => {
+  const note = (raw, state, size, scheme, extra = [], probe = null) => {
     const m = plant(raw);
     const bad = [...judge(m, state), ...extra];
     checks++;
-    widths.push({ page: state.name, state: state.state, size: `${size.w}x${size.h}`, theme: scheme, ...m });
-    const summary = `strip ${m.stripW}px, title ${m.title?.w ?? "-"}px, primary ${m.primary?.w ?? "-"}px, clips ${m.clip.length}, scroll ${m.docHidden}`;
+    widths.push({ page: state.name, state: state.state, size: `${size.w}x${size.h}`, theme: scheme, ...m, probe });    const summary = `strip ${m.stripW}px, title ${m.title?.w ?? "-"}px, primary ${m.primary?.w ?? "-"}px, clips ${m.clip.length}, scroll ${m.docHidden}`;
     console.log(`${bad.length ? "FAIL" : "ok  "} ${size.w}x${size.h} ${scheme} ${state.name}/${state.state}  [${summary}]`);
     for (const b of bad) {
       console.error(`       - ${b}`);
@@ -751,7 +806,7 @@ async function main() {
               extra.push(`${state.name}/${state.state}: the primary action left the viewport at the page's bottom`);
             }
           }
-          note(m, state, size, scheme, extra);
+          note(m, state, size, scheme, extra, await page.evaluate(PROBE));
           if (state.state === "regrow") await page.setViewportSize({ width: size.w, height: size.h });
         }
         await ctx.close();

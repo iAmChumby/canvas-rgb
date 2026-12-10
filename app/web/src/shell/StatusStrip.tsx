@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { CheckCircle, CircleDashed, MagnifyingGlass, Pause, Play, Warning, WarningOctagon } from "@phosphor-icons/react";
 import { Button, IconButton, Swap } from "@/components/Button";
 import { IconSwap } from "@/components/IconSwap";
@@ -16,6 +17,7 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetName";
 import { StripSlot } from "@/shell/PageHeader";
 import { fitBar } from "@/shell/barFit";
+import { pageHasBarActions } from "@/shell/pagePaths";
 
 /** What the strip says when nothing is wrong. */
 const ALL_GOOD = "All connected";
@@ -65,11 +67,19 @@ export function StatusStrip({
   const stripRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLButtonElement>(null);
+  // R8: the row count is seeded at render, from whether this page draws keys of its own, so a
+  // phone's bar is its final height before the first measurement runs and nothing below it jumps
+  // between navigation and the effect. `fitBar` publishes the measured count beside it.
+  const pathname = usePathname();
+  const seedRows = pageHasBarActions(pathname) ? "2" : "1";
+  const [measured, setMeasured] = useState<{ path: string; rows: "1" | "2" } | null>(null);
+  const rows = measured && measured.path === pathname ? measured.rows : seedRows;
 
   // One rule, measured from the strip's own content box (#586 fix pass 1 B9, B10, B12, B13):
   //  - the context and the secondary keys stay in the bar while they fit; otherwise the page draws
   //    the context at the head of its body and the keys in the overflow (CSS shows one copy);
-  //  - a second row appears only when a primary action cannot fit beside the other controls;
+  //  - a page with keys of its own holds two rows on a phone in every state (R7); a page without
+  //    them never takes a second row;
   //  - now playing lives in the strip only while the rail's deck is collapsed, never twice; a name
   //    the row cannot hold is said at the head of the page body instead.
   // All of it is decided from the strip's box, never from a viewport guess.
@@ -87,11 +97,12 @@ export function StatusStrip({
       root.dataset.nowWhere = deck && getComputedStyle(deck).display !== "none" ? "rail" : "strip";
       // `data-measure` stops everything shrinking, so what is measured is what each part needs.
       strip.dataset.measure = "";
-      const fit = fitBar(strip, row);
+      const fit = fitBar(strip, row, pageHasBarActions(pathname));
       delete strip.dataset.measure;
       root.dataset.barContext = fit.context;
       root.dataset.barSecondary = fit.secondary;
-      strip.dataset.barRows = fit.rows;
+      // Same answer, same object: a new one on every measurement would re-render the strip forever.
+      setMeasured((prev) => (prev && prev.path === pathname && prev.rows === fit.rows ? prev : { path: pathname, rows: fit.rows }));
       strip.dataset.barNow = fit.now;
       // B11: one place says the name. The page's copies read this and leave it out.
       if (root.dataset.nowWhere === "strip" && fit.now === "gone") root.dataset.nowWhere = "body";
@@ -126,7 +137,7 @@ export function StatusStrip({
       for (const key of ["barContext", "barSecondary", "barStatus", "nowWhere"]) delete document.documentElement.dataset[key];
       document.documentElement.style.removeProperty("--strip-h");
     };
-  }, []);
+  }, [pathname]);
 
   const known = status !== null;
   const offline = known === false && statusError !== null;
@@ -203,7 +214,7 @@ export function StatusStrip({
   };
 
   return (
-    <div className="strip" role="status" aria-label="Status" ref={stripRef}>
+    <div className="strip" role="status" aria-label="Status" ref={stripRef} data-bar-rows={rows}>
       <div className="strip-inner">
         <div className="strip-row" ref={rowRef}>
         <span className="strip-brand">

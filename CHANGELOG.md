@@ -11,6 +11,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
 ### Fixed
 
+- Page bar: on a phone a page with its own keys (Save, Apply, New effect, Undo) always holds two rows — the title above, the keys below — so the bar is one height and the page below it never jumps; each page gives up its context, its now-playing detail, its status words, its keys, its switch, its power words and finally its primary's label in that order, and the strip's thresholds are the widths its own rows were measured at. (#586)
 - Phone pages: the page bar (Save, Apply, Revert) stays under the top while the page scrolls, so a change made far down a page can still be saved. (#591)
 - Credits: the page scrolls on a desktop window instead of cutting off everything below the first panel. (#596)
 - Help & About: the Restart in safe start and Release notes keys no longer touch. (#596)
