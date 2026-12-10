@@ -1261,6 +1261,14 @@ pub fn clamp_settings(settings: &mut canvas_proto::config::Settings) {
     settings.warmth = warmth;
 }
 
+/// The `rev` a document saved over an existing one takes (#473): the newer of the two, plus one,
+/// so a window that read the old document is refused on its next save instead of overwriting it.
+/// A document nothing was saved under keeps the rev it came with (a bundle's), and a brand-new one
+/// saves at 1 through [`canvas_proto::rev::check_rev`].
+pub fn bumped_rev(existing: Option<u64>, incoming: u64) -> u64 {
+    existing.map_or(incoming, |now| now.max(incoming).saturating_add(1))
+}
+
 /// The ranges `PUT /api/v1/settings` and a config import hold `Settings` to, so what is
 /// stored is what the engine applies.
 pub fn validate_settings(settings: &canvas_proto::config::Settings) -> Result<(), String> {
@@ -1450,9 +1458,15 @@ pub fn import_bundle_rated(
         .unwrap_or(None)
         .unwrap_or_default();
 
+    // The import is a save over the settings that are already there, so their `rev` goes up by one
+    // (#473): a window that had the old settings is refused on its next save instead of putting
+    // the old values back over the imported ones.
+    let mut settings = bundle.settings.clone();
+    settings.rev = current.settings.rev.saturating_add(1);
+
     let config = ConfigFile {
         schema_version: CONFIG_SCHEMA,
-        settings: bundle.settings.clone(),
+        settings,
         audio_source: current.audio_source,
         white_balance: current.white_balance,
         ..ConfigFile::default()
@@ -1498,6 +1512,17 @@ pub fn import_bundle_rated(
 
     let mut fans = bundle.fans.clone();
     fans.schema_version = canvas_proto::config::FANS_SCHEMA;
+    // The fan profiles are saved over the ones the daemon already had, so each one's `rev` goes up
+    // (#473): a Fans page that read the old profile is refused on its next save.
+    let previous_fans = load_fans_last(home).unwrap_or_default();
+    for profile in &mut fans.profiles {
+        let now = previous_fans
+            .profiles
+            .iter()
+            .find(|p| p.name == profile.name)
+            .map(|p| p.rev);
+        profile.rev = bumped_rev(now, profile.rev);
+    }
 
     // Replaces displays.json like the other files. A bundle from before displays has no list and
     // reads as an empty one, so it clears the saved display configs, as it clears the rest.
@@ -1798,6 +1823,10 @@ power = "running"
         import_bundle(&dir, &bundle, &[]).unwrap();
         let loaded = Store::load_from(&dir);
         assert_eq!(loaded.config.settings.brightness, 7, "the import's settings land");
+        assert_eq!(
+            loaded.config.settings.rev, 1,
+            "an import is a save over the settings that were there, so the rev goes up (#473)"
+        );
         assert_eq!(
             loaded.config.audio_source,
             AudioSource::Endpoint { id: "this-machines-id".into(), flow: AudioFlow::Render, name_hint: "This machine".into() },

@@ -34,6 +34,11 @@ pub enum PatternsError {
     /// A name that is already another pattern's, ignoring case (409).
     #[error("{0}")]
     Conflict(String),
+    /// The saved pattern changed since the body's `expected_rev`, or was removed since it was read
+    /// (409 `stale`). The value is the pattern as it is now, or `None` when it was removed (boxed,
+    /// so the error stays small enough for every caller's `Result`).
+    #[error("the pattern is stale")]
+    Stale(Option<Box<Pattern>>),
     /// The file could not be written (500).
     #[error("{0}")]
     Io(String),
@@ -220,9 +225,35 @@ impl Patterns {
     /// The file is written first: a save that cannot be written leaves the store as it was,
     /// rather than holding a pattern the next start will not see.
     pub fn put(&self, pattern: Pattern) -> Result<Pattern, PatternsError> {
+        self.put_checked(pattern, None)
+    }
+
+    /// [`Patterns::put`], with the `rev` the written pattern was made from (#473).
+    ///
+    /// The saved pattern's own `rev` is compared under the writer lock that the save holds, so two
+    /// writes cannot both start from the same document: the one that read the older `rev` is
+    /// [`PatternsError::Stale`] and nothing is written. `Ok` holds the pattern with the `rev` it
+    /// was saved at. A `rev` in `pattern` is ignored: the daemon sets it.
+    pub fn put_checked(
+        &self,
+        mut pattern: Pattern,
+        expected_rev: Option<u64>,
+    ) -> Result<Pattern, PatternsError> {
         let name = pattern.name().to_string();
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         let guard = read_recovering(&self.file).clone();
+        let saved = guard
+            .patterns
+            .iter()
+            .find(|existing| existing.id == pattern.id)
+            .cloned();
+        match canvas_proto::rev::check_rev(expected_rev, saved.as_ref().map(|now| now.rev)) {
+            Ok(rev) => pattern.rev = rev,
+            Err(canvas_proto::rev::Stale::Changed { .. }) => {
+                return Err(PatternsError::Stale(saved.map(Box::new)))
+            }
+            Err(canvas_proto::rev::Stale::Removed) => return Err(PatternsError::Stale(None)),
+        }
         let others: Vec<Pattern> = guard
             .patterns
             .iter()
@@ -375,15 +406,16 @@ mod tests {
 
         assert_eq!(store.get("pattern:Intake"), Some(saved.clone()));
         assert_eq!(store.get("Intake"), Some(saved.clone()));
-        assert_eq!(store.get("intake"), Some(saved), "the name is matched ignoring case");
+        assert_eq!(store.get("intake"), Some(saved.clone()), "the name is matched ignoring case");
         assert_eq!(store.get("pattern:INTAKE").map(|p| p.name().to_string()), Some("Intake".into()));
         assert_eq!(store.get("nothing"), None);
 
-        // The file is there, and a fresh store reads the same pattern back.
+        // The file is there, and a fresh store reads the same pattern back, rev and all.
         assert!(store.path().exists());
+        assert_eq!(saved.rev, 1, "the first save is rev 1");
         let again = Patterns::new(&dir);
         again.reload();
-        assert_eq!(again.all(), vec![pattern("Intake")]);
+        assert_eq!(again.all(), vec![saved]);
         assert_eq!(again.generation(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

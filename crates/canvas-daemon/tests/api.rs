@@ -4895,3 +4895,117 @@ async fn issue295_a_profile_put_that_cannot_read_the_base_saves_nothing() {
         "the service took a profile from a write that claimed nothing was changed"
     );
 }
+
+// ---------------------------------------------------------------- #473: the save carries a rev
+
+/// Two editor windows read the same fan profile, then both save. The second is refused with
+/// `stale` and the profile it missed, and its own change never reaches the service (#473).
+#[tokio::test]
+async fn a_fan_profile_save_from_an_older_rev_is_stale_and_carries_the_saved_profile() {
+    let (router, _app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    // Both windows read the Default profile at rev 0.
+    let first_body = r#"{"name":"Default","headers":{"cpu_fan":{"mode":"fixed","percent":40}}}"#;
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            "/api/v1/fans/profiles/Default?expected_rev=0",
+            first_body,
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json(response).await;
+    assert_eq!(saved["rev"], 1, "the save lands at rev 1: {saved}");
+
+    let second_body = r#"{"name":"Default","headers":{"cpu_fan":{"mode":"fixed","percent":70}}}"#;
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            "/api/v1/fans/profiles/Default?expected_rev=0",
+            second_body,
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let answer = json(response).await;
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"]["rev"], 1, "the body carries the saved profile: {answer}");
+    assert_eq!(answer["current"]["headers"]["cpu_fan"]["percent"], 40);
+    assert_eq!(
+        cpu_fan_mode(&service),
+        Some(canvas_proto::fans::FanMode::Fixed { percent: 40 }),
+        "the stale save never reached the service"
+    );
+
+    // The CLI sends no expected_rev: the write wins, and the rev still goes up.
+    let response = router
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Default", second_body))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["rev"], 2);
+}
+
+/// Two editor windows read the settings, then both save. The second is refused with `stale` and
+/// the settings it missed; the shell's own output PATCH raises the rev too (#473).
+#[tokio::test]
+async fn a_settings_save_from_an_older_rev_is_stale_and_the_shell_bumps_the_rev() {
+    let (router, app, _home) = build();
+    let read = app.store.read().await.config.settings.clone();
+    assert_eq!(read.rev, 0);
+    let settings_path = format!("{}?expected_rev=0", routes::SETTINGS);
+
+    let mut window_a = read.clone();
+    window_a.brightness = 40;
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", &settings_path, &serde_json::to_string(&window_a).unwrap()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["rev"], 1, "the save lands at rev 1");
+
+    let mut window_b = read.clone();
+    window_b.brightness = 90;
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", &settings_path, &serde_json::to_string(&window_b).unwrap()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let answer = json(response).await;
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"]["rev"], 1);
+    assert_eq!(answer["current"]["brightness"], 40, "the body carries the saved settings");
+    assert_eq!(app.store.read().await.config.settings.brightness, 40, "the stale save wrote nothing");
+
+    // The shell's brightness PATCH is a saved change, so another window's Settings page must see
+    // it: the rev goes up, and a save from rev 1 is stale.
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PATCH", routes::OUTPUT, r#"{"brightness":70}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(app.store.read().await.config.settings.rev, 2, "the shell raised the settings rev");
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            &format!("{}?expected_rev=1", routes::SETTINGS),
+            &serde_json::to_string(&window_b).unwrap(),
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(json(response).await["error"], "stale");
+
+    // A save with no expected_rev is the CLI's: it wins.
+    let response = router
+        .oneshot(request_with_body("PUT", routes::SETTINGS, &serde_json::to_string(&window_b).unwrap()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+}

@@ -571,6 +571,7 @@ async fn put_creates_get_reads_and_the_list_has_it() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+    let warm = Pattern { rev: 1, ..warm };
     assert_eq!(saved(&answer), warm, "the saved pattern comes back");
 
     // By the id, and by the bare name.
@@ -1715,7 +1716,7 @@ async fn a_frames_pattern_saves_and_reads_back_whole() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (status, answer) = send(&rig, "GET", &pattern_path("pattern:Fade"), None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(saved(&answer), p, "{answer}");
+    assert_eq!(saved(&answer), Pattern { rev: 1, ..p }, "{answer}");
     assert_eq!(answer["frames"][1]["transition"]["easing"], "ease_in_out", "{answer}");
     assert_eq!(answer["playback"]["loop"], false, "{answer}");
 }
@@ -2667,4 +2668,70 @@ async fn a_spinning_ring_keeps_its_angle_across_a_colour_only_stroke_and_a_motio
     assert_eq!(status, StatusCode::OK, "{answer}");
     let restarted = first_marker_since(&rig.a, seen, 0, "the motion change").await;
     assert!(matches!(restarted, 0 | 1 | 11), "a motion change starts the spin over; it starts at LED {restarted}");
+}
+
+// ---------------------------------------------------------------- #473: the save carries a rev
+
+/// Two editor windows read the same pattern, then both save. The second is refused with `stale`
+/// and the pattern it missed, and its own change is never written (#473).
+#[tokio::test]
+async fn a_pattern_save_from_an_older_rev_is_stale_and_carries_the_saved_pattern() {
+    let rig = rig().await;
+    let read = rig.app.patterns.get("pattern:Intake").expect("the pattern loaded");
+    assert_eq!(read.rev, 0, "a pattern saved before revisions reads as 0");
+
+    // Both windows read rev 0, then each changes one colour.
+    let mut window_a = read.clone();
+    window_a.frames[0].colors[0] = Rgb8::new(0, 255, 0);
+    let mut window_b = read.clone();
+    window_b.frames[0].colors[0] = Rgb8::new(0, 0, 255);
+    let path = format!("{}?expected_rev=0", route(routes::PATTERN, &[("id", "pattern:Intake")]));
+
+    let (status, answer) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&window_a).unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["rev"], 1, "the save lands at rev 1: {answer}");
+    let saved_a: Pattern = serde_json::from_value(answer).unwrap();
+
+    let (status, answer) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&window_b).unwrap())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"], "stale", "{answer}");
+    let current: Pattern = serde_json::from_value(answer["current"].clone()).unwrap();
+    assert_eq!(current, saved_a, "current is the other window's save");
+    assert_eq!(current.rev, 1);
+
+    let stored = rig.app.patterns.get("pattern:Intake").expect("the pattern is there");
+    assert_eq!(stored.frames[0].colors[0], Rgb8::new(0, 255, 0), "the stale change is not saved");
+}
+
+/// The CLI and any client older than #473 send no `expected_rev`: the write still wins, and the
+/// rev still goes up.
+#[tokio::test]
+async fn a_pattern_save_without_a_rev_still_wins_and_raises_the_rev() {
+    let rig = rig().await;
+    let mut pattern = rig.app.patterns.get("pattern:Intake").expect("the pattern loaded");
+    let path = route(routes::PATTERN, &[("id", "pattern:Intake")]);
+    pattern.frames[0].colors[0] = Rgb8::new(9, 9, 9);
+    let (status, first) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&pattern).unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["rev"], 1);
+    pattern.frames[0].colors[1] = Rgb8::new(8, 8, 8);
+    let (status, second) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&pattern).unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "a save with no expected_rev is never refused: {second}");
+    assert_eq!(second["rev"], 2);
+    assert_eq!(second["frames"][0]["colors"][1], "#080808");
+}
+
+/// A pattern read from the file keeps its saved rev, so a daemon restart never forgets it (#473).
+#[tokio::test]
+async fn a_pattern_loaded_from_disk_keeps_its_rev() {
+    let mut saved = pattern("Kept");
+    saved.rev = 7;
+    let rig = rig_with_patterns(vec![saved.clone()], scenes_file()).await;
+    let loaded = rig.app.patterns.get("pattern:Kept").expect("the pattern loads");
+    assert_eq!(loaded.rev, 7, "a load carries the saved rev, never resets it");
+    assert_eq!(loaded, saved);
 }
