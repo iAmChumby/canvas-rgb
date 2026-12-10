@@ -6004,6 +6004,12 @@ button.chip:hover {
   }
 
   .strip {
+    /* #591: the page bar holds the page's own keys (Save, Apply, Revert), so at phone width it
+       stays under the top while the page scrolls. Sticky keeps its height in the flow, so the
+       page below does not move when it first sticks. */
+    position: sticky;
+    top: 0;
+    z-index: 15;
     height: var(--strip-h);
   }
 

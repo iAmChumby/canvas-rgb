@@ -188,3 +188,28 @@ test("a phone says the unsent changes in words and keeps Revert in the overflow"
   assert.ok(bad.some((b) => b.includes("not said in words")));
   assert.ok(bad.some((b) => b.includes("not in the overflow menu on a phone")));
 });
+
+test("#591: a phone's bar keeps the primary key in view at the page's bottom", () => {
+  assert.ok(STATES.some((s) => s.state === "sticky" && s.name === "fans"));
+  assert.ok(STATES.some((s) => s.state === "sticky" && s.name === "peripherals"));
+  const m = measurement();
+  m.vw = 390;
+  m.scrollY = 0;
+  assert.ok(judge(m, state("fans", "sticky")).some((b) => b.includes("did not scroll")));
+  m.scrollY = 1400;
+  m.primaryPresent = false;
+  assert.ok(judge(m, state("fans", "sticky")).some((b) => b.includes("left the viewport")));
+  m.primaryPresent = true;
+  assert.deepEqual(judge(m, state("fans", "sticky")), []);
+});
+
+test("the layout class check reports clipped content and overlapping rows", () => {
+  const m = measurement();
+  m.classIssues = [
+    "clipped: div.rd-page \"credits\" is past main.content on the bottom by 900px with no scroller to reach it",
+    "overlap: div.rd-dev-row and div.rd-dev-row share 240x12px",
+  ];
+  const bad = judge(m, state("credits"));
+  assert.ok(bad.some((b) => b.includes("clipped")));
+  assert.ok(bad.some((b) => b.includes("overlap")));
+});

@@ -7,6 +7,11 @@
 // colour schemes, and fails when a leaf of text is drawn shorter than its full text, when a fact or
 // an action leaves the bar with no home, or when a page that must fit scrolls.
 //
+// It also carries the `cause:css-layout` class check (#591, #596, #597): over every view it fails
+// when content inside the page is clipped with no scroller able to reach it, when two sibling rows
+// are drawn over each other, or (at phone width) when the page bar's primary key leaves the
+// viewport with the page scrolled to its bottom.
+//
 // Usage (after `npm --prefix app/web run build`):
 //   node tools/bar-check.mjs                  exit 1 on any failure
 //   node tools/bar-check.mjs --shots <dir>    also save a screenshot of every measured state
@@ -62,6 +67,10 @@ export const STATES = [
   { name: "builder", url: builder("loaded"), state: "loaded" },
   { name: "builder", url: builder("long-name"), state: "long-name" },
   { name: "peripherals", url: "/peripherals/?state=reads-on", state: "pending" },
+  // #591: a change staged, then the page scrolled to its bottom: the bar's primary key must stay
+  // in the viewport at phone width.
+  { name: "fans", url: "/fans/", state: "sticky" },
+  { name: "peripherals", url: "/peripherals/?state=reads-on", state: "sticky" },
   // B6: a draft that differs from what is saved, and a name being typed.
   { name: "builder", url: builder("loaded"), state: "dirty" },
   { name: "builder", url: "/effects/?stack=new&state=complete,stack", state: "renaming" },
@@ -287,6 +296,129 @@ export const MEASURE = () => {
     .filter(drawn).map((el) => norm(el.innerText));
   const renameFields = [...document.querySelectorAll('input[aria-label="The name of this scene"]')].filter(drawn);
   const scroller = document.scrollingElement ?? document.documentElement;
+  // The `cause:css-layout` class check (#591, #596, #597), over whatever view is open:
+  //  (1) content inside the page that a clipping ancestor cuts off, with no scroller between it
+  //      and the clip to bring it back (Credits had no pane of its own);
+  //  (2) two sibling rows whose boxes are drawn over each other (Devices in a wide, short window);
+  //  (3) is the bar's primary key still in the viewport at phone width? The caller scrolls to the
+  //      bottom first; `scrollY` says the page really moved, and `primary` says the key is visible.
+  const classIssues = [];
+  const view = document.querySelector("main.content");
+  const carries = (el) =>
+    norm(el.innerText ?? "").length > 0 ||
+    ["IMG", "SVG", "CANVAS", "INPUT", "BUTTON", "SELECT", "TEXTAREA"].includes(el.tagName);
+  const scrolls = (el, axis) => {
+    const cs = getComputedStyle(el);
+    return /(auto|scroll)/.test(axis === "x" ? cs.overflowX : cs.overflowY);
+  };
+  if (view) {
+    // (1) The page box is the area the shell gives the route. Something that carries content and
+    // reaches past it must be reachable by a scroller inside it, or it is lost: that is what
+    // Credits was before it had a pane of its own (#596). Nested panes that clip on purpose (the
+    // builder's property lists) are not the page's business; only what leaves the page box is.
+    const pageBox = view.getBoundingClientRect();
+    // Only an axis the page box itself clips can lose content: on a phone it scrolls instead. The
+    // vertical axis is the one this class is about (a page cut off below); sideways overflow has
+    // its own check above (`docOverflow`), and an edge-to-edge row bleeding into the gutter is a
+    // deliberate layout, not lost content.
+    const cs0 = getComputedStyle(view);
+    const pageClipsY = /(hidden|clip)/.test(cs0.overflowY);
+    for (const el of view.querySelectorAll("*")) {
+      if (!drawn(el) || !carries(el) || getComputedStyle(el).position === "fixed") continue;
+      const r = el.getBoundingClientRect();
+      const over = [];
+      if (pageClipsY && r.bottom > pageBox.bottom + 1) over.push(["bottom", Math.round(r.bottom - pageBox.bottom)]);
+      if (pageClipsY && r.top < pageBox.top - 1) over.push(["top", Math.round(pageBox.top - r.top)]);
+      const lost = over.filter(([edge]) => {
+        const axis = edge === "left" || edge === "right" ? "x" : "y";
+        for (let a = el.parentElement; a && a !== view; a = a.parentElement) if (scrolls(a, axis)) return false;
+        return true;
+      });
+      if (lost.length) {
+        classIssues.push(
+          `clipped: ${label(el)} "${norm(el.innerText).slice(0, 40)}" is past the page box on the ${lost.map(([e, n]) => `${e} by ${n}px`).join(", ")} with no scroller to reach it`,
+        );
+      }
+    }
+    // (2) Sibling rows drawn over each other. A row whose content spills out of a fixed-height
+    // box (the short-window device rows before #597) paints its text over the next row even
+    // though the two boxes only touch, so a spilling row is compared by its ink, not its box.
+    const inkOf = (el) => {
+      const box = el.getBoundingClientRect();
+      const ink = { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      // The ink is the words themselves, trimmed: a trailing space is not painted over a key.
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const raw = n.nodeValue ?? "";
+        const start = raw.search(/\S/);
+        if (start === -1) continue;
+        const end = raw.length - /(\s*)$/.exec(raw)[0].length;
+        const owner = n.parentElement;
+        if (!owner || owner.closest('[role="tooltip"], [role="menu"], [role="dialog"]')) continue;
+        // A control's own words are laid out by the control (and the overflow check owns them);
+        // this check is about the page's rows.
+        if (owner.closest("button, a, input, select, textarea, [role=\"button\"], [role=\"combobox\"], [role=\"radio\"], [role=\"switch\"]")) continue;
+        // A tooltip or popover is meant to cover a row; it is not the row's ink.
+        if ([owner, ...ancestorsTo(owner, el)].some((a) => ["fixed", "absolute"].includes(getComputedStyle(a).position))) continue;
+        const range = document.createRange();
+        range.setStart(n, start);
+        range.setEnd(n, end);
+        for (const tr of range.getClientRects()) {
+          if (!(tr.width > 0 && tr.height > 0)) continue;
+          let { left, right, top, bottom } = tr;
+          // Words a clipping ancestor keeps in are not painted outside it.
+          for (let a = owner; a && a !== el.parentElement; a = a.parentElement) {
+            const acs = getComputedStyle(a);
+            if (acs.overflowX === "visible" && acs.overflowY === "visible") continue;
+            const r = a.getBoundingClientRect();
+            if (acs.overflowX !== "visible") { left = Math.max(left, r.left); right = Math.min(right, r.right); }
+            if (acs.overflowY !== "visible") { top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom); }
+          }
+          if (right <= left || bottom <= top) continue;
+          ink.left = Math.min(ink.left, left); ink.right = Math.max(ink.right, right);
+          ink.top = Math.min(ink.top, top); ink.bottom = Math.max(ink.bottom, bottom);
+        }
+      }
+      return ink;
+    };
+    const ancestorsTo = (from, stop) => {
+      const list = [];
+      for (let a = from; a && a !== stop; a = a.parentElement) list.push(a);
+      return list;
+    };
+    for (const parent of view.querySelectorAll("*")) {
+      const rows = [...parent.children].filter((el) => {
+        if (!drawn(el) || !carries(el)) return false;
+        const cs = getComputedStyle(el);
+        return cs.position !== "absolute" && cs.position !== "fixed" && el.getBoundingClientRect().height > 1;
+      });
+      const boxes = rows.map((el) => el.getBoundingClientRect());
+      const hit = (a, b) => {
+        const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        return ox > 1 && oy > 1 ? `${Math.round(ox)}x${Math.round(oy)}px` : null;
+      };
+      for (let i = 0; i < rows.length; i++) {
+        for (let j = i + 1; j < rows.length; j++) {
+          const shared = hit(boxes[i], boxes[j]);
+          if (shared) classIssues.push(`overlap: ${label(rows[i])} and ${label(rows[j])} share ${shared}`);
+        }
+      }
+      rows.forEach((el, i) => {
+        // Only a row whose content spills below its own box can paint over the row under it: a
+        // height that did not grow with wrapped words (#597). Sideways spill is a different
+        // matter (a nowrap line under a key), and is not what this class is about.
+        if (el.scrollHeight <= el.clientHeight + 1) return;
+        const ink = inkOf(el);
+        const spilled = { left: boxes[i].left, right: boxes[i].right, top: ink.top, bottom: ink.bottom };
+        rows.forEach((other, j) => {
+          if (j <= i) return;
+          const shared = hit(spilled, boxes[j]);
+          if (shared) classIssues.push(`overlap: ${label(el)} paints ${shared} over ${label(other)}`);
+        });
+      });
+    }
+  }
   // B12: how far Pause and search stand from the title's own line.
   const middle = (sel) => {
     const el = document.querySelector(sel);
@@ -302,6 +434,7 @@ export const MEASURE = () => {
     .filter((el) => drawn(el) && norm(el.textContent).includes(playing)).map(label);
   return {
     vw: document.documentElement.clientWidth, vh: document.documentElement.clientHeight,
+    scrollY: Math.round(scroller.scrollTop),
     docOverflow: scroller.scrollWidth - scroller.clientWidth,
     docHidden: scroller.scrollHeight - scroller.clientHeight,
     controlsOff: controlsMid === null || titleMid === null ? null : Math.round(Math.abs(controlsMid - titleMid)),
@@ -330,6 +463,7 @@ export const MEASURE = () => {
       primaryOnPhone: shown("[data-bar-primary]"),
     },
     clip,
+    classIssues,
   };
 };
 
@@ -371,6 +505,9 @@ export function judge(m, state) {
   }
   for (const c of m.cutControls ?? []) bad.push(`${where}: the "${c}" key is cut off`);
   for (const o of m.overlaps ?? []) bad.push(`${where}: ${o}`);
+  // The `cause:css-layout` class check (#591, #596, #597): clipped with no way to reach it, or
+  // two rows drawn over each other.
+  for (const c of m.classIssues ?? []) bad.push(`${where}: ${c}`);
   // B8: status words that left the strip are under it.
   if (m.statusLost && state.state !== "loading") bad.push(`${where}: the status words left the strip and have no home in the page`);
   // A phone with a staged peripheral change says so in words, and holds Revert in the overflow.
@@ -395,6 +532,12 @@ export function judge(m, state) {
   if (state.name === "builder" && m.fixtureError) bad.push(`${where}: the builder fixture did not load (error panel)`);
   // B2: a required primary must be drawn inside the window, not merely present in the DOM.
   if ((["fans", "effects", "builder"].includes(state.name) || state.state === "pending") && !m.primaryPresent) bad.push(`${where}: the primary action is not visible in the bar`);
+  // #591: at phone width the bar is sticky, so a staged change's primary key is still in the
+  // viewport at the page's bottom, and the page really scrolled to get there.
+  if (state.state === "sticky" && m.vw <= 720) {
+    if (!(m.scrollY > 0)) bad.push(`${where}: the page did not scroll, so the bar was not tested at the bottom`);
+    if (!m.primaryPresent) bad.push(`${where}: the primary action left the viewport when the page scrolled to its bottom`);
+  }
   if (state.state === "long-name" && (!m.userTitle.present || !m.userTitle.visible)) bad.push(`${where}: the user-named title is not visible in the bar`);
   if (state.state === "long-name" && !m.userTitle.full) bad.push(`${where}: the user-named title has no full name in its title or accessible name`);
   // B5: a title may only shorten when the full name cannot fit the room that is there.
@@ -443,9 +586,15 @@ async function addLayer(page) {
   await tile.click({ timeout: 5000 });
 }
 
-/** Back to the top: a phone's bar scrolls with the page, and it is the bar that is measured. */
+/** Back to the top: the bar is measured where it starts. */
 const scrollHome = (page) => page.evaluate(() => {
   for (const el of [document.scrollingElement, document.querySelector(".content")]) el?.scrollTo(0, 0);
+});
+
+/** To the bottom of the page, where a phone's bar used to scroll away (#591). */
+const scrollBottom = (page) => page.evaluate(() => {
+  const el = document.scrollingElement ?? document.documentElement;
+  el.scrollTo(0, el.scrollHeight);
 });
 
 /** One change that is not on the device yet: writes are allowed, then one setting is picked. */
@@ -477,7 +626,7 @@ async function driveState(page, state) {
     await field.fill(LONG_SCENE, { timeout: 5000 });
     await field.press("Enter");
     await page.waitForSelector(`.strip-swatch[aria-label="${LONG_SCENE}"]`, { state: "attached", timeout: 10000 });
-  } else if (state.name === "fans" && state.state === "dirty") {
+  } else if (state.name === "fans" && (state.state === "dirty" || state.state === "sticky")) {
     // A header's mode that the saved profile does not hold. Fans draws no dirty mark (#586 R7).
     const fixed = page.locator("main").getByRole("radio", { name: "Fixed %" }).first();
     // The headers are a table on a wide page and cards on a narrow one, which opens no header
@@ -485,7 +634,12 @@ async function driveState(page, state) {
     await page.locator("main .fan-table, main .fan-card").first().waitFor({ timeout: 5000 });
     if (!(await fixed.isVisible())) await page.locator("main .fan-card").first().click({ timeout: 5000 });
     await fixed.click({ timeout: 5000 });
-    await scrollHome(page);
+    if (state.state === "sticky") await scrollBottom(page);
+    else await scrollHome(page);
+  } else if (state.state === "sticky" && state.name === "peripherals") {
+    await stageChange(page);
+    await page.locator(".strip-inner [data-bar-primary]").waitFor({ timeout: 5000 });
+    await scrollBottom(page);
   } else if (state.state === "regrow") {
     await page.setViewportSize(REGROW.narrow);
     await page.waitForFunction(() => document.querySelector("[data-bar-user-title]")?.textContent?.includes("…"), { timeout: 5000 });
@@ -582,7 +736,19 @@ async function main() {
             await page.screenshot({ path: path.join(shotsDir, `${state.name}-${state.state}-${size.w}x${size.h}-${scheme}.png`) });
           }
           const m = await page.evaluate(MEASURE);
-          note(m, state, size, scheme);
+          const extra = [];
+          // (3) of the class check: at phone width the bar's primary key stays in the viewport
+          // with the page at its bottom. Every view is walked; only pages that draw a primary
+          // have one to lose.
+          if (size.w <= 720 && state.state === "loaded") {
+            await scrollBottom(page);
+            await page.waitForTimeout(100);
+            const bottom = await page.evaluate(MEASURE);
+            if (bottom.primary && !bottom.primary.visible) {
+              extra.push(`${state.name}/${state.state}: the primary action left the viewport at the page's bottom`);
+            }
+          }
+          note(m, state, size, scheme, extra);
           if (state.state === "regrow") await page.setViewportSize({ width: size.w, height: size.h });
         }
         await ctx.close();
