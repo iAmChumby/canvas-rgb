@@ -660,7 +660,7 @@ pub(crate) mod tests {
             PipeRequest::SetHeaderMode { header: "sys_fan1".into(), mode: FanMode::Fixed { percent: 45 } },
             PipeRequest::SetHeaderMode { header: "sys_fan1".into(), mode: curve.clone() },
             PipeRequest::PutProfile {
-                profile: FanProfile { name: "Quiet".into(), headers: BTreeMap::from([("sys_fan2".into(), curve)]) },
+                profile: FanProfile { rev: 0, name: "Quiet".into(), headers: BTreeMap::from([("sys_fan2".into(), curve)]) },
             },
             PipeRequest::SetProfile { name: "Quiet".into() },
             PipeRequest::PutFanConfig { config: FansFile::default() },

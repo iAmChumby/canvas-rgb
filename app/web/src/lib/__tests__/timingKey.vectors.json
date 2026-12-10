@@ -40,7 +40,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -80,7 +81,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "only the colours change",
       "same_timing": true,
@@ -180,7 +182,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -221,7 +224,8 @@
         "note": "a later version wrote this",
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "only built_on and extra change",
       "same_timing": true,
@@ -321,7 +325,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -361,7 +366,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "the id changes",
       "same_timing": false,
@@ -461,7 +467,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -500,7 +507,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "the motion kind changes",
       "same_timing": false,
@@ -599,7 +607,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -639,7 +648,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "the motion speed changes",
       "same_timing": false,
@@ -739,7 +749,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -776,7 +787,8 @@
         "motion": {
           "turns_per_s": 0.25,
           "type": "spin"
-        }
+        },
+        "rev": 0
       },
       "name": "playback goes away",
       "same_timing": false,
@@ -874,7 +886,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -914,7 +927,8 @@
         },
         "playback": {
           "loop": false
-        }
+        },
+        "rev": 0
       },
       "name": "playback stops looping",
       "same_timing": false,
@@ -1014,7 +1028,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -1049,7 +1064,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame's transition goes away",
       "same_timing": false,
@@ -1140,7 +1156,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -1180,7 +1197,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame gains a transition",
       "same_timing": false,
@@ -1276,7 +1294,8 @@
         },
         "playback": {
           "loop": false
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -1313,7 +1332,8 @@
         "motion": {
           "turns_per_s": 0.25,
           "type": "spin"
-        }
+        },
+        "rev": 0
       },
       "name": "playback is nothing instead of set not to loop",
       "same_timing": false,
@@ -1411,7 +1431,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -1451,7 +1472,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame's hold changes",
       "same_timing": false,
@@ -1551,7 +1573,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -1591,7 +1614,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame's transition kind changes",
       "same_timing": false,
@@ -1691,7 +1715,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -1731,7 +1756,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame's transition ms changes",
       "same_timing": false,
@@ -1831,7 +1857,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -1871,7 +1898,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame's transition easing changes",
       "same_timing": false,
@@ -1971,7 +1999,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -2023,7 +2052,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame is added",
       "same_timing": false,
@@ -2131,7 +2161,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "b": {
         "built_on": {
@@ -2159,7 +2190,8 @@
         },
         "playback": {
           "loop": true
-        }
+        },
+        "rev": 0
       },
       "name": "a frame is removed",
       "same_timing": false,

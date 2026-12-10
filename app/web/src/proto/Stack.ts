@@ -12,6 +12,12 @@ export type Stack = {
  */
 id: string, 
 /**
+ * Goes up by one with every saved change. A write names the `rev` it was made from as
+ * `expected_rev`, and a stale one is refused. The daemon sets it, so a `rev` in a written body
+ * is ignored; a document saved before revisions existed loads as `0` (see `crate::rev`).
+ */
+rev?: number, 
+/**
  * Bottom first: `layers[0]` is painted first.
  */
 layers: Array<StackLayer>, };

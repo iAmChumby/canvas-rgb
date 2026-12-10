@@ -356,6 +356,7 @@ mod tests {
         let mut colors = vec![Rgb8::BLACK; 12];
         colors[0] = Rgb8::new(255, 0, 0);
         Pattern {
+            rev: 0,
             id: format!("pattern:{name}"),
             built_on: BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None },
             frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],

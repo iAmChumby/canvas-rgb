@@ -328,6 +328,9 @@ pub mod error_codes {
     pub const SERVICE_UNAVAILABLE: &str = "service_unavailable";
     /// 409, e.g. deleting the active fan profile
     pub const CONFLICT: &str = "conflict";
+    /// 409: a write named an `expected_rev` that is no longer the saved one, or the document was
+    /// removed (#473; [`crate::rev`]). The body is a [`crate::rev::StaleWrite`].
+    pub const STALE: &str = "stale";
     /// 410, e.g. an audio test lease that is unknown or expired
     pub const GONE: &str = "gone";
     /// 500
