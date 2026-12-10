@@ -2763,6 +2763,12 @@
               "meaning": "The names of the profiles the fan service knows."
             },
             {
+              "name": "profile_revs",
+              "type": "an object keyed by text, with number values",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
+              "optional": true
+            },
+            {
               "name": "floor_percent",
               "type": "number",
               "meaning": "The lowest duty the fan service allows, in percent."
@@ -2951,6 +2957,11 @@
               "meaning": "The profiles the service knows."
             },
             {
+              "name": "profile_revs",
+              "type": "JSON object",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save."
+            },
+            {
               "name": "floor_percent",
               "type": "number",
               "meaning": "The lowest duty the service allows."
@@ -3056,6 +3067,12 @@
               "name": "profiles",
               "type": "array of string",
               "meaning": "The names of the profiles the fan service knows."
+            },
+            {
+              "name": "profile_revs",
+              "type": "an object keyed by text, with number values",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
+              "optional": true
             },
             {
               "name": "floor_percent",
@@ -6753,6 +6770,12 @@
           "type": "array of string",
           "optional": false,
           "meaning": "The names of the profiles the fan service knows."
+        },
+        {
+          "name": "profile_revs",
+          "type": "an object keyed by text, with number values",
+          "optional": true,
+          "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none."
         },
         {
           "name": "floor_percent",

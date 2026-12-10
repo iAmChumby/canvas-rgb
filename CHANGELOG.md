@@ -9,8 +9,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Removed
 
 - Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
+
 ### Fixed
 
+- Fans: a fan profile saved from a window that never saved it before is now checked too, so another window's newer save of it is refused with "changed in another window" instead of being overwritten. (#473)
 - Credits: the page scrolls on a desktop window instead of cutting off everything below the first panel. (#596)
 - Help & About: the Restart in safe start and Release notes keys no longer touch. (#596)
 - Devices: in a wide, short window a long device name or sub-line grows its row instead of drawing over the row below, and an ARGB header's state ("8 LEDs · shown 8 times") wraps instead of running under its Set up key. (#597)
