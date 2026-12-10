@@ -14,6 +14,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Updates: What's new now lists every release between the version you came from and the one running, newest first, each under its own version and date, so an update that skipped releases shows all of them. (#595)
 - Devices: a failed HID call on the ROYUAN keyboard or the CHIONE display is reported as a link failure (`Io`) instead of a protocol error, so the log and the error a caller reads say the device stopped answering rather than that it refused the request, and a device that is gone is handled as gone. (#570)
 - Site: after the page stalls, the hero glow catches up at its normal speed instead of jumping, and a burst of catch-up frames no longer moves it several frames' worth in a few milliseconds. (#611)
+- Editor: saving a stack, a pattern, a fan profile or the settings from a window that read an older revision now says "Changed in another window" and takes the newer document instead of overwriting it, and the settings this window's own pause, brightness or warmth changed are re-read so that same window's next save is not refused. (Refs #473)
 
 ## [0.21.1] - 2026-11-28
 

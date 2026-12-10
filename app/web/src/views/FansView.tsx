@@ -27,12 +27,14 @@ import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, isHandedBack
 import { api } from "@/lib/endpoints";
 import { writeFanMode } from "@/lib/fanWrites";
 import { caught, type Failure, toastText } from "@/lib/errors";
+import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { FAST_POLL_MS, getSnap, refreshFans, refreshStatus, retryFans as retryFansNow, useSnap } from "@/lib/store";
 import { baseFloor, CPU_IDLE_LIMIT_C, cpuLimitInIdleRange, hotRuleShortText, hotRuleText } from "@/lib/fan-rules";
 import { clamp, fmtSeconds } from "@/lib/format";
 import type { CurvePoint } from "@/proto/CurvePoint";
 import type { FanHeaderStatus } from "@/proto/FanHeaderStatus";
 import type { FanMode } from "@/proto/FanMode";
+import type { FanProfile } from "@/proto/FanProfile";
 import type { FansStatus } from "@/proto/FansStatus";
 import type { HotKind } from "@/proto/HotKind";
 import type { HotLimits } from "@/proto/HotLimits";
@@ -663,9 +665,45 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLSpanElement>(null);
+  /**
+   * The `rev` each profile this window saved is at (#473). The fans status names the profiles
+   * but carries no revisions, so the one a save answers with is the revision the next save
+   * names; a profile this window has never saved has none, and its first save checks nothing.
+   */
+  const revs = useRef(new Map<string, number>());
 
   const current = (): Record<string, FanMode> =>
     Object.fromEntries(fans.headers.map((h) => [h.id, h.mode]));
+
+  const remember = (saved: FanProfile) => {
+    if (saved.rev !== undefined) revs.current.set(saved.name, saved.rev);
+  };
+
+  /**
+   * The Save key: the headers that are live now, written under the active profile's name. A
+   * profile another window saved first is refused (#473); the daemon's copy becomes the base the
+   * next Save names, and the headers on screen, which are this window's, are left alone.
+   */
+  const saveProfile = async () => {
+    const name = fans.active_profile;
+    setErr(null);
+    try {
+      const saved = await api.putFanProfile(name, { name, headers: current() }, revs.current.get(name));
+      remember(saved);
+      await refreshFans();
+      notify(`${name} saved`);
+    } catch (e) {
+      const stale = staleWriteOf<FanProfile>(e);
+      if (!stale) {
+        setErr(caught(e));
+        return;
+      }
+      if (stale.current?.rev !== undefined) revs.current.set(name, stale.current.rev);
+      else revs.current.delete(name);
+      notify(stale.current ? CONFLICT_MESSAGE : removedMessage("fan profile"), "down");
+      await refreshFans();
+    }
+  };
 
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     setErr(null);
@@ -713,12 +751,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         size="sm"
         icon={<FloppyDisk size={14} />}
         aria-label={`Save ${fans.active_profile}`}
-        onClick={() =>
-          void run(
-            () => api.putFanProfile(fans.active_profile, { name: fans.active_profile, headers: current() }),
-            `${fans.active_profile} saved`,
-          )
-        }
+        onClick={() => void saveProfile()}
       >
         {/* "Save" says what the key does; the profile selected beside it says which one. */}
         <span className="rd-btn-text" data-short="Save">Save</span>
@@ -760,9 +793,19 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
               onCommit={(name) =>
                 void run(async () => {
                   const old = fans.active_profile;
-                  await api.putFanProfile(name, { name, headers: current() });
+                  // A new name is a new document, so it checks no revision; a write under the
+                  // name this window has saved before names the revision it saved at.
+                  const saved = await api.putFanProfile(
+                    name,
+                    { name, headers: current() },
+                    name === old ? revs.current.get(old) : undefined,
+                  );
+                  remember(saved);
                   await api.switchFanProfile(name);
-                  if (old !== name) await api.deleteFanProfile(old);
+                  if (old !== name) {
+                    await api.deleteFanProfile(old);
+                    revs.current.delete(old);
+                  }
                 })
               }
             />
@@ -780,6 +823,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                   onClick={() =>
                     void run(async () => {
                       await api.deleteFanProfile(confirming);
+                      revs.current.delete(confirming);
                       setConfirming(null);
                     })
                   }

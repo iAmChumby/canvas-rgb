@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
+import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import {
   cancelNavigation,
   continueNavigation,
@@ -58,7 +59,7 @@ export function useSaveAndLeave({
   setOtherStacks: (update: (current: { id: string; name: string }[]) => { id: string; name: string }[]) => void;
   draftRef: { current: Stack };
   base: Stack | null;
-  setBase: (stack: Stack) => void;
+  setBase: (stack: Stack | null) => void;
   resetDraft: (next: Stack) => void;
   pick: (id: string | null) => void;
   count: number;
@@ -297,14 +298,30 @@ export function useSaveAndLeave({
     setStartFailure(null);
     // A replace writes under the other stack's own id: the daemon overwrites that stack and
     // nothing is deleted first, so a failed write leaves it exactly as it was.
-    const body: Stack = { id: replaceId ?? `stack:${wanted}`, layers: layersForServer(draftRef.current.layers) };
+    const id = replaceId ?? `stack:${wanted}`;
+    const body: Stack = { id, layers: layersForServer(draftRef.current.layers) };
+    // The rev this stack was read (or last saved) at (#473). A new stack, and a write that
+    // replaces another stack under its own id, knows no rev and sends none: the daemon checks
+    // nothing, as it always did.
+    const expectedRev = base && base.id === id ? base.rev : undefined;
     let saved: Stack;
     try {
-      saved = await api.putStack(body.id, body);
+      saved = await api.putStack(id, body, expectedRev);
     } catch (e) {
       setSaveState("idle");
       // The save failed, so the builder is not leaving after all.
       pendingLeave.current = false;
+      const stale = staleWriteOf<Stack>(e);
+      if (stale) {
+        // Another window saved this stack first. The draft is the person's work and stays on
+        // screen; the daemon's stack becomes the base, so the next Save goes on top of the change
+        // that won instead of over it. A stack removed in another window has no base left to
+        // check against, so the next Save makes it again from the draft rather than stalling.
+        setClash(null);
+        setBase(stale.current);
+        notify(stale.current ? CONFLICT_MESSAGE : removedMessage("stack"), "down");
+        return;
+      }
       if (e instanceof ApiFailure && e.status === 409) {
         setClash(wanted);
         return;

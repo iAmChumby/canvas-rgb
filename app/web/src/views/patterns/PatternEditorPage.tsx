@@ -14,11 +14,13 @@ import { ErrorState } from "@/components/ErrorState";
 // The `built` form is how the editor is looked at on a device the library does not hold yet: it
 // is a document in memory, and Save is what puts it in the library.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { notify } from "@/components/Notify";
 import { BLACK_HEX, hsvToHex } from "@/lib/color";
 import { api } from "@/lib/endpoints";
-import { caught, type Failure } from "@/lib/errors";
+import { ApiFailure, caught, type Failure } from "@/lib/errors";
+import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { refreshPatterns } from "@/lib/store";
 import { PATTERN_GUARD, PatternEditor } from "@/views/patterns/PatternEditor";
 import type { Arrangement } from "@/proto/Arrangement";
@@ -40,6 +42,12 @@ export function PatternEditorPage() {
   const [pattern, setPattern] = useState<Pattern | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<Failure | null>(null);
+  /**
+   * The `rev` the last read or save left (#473). The editor keeps the document it opened, so the
+   * page holds the revision the next save names: another window's save is then refused rather
+   * than overwritten.
+   */
+  const rev = useRef<number | undefined>(undefined);
 
   // An entry the editor's guard made, or one the editor left, opens no editor: the guard's copy of
   // this page stays ahead of the history after a leave (a browser cannot delete it), and a Forward
@@ -62,6 +70,7 @@ export function PatternEditorPage() {
       try {
         const loaded = await openPattern(query);
         if (cancelled) return;
+        rev.current = loaded.rev;
         setPattern(loaded);
         if (query.get("note") === "1") setNote(NO_DEVICE);
       } catch (e) {
@@ -78,11 +87,28 @@ export function PatternEditorPage() {
   // The save's promise goes to the editor, which shows a failure beside its Save key and keeps
   // the strokes: the page never replaces the editor with an error line.
   const save = useCallback(async (document: Pattern): Promise<void> => {
-    const saved = await api.putPattern(document.id, document);
-    setPattern(saved);
-    setError(null);
-    // It keeps its own error: a save that landed is a save that landed, whatever the list does.
-    await refreshPatterns();
+    try {
+      const saved = await api.putPattern(document.id, document, rev.current);
+      rev.current = saved.rev;
+      setPattern(saved);
+      setError(null);
+      // It keeps its own error: a save that landed is a save that landed, whatever the list does.
+      await refreshPatterns();
+    } catch (e) {
+      const stale = staleWriteOf<Pattern>(e);
+      if (!stale) throw e;
+      // Another window saved this pattern first (#473). Its document becomes the base the next
+      // save names; the editor keeps the person's strokes and their unsaved mark, so nothing
+      // painted is lost. A pattern removed in another window has no base left, so the next save
+      // makes it again from the strokes instead of stalling on a revision that can never match.
+      rev.current = stale.current?.rev;
+      if (stale.current) setPattern(stale.current);
+      const message = stale.current ? CONFLICT_MESSAGE : removedMessage("pattern");
+      notify(message, "down");
+      // Thrown as well as said: a save that did not land must not clear the unsaved mark or let a
+      // leave carry on, and the editor's own row is where a failed save says why.
+      throw new ApiFailure(409, "stale", message);
+    }
   }, []);
 
   if (error !== null) return <ErrorState compact error={error} className={s.pageLine} />;
