@@ -130,6 +130,17 @@ test("B9/B13: context and row count come from one measured rule, not the window"
   assert.ok(!/\.rd-context/.test(narrow), "no second 1150/1151 rule for context");
 });
 
+test("R9: a clip is a clip with no tolerance, whatever text-overflow says", () => {
+  const mjs = source("tools/bar-check.mjs");
+  const measure = mjs.slice(mjs.indexOf("export const MEASURE"));
+  // The audit's Fans @1280 case was one pixel of a title drawn "Fan…": a +1 tolerance let it pass.
+  assert.ok(!/reference \+ 1\b/.test(measure), "the clip rule carries no +1px tolerance");
+  assert.ok(!/scrollWidth > el\.clientWidth \+ 1\b/.test(measure), "the spill rule carries no +1px tolerance");
+  // A leaf wider than its own box is drawn short whether or not it asks for an ellipsis.
+  assert.match(measure, /el\.scrollWidth > el\.clientWidth\b/);
+  assert.ok(!/textOverflow === "ellipsis"/.test(measure), "no text-overflow test decides a lost word");
+});
+
 test("an accessible name shorter than the visible words is a failure", () => {
   const m = measurement();
   m.names.push({ selector: ".select-trigger", name: "Audio source", visible: "Audio source: Voicemeeter Input" });
