@@ -448,7 +448,8 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
     // #570 added link.rs in the adapters (the shared io_failure helper): one file, no network access.
     // #595 added lib/releaseHistory.ts and lib/updateFrom.ts in the editor: two files, no network access.
     // #473 added rev.rs in the spine (the shared conflict check): one file, no network access.
-    assert_eq!(files.len(), 515, "the set of scanned source files moved");
+    // #203 removed gpui_editor.rs from the tray: one file fewer.
+    assert_eq!(files.len(), 514, "the set of scanned source files moved");
     assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(
