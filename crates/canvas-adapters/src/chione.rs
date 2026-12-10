@@ -42,6 +42,8 @@ use canvas_proto::traits::{AdapterError, NumericDisplayAdapter};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::link::io_failure;
+
 pub const VENDOR_ID: u16 = 0x1B80;
 pub const PRODUCT_ID: u16 = 0xB53C;
 const DISPLAY_NAME: &str = "GAMDIAS CHIONE Digital Display";
@@ -361,9 +363,11 @@ fn open_and_query(
     wait: Duration,
 ) -> Result<(Box<dyn Transport>, Vec<u8>), AdapterError> {
     let mut dev = opener.open().map_err(AdapterError::Protocol)?.ok_or(AdapterError::NotConnected)?;
+    // A failed HID call is the link (an unplugged or replugged display), not a refusal: `Io` is
+    // what the caller closes and reopens a device on (#570).
     let sent = dev
         .write(&query_report())
-        .map_err(|e| refuse(format!("CHIONE query write failed: {e}")))?;
+        .map_err(|e| io_failure(format!("CHIONE query write failed: {e}")))?;
     if sent != REPORT_LEN {
         return Err(refuse(format!("CHIONE query: short write of {sent} bytes")));
     }
@@ -371,7 +375,7 @@ fn open_and_query(
     let mut reply = [0u8; REPORT_LEN];
     let n = dev
         .read(&mut reply, QUERY_REPLY_TIMEOUT_MS)
-        .map_err(|e| refuse(format!("CHIONE query read failed: {e}")))?;
+        .map_err(|e| io_failure(format!("CHIONE query read failed: {e}")))?;
     // Every connect logs the raw reply at info, so the first hardware run shows the real layout.
     let raw = hex(&reply[..n]);
     tracing::info!(bytes = n, raw = %raw, "CHIONE raw query reply");
@@ -399,7 +403,8 @@ fn write_blocking(
     match dev.write(report) {
         Ok(REPORT_LEN) => {}
         Ok(sent) => return Err(refuse(format!("CHIONE display write: short write of {sent} bytes"))),
-        Err(e) => return Err(refuse(format!("CHIONE display write failed: {e}"))),
+        // A failed HID call is the link, not the display refusing the value (#570).
+        Err(e) => return Err(io_failure(format!("CHIONE display write failed: {e}"))),
     }
     // ZEUS CAST reads one input report after every write. Read it here too, so the device's
     // input queue does not fill, and discard it.
@@ -413,7 +418,7 @@ fn write_blocking(
             tracing::debug!(bytes = n, ack = %hex(&ack[..n]), "CHIONE ack");
             Ok(Some(ack[..n].to_vec()))
         }
-        Err(e) => Err(refuse(format!("CHIONE ack read failed: {e}"))),
+        Err(e) => Err(io_failure(format!("CHIONE ack read failed: {e}"))),
     }
 }
 
@@ -597,6 +602,8 @@ mod tests {
         opens: u32,
         present: bool,
         fail_next_write: bool,
+        /// The device was replugged: the next read on the old handle fails with os error 1167.
+        fail_next_read: bool,
         /// Blocks the calling thread this long in open, write and read (a slow device).
         delay_ms: u64,
         /// Hand replies over with the report ID byte, as a platform that keeps it would.
@@ -631,6 +638,10 @@ mod tests {
         fn read(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
             let mut s = self.0.lock().unwrap();
             slow(&s);
+            if s.fail_next_read {
+                s.fail_next_read = false;
+                return Err("The device is not connected. (os error 1167)".into());
+            }
             match s.replies.pop_front() {
                 None => Ok(0),
                 Some(mut reply) => {
@@ -1100,9 +1111,49 @@ mod tests {
         let (mut a, s) = rig(true, vec![reply(0x01, 0x07, 1, 1, 0)]);
         a.connect().await.unwrap();
         s.lock().unwrap().fail_next_write = true;
-        assert!(matches!(a.write_value(&id(), &temp_c(42.5)).await, Err(AdapterError::Protocol(_))));
+        assert!(matches!(a.write_value(&id(), &temp_c(42.5)).await, Err(AdapterError::Io(_))));
         assert!(!a.is_connected());
         assert!(matches!(a.write_value(&id(), &temp_c(42.5)).await, Err(AdapterError::NotConnected)));
+    }
+
+    /// #570: a replugged display fails every call on its old handle (os error 1167). The query's
+    /// write reported that as a protocol refusal; a link failure is `Io`, the error a caller
+    /// closes and reopens a device on (#568).
+    #[tokio::test]
+    async fn a_failed_query_write_is_io_570() {
+        let (mut a, s) = rig(true, vec![reply(0x01, 0x07, 1, 1, 0)]);
+        s.lock().unwrap().fail_next_write = true;
+        let err = a.connect().await.unwrap_err();
+        assert!(
+            matches!(err, AdapterError::Io(_)),
+            "{err:?}: a failed HID write on a dead handle must be an Io link failure"
+        );
+        assert!(!a.is_connected());
+    }
+
+    /// #570: and the query's reply read is the same mistake.
+    #[tokio::test]
+    async fn a_failed_query_read_is_io_570() {
+        let (mut a, s) = rig(true, vec![reply(0x01, 0x07, 1, 1, 0)]);
+        s.lock().unwrap().fail_next_read = true;
+        let err = a.connect().await.unwrap_err();
+        assert!(
+            matches!(err, AdapterError::Io(_)),
+            "{err:?}: a failed HID read on a dead handle must be an Io link failure"
+        );
+        assert!(!a.is_connected());
+    }
+
+    /// #570, sibling: the ack read after a display write is a HID call too, and its failure is
+    /// the link, not the display refusing the value.
+    #[tokio::test]
+    async fn a_failed_ack_read_is_io_and_drops_the_device_570() {
+        let (mut a, s) = rig(true, vec![reply(0x01, 0x07, 1, 1, 0)]);
+        a.connect().await.unwrap();
+        s.lock().unwrap().fail_next_read = true;
+        let err = a.write_value(&id(), &temp_c(42.5)).await.unwrap_err();
+        assert!(matches!(err, AdapterError::Io(_)), "{err:?}");
+        assert!(!a.is_connected(), "the dead handle is dropped");
     }
 
     #[test]

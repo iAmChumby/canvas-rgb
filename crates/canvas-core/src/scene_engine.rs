@@ -1403,6 +1403,7 @@ mod tests {
 
     fn pattern_with(frames: Vec<PatternFrame>, leds: u32, arrangement: Arrangement) -> Pattern {
         Pattern {
+            rev: 0,
             id: "pattern:Test".into(),
             built_on: BuiltOn { led_count: leds, arrangement, grid: None },
             frames,
@@ -4390,6 +4391,7 @@ mod group_preview_tests {
             }
         }
         let pattern = Pattern {
+            rev: 0,
             id: "pattern:Test".into(),
             built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Strip, grid: None },
             frames: vec![PatternFrame { colors: vec![RED; 4], hold: 0, transition: None, extra: Default::default() }],

@@ -27,6 +27,9 @@
 //       serves everything else and no real hardware or fan chip is touched. `fan` may be
 //       pawn_io_unavailable or chip_not_found; `openrgb` may be down or connecting; `empty`
 //       empties the device list; `dismissed` hides the page notes, not the strip.
+//   UI_CAPTURE_UPDATE_STATE  JSON for the tray's update state the stand-in answers, e.g.
+//       '{"current_version":"0.20.0","available":{"version":"0.21.1",...}}' so What's new can be
+//       captured across a skipped update (#595). Absent: the plain up-to-date state.
 
 import { createRequire } from "node:module";
 import http from "node:http";
@@ -85,6 +88,7 @@ function pick(raw, all, key) {
 const VIEWS = pick(process.env.UI_CAPTURE_VIEWS, ALL_VIEWS, (v) => v.name);
 const VIEWPORTS = pick(process.env.UI_CAPTURE_VIEWPORTS, ALL_VIEWPORTS, (v) => `${v.w}x${v.h}`);
 const FAULTS = process.env.UI_CAPTURE_FAULTS ? JSON.parse(process.env.UI_CAPTURE_FAULTS) : null;
+const UPDATE_STATE = process.env.UI_CAPTURE_UPDATE_STATE ? JSON.parse(process.env.UI_CAPTURE_UPDATE_STATE) : null;
 
 /** The #580 notes a screenshot needs, in the daemon's words, with stable fixture keys. */
 function injectedFaults() {
@@ -294,7 +298,7 @@ function serveStatic(port, dir) {
 // The __TAURI__ stand-in: shaped exactly like app/web/src/lib/host.ts
 // (TauriGlobal { core.invoke, event.listen }). Commands from
 // app/web/src/proto/tauri.ts that host.ts invokes.
-function tauriInit({ daemonBase, token, theme, suppressChain, fault }) {
+function tauriInit({ daemonBase, token, theme, suppressChain, fault, update }) {
   window.__uiCaptureTheme = theme;
   window.__uiCaptureFault = fault ?? "";
   if (fault === "clipboard") {
@@ -316,7 +320,7 @@ function tauriInit({ daemonBase, token, theme, suppressChain, fault }) {
   } catch {
     // storage can be blocked; the data-theme is also set below
   }
-  let updateState = {
+  let updateState = update ?? {
     current_version: "0.1.0",
     auto_check: true,
     last_check: null,
@@ -508,6 +512,7 @@ async function shootPage(page, base, view, viewport, theme, daemonBase, token) {
     token,
     theme,
     fault,
+    update: UPDATE_STATE,
     suppressChain: Boolean(process.env.UI_CAPTURE_SUPPRESS_CHAIN_SETUP),
   });
   await injectFaults(page);

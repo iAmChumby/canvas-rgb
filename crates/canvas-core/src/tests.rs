@@ -447,6 +447,7 @@ mod scene {
     /// A pattern of one frame, built on `leds` LEDs of `arrangement`.
     fn pattern_on(leds: u32, arrangement: Arrangement, colors: Vec<Rgb8>) -> Pattern {
         Pattern {
+            rev: 0,
             id: "pattern:Test".into(),
             built_on: BuiltOn { led_count: leds, arrangement, grid: None },
             frames: vec![PatternFrame { colors, hold: 0, transition: None, extra: Default::default() }],

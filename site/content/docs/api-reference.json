@@ -3192,6 +3192,12 @@
               "meaning": "The name of the fan profile."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "headers",
               "type": "an object keyed by text, with FanMode values",
               "meaning": "The mode of each fan header, by header id. Headers that are not listed stay on BIOS."
@@ -3223,6 +3229,12 @@
               "name": "name",
               "type": "string",
               "meaning": "The name of the fan profile."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             },
             {
               "name": "headers",
@@ -3776,6 +3788,12 @@
               "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "built_on",
               "type": "BuiltOn",
               "meaning": "The device shape the pattern was built on."
@@ -3810,6 +3828,12 @@
               "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "built_on",
               "type": "BuiltOn",
               "meaning": "The device shape the pattern was built on."
@@ -3839,6 +3863,12 @@
               "name": "id",
               "type": "string",
               "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             },
             {
               "name": "built_on",
@@ -4969,6 +4999,12 @@
               "type": "number",
               "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged.",
               "optional": true
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             }
           ]
         }
@@ -5011,6 +5047,12 @@
               "name": "warmth",
               "type": "number",
               "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             }
           ]
         },
@@ -5051,6 +5093,12 @@
               "name": "warmth",
               "type": "number",
               "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             }
           ]
         }
@@ -5145,6 +5193,12 @@
               "meaning": "The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "layers",
               "type": "array of StackLayer",
               "meaning": "The layers of the stack, bottom first: the first layer is painted first.",
@@ -5176,6 +5230,12 @@
               "name": "id",
               "type": "string",
               "meaning": "The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             },
             {
               "name": "layers",
@@ -6780,6 +6840,12 @@
           "meaning": "The name of the fan profile."
         },
         {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
+        },
+        {
           "name": "headers",
           "type": "an object keyed by text, with FanMode values",
           "optional": false,
@@ -6958,6 +7024,12 @@
           "type": "string",
           "optional": false,
           "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
+        },
+        {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
         },
         {
           "name": "built_on",
@@ -7390,6 +7462,12 @@
           "type": "number",
           "optional": false,
           "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+        },
+        {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
         }
       ]
     },
@@ -7426,6 +7504,12 @@
           "type": "string",
           "optional": false,
           "meaning": "The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string."
+        },
+        {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
         },
         {
           "name": "layers",

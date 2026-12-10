@@ -11,7 +11,6 @@ import type { UpdateState } from "@/proto/UpdateState";
 import type { UpdatePhase } from "@/proto/UpdatePhase";
 import type { TrayPrefs } from "@/proto/TrayPrefs";
 import type { UpdateChannel } from "@/proto/UpdateChannel";
-import type { EditorChoice } from "@/proto/EditorChoice";
 import {
   CMD_UPDATE_CHECK_NOW,
   CMD_UPDATE_DISMISS_UPDATED,
@@ -141,12 +140,6 @@ export function demoTrayPrefs(): TrayPrefs {
 /** The demo stub's answer to a channel change. */
 export function demoSetChannel(channel: UpdateChannel): TrayPrefs {
   prefs = { ...prefs, channel };
-  return prefs;
-}
-
-/** The demo stub's answer to an editor change (#202). */
-export function demoSetEditor(editor: EditorChoice): TrayPrefs {
-  prefs = { ...prefs, editor };
   return prefs;
 }
 

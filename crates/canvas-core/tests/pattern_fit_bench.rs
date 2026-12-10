@@ -95,6 +95,7 @@ impl FrameSink for Seen {
 /// `frames` frames of `leds` colours, no two alike, each held 10 ms so the pattern plays through them.
 fn reel(frames: usize, leds: u32) -> Pattern {
     Pattern {
+        rev: 0,
         id: "pattern:Reel".into(),
         built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Strip, grid: None },
         frames: (0..frames)
