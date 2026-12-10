@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { demoSetChannel, demoSetEditor } from "@/lib/demoUpdate";
+import { demoSetChannel } from "@/lib/demoUpdate";
 import { patchSnap } from "@/lib/store";
 import { UpdatesPanel } from "@/views/UpdatesPanel";
 import type { UpdateState } from "@/proto/UpdateState";
@@ -38,7 +38,6 @@ function updateState(current_version: string): UpdateState {
 
 beforeEach(() => {
   demoSetChannel("stable");
-  demoSetEditor("react");
   patchSnap({ update: null });
 });
 
