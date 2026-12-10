@@ -132,6 +132,7 @@ use canvas_proto::traits::AdapterError;
 pub mod codec;
 pub(crate) mod hid_cache;
 
+use crate::link::io_failure;
 use self::codec::{Event, Kind, LightChange};
 
 // The peripheral types and the `PeripheralAdapter` trait live in the spine
@@ -1516,10 +1517,10 @@ impl PeripheralAdapter for AttackSharkX6 {
         }
         if pass.reports.is_empty() {
             if let Some(why) = link_failed {
-                return Err(AdapterError::Io(std::io::Error::other(why)));
+                return Err(io_failure(why));
             }
             if let Some(ReadFailure::Transport(why)) = &pass.failure {
-                return Err(AdapterError::Io(std::io::Error::other(why.clone())));
+                return Err(io_failure(why.clone()));
             }
         }
         if pass.reports.is_empty() {

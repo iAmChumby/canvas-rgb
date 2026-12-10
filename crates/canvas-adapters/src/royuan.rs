@@ -82,6 +82,8 @@ use canvas_proto::traits::{AdapterError, DeviceAdapter};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crate::link::io_failure;
+
 pub const VENDOR_ID: u16 = 0x3151;
 
 /// The device this adapter drives itself, for the Help checklist (#580 R10). The name is the one
@@ -1069,8 +1071,9 @@ impl RoyuanAdapter {
             .ok_or(AdapterError::NotConnected)?;
         // The direct report on a (re)connect is never refused: it is what takes a board that
         // came up in its own mode back to the host's, and it is bounded by the reopen backoff
-        // (#312 review pass 4, B-1).
-        dev.send_feature(&direct_mode_report()).map_err(AdapterError::Protocol)?;
+        // (#312 review pass 4, B-1). A send that fails is the link, not a refusal (#570).
+        dev.send_feature(&direct_mode_report())
+            .map_err(|e| io_failure(format!("the direct-mode report on connect failed: {e}")))?;
         self.dev = Some(dev);
         self.last_sent = None;
         self.seen_resume = crate::resume_epoch();
@@ -1270,7 +1273,7 @@ impl RoyuanAdapter {
             self.dev = None;
             self.last_sent = None;
             self.direct_pending = true;
-            return Err(AdapterError::Protocol(e));
+            return Err(io_failure(format!("the direct-mode report failed: {e}")));
         }
         self.direct_pending = false;
         self.last_sent = None;
@@ -1320,7 +1323,8 @@ impl RoyuanAdapter {
                 // flash: it holds nothing we can count on now.
                 self.drop_picture(now);
                 self.picture = Picture::default();
-                Err(AdapterError::Protocol(e))
+                // A failed HID call is the link, not the keyboard refusing the colour (#570).
+                Err(io_failure(format!("the colour report failed: {e}")))
             }
         }
     }
@@ -2234,6 +2238,56 @@ mod tests {
         let g = s.lock().unwrap();
         assert_eq!(g.opens, 2);
         assert_eq!(direct_count(&g), 2);
+    }
+
+    /// #570: a replugged keyboard fails every call on its old handle (os error 1167). The colour
+    /// write reported that as a protocol refusal, which reads as the device refusing the request;
+    /// a link failure is `Io`, the error a caller closes and reopens a device on (#568).
+    #[tokio::test]
+    async fn a_dead_handle_on_the_colour_write_is_io_570() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        let id = device_id();
+        a.connect().await.unwrap();
+        s.lock().unwrap().fail_next_send = true;
+        let err = a.write_frame(&id, &[Rgb8::new(1, 2, 3)]).await.unwrap_err();
+        assert!(
+            matches!(err, AdapterError::Io(_)),
+            "{err:?}: a dead handle must be an Io link failure, not a protocol refusal"
+        );
+        assert!(!a.is_connected(), "the dead handle is dropped");
+    }
+
+    /// #570: the same mistake in the report that puts the board in direct mode on a connect.
+    #[tokio::test]
+    async fn a_dead_handle_on_the_connect_report_is_io_570() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        s.lock().unwrap().fail_next_send = true;
+        let err = a.connect().await.unwrap_err();
+        assert!(
+            matches!(err, AdapterError::Io(_)),
+            "{err:?}: a dead handle must be an Io link failure, not a protocol refusal"
+        );
+        assert!(!a.is_connected());
+    }
+
+    /// #570: and in the direct-mode report a resume or a refused picture arms.
+    #[tokio::test]
+    async fn a_dead_handle_on_the_direct_report_is_io_570() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.open_and_init().expect("connect");
+        // A resume: the mode is unknown, so the next write sends the direct report again.
+        a.sent_mode = None;
+        a.direct_pending = true;
+        s.lock().unwrap().fail_next_send = true;
+        let err = a.resend_direct().unwrap_err();
+        assert!(
+            matches!(err, AdapterError::Io(_)),
+            "{err:?}: a dead handle must be an Io link failure, not a protocol refusal"
+        );
+        assert!(a.direct_pending, "the report stays armed for the next connection");
     }
 
     /// A frame with a distinct colour in every slot: red is the slot index, so no two match.
