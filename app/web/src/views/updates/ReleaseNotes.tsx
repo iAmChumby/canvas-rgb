@@ -12,6 +12,7 @@ import {
   type Inline,
   type NoteItem,
 } from "@/lib/releaseNotes";
+import type { WhatsNewRelease } from "@/lib/releaseHistory";
 
 /** What a changelog heading means, as a token: the mark beside the section's name. */
 function sectionTone(title: string): string {
@@ -109,8 +110,10 @@ function NoteRow({ item }: { item: NoteItem }) {
  * and date as a heading, then one labelled section per changelog heading, each item with its
  * issue links set apart. Every word is drawn as React text, so a line that contains HTML shows
  * that HTML as words.
+ *
+ * The body alone, so a run of releases (#595) can share one panel.
  */
-export function WhatsNewPanel({
+function ReleaseBody({
   version,
   date,
   notes,
@@ -127,15 +130,11 @@ export function WhatsNewPanel({
   const when = noteDate(release.date ?? date);
 
   if (release.sections.length === 0) {
-    return (
-      <Panel title="What's new">
-        <p className="mute">No notes were published for {version}.</p>
-      </Panel>
-    );
+    return <p className="mute">No notes were published for {version}.</p>;
   }
 
   return (
-    <Panel title="What's new">
+    <>
       <div className="notes-release">
         <h3 className="notes-version fig">{shown}</h3>
         {when && (
@@ -166,6 +165,45 @@ export function WhatsNewPanel({
               </div>
             ))}
           </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
+/** The What's new panel of one release: the heading and sections in one card. */
+export function WhatsNewPanel({
+  version,
+  date,
+  notes,
+}: {
+  version: string;
+  date?: string | null;
+  notes: string;
+}) {
+  return (
+    <Panel title="What's new">
+      <ReleaseBody version={version} date={date} notes={notes} />
+    </Panel>
+  );
+}
+
+/**
+ * What's new after an update that skipped releases (#595): one release after another, newest
+ * first, each under its own version and date, all in one card. One release is drawn exactly as
+ * the single-release panel, and none draws nothing (the page keeps its old view).
+ */
+export function WhatsNewHistory({ releases }: { releases: WhatsNewRelease[] }) {
+  const first = releases[0];
+  if (!first) return null;
+  if (releases.length === 1) {
+    return <WhatsNewPanel version={first.version} date={first.date} notes={first.notes} />;
+  }
+  return (
+    <Panel title="What's new">
+      {releases.map((release, i) => (
+        <section className="notes-history-release" key={`${release.version}-${i}`}>
+          <ReleaseBody version={release.version} date={release.date} notes={release.notes} />
         </section>
       ))}
     </Panel>
