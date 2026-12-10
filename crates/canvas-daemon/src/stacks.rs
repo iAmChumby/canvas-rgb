@@ -527,7 +527,7 @@ fn checked_for_load(stack: &Stack, layers: Vec<StackLayer>, known: &KnownEffects
             layer
         })
         .collect();
-    Stack { id: stack.id.clone(), layers }
+    Stack { rev: 0, id: stack.id.clone(), layers }
 }
 
 /// Why a stack could not be saved.
@@ -646,7 +646,7 @@ impl Stacks {
                 dropped = true;
                 continue;
             }
-            accepted.push(Stack { id: stack.id.clone(), layers });
+            accepted.push(Stack { rev: 0, id: stack.id.clone(), layers });
         }
         if dropped {
             // The stack that was dropped is still in the file; the first write must not erase it
@@ -755,7 +755,7 @@ impl Stacks {
             )));
         }
         validate_stack(&stack, known, &others).map_err(StacksError::Invalid)?;
-        let parsed = Stack { id: stack.id.clone(), layers: stack.layers.clone() };
+        let parsed = Stack { rev: 0, id: stack.id.clone(), layers: stack.layers.clone() };
         let mut file = guard.clone();
         match file.stacks.iter_mut().find(|existing| existing.id == parsed.id) {
             Some(existing) => *existing = parsed.clone(),
@@ -979,7 +979,7 @@ mod tests {
     }
 
     fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-        Stack { id: id.to_string(), layers }
+        Stack { rev: 0, id: id.to_string(), layers }
     }
 
     fn layer(id: &str, effect: &str) -> StackLayer {

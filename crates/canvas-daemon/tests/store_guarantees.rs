@@ -507,6 +507,7 @@ const SETTLE: Duration = Duration::from_secs(20);
 fn save_pattern(app: &Arc<App>, name: &str) -> String {
     let id = format!("pattern:{name}");
     let pattern = Pattern {
+        rev: 0,
         id: id.clone(),
         built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None },
         frames: vec![Frame {
@@ -527,6 +528,7 @@ fn save_pattern(app: &Arc<App>, name: &str) -> String {
 fn save_stack(app: &Arc<App>, name: &str) -> String {
     let id = format!("stack:{name}");
     let stack = Stack {
+        rev: 0,
         id: id.clone(),
         layers: vec![StackLayer {
             id: "l1".into(),
