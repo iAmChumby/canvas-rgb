@@ -8,6 +8,7 @@ pub mod eightbitdo_ultimate2;
 pub mod fake;
 pub mod fake_pad;
 pub mod frame_lane;
+mod link;
 pub mod openrgb;
 mod protocol;
 pub mod resume;

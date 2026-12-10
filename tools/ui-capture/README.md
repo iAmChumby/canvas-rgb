@@ -59,4 +59,3 @@ to capture only some pages.
   already guarantees all of this.
 - The real daemon's API is never called.
 
-GPUI side: added with #204.

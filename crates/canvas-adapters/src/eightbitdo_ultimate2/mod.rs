@@ -125,6 +125,7 @@ pub mod probe;
 pub mod ring;
 pub mod s3;
 
+use crate::link::io_failure;
 use self::codec::XState;
 
 pub use canvas_proto::peripheral::{
@@ -848,11 +849,6 @@ fn not_in_profile(why: String) -> AdapterError {
 fn not_opened(why: String) -> AdapterError {
     tracing::warn!("the pad could not be opened: {why}");
     refuse("Windows could not open the controller. Close other programs that use it, then press Read again.")
-}
-
-/// A HID I/O failure (an unplugged pad), as opposed to a pad that is merely silent.
-fn io_failure(message: impl Into<String>) -> AdapterError {
-    AdapterError::Io(std::io::Error::other(message.into()))
 }
 
 fn join_error(e: tokio::task::JoinError) -> AdapterError {

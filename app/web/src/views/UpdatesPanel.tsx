@@ -4,14 +4,12 @@ import { ErrorState } from "@/components/ErrorState";
 import { useEffect, useState } from "react";
 import { Button, ButtonLink } from "@/components/Button";
 import { Field, StateDot } from "@/components/Panel";
-import { Segmented } from "@/components/Segmented";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { Toggle } from "@/components/Toggle";
 import { caught, type Failure } from "@/lib/errors";
 import {
   canUpdate,
   getTrayPrefs,
-  setEditor,
   setUpdateChannel,
   updateCheckNow,
   updateSetAuto,
@@ -19,15 +17,8 @@ import {
 } from "@/lib/host";
 import { useSnap } from "@/lib/store";
 import { sendUpdate } from "@/lib/updateActions";
-import { fmtChecked, isExperimentalVersion, isInstalling, isSkipped, settingsStatus } from "@/lib/updateWords";
-import type { EditorChoice } from "@/proto/EditorChoice";
+import { fmtChecked, isInstalling, isSkipped, settingsStatus } from "@/lib/updateWords";
 import type { TrayPrefs } from "@/proto/TrayPrefs";
-
-/** The editors the tray can open (#202). */
-const EDITORS: { value: EditorChoice; label: string }[] = [
-  { value: "react", label: "React" },
-  { value: "gpui", label: "GPUI" },
-];
 
 /**
  * Settings > Updates: the automatic check, when it last ran, Check now, and the status. It is the
@@ -56,16 +47,6 @@ export function UpdatesPanel() {
   const setChannel = (experimental: boolean) => {
     setErr(null);
     void setUpdateChannel(experimental ? "experimental" : "stable")
-      .then(setPrefs)
-      .catch((e: unknown) => setErr(caught(e)));
-  };
-
-  // The editor the tray opens (#202). Only an experimental build has the choice: the running
-  // version is the one that says so.
-  const experimental = u ? isExperimentalVersion(u.current_version) : false;
-  const chooseEditor = (editor: EditorChoice) => {
-    setErr(null);
-    void setEditor(editor)
       .then(setPrefs)
       .catch((e: unknown) => setErr(caught(e)));
   };
@@ -103,17 +84,6 @@ export function UpdatesPanel() {
           onChange={setChannel}
         />
       </Field>
-      {experimental && (
-        <Field label="Editor" hint="GPUI is experimental">
-          <Segmented<EditorChoice>
-            label="Editor"
-            options={EDITORS}
-            value={prefs?.editor ?? "react"}
-            disabled={!prefs}
-            onChange={chooseEditor}
-          />
-        </Field>
-      )}
       <div className="upd-status">
         {status && u ? (
           <>
