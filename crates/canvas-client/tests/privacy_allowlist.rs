@@ -446,7 +446,8 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
     // #575/#576 added the diagnostics bundle, the report and the error anatomy: thirteen
     // files, with no new network access. 490 on main + 7 (#579) + 13 (#575/#576), +1 (#586, shell/barFit.ts).
     // #570 added link.rs in the adapters (the shared io_failure helper): one file, no network access.
-    assert_eq!(files.len(), 512, "the set of scanned source files moved");
+    // #595 added lib/releaseHistory.ts and lib/updateFrom.ts in the editor: two files, no network access.
+    assert_eq!(files.len(), 514, "the set of scanned source files moved");
     assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(
