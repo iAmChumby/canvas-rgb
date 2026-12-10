@@ -4136,9 +4136,11 @@ button.chip:hover {
   min-width: 0;
   margin: 0;
   font-size: var(--t14);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A sentence is never cut off (#586 item 8, the second non-bar harm): the hint wraps under the
+     heading on a narrow head and wraps beside it on a wide one. It used to end in an ellipsis
+     above 760 px, where the reader had to hover to finish the instruction. */
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Three channels side by side where there is room, one under another where there is not. */
@@ -4183,7 +4185,6 @@ button.chip:hover {
   .rd-devices .rd-wb-hint {
     flex-basis: 100%;
     order: 9;
-    white-space: normal;
   }
 }
 
@@ -8349,17 +8350,6 @@ button.chip:hover {
 .new-light-text strong {
   flex: none;
   white-space: nowrap;
-}
-
-/* A very narrow phone (360 px): the profile picker and the strip's edges give a little more, and
-   now playing (which has no room left) leaves the row. */
-/* The tightest strip measures its own content box, not the window; the padding is the same in
-   every page state so nothing shifts when actions appear. */
-@container strip (max-width: 430px) {
-  .rd-actions .seg-item {
-    padding-left: 6px;
-    padding-right: 6px;
-  }
 }
 
 /* ---------- the stack builder (issue #95, D95.5) ---------- */
