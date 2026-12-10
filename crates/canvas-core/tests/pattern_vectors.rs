@@ -106,6 +106,7 @@ fn the_loop_seam_is_measured() {
             })
             .collect();
         Pattern {
+            rev: 0,
             id: "pattern:Seam".into(),
             built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None },
             frames,

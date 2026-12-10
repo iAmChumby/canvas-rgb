@@ -1,7 +1,7 @@
 //! Who is listening on the daemon's port?
 //!
 //! This is the shared client copy of the owner check. The daemon has its own copy at
-//! `crates/canvas-daemon/src/peer.rs`; clients (the tray, a future GPUI editor) use this
+//! `crates/canvas-daemon/src/peer.rs`; clients (the tray) use this
 //! crate instead of pulling in the whole daemon crate (tokio, axum, the effect library)
 //! for one check. Keep the decision logic in step with the daemon's copy.
 //!

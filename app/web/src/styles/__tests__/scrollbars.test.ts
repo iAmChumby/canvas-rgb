@@ -133,6 +133,7 @@ const SCROLL_PANES = [
   ".files", // the diagnostics bundle's file list (#575)
   ".preview", // the Report issue preview of the prefilled text (#575)
   '.app[data-takeover="off"] .rd-displays .rd-displays-grid', // the display cards on a phone (#593)
+  ".rd-credits .rd-credits-scroll", // the Credits page scrolls inside its own pane (#596)
 ];
 
 /**

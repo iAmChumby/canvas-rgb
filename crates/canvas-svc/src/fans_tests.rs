@@ -347,6 +347,7 @@ fn a_profile_below_the_floor_is_refused_and_nothing_is_saved() {
     let t0 = Instant::now();
     let mut r = rig(FansFile::default(), t0);
     let bad = FanProfile {
+        rev: 0,
         name: "Loud".into(),
         headers: BTreeMap::from([("sys_fan1".into(), FanMode::Fixed { percent: 10 })]),
     };
@@ -378,6 +379,7 @@ fn switching_profiles_changes_the_modes_and_the_status_shows_it() {
     let t0 = Instant::now();
     let mut r = rig(FansFile::default(), t0);
     let quiet = FanProfile {
+        rev: 0,
         name: "Quiet".into(),
         headers: BTreeMap::from([("sys_fan1".into(), FanMode::Fixed { percent: 30 })]),
     };
@@ -1822,6 +1824,7 @@ fn issue255_a_hot_limit_change_resets_the_boost() {
     let file = FansFile {
         hot_limits: HotLimits { cpu_c: Some(60.0), gpu_c: None, board_c: None },
         profiles: vec![FanProfile {
+            rev: 0,
             name: "Default".into(),
             headers: BTreeMap::from([("cpu_fan".to_string(), flat_fifty_curve())]),
         }],
@@ -2196,7 +2199,7 @@ fn issue297_config() -> FansFile {
         .collect();
     FansFile {
         hot_limits: HotLimits { cpu_c: Some(50.0), gpu_c: None, board_c: None },
-        profiles: vec![FanProfile { name: "Default".into(), headers }],
+        profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
         ..Default::default()
     }
 }
@@ -2370,6 +2373,7 @@ fn issue297_low_config() -> FansFile {
     FansFile {
         hot_limits: HotLimits { cpu_c: Some(50.0), gpu_c: None, board_c: None },
         profiles: vec![FanProfile {
+            rev: 0,
             name: "Default".into(),
             headers: BTreeMap::from([("cpu_fan".to_string(), issue297_low_curve())]),
         }],
