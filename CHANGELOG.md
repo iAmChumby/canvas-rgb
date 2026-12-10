@@ -6,6 +6,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Fixed
+
+- Updates: What's new now lists every release between the version you came from and the one running, newest first, each under its own version and date, so an update that skipped releases shows all of them. (#595)
+
 ## [0.21.1] - 2026-11-28
 
 ### Fixed

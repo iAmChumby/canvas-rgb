@@ -4,6 +4,11 @@
   "private": true,
   "description": "canvas-rgb editor: Next.js static export loaded by the Tauri tray shell from app/web/out.",
   "scripts": {
+    "generate:history": "node scripts/generate-release-history.mjs",
+    "prebuild": "npm run generate:history",
+    "predev": "npm run generate:history",
+    "pretest": "npm run generate:history",
+    "pretypecheck": "npm run generate:history",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "build": "npm run typecheck && npm run lint && next build",
