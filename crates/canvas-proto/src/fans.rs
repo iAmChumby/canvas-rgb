@@ -129,6 +129,12 @@ pub struct FansStatus {
     pub temps: Vec<TempReading>,
     pub active_profile: String,
     pub profiles: Vec<String>,
+    /// #473: each saved profile's `rev`, by name, as the service holds it, so a Save made from
+    /// this status names the revision of the headers it shows (`?expected_rev=`). A service
+    /// older than this sends none and it reads empty.
+    #[serde(default)]
+    #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
+    pub profile_revs: BTreeMap<String, u64>,
     pub floor_percent: u8,
     /// Issue #130: the hot line in force per kind of source (CPU, GPU, board), for the curve
     /// chart. Old payloads without it parse as empty.

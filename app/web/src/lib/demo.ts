@@ -866,6 +866,7 @@ function fansStatus(): FansStatus {
     temps: temperatures,
     active_profile: s.activeProfile,
     profiles: s.fanProfiles.map((p) => p.name),
+    profile_revs: Object.fromEntries(s.fanProfiles.map((p) => [p.name, p.rev ?? 0])),
     floor_percent: s.fanFloor,
     hot: [
       hotRow("cpu", 74, 89, 84, s.fanHotLimits.cpu_c),
