@@ -175,9 +175,12 @@ export const MEASURE = () => {
         // a horizontal overrun of the nearest clipping box is a truncation here.
         const inlineEl = cs.display.startsWith("inline");
         const reference = inlineEl ? el.getBoundingClientRect().width : (cb?.width ?? el.clientWidth);
-        const cut = !!tr && tr.right - tr.left > reference + 1;
-        const ellipsis = !cs.display.startsWith("inline") && el.clientWidth > 0 && cs.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1;
-        if (!cut && !ellipsis) continue;
+        // No tolerance (#586 R9): the audit's Fans case is one pixel of a title drawn "Fan…".
+        const cut = !!tr && tr.right - tr.left > reference;
+        // Any leaf whose content is wider than its own box is drawn short, whatever its `overflow`
+        // or `text-overflow` says (#586 R9): an ellipsis is only one way a word is lost.
+        const spills = !inlineEl && el.clientWidth > 0 && el.scrollWidth > el.clientWidth;
+        if (!cut && !spills) continue;
         const userTitle = el.hasAttribute("data-bar-user-title") || el.closest("[data-bar-user-title]") !== null;
         clip.push({
           selector: label(el), text,
