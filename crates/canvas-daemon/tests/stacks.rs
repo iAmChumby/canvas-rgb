@@ -4879,6 +4879,15 @@ async fn a_second_stack_preview_socket_is_refused_with_a_reason() {
     assert_eq!(payload, vec![2, 0, 1, 0, 1, 2, 3, 4, 5, 6]);
 }
 
+/// Waits on tokio's clock (paused in these tests, so no wall time passes) while `busy` holds, for
+/// at most `limit`. The caller asserts on the state afterwards.
+async fn wait_while_within(limit: Duration, busy: impl Fn() -> bool) {
+    let started = tokio::time::Instant::now();
+    while busy() && started.elapsed() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens() {
     let harness = build("r3-stalled-stack-socket");
@@ -4898,9 +4907,7 @@ async fn a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens()
     // gives back the engine's preview sink.
     let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
     let started = tokio::time::Instant::now();
-    while harness.app.stack_subs.subscribers() != 0 && started.elapsed() < limit {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    wait_while_within(limit, || harness.app.stack_subs.subscribers() != 0).await;
     assert_eq!(
         harness.app.stack_subs.subscribers(),
         0,
@@ -4940,9 +4947,7 @@ async fn a_refused_stack_preview_socket_that_never_reads_does_not_hold_the_sessi
 
     let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
     let started = tokio::time::Instant::now();
-    while harness.app.stack_subs.subscribers() != 0 && started.elapsed() < limit {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    wait_while_within(limit, || harness.app.stack_subs.subscribers() != 0).await;
     assert_eq!(
         harness.app.stack_subs.subscribers(),
         0,
@@ -4980,9 +4985,7 @@ async fn a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks
 
     let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
     let started = tokio::time::Instant::now();
-    while harness.app.preview_subs.subscribers() != 0 && started.elapsed() < limit {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    wait_while_within(limit, || harness.app.preview_subs.subscribers() != 0).await;
     assert_eq!(
         harness.app.preview_subs.subscribers(),
         0,
