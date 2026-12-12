@@ -885,12 +885,12 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     }
 }
 
-/// #647's break, kept as the red test for its fix. Today the route hands the file name to
-/// `user_effects::write_atomic_new` without a length check, the temp file's name is over the
+/// #647's break, kept as the red test for its fix (#652). Today the route hands the file name
+/// to `user_effects::write_atomic_new` without a length check, the temp file's name is over the
 /// file system's component limit, and the answer is 500 `internal` ("The filename, directory
 /// name, or volume label syntax is incorrect. (os error 123)") instead of 422 `validation`.
 #[tokio::test]
-#[ignore = "break: a 300-character effect file name answers 500 instead of 422; issue to be filed"]
+#[ignore = "break: a 300-character effect file name answers 500 instead of 422; #652"]
 async fn an_import_name_the_file_system_cannot_hold_is_a_validation_error() {
     let _home_guard = HOME_LOCK.lock().await;
     let tree = TempTree::new();
