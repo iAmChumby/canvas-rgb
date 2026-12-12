@@ -609,6 +609,9 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     std::fs::create_dir_all(&home).expect("the temporary home is created");
     let _env = HomeEnv::set(&home);
     let (router, _app, _quit_rx) = build(&home);
+    // The parent's files before the fuzz. Every walk below fails on a file outside the home;
+    // this baseline also fails if a seeded file disappears.
+    let before = files_under(&tree.parent);
     let mut failures = Vec::new();
     let mut rng = Rng(SEED);
 
@@ -872,8 +875,13 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         failures.push("effects.json did not keep the favorite after two writes".to_string());
     }
 
-    // 8. The final home: nothing outside it, and the saved files still load.
+    // 8. The final home: nothing outside it, the seeded files still there, the saves still load.
     let final_files = check_home(&tree.parent, &home, &mut failures);
+    for path in &before {
+        if !final_files.contains(path) {
+            failures.push(format!("a seeded file disappeared: {}", path.display()));
+        }
+    }
     check_reload(&home, false, &mut failures);
     if !failures.is_empty() {
         panic!(
