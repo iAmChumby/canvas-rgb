@@ -108,19 +108,11 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// Reads a file, returning `None` when it does not exist.
-pub fn read_optional(path: &Path) -> Option<Vec<u8>> {
-    match std::fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => None,
-    }
-}
-
 /// Reads a file and tells "absent" from "could not read": `Ok(None)` when it does not exist,
-/// `Err` for any other failure (a sharing violation, a permission denial). The scenes files use
-/// this so a read error never looks like a missing file, which would be replaced by a default.
-/// [`read_optional`] keeps its old behaviour for every other file.
+/// `Err` for any other failure (a sharing violation, a permission denial, a disk error).
+///
+/// This is the only read path for the daemon's own files: a read error must never look like a
+/// missing file, or the next save would write a default over data that is still there (#626).
 pub fn read_checked(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),

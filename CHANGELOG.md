@@ -9,8 +9,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Fixed
 
 - Tray and service: a saved file that exists but cannot be read (another program holds it, its permissions changed, a disk error) is no longer replaced by defaults on the next save. The tray keeps the editor and update channel you chose, a pending update and the onboarding count, and the service keeps its safe-start streak and mode: each runs from defaults in memory and leaves the file alone until it can be read. (#638)
+- Diagnostics: saving or listing the diagnostics bundle no longer slows the rest of the app while a large log is read and zipped. (#631)
+- Fans: a program on your PC that connects to the fan service and then sends nothing, or half a message, no longer holds the connection open forever. It is closed after a few seconds, and the number of connections served at once is capped, so idle connections can no longer use up every slot and make the app and tray report the service as down. (#629)
+- Stack preview: a stack preview in a window that stopped responding no longer blocks the next one; the daemon drops the stalled preview socket after the send timeout so a new window can preview. (#630)
+- Daemon: a settings file that exists but could not be read is no longer treated as missing, so the next save cannot replace it with defaults; the file is left alone and the save refuses, naming it, until the daemon restarts. The API token is the one exception: it is a random secret with no user data, so a new one is made instead of leaving the lights dark. (#626)
 - Service: a `fans.toml` or `chip.toml` that will not parse is copied beside itself as `*.corrupt` before the service starts from defaults, so the next fan save no longer destroys the profiles, curves, hot limits or header overrides it could not read. If the copy cannot be made, the service leaves the file alone for the rest of the run. (#627)
 - Fans and settings: when the fan service takes the pipe connection and stops answering, the Fans page keeps updating and those routes answer within seconds instead of waiting for the rest of the run; the daemon closes the stalled connection and reconnects. (#628)
+- Editor: right-clicking no longer shows the browser's menu, links and images cannot be dragged out, F5, Ctrl+R, Ctrl+F, Ctrl+P and the other browser keys do nothing, and the nav, bars and buttons no longer take a text selection while text fields and copyable values still do. (#641)
+- Editor: links outside the app open in your browser instead of replacing the editor, "Open link in new window" no longer opens a bare WebView2 window, Ctrl+wheel no longer zooms the window, and release builds keep devtools off. (#641)
 
 ## [0.21.2] - 2026-12-12
 

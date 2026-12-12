@@ -4642,6 +4642,16 @@ fn curve_mode() -> canvas_proto::fans::FanMode {
 fn build_with_model_service(answer: ConfigAnswer) -> (axum::Router, Arc<App>, TempHome, Arc<ModelService>) {
     let home = TempHome::new();
     let store = canvas_daemon::storage::Store::at(&home.path);
+    build_with_model_service_in(home, store, answer)
+}
+
+/// [`build_with_model_service`] on a home and store the test set up first, so a test can load the
+/// store from files it made before the daemon starts.
+fn build_with_model_service_in(
+    home: TempHome,
+    store: canvas_daemon::storage::Store,
+    answer: ConfigAnswer,
+) -> (axum::Router, Arc<App>, TempHome, Arc<ModelService>) {
     let engine = Arc::new(FakeEngine::default());
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(store, engine, Box::new(FakeAdapter::default()), TOKEN.to_string(), "0.1.0-test".to_string(), tx);
@@ -4653,6 +4663,47 @@ fn build_with_model_service(answer: ConfigAnswer) -> (axum::Router, Arc<App>, Te
     let status = fans_with_hot();
     app.fans.try_write().expect("nothing holds the status").replace(status);
     (api::router(app.clone()), app, home, service)
+}
+
+/// #626: a `fans.last.toml` that could not be read at start is left alone. The profile still
+/// reaches the service, because that file is only the daemon's copy. The block is set at load, so
+/// it stands even once the file can be read again, until the daemon restarts.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_unreadable_fans_last_file_is_not_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TempHome::new();
+    let path = home.path.join(canvas_daemon::storage::FANS_LAST_FILE);
+    let before = b"the daemon's copy of the fans".to_vec();
+    std::fs::write(&path, &before).expect("the file is written");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("the file is held");
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(
+        store.blocked.contains(canvas_daemon::storage::FANS_LAST_FILE),
+        "the file that could not be read is held as blocked"
+    );
+    // The file can be read again, but the block stands until the daemon restarts.
+    drop(held);
+
+    let (router, _app, home, service) = build_with_model_service_in(home, store, ConfigAnswer::Config);
+    let response = router
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/quiet", QUIET_BODY))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the fan change still succeeds");
+    assert!(
+        service.config.lock().unwrap().profiles.iter().any(|p| p.name == "quiet"),
+        "the profile reached the service"
+    );
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_daemon::storage::FANS_LAST_FILE)).expect("the file is read"),
+        before,
+        "fans.last.toml is byte for byte what it was"
+    );
 }
 
 const HOT_BODY: &str = r#"{"cpu_c":70.0,"gpu_c":null,"board_c":null}"#;

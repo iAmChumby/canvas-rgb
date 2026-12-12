@@ -84,6 +84,30 @@ APIs, so the tests pass.
   messages" (Window Features, Message-Only Windows); that is the likely cause but is UNKNOWN until one
   real sleep logs `reason="suspend"` and `reason="resume"` (the first-notification line alone also fires for display-state changes, so it settles nothing). The display-state notifications were never
   handled before; they are registered and logged now, and acting on them is a follow-up. See also `cause:sleep-state`.
+- [#641](https://github.com/iAmChumby/canvas-rgb/issues/641): the editor window let WebView2's own
+  browser behaviour show through. A right-click on a link offered the browser's menu ("Open link
+  in new window", "Save link as", "Copy link"), "Open link in new window", Ctrl/Shift/middle-click,
+  `target="_blank"` and `window.open` opened a bare WebView2 window, a plain click on an outside
+  link navigated the editor away, links and images could be dragged out, and the browser's keys
+  and Ctrl+wheel still reloaded, printed, found and zoomed. `app/src-tauri/src/editor.rs` built the
+  window with no policy. Fixed at the window and at the page: `editor::window_action` is the one
+  rule — the editor's own origin (`http(s)://tauri.localhost`, `tauri://localhost`) stays, any
+  other http/https address goes to the default browser through the opener plugin, and every other
+  scheme (`file:`, `javascript:`, `data:`, `mailto:`, `about:`, …) is refused. The builder wires it
+  to `on_navigation` and to `on_new_window`, which always answers `NewWindowResponse::Deny`; it
+  turns zoom hotkeys off and keeps devtools off in release builds, and `harden_webview` turns the
+  WebView2 status bar and zoom control off through the controller's own settings.
+  `app/web/src/lib/browserGuard.ts`, installed once by the shell in the Tauri host only, refuses
+  the context menu everywhere except text fields (so Cut/Copy/Paste stays native), refuses link
+  and image drags, and refuses F5, Ctrl+R, Ctrl+Shift+R, Ctrl+P, Ctrl+F, Ctrl+G, Ctrl+U, Ctrl+S,
+  Ctrl+wheel, Ctrl+plus/minus/0 and Alt+Left/Right without taking the editor's own keys.
+  Tests: `editor::tests` in `app/src-tauri/src/editor.rs` (own origin, an outside page, every
+  refused scheme, a spoofed host, a source scan that fails when the builder stops wiring the
+  policy, and a window built on the mock runtime) and
+  `app/web/src/lib/__tests__/browserGuard.test.ts`. The webview's own
+  `AreBrowserAcceleratorKeysEnabled` switch needs a direct `webview2-com` dependency, which the
+  ledger does not allow, so the browser keys are refused in the page; whether WebView2 honours
+  `preventDefault` for every accelerator key is UNKNOWN until one real press in the window.
 - **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is
@@ -446,6 +470,25 @@ or acts as if a step worked without checking that it did.
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board colour is what recovers the
   board (#312), and the colour write that follows reports `Io`.
+- [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
+  file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
+  daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
+  `effects.json`, `displays.json`, `peripherals.json`, `stacks.json`, `patterns.json` and
+  `fans.last.toml`. Fixed: `paths::read_checked` is the only read path
+  (`crates/canvas-daemon/src/paths.rs`); it returns the error for anything but `NotFound`. The
+  store holds an unreadable file as blocked (`Store::blocked`) and every save refuses with the
+  file named, as `lights.json`/`scenes.json` already did; the stacks and patterns stores refuse
+  too, and so does the daemon's copy of `fans.last.toml` (the fan change itself still reaches
+  the service). The block is set only at load, so a file blocked at start stays blocked until
+  the daemon restarts. The API token is regenerated on purpose when it cannot be read: it holds
+  no user data, and exiting would leave the user with no lights. Tests:
+  `an_unreadable_file_is_left_alone_and_its_save_refuses` (`storage.rs`),
+  `the_first_run_leaves_an_unreadable_zones_file_alone` (`tests/scenes.rs`),
+  `an_unreadable_fans_last_file_is_not_written_over` (`tests/api.rs`),
+  `an_unreadable_patterns_file_is_not_written_over` (`patterns.rs`) and
+  `an_unreadable_stacks_file_is_not_written_over` (`stacks.rs`); red on the old swallow,
+  green after. **The rule:** an error from reading a file is never "no file", except the API
+  token, which is a secret the daemon can replace.
 - A file that cannot be used is replaced by defaults, and the defaults are saved over it.
   [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
   `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
@@ -1066,6 +1109,22 @@ happens on a thread the rest of the daemon needs.
   bound and sees the client close the pipe; `POST /api/v1/diag/fail-sensor` answers 503 at the
   bound against a link that never answers; and a source scan fails with `file:line` when daemon
   code calls `pipe_client::exchange_unbounded` outside `PipeClient::request`.
+- [#630](https://github.com/iAmChumby/canvas-rgb/issues/630): a WebSocket send nothing bounds.
+  `crates/canvas-daemon/src/api/preview.rs` (`run`) sent both the stack and main preview binary
+  frames and the 1013 refusal close frame with unbounded `socket.send(...).await` while holding
+  `Session` (`stack_subs`, `preview_subs` and the engine's preview sink), whereas `run_lights`
+  and `run_group` in the same file already used `send_in_time` (`app.scene.feed.send_timeout()`,
+  `LIGHT_FEED_SEND_TIMEOUT`). An editor window that stopped reading held the stack preview sink
+  and refused every new stack preview with 1013 ("another stack preview is open; close it
+  first"). Fixed: `run` sends frames through `send_in_time` and ends the session when the
+  timeout runs out, and the 1013 refusal drops `_session` before sending through `send_in_time`.
+  Every `socket.send` in `crates/canvas-daemon/src/api/preview.rs` now goes through
+  `send_in_time`; the three `socket.recv()` arms in `tokio::select!` (`run`, `run_lights`,
+  `run_group`) are read waits paired with bounded sends and stay unbounded so an idle preview
+  stays open. Tests (`crates/canvas-daemon/tests/stacks.rs`, paused clock):
+  `a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens`,
+  `a_refused_stack_preview_socket_that_never_reads_does_not_hold_the_session`, and
+  `a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks`.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 
@@ -1690,6 +1749,7 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   `bin/cli.rs`, `bundle.rs`) is not async code; `openrgb_supervisor::start_server` makes one
   `create_dir_all` on its own task, holds no lock and syncs nothing; the config import's
   `stacks.reload_with` and `patterns.reload` read their files under the import's draft gate.
+- **#631 (same class, one more site):** `POST /api/v1/diag/bundle` read the logs and zipped them inside the async handler, holding the scrubber mutex, so a large log or a slow disk held one of the two runtime workers. `GET /api/v1/diag/bundle` read the same logs the same way. Both now run on `spawn_blocking` in `crates/canvas-daemon/src/api/diag.rs`; the handler clones the scrubber under a short lock and holds no guard across an await. Test: `crates/canvas-daemon/tests/diag_bundle_blocking.rs` holds the write on the blocking pool and asserts another task on a one-thread runtime still runs.
 - **Regression tests:** `crates/canvas-daemon/tests/blocking_saves.rs` parks a `PUT
   /api/v1/settings` in the gate and asserts a concurrent `GET` answers while it is parked.
   `crates/canvas-daemon/tests/store_guarantees.rs` covers the three rules: two preset creates

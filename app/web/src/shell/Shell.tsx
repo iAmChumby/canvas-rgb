@@ -6,6 +6,7 @@ import { startSync, useSnap, getSnap, patchSnap, refreshAfterOutput, refreshAll,
 import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
 import { onNavigate } from "@/lib/host";
+import { installBrowserGuard } from "@/lib/browserGuard";
 import { requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
@@ -81,6 +82,10 @@ function Frame({ children }: { children: ReactNode }) {
   const answered = status !== null || statusError !== null;
 
   useEffect(() => startSync(), []);
+
+  // WebView2's own browser behaviour is off in the tray's window (#641). A plain browser keeps
+  // its own; the guard installs nothing there.
+  useEffect(() => installBrowserGuard(), []);
 
   // An in-app link drops the query; a reload has to find the preview flag still there (#579).
   useEffect(() => keepPreviewInAddress());
