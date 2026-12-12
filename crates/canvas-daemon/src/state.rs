@@ -556,8 +556,9 @@ pub struct App {
     /// The last fan config the daemon pushed to the service (G10 export while down).
     pub fans_last: tokio::sync::RwLock<Option<FansFile>>,
     /// How long a pipe exchange made while holding `fans_last` may take before the route answers
-    /// 503 (issue #225). The pipe client has no timeout of its own, so a hung service would
-    /// otherwise hold the lock, and with it config export and every other fans writer.
+    /// 503 (issue #225). Every exchange is already bounded by the pipe client (issue #628); this
+    /// tighter bound releases the lock sooner, so config export and every other fans writer wait
+    /// at most this long for a hung service.
     pub fans_pipe_limit: std::time::Duration,
     /// The mode from the first service `Hello` (#577), latched for this run. `None` until it
     /// arrives (or for ever when the pipe cannot be reached in time).

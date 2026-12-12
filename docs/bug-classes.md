@@ -446,6 +446,30 @@ or acts as if a step worked without checking that it did.
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board colour is what recovers the
   board (#312), and the colour write that follows reports `Io`.
+- A file that cannot be used is replaced by defaults, and the defaults are saved over it.
+  [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
+  `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
+  `ChipState::unconfirmed()` (`crates/canvas-svc/src/app.rs`). The next fan save then wrote the
+  defaults over the file, so the user's profiles, curves, hot limits and header overrides were
+  gone. Fixed: before defaults are used, the unreadable file is copied beside itself as
+  `<name>.corrupt` (then `.corrupt.1`, and so on, so an earlier copy is never overwritten;
+  `store::set_aside`) and the copy's path is logged. The copy is made through the store's
+  `write_atomic` inside the secured home, so SYSTEM owns it like the service's other files. The
+  original is left in place: the service never deletes or renames anything under its home. The one
+  chip.toml save path that ignored a parse error, `--confirm-channel-map`, now copies the file
+  aside before it replaces it. If the copy cannot be made, every save to that file is refused
+  for the rest of the run with a `StoreError::Refused`, and the chip keeps working from
+  memory. Regression tests:
+  `a_malformed_fans_toml_is_copied_aside_before_a_fan_save_overwrites_it` and
+  `a_malformed_chip_toml_is_copied_aside_before_defaults_are_used` (`app_tests.rs`), the
+  confirmation path (`a_malformed_chip_toml_is_copied_aside_before_a_confirmation_replaces_it`),
+  the refusal guards (`fans_tests.rs`) and the copy naming (`store.rs`). Sibling search in
+  `canvas-svc`: `bios-state.json` also falls back to `BiosState::default()` on a parse error and
+  is saved later, but it is an internal crash-restore record rebuilt from the live chip before
+  every manual write, and startup restores BIOS regardless, so no user data is lost; left.
+  `safe-start.json` falls back to `Persisted::default()` and is saved later; its read and parse
+  errors are issue #638, left there. The update marker and `svc-run.json` are never defaulted
+  over: a failed read is an error.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
@@ -1005,6 +1029,25 @@ happens on a thread the rest of the daemon needs.
     alone on purpose: a takeover that is not applied leaves the lights on the old effect,
     so a bounded wait there needs its own answer (a refusal the caller can see), not a
     silent skip.
+- [#628](https://github.com/iAmChumby/canvas-rgb/issues/628): a pipe exchange nothing bounds.
+  The daemon's requests to the fan service (`crates/canvas-daemon/src/pipe_client.rs`,
+  `PipeClient::request`) had no time limit, so a service that took the connection and stopped
+  answering froze the fan poller, the heartbeat loop and the routes that ask it (config
+  export, diagnostics, safe start, update) for the rest of the run. The service's slowest
+  ordinary answer is a fan write holding its core lock for `READBACK_SETTLE` (3 s) per
+  header; the daemon already gives writers under the fans lock 5 s (#225).
+- **Class fix:** done (#628). One bounded exchange is the only way to the pipe:
+  `PipeClient::request` applies `pipe_client::EXCHANGE_LIMIT` (10 s), chosen above the 6 s the
+  service's own #129 test measures for two stuck headers and above the 5 s fans bound; an
+  update install uses `INSTALL_EXCHANGE_LIMIT` (110 s, inside the tray's 120 s route timeout).
+  A timeout drops the connection handle, so a late answer cannot be read as the next reply and
+  the loops reconnect. Routes go through `pipe_client::send`, which bounds the app's `PipeLink`
+  with the same helper; `send_under_fans_lock` keeps its tighter `App::fans_pipe_limit`.
+  Tests (`crates/canvas-daemon/tests/pipe_timeouts.rs`, paused clock): a fake named pipe that
+  answers `Hello` and then stalls gives `pipe_client::fan_poll` `PipeError::Timeout` at the
+  bound and sees the client close the pipe; `POST /api/v1/diag/fail-sensor` answers 503 at the
+  bound against a link that never answers; and a source scan fails with `file:line` when daemon
+  code calls `pipe_client::exchange_unbounded` outside `PipeClient::request`.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 

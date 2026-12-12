@@ -1336,6 +1336,30 @@ fn issue146_a_failed_save_on_set_false_changes_nothing() {
 }
 
 #[test]
+fn issue627_a_refused_fans_write_keeps_the_file_and_reports_a_store_error() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    let why = "fans.toml is unreadable and could not be copied aside".to_string();
+    r.fans.refuse_fans_writes(why.clone());
+    let err = r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap_err();
+    assert!(matches!(err, FanError::Store(_)), "the refused save is the error: {err}");
+    assert!(err.to_string().contains("fans.toml"), "the error names the file: {err}");
+    assert!(!paths::fans_path(r.dir.path()).exists(), "a refused write creates nothing");
+}
+
+#[test]
+fn issue627_a_refused_chip_write_keeps_chip_toml_and_changes_nothing() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.refuse_chip_writes("chip.toml is unreadable and could not be copied aside".into());
+    let err = r.fans.set_header_override("sys_fan1", false).unwrap_err();
+    assert!(matches!(err, FanError::Store(_)), "the refused save is the error: {err}");
+    assert!(err.to_string().contains("chip.toml"), "the error names the file: {err}");
+    assert!(!paths::chip_path(r.dir.path()).exists(), "a refused write creates nothing");
+    assert!(r.fans.header_available("sys_fan1"), "the in-memory word is unchanged");
+}
+
+#[test]
 fn issue146_a_failed_save_on_clear_changes_nothing() {
     let t0 = Instant::now();
     let dir = tempfile::tempdir().unwrap();

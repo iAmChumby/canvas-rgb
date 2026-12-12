@@ -18,6 +18,8 @@ pub enum StoreError {
     Schema { path: PathBuf, found: u32, expected: u32 },
     #[error("cannot encode {0}: {1}")]
     Encode(&'static str, String),
+    #[error("{path} is left as it is: {why}")]
+    Refused { path: PathBuf, why: String },
 }
 
 fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
@@ -37,6 +39,38 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
         file.sync_all().map_err(io_err(&tmp))?;
     }
     fs::rename(&tmp, path).map_err(io_err(path))
+}
+
+/// Copies a file the service could not use beside itself, as `<name>.corrupt`, then
+/// `<name>.corrupt.1`, `.2`, and so on. The first free name wins, so an earlier copy is never
+/// overwritten. The original file is left exactly where it is: the service never deletes or
+/// renames anything under its home (#627). The copy goes through [`write_atomic`], so the
+/// service (SYSTEM) creates it inside the secured home with the same inherited ACL as its other
+/// files.
+pub fn set_aside(path: &Path) -> Result<PathBuf, StoreError> {
+    let bytes = fs::read(path).map_err(io_err(path))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    for copy in 0u32..100 {
+        let target = path.with_file_name(if copy == 0 {
+            format!("{name}.corrupt")
+        } else {
+            format!("{name}.corrupt.{copy}")
+        });
+        if target.exists() {
+            // The same bytes were set aside before (a restart with the file still unfixed): that
+            // copy already keeps them, so no new copy is made and restarts never use up the names.
+            if fs::read(&target).is_ok_and(|kept| kept == bytes) {
+                return Ok(target);
+            }
+            continue;
+        }
+        write_atomic(&target, &bytes)?;
+        return Ok(target);
+    }
+    Err(StoreError::Refused {
+        path: path.to_path_buf(),
+        why: "no free .corrupt name beside it".into(),
+    })
 }
 
 /// Reads `fans.toml`. `Ok(None)` when the file does not exist yet.
@@ -150,5 +184,38 @@ pub fn remove_bios_state(path: &Path) -> Result<(), StoreError> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(StoreError::Io { path: path.to_path_buf(), source }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_copy_does_not_overwrite_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fans.toml");
+        fs::write(&path, b"first").unwrap();
+        let first = set_aside(&path).unwrap();
+        assert_eq!(fs::read(&first).unwrap(), b"first");
+        fs::write(&path, b"second").unwrap();
+        let second = set_aside(&path).unwrap();
+        assert_eq!(first.file_name().unwrap(), "fans.toml.corrupt");
+        assert_eq!(second.file_name().unwrap(), "fans.toml.corrupt.1");
+        assert_eq!(fs::read(&second).unwrap(), b"second");
+        assert_eq!(fs::read(&first).unwrap(), b"first", "the earlier copy is kept");
+        assert_eq!(fs::read(&path).unwrap(), b"second", "the original is left where it is");
+    }
+
+    #[test]
+    fn restarts_with_the_same_bytes_make_no_new_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fans.toml");
+        fs::write(&path, b"broken").unwrap();
+        for _ in 0..150 {
+            let copy = set_aside(&path).expect("the same bytes reuse their copy, so the names never run out");
+            assert_eq!(copy.file_name().unwrap(), "fans.toml.corrupt");
+        }
+        assert!(!dir.path().join("fans.toml.corrupt.1").exists(), "no second copy of the same bytes");
     }
 }
