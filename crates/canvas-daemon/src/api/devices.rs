@@ -149,12 +149,21 @@ async fn resize_the_zone(
 
     // Save it off the runtime worker, so a slow disk cannot block a request (#241).
     {
-        let home = app.store.read().await.home.clone();
+        let (home, writable) = {
+            let store = app.store.read().await;
+            (
+                store.home.clone(),
+                store.ensure_writable(canvas_proto::config::ZONES_FILE),
+            )
+        };
         let sizes = {
             let mut zones = app.zones.write().await;
             zones.entry(id.clone()).or_default().insert(zone, led_count);
             zones.clone()
         };
+        // A `zones.json` that exists but could not be read at start is left alone (#626): the
+        // resize holds in memory, and the route says the size could not be saved.
+        writable.map_err(|e| ApiFailure::internal(format!("could not save the zone sizes: {e}")))?;
         let snapshot = tokio::task::spawn_blocking(move || {
             let file = home.join(canvas_proto::config::ZONES_FILE);
             let snapshot = canvas_proto::config::ZonesFile {

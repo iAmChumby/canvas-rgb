@@ -599,11 +599,23 @@ impl PeripheralHub {
         idle: Arc<dyn InputIdle>,
     ) -> Self {
         // A file that does not parse, or has another format number, is copied aside to
-        // `peripheral-values.json.corrupt`, logged and ignored. Never fatal (#127).
-        let reads = kept_path
-            .as_deref()
-            .map(load_kept_values)
-            .unwrap_or_default();
+        // `peripheral-values.json.corrupt`, logged and ignored. Never fatal (#127). A file that
+        // exists but cannot be read is left alone and never written over (#626): the hub keeps
+        // its values in memory and has no path to save to.
+        let (reads, kept_path) = match kept_path {
+            Some(path) => match load_kept_values(&path) {
+                Ok(reads) => (reads, Some(path)),
+                Err(error) => {
+                    tracing::error!(
+                        path = %path.display(),
+                        error = %error,
+                        "peripheral-values.json exists but could not be read; it is left alone and nothing is written over it"
+                    );
+                    (BTreeMap::new(), None)
+                }
+            },
+            None => (BTreeMap::new(), None),
+        };
         Self {
             adapters: tokio::sync::Mutex::new(adapters),
             discovery: tokio::sync::Mutex::new(None),
@@ -1254,9 +1266,9 @@ fn keep_unusable_copy(path: &Path) {
 /// Reads the kept values file. A missing file has nothing kept. One that does not parse, or has
 /// another [`KEPT_FORMAT`], is copied aside, logged and ignored, never fatal (#127). The adapter
 /// version is not part of the check: an app update keeps the values.
-fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
-    let Some(bytes) = crate::paths::read_optional(path) else {
-        return BTreeMap::new();
+fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
+    let Some(bytes) = crate::paths::read_checked(path)? else {
+        return Ok(BTreeMap::new());
     };
     let file: KeptValuesFile = match serde_json::from_slice(&bytes) {
         Ok(file) => file,
@@ -1267,7 +1279,7 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
                 "peripheral-values.json did not parse; the kept peripheral values are ignored"
             );
             keep_unusable_copy(path);
-            return BTreeMap::new();
+            return Ok(BTreeMap::new());
         }
     };
     if file.format != KEPT_FORMAT {
@@ -1278,9 +1290,10 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
             "peripheral-values.json has another format; its values are ignored"
         );
         keep_unusable_copy(path);
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
-    file.devices
+    Ok(file
+        .devices
         .into_iter()
         .map(|(id, values)| {
             (
@@ -1293,7 +1306,7 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
                 },
             )
         })
-        .collect()
+        .collect())
 }
 
 /// Starts the background refresh (#127): every second, it reads a device whose kept values are

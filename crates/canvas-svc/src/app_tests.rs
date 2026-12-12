@@ -11,6 +11,8 @@ use crate::paths;
 use crate::secure::SecureDir;
 use crate::store;
 use canvas_proto::config::FansFile;
+use canvas_proto::fans::FanMode;
+use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -171,4 +173,62 @@ async fn r3_a_service_restart_keeps_the_safe_start_state_and_holds_the_fans() {
             assert_eq!(kept.since, state.since);
         }
     }
+}
+
+// ---- Issue #627: an unreadable file is copied aside before defaults replace it ----
+
+/// A `fans.toml` that will not parse must keep its bytes when the next fan save writes the
+/// defaults over it. The service starts from defaults, the save goes through, and the user's
+/// original text is still there as `fans.toml.corrupt`.
+#[test]
+fn a_malformed_fans_toml_is_copied_aside_before_a_fan_save_overwrites_it() {
+    let home = tempfile::tempdir().unwrap();
+    let fans_file = paths::fans_path(home.path());
+    let original = b"schema_version = 1\nactive_profile = \"Quiet\"\nthis line is not toml\n";
+    fs::write(&fans_file, original).unwrap();
+    // The chip is confirmed, so the save path really writes to the chip and the file.
+    store::save_chip_state(&paths::chip_path(home.path()), &store::ChipState::confirmed(MSI_ALT1_MAP.name)).unwrap();
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Arc::new(Mutex::new(Vec::new())), fail: false }));
+    let install = tempfile::tempdir().unwrap();
+    let mut core = build_core(&boot, deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path()));
+    assert_eq!(core.fans.status().active_profile, "Default", "the service starts from defaults");
+
+    core.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, Instant::now()).unwrap();
+
+    let copy = fans_file.with_file_name("fans.toml.corrupt");
+    assert_eq!(fs::read(&copy).unwrap(), original, "the unreadable file's bytes are kept beside it");
+    assert_ne!(fs::read(&fans_file).unwrap(), original, "the fan save really did replace the file");
+}
+
+/// A `chip.toml` that will not parse is copied aside at startup, before the service runs on an
+/// unconfirmed map. A later save must not be the first thing that keeps the bytes.
+#[test]
+fn a_malformed_chip_toml_is_copied_aside_before_defaults_are_used() {
+    let home = tempfile::tempdir().unwrap();
+    let chip_file = paths::chip_path(home.path());
+    let original = b"schema_version = 1\nheader_overrides = \"not a map\"\n";
+    fs::write(&chip_file, original).unwrap();
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Arc::new(Mutex::new(Vec::new())), fail: false }));
+    let install = tempfile::tempdir().unwrap();
+    let core = build_core(&boot, deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path()));
+    assert!(!core.fans.writes_allowed(), "the channel map starts unconfirmed");
+
+    let copy = chip_file.with_file_name("chip.toml.corrupt");
+    assert_eq!(fs::read(&copy).unwrap(), original, "the unreadable file's bytes are kept beside it");
+}
+
+/// The one chip.toml save path that ignored a parse error: `--confirm-channel-map` read the
+/// file with `.ok()` and wrote over it. It copies an unreadable file aside first.
+#[test]
+fn a_malformed_chip_toml_is_copied_aside_before_a_confirmation_replaces_it() {
+    let home = tempfile::tempdir().unwrap();
+    let chip_file = paths::chip_path(home.path());
+    let original = b"schema_version = 1\nheader_overrides = \"not a map\"\n";
+    fs::write(&chip_file, original).unwrap();
+
+    let existing = crate::app::load_chip_before_confirm(&chip_file).unwrap();
+
+    assert!(existing.is_none(), "nothing was read from the unreadable file");
+    let copy = chip_file.with_file_name("chip.toml.corrupt");
+    assert_eq!(fs::read(&copy).unwrap(), original, "the unreadable file's bytes are kept beside it");
 }
