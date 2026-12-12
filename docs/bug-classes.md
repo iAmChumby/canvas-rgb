@@ -470,6 +470,49 @@ or acts as if a step worked without checking that it did.
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board colour is what recovers the
   board (#312), and the colour write that follows reports `Io`.
+- [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
+  file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
+  daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
+  `effects.json`, `displays.json`, `peripherals.json`, `stacks.json`, `patterns.json` and
+  `fans.last.toml`. Fixed: `paths::read_checked` is the only read path
+  (`crates/canvas-daemon/src/paths.rs`); it returns the error for anything but `NotFound`. The
+  store holds an unreadable file as blocked (`Store::blocked`) and every save refuses with the
+  file named, as `lights.json`/`scenes.json` already did; the stacks and patterns stores refuse
+  too, and so does the daemon's copy of `fans.last.toml` (the fan change itself still reaches
+  the service). The block is set only at load, so a file blocked at start stays blocked until
+  the daemon restarts. The API token is regenerated on purpose when it cannot be read: it holds
+  no user data, and exiting would leave the user with no lights. Tests:
+  `an_unreadable_file_is_left_alone_and_its_save_refuses` (`storage.rs`),
+  `the_first_run_leaves_an_unreadable_zones_file_alone` (`tests/scenes.rs`),
+  `an_unreadable_fans_last_file_is_not_written_over` (`tests/api.rs`),
+  `an_unreadable_patterns_file_is_not_written_over` (`patterns.rs`) and
+  `an_unreadable_stacks_file_is_not_written_over` (`stacks.rs`); red on the old swallow,
+  green after. **The rule:** an error from reading a file is never "no file", except the API
+  token, which is a secret the daemon can replace.
+- A file that cannot be used is replaced by defaults, and the defaults are saved over it.
+  [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
+  `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
+  `ChipState::unconfirmed()` (`crates/canvas-svc/src/app.rs`). The next fan save then wrote the
+  defaults over the file, so the user's profiles, curves, hot limits and header overrides were
+  gone. Fixed: before defaults are used, the unreadable file is copied beside itself as
+  `<name>.corrupt` (then `.corrupt.1`, and so on, so an earlier copy is never overwritten;
+  `store::set_aside`) and the copy's path is logged. The copy is made through the store's
+  `write_atomic` inside the secured home, so SYSTEM owns it like the service's other files. The
+  original is left in place: the service never deletes or renames anything under its home. The one
+  chip.toml save path that ignored a parse error, `--confirm-channel-map`, now copies the file
+  aside before it replaces it. If the copy cannot be made, every save to that file is refused
+  for the rest of the run with a `StoreError::Refused`, and the chip keeps working from
+  memory. Regression tests:
+  `a_malformed_fans_toml_is_copied_aside_before_a_fan_save_overwrites_it` and
+  `a_malformed_chip_toml_is_copied_aside_before_defaults_are_used` (`app_tests.rs`), the
+  confirmation path (`a_malformed_chip_toml_is_copied_aside_before_a_confirmation_replaces_it`),
+  the refusal guards (`fans_tests.rs`) and the copy naming (`store.rs`). Sibling search in
+  `canvas-svc`: `bios-state.json` also falls back to `BiosState::default()` on a parse error and
+  is saved later, but it is an internal crash-restore record rebuilt from the live chip before
+  every manual write, and startup restores BIOS regardless, so no user data is lost; left.
+  `safe-start.json` falls back to `Persisted::default()` and is saved later; its read and parse
+  errors are issue #638, left there. The update marker and `svc-run.json` are never defaulted
+  over: a failed read is an error.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
@@ -1048,6 +1091,22 @@ happens on a thread the rest of the daemon needs.
   bound and sees the client close the pipe; `POST /api/v1/diag/fail-sensor` answers 503 at the
   bound against a link that never answers; and a source scan fails with `file:line` when daemon
   code calls `pipe_client::exchange_unbounded` outside `PipeClient::request`.
+- [#630](https://github.com/iAmChumby/canvas-rgb/issues/630): a WebSocket send nothing bounds.
+  `crates/canvas-daemon/src/api/preview.rs` (`run`) sent both the stack and main preview binary
+  frames and the 1013 refusal close frame with unbounded `socket.send(...).await` while holding
+  `Session` (`stack_subs`, `preview_subs` and the engine's preview sink), whereas `run_lights`
+  and `run_group` in the same file already used `send_in_time` (`app.scene.feed.send_timeout()`,
+  `LIGHT_FEED_SEND_TIMEOUT`). An editor window that stopped reading held the stack preview sink
+  and refused every new stack preview with 1013 ("another stack preview is open; close it
+  first"). Fixed: `run` sends frames through `send_in_time` and ends the session when the
+  timeout runs out, and the 1013 refusal drops `_session` before sending through `send_in_time`.
+  Every `socket.send` in `crates/canvas-daemon/src/api/preview.rs` now goes through
+  `send_in_time`; the three `socket.recv()` arms in `tokio::select!` (`run`, `run_lights`,
+  `run_group`) are read waits paired with bounded sends and stay unbounded so an idle preview
+  stays open. Tests (`crates/canvas-daemon/tests/stacks.rs`, paused clock):
+  `a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens`,
+  `a_refused_stack_preview_socket_that_never_reads_does_not_hold_the_session`, and
+  `a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks`.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 

@@ -1058,6 +1058,77 @@ async fn the_sized_jargb_headers_join_the_first_run_scene() {
     );
 }
 
+/// #626: a `zones.json` that exists but could not be read at start is not written over by the
+/// first run's sizing. The block is set at load, so it stands even once the file can be read
+/// again, until the daemon restarts.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_first_run_leaves_an_unreadable_zones_file_alone() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TempHome::new();
+    let mut header = device("fake:MSI B850 Mystic Light");
+    header.name = "MSI B850 Mystic Light".into();
+    header.zones[0].name = "JARGB1".into();
+    header.zones[0].led_count = 0;
+    header.zones[0].min_leds = 0;
+    header.zones[0].max_leds = 0;
+
+    // The owner's zone sizes. They cannot be read at load, because the file is held.
+    let zones_path = home.path.join(canvas_proto::config::ZONES_FILE);
+    std::fs::write(&zones_path, b"the owner's zone sizes").expect("the file is written");
+    let before = std::fs::read(&zones_path).expect("the file is read");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&zones_path)
+        .expect("the file is held");
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(
+        store.blocked.contains(canvas_proto::config::ZONES_FILE),
+        "the file that could not be read is held as blocked"
+    );
+    // The file can be read again, but the block stands until the daemon restarts.
+    drop(held);
+
+    let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {
+        fps: 30,
+        power: canvas_proto::api::Power::Running,
+        brightness: 100,
+        warmth: canvas_proto::consts::WARMTH_OFF,
+    });
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let adapter = FakeAdapter::default();
+    *adapter.devices.lock().unwrap() = vec![header.clone()];
+    let mut app = App::new(
+        store,
+        engine,
+        Box::new(adapter),
+        TOKEN.to_string(),
+        "0.0.0-test".to_string(),
+        tx,
+    );
+    app.user_effects = Arc::new(canvas_daemon::user_effects::UserEffects::with_stock(
+        fake_builder(),
+        &[("mine", MINE)],
+    ));
+    let app = Arc::new(app);
+    *app.devices.write().await = vec![header.clone()];
+
+    // The first run sizes the header. The sizing holds in memory, and nothing is written.
+    let counts = canvas_daemon::first_run::JargbCounts {
+        source: canvas_daemon::first_run::CountSource::Unknown,
+        counts: vec![12],
+    };
+    let sized = canvas_daemon::first_run::size_headers(&app, &[header.clone()], &counts).await;
+    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+
+    assert_eq!(
+        std::fs::read(&zones_path).expect("the file is read"),
+        before,
+        "zones.json is byte for byte what it was"
+    );
+}
+
 /// A draft on one group keeps the capture the other groups need: the captures are set, not
 /// merged, so the needs of every group the engine holds have to be in them.
 #[tokio::test]
