@@ -84,6 +84,30 @@ APIs, so the tests pass.
   messages" (Window Features, Message-Only Windows); that is the likely cause but is UNKNOWN until one
   real sleep logs `reason="suspend"` and `reason="resume"` (the first-notification line alone also fires for display-state changes, so it settles nothing). The display-state notifications were never
   handled before; they are registered and logged now, and acting on them is a follow-up. See also `cause:sleep-state`.
+- [#641](https://github.com/iAmChumby/canvas-rgb/issues/641): the editor window let WebView2's own
+  browser behaviour show through. A right-click on a link offered the browser's menu ("Open link
+  in new window", "Save link as", "Copy link"), "Open link in new window", Ctrl/Shift/middle-click,
+  `target="_blank"` and `window.open` opened a bare WebView2 window, a plain click on an outside
+  link navigated the editor away, links and images could be dragged out, and the browser's keys
+  and Ctrl+wheel still reloaded, printed, found and zoomed. `app/src-tauri/src/editor.rs` built the
+  window with no policy. Fixed at the window and at the page: `editor::window_action` is the one
+  rule — the editor's own origin (`http(s)://tauri.localhost`, `tauri://localhost`) stays, any
+  other http/https address goes to the default browser through the opener plugin, and every other
+  scheme (`file:`, `javascript:`, `data:`, `mailto:`, `about:`, …) is refused. The builder wires it
+  to `on_navigation` and to `on_new_window`, which always answers `NewWindowResponse::Deny`; it
+  turns zoom hotkeys off and keeps devtools off in release builds, and `harden_webview` turns the
+  WebView2 status bar and zoom control off through the controller's own settings.
+  `app/web/src/lib/browserGuard.ts`, installed once by the shell in the Tauri host only, refuses
+  the context menu everywhere except text fields (so Cut/Copy/Paste stays native), refuses link
+  and image drags, and refuses F5, Ctrl+R, Ctrl+Shift+R, Ctrl+P, Ctrl+F, Ctrl+G, Ctrl+U, Ctrl+S,
+  Ctrl+wheel, Ctrl+plus/minus/0 and Alt+Left/Right without taking the editor's own keys.
+  Tests: `editor::tests` in `app/src-tauri/src/editor.rs` (own origin, an outside page, every
+  refused scheme, a spoofed host, a source scan that fails when the builder stops wiring the
+  policy, and a window built on the mock runtime) and
+  `app/web/src/lib/__tests__/browserGuard.test.ts`. The webview's own
+  `AreBrowserAcceleratorKeysEnabled` switch needs a direct `webview2-com` dependency, which the
+  ledger does not allow, so the browser keys are refused in the page; whether WebView2 honours
+  `preventDefault` for every accelerator key is UNKNOWN until one real press in the window.
 - **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is

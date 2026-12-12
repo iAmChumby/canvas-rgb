@@ -1,0 +1,88 @@
+// The editor is an application, not a browser (#641). WebView2 still offers its own browser
+// behaviour inside the window: a context menu with "Open link in new window" and "Save link as",
+// link and image drags, and the browser's keys and zoom. The window's own policy
+// (`app/src-tauri/src/editor.rs`) turns an outside address into a default-browser open and
+// refuses a new window; this guard covers what a page can still see.
+//
+// It is installed once, at the app's root, and only in the Tauri host: the browser demo keeps
+// every browser behaviour it has, because there it is a page in a browser.
+//
+// Text fields keep the native menu (Cut, Copy, Paste): the guard steps aside for an input, a
+// textarea or a contenteditable. Everything else — links, images, labels, empty space — gets no
+// menu. The webview-level context-menu switch is deliberately left on: it would also take the
+// native menu away from a text field, and a page cannot put it back.
+
+import { tauriHost } from "@/lib/host";
+
+/** A field that owns the native Cut / Copy / Paste menu. */
+const EDITABLE =
+  'input, textarea, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
+
+/** True when the event happened in a text field. */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(EDITABLE) !== null;
+}
+
+/** Ctrl (or Cmd) with one of these letters is a browser command, never an editor shortcut. */
+const BROWSER_CTRL_KEYS = new Set(["r", "p", "f", "g", "u", "s"]);
+
+/** Ctrl (or Cmd) with one of these keys changes the browser's zoom. */
+const ZOOM_KEYS = new Set(["+", "=", "-", "_", "0"]);
+
+/**
+ * Whether a key is one the browser owns. The editor's own keys (Ctrl+K, Ctrl+Z, Ctrl+Shift+Z,
+ * Ctrl+Y, Ctrl+D, Ctrl+A, the clipboard keys and every bare key) are not in these sets.
+ */
+export function isBrowserKey(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): boolean {
+  if (event.key === "F5") return true;
+  if (event.altKey && !event.ctrlKey && !event.metaKey) {
+    return event.key === "ArrowLeft" || event.key === "ArrowRight";
+  }
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  return BROWSER_CTRL_KEYS.has(event.key.toLowerCase()) || ZOOM_KEYS.has(event.key);
+}
+
+let remove: (() => void) | null = null;
+
+/**
+ * Installs the guard and returns the function that removes it. In a plain browser it installs
+ * nothing and returns a no-op. Calling it again while it is installed returns the same remover.
+ */
+export function installBrowserGuard(): () => void {
+  if (typeof window === "undefined" || tauriHost() === null) return () => undefined;
+  if (remove) return remove;
+
+  const onContextMenu = (event: MouseEvent) => {
+    // A text field's menu is the native Cut / Copy / Paste; every other target gets none.
+    if (!isEditableTarget(event.target)) event.preventDefault();
+  };
+
+  const onDragStart = (event: DragEvent) => {
+    // A link dragged out of the window leaves a file or a shortcut behind; an image drag is the
+    // browser's own "save image" gesture. The app's own drags are pointer drags, not HTML5 ones.
+    if (event.target instanceof Element && event.target.closest("a[href], img")) event.preventDefault();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (isBrowserKey(event)) event.preventDefault();
+  };
+
+  const onWheel = (event: WheelEvent) => {
+    if (event.ctrlKey) event.preventDefault();
+  };
+
+  document.addEventListener("contextmenu", onContextMenu);
+  document.addEventListener("dragstart", onDragStart);
+  window.addEventListener("keydown", onKeyDown);
+  // Not passive: a passive listener cannot stop the browser's Ctrl+wheel zoom.
+  window.addEventListener("wheel", onWheel, { passive: false });
+
+  remove = () => {
+    document.removeEventListener("contextmenu", onContextMenu);
+    document.removeEventListener("dragstart", onDragStart);
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("wheel", onWheel);
+    remove = null;
+  };
+  return remove;
+}
