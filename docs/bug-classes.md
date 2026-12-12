@@ -445,6 +445,19 @@ or acts as if a step worked without checking that it did.
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board colour is what recovers the
   board (#312), and the colour write that follows reports `Io`.
+- [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
+  file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
+  daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
+  `effects.json`, `displays.json`, `peripherals.json`, `stacks.json`, `patterns.json`,
+  `fans.last.toml` and the API token. Fixed: `paths::read_checked` is the only read path
+  (`crates/canvas-daemon/src/paths.rs`); it returns the error for anything but `NotFound`. The
+  store holds an unreadable file as blocked (`Store::blocked`) and every save refuses with the
+  file named, as `lights.json`/`scenes.json` already did; the stacks and patterns stores refuse
+  too; the API token is refused instead of regenerated. Tests: `an_unreadable_file_is_left_alone_and_its_save_refuses`
+  (`storage.rs`), `an_unreadable_token_file_is_not_regenerated_over` (`token.rs`),
+  `an_unreadable_patterns_file_is_not_written_over` (`patterns.rs`) and
+  `an_unreadable_stacks_file_is_not_written_over` (`stacks.rs`); red on the old swallow,
+  green after. **The rule:** an error from reading a file is never "no file".
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
