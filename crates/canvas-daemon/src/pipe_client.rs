@@ -15,6 +15,32 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 /// How long to wait between reconnect attempts while the service is down.
 pub const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 
+/// The longest one pipe exchange may take before the daemon gives up on it (issue #628).
+///
+/// A healthy service answers in milliseconds. Its slowest ordinary answer is a fan write:
+/// one header's readback may hold the core lock for `READBACK_SETTLE` (3 s,
+/// `crates/canvas-svc/src/fans.rs`), and the service's test for #129 measures two stuck
+/// headers holding it for 6 s. The fans writers already give up at 5 s
+/// (`state::FANS_LOCK_PIPE_LIMIT`, #225), so 10 s clears that measured case with margin and
+/// still ends a stalled service within one heartbeat. A timed-out connection is closed; the
+/// caller's next pass reconnects.
+pub const EXCHANGE_LIMIT: Duration = Duration::from_secs(10);
+
+/// The longest an update install may take (issue #628). The service reads and stages the
+/// installer, up to 256 MiB (`canvas-svc::update_install::MAX_INSTALLER_BYTES`), before it
+/// answers; the tray gives the daemon's route 120 s
+/// (`app/src-tauri/src/update/service.rs`), so the daemon answers before the tray gives up.
+pub const INSTALL_EXCHANGE_LIMIT: Duration = Duration::from_secs(110);
+
+/// The bound for one request: an update install stages a file; every other request is a fan
+/// read or write, a sensor toggle, a safe-start switch or the quit notice.
+pub fn limit_for(request: &PipeRequest) -> Duration {
+    match request {
+        PipeRequest::InstallUpdate { .. } => INSTALL_EXCHANGE_LIMIT,
+        _ => EXCHANGE_LIMIT,
+    }
+}
+
 /// The pipe name, from the spine.
 pub const PIPE_NAME: &str = canvas_proto::pipe::PIPE_NAME;
 
@@ -26,34 +52,76 @@ pub const PIPE_QOS: u32 = windows::Win32::Storage::FileSystem::SECURITY_IMPERSON
 
 /// A connected pipe client.
 pub struct PipeClient {
-    pipe: NamedPipeClient,
+    /// The open connection, or `None` once a timeout has closed it. A closed client is never
+    /// reused: a late answer to the timed-out request would be read as the next response.
+    pipe: Option<NamedPipeClient>,
 }
 
 impl PipeClient {
     /// Opens the pipe. Fails when the service is not listening.
     pub async fn connect() -> std::io::Result<Self> {
-        let pipe = ClientOptions::new().security_qos_flags(PIPE_QOS).open(PIPE_NAME)?;
-        Ok(Self { pipe })
+        Self::connect_named(PIPE_NAME).await
     }
 
-    /// Sends one request and reads one response.
+    /// Opens the pipe with `name`. `connect` uses the spine's name; the tests give a private
+    /// name to their in-process fake service.
+    pub async fn connect_named(name: &str) -> std::io::Result<Self> {
+        let pipe = ClientOptions::new().security_qos_flags(PIPE_QOS).open(name)?;
+        Ok(Self { pipe: Some(pipe) })
+    }
+
+    /// Sends one request and reads one response, bounded by [`limit_for`] (issue #628).
+    ///
+    /// On a timeout the connection is dropped, so the caller's next pass reconnects and a late
+    /// answer can never be read as the answer to another request. Every caller goes through
+    /// this method; the raw exchange below is crate-visible only for the guard, and the source
+    /// scan in `tests/pipe_timeouts.rs` fails with `file:line` when anything else calls it.
     pub async fn request(&mut self, request: &PipeRequest) -> Result<PipeResponse, PipeError> {
-        let frame = encode(request).map_err(PipeError::Frame)?;
-        if frame.len() as u32 > MAX_FRAME {
-            return Err(PipeError::Frame(canvas_proto::pipe::FrameError::TooLarge(frame.len() as u32)));
+        let limit = limit_for(request);
+        if self.pipe.is_none() {
+            return Err(PipeError::Timeout(limit));
         }
-        self.pipe.write_all(&frame).await.map_err(PipeError::Io)?;
-        self.pipe.flush().await.map_err(PipeError::Io)?;
-
-        let mut prefix = [0u8; 4];
-        self.pipe.read_exact(&mut prefix).await.map_err(PipeError::Io)?;
-        let len = decode_len(prefix).map_err(PipeError::Frame)? as usize;
-        let mut body = vec![0u8; len];
-        if len > 0 {
-            self.pipe.read_exact(&mut body).await.map_err(PipeError::Io)?;
+        match tokio::time::timeout(limit, exchange_unbounded(self, request)).await {
+            Ok(answer) => answer,
+            Err(_) => {
+                self.pipe = None;
+                tracing::debug!(limit = ?limit, "the service did not answer in time; the connection was closed");
+                Err(PipeError::Timeout(limit))
+            }
         }
-        serde_json::from_slice(&body).map_err(PipeError::Json)
     }
+}
+
+/// One frame out and one frame back.
+///
+/// Unbounded on purpose: [`PipeClient::request`] is its only caller and applies the bound.
+/// A source scan in `tests/pipe_timeouts.rs` fails with `file:line` when daemon code calls this
+/// directly or makes it `pub` (rather than `pub(crate)`).
+pub(crate) async fn exchange_unbounded(
+    client: &mut PipeClient,
+    request: &PipeRequest,
+) -> Result<PipeResponse, PipeError> {
+    let Some(pipe) = client.pipe.as_mut() else {
+        return Err(PipeError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotConnected,
+            "the pipe client is closed",
+        )));
+    };
+    let frame = encode(request).map_err(PipeError::Frame)?;
+    if frame.len() as u32 > MAX_FRAME {
+        return Err(PipeError::Frame(canvas_proto::pipe::FrameError::TooLarge(frame.len() as u32)));
+    }
+    pipe.write_all(&frame).await.map_err(PipeError::Io)?;
+    pipe.flush().await.map_err(PipeError::Io)?;
+
+    let mut prefix = [0u8; 4];
+    pipe.read_exact(&mut prefix).await.map_err(PipeError::Io)?;
+    let len = decode_len(prefix).map_err(PipeError::Frame)? as usize;
+    let mut body = vec![0u8; len];
+    if len > 0 {
+        pipe.read_exact(&mut body).await.map_err(PipeError::Io)?;
+    }
+    serde_json::from_slice(&body).map_err(PipeError::Json)
 }
 
 /// Why a pipe exchange failed.
@@ -65,6 +133,9 @@ pub enum PipeError {
     Frame(#[from] canvas_proto::pipe::FrameError),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
+    /// The service did not answer within the bound, and the connection was closed.
+    #[error("the service did not answer within {0:?}")]
+    Timeout(Duration),
 }
 
 /// One request to the service and its answer. The daemon's [`App`] holds one of these, so
@@ -99,7 +170,9 @@ pub const FIRST_HELLO_LIMIT: Duration = Duration::from_secs(2);
 /// Reads the mode the service chose for this run from its first `Hello`, before anything is
 /// restored or played. A failed, late or different answer decides nothing: the run starts
 /// normally, and the reconnect loop hands the next answer to [`apply_hello`].
-pub async fn read_start_decision(app: &std::sync::Arc<crate::state::App>) -> canvas_proto::api::SafeStartMode {
+pub async fn read_start_decision(
+    app: &std::sync::Arc<crate::state::App>,
+) -> canvas_proto::api::SafeStartMode {
     let hello = PipeRequest::Hello {
         protocol: canvas_proto::pipe::PROTOCOL_VERSION,
         daemon_pid: std::process::id(),
@@ -135,6 +208,24 @@ pub async fn apply_hello(
     }
 }
 
+/// Sends one request through the app's [`PipeLink`], bounded by [`limit_for`] (issue #628).
+///
+/// The real link is [`ServicePipe`], whose own client is bounded as well; this outer bound also
+/// covers a fake link and makes a whole route answer inside one bound, `Hello` included.
+async fn exchange_within(
+    app: &std::sync::Arc<crate::state::App>,
+    request: &PipeRequest,
+) -> Result<PipeResponse, PipeError> {
+    let limit = limit_for(request);
+    match tokio::time::timeout(limit, app.pipe.exchange(request)).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            tracing::warn!(limit = ?limit, "the service did not answer in time; the exchange was dropped");
+            Err(PipeError::Timeout(limit))
+        }
+    }
+}
+
 /// Sends one request to the service through the app's pipe.
 ///
 /// A missing pipe is reported as an error, which the API turns into 503
@@ -143,10 +234,22 @@ pub async fn send(
     app: &std::sync::Arc<crate::state::App>,
     request: &PipeRequest,
 ) -> Result<PipeResponse, PipeError> {
-    let response = app.pipe.exchange(request).await?;
+    let response = exchange_within(app, request).await?;
     // The pipe answered, so the service is up.
     app.service_down_ms.store(0, std::sync::atomic::Ordering::SeqCst);
     Ok(response)
+}
+
+/// Asks a freshly connected client for the fan status, as the fan poller does: greet the
+/// service with `Hello`, then ask for `FanStatus`. Both frames are bounded by
+/// [`PipeClient::request`]; on an error the caller drops the client and connects again.
+pub async fn fan_poll(client: &mut PipeClient) -> Result<PipeResponse, PipeError> {
+    let hello = PipeRequest::Hello {
+        protocol: canvas_proto::pipe::PROTOCOL_VERSION,
+        daemon_pid: std::process::id(),
+    };
+    client.request(&hello).await?;
+    client.request(&PipeRequest::FanStatus).await
 }
 
 /// Tells the service the daemon is quitting on purpose, so it does not restart it (G3).
@@ -155,7 +258,7 @@ pub async fn send(
 pub async fn notify_quitting(app: &std::sync::Arc<crate::state::App>) {
     // Through the app's pipe like every other request, never a direct connection: a fakes-mode
     // daemon has an in-process fake there and must never reach the real service (#199).
-    if let Err(e) = app.pipe.exchange(&PipeRequest::DaemonQuitting).await {
+    if let Err(e) = exchange_within(app, &PipeRequest::DaemonQuitting).await {
         tracing::debug!(error = %e, "the service pipe is not up or did not acknowledge the quit; nothing to tell");
     }
 }
