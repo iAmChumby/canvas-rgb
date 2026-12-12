@@ -388,7 +388,10 @@ pub async fn size_headers(
         }
     }
     {
-        let home = app.store.read().await.home.clone();
+        let (home, writable) = {
+            let store = app.store.read().await;
+            (store.home.clone(), store.ensure_writable(canvas_proto::config::ZONES_FILE))
+        };
         let mut guard = app.zones.write().await;
         for (device, zones) in &sizes {
             guard.entry(device.clone()).or_default().extend(zones.clone());
@@ -397,12 +400,22 @@ pub async fn size_headers(
             schema_version: canvas_proto::config::ZONES_SCHEMA,
             sizes: guard.clone(),
         };
-        // On a blocking thread: the write syncs to disk (#241).
-        let (path, to_write) = (home.join(canvas_proto::config::ZONES_FILE), file.clone());
-        let written = tokio::task::spawn_blocking(move || crate::storage::write_json(&path, &to_write))
-            .await
-            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
-        crate::logging::warn_if_err("the first run could not save the zone sizes", written);
+        // A `zones.json` that exists but could not be read at start is left alone (#626). The
+        // sizing still applies in memory, so the headers light up; the store refuses its own save.
+        match writable {
+            Err(error) => {
+                tracing::warn!(error = %error, "the first run's zone sizes are not saved")
+            }
+            Ok(()) => {
+                // On a blocking thread: the write syncs to disk (#241).
+                let (path, to_write) = (home.join(canvas_proto::config::ZONES_FILE), file.clone());
+                let written =
+                    tokio::task::spawn_blocking(move || crate::storage::write_json(&path, &to_write))
+                        .await
+                        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+                crate::logging::warn_if_err("the first run could not save the zone sizes", written);
+            }
+        }
         drop(guard);
         // The store's copy is what a chain commit and an export write back: keep it in step.
         crate::store_io::store_edit(app, |store| store.zones.sizes = file.sizes).await;
