@@ -17,7 +17,7 @@ use canvas_proto::scene::{
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -27,6 +27,10 @@ use canvas_proto::device::DeviceInfo;
 use crate::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
 use crate::paths;
 use crate::peripherals::{PeripheralsFile, PERIPHERALS_FILE, PERIPHERALS_SCHEMA};
+
+/// The daemon's copy of the last fan config it pushed to the service. Only the daemon writes it,
+/// and only `Store::load_from` decides whether it can be read (`Store::blocked`).
+pub const FANS_LAST_FILE: &str = "fans.last.toml";
 
 /// A test-only gate in the atomic writer (#241).
 ///
@@ -211,15 +215,17 @@ pub fn write_toml<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
 
 /// Reads and parses a JSON or TOML file.
 ///
-/// A missing file yields `Ok(None)`. A file that parses but has the wrong schema version
-/// yields `Ok(None)` too: the caller starts from defaults and the file is snapshotted
-/// first. A file that does not parse is moved aside as `*.corrupt` and logged at ERROR.
+/// A missing file yields `Ok(None)`. A file that exists but cannot be read yields `Err`: it is
+/// never treated as missing, because the caller would then save a default over it (#626). A file
+/// that parses but has the wrong schema version yields `Ok(None)` too: the caller starts from
+/// defaults and the file is snapshotted first. A file that does not parse is moved aside as
+/// `*.corrupt` and logged at ERROR.
 pub fn read_parsed<T: DeserializeOwned + SchemaVersioned>(
     path: &Path,
     schema_version: u32,
     expected: &str,
 ) -> Result<Option<T>, StorageError> {
-    let Some(bytes) = paths::read_optional(path) else {
+    let Some(bytes) = paths::read_checked(path)? else {
         return Ok(None);
     };
     parse_bytes(path, &bytes, schema_version, expected)
@@ -277,8 +283,8 @@ enum Loaded<T> {
 }
 
 /// [`read_parsed`] for the scenes files: tells absent from unreadable, and logs the path of a
-/// read error. [`paths::read_optional`], which maps every error to "absent", stays as it is for
-/// the other files.
+/// read error. Every daemon file read tells absent from unreadable the same way
+/// ([`paths::read_checked`]); this one also keeps the file's bytes out of the store.
 fn load_checked<T: DeserializeOwned + SchemaVersioned>(
     path: &Path,
     schema_version: u32,
@@ -305,13 +311,45 @@ fn load_checked<T: DeserializeOwned + SchemaVersioned>(
     }
 }
 
+/// [`read_parsed`] for a store file: a read error is logged with the path and the file is
+/// recorded as blocked, so its save refuses, instead of the store starting from defaults and
+/// writing them over it (#626).
+fn read_or_block<T: DeserializeOwned + SchemaVersioned>(
+    path: &Path,
+    schema_version: u32,
+    name: &'static str,
+    blocked: &mut BTreeSet<&'static str>,
+) -> Option<T> {
+    match read_parsed(path, schema_version, name) {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::error!(
+                path = %path.display(), error = %e,
+                "{name} exists but could not be read; it is left alone and nothing is written over it"
+            );
+            blocked.insert(name);
+            None
+        }
+    }
+}
+
 /// Reads `layouts.json` for the 0.14.0 migration, and only for it.
 ///
 /// The file is never written and never moved aside: one log line (with the file's name, never the
 /// absolute path) says why it was not a source, and the scenes start from the first-run migration.
 /// `None` when it is absent, unreadable or from another schema.
 fn read_layouts_read_only(path: &Path) -> Option<LayoutsFile> {
-    let bytes = paths::read_optional(path)?;
+    let bytes = match paths::read_checked(path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::error!(
+                file = LAYOUTS_FILE, error = %e,
+                "layouts.json could not be read; it is not migrated and is left as it is"
+            );
+            return None;
+        }
+    };
     match serde_json::from_slice::<LayoutsFile>(&bytes) {
         Ok(value) if value.schema_version == LAYOUTS_SCHEMA => Some(value),
         Ok(value) => {
@@ -413,7 +451,7 @@ pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
         canvas_proto::pattern::PATTERNS_FILE,
         DISPLAYS_FILE,
         PERIPHERALS_FILE,
-        "fans.last.toml",
+        FANS_LAST_FILE,
     ];
     for name in keep {
         let src = home.join(name);
@@ -513,6 +551,11 @@ pub struct Store {
     /// `scenes.json` (or the `layouts.json` it would migrate from) exists but could not be read at
     /// load. It is never written over.
     pub scenes_blocked: bool,
+    /// The other files (`config.toml`, `zones.json`, `effects.json`, `displays.json`,
+    /// `peripherals.json`, `fans.last.toml`) that exist but could not be read at load. Each one's
+    /// save refuses rather than write a default over it (#626). The block is set only at load, so
+    /// it stays until the daemon restarts.
+    pub blocked: BTreeSet<&'static str>,
     /// A failed save of `lights.json` after new lights were found is logged once (while the
     /// migration is pending every list would otherwise repeat it); a success clears it.
     pub lights_save_warned: bool,
@@ -584,6 +627,7 @@ impl Default for Store {
             scenes_pending: None,
             lights_blocked: false,
             scenes_blocked: false,
+            blocked: BTreeSet::new(),
             lights_save_warned: false,
             zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
@@ -641,37 +685,32 @@ impl Store {
         let peripherals = home.join(PERIPHERALS_FILE);
         let _ = std::fs::create_dir_all(&home);
 
+        let mut blocked = BTreeSet::new();
         let config_value: Option<ConfigFile> =
-            read_parsed(&config, CONFIG_SCHEMA, "config.toml")
-                .unwrap_or_else(|e| {
-                    tracing::error!(error = %e, "config.toml could not be read");
-                    None
-                })
-                .map(|mut c: ConfigFile| {
+            read_or_block(&config, CONFIG_SCHEMA, CONFIG_FILE, &mut blocked).map(
+                |mut c: ConfigFile| {
                     clamp_settings(&mut c.settings);
                     c
-                });
+                },
+            );
         let layouts_value: Option<LayoutsFile> = read_layouts_read_only(&layouts);
-        let zones_value: Option<ZonesFile> = read_parsed(&zones, ZONES_SCHEMA, "zones.json")
-            .unwrap_or_else(|e| {
-                tracing::error!(error = %e, "zones.json could not be read");
-                None
-            });
+        let zones_value: Option<ZonesFile> =
+            read_or_block(&zones, ZONES_SCHEMA, ZONES_FILE, &mut blocked);
         let effects_value: Option<EffectsFile> =
-            read_parsed(&effects, EFFECTS_SCHEMA, "effects.json").unwrap_or_else(|e| {
-                tracing::error!(error = %e, "effects.json could not be read");
-                None
-            });
+            read_or_block(&effects, EFFECTS_SCHEMA, EFFECTS_FILE, &mut blocked);
         let displays_value: Option<DisplaysFile> =
-            read_parsed(&displays, DISPLAYS_SCHEMA, DISPLAYS_FILE).unwrap_or_else(|e| {
-                tracing::error!(error = %e, "displays.json could not be read");
-                None
-            });
+            read_or_block(&displays, DISPLAYS_SCHEMA, DISPLAYS_FILE, &mut blocked);
         let peripherals_value: Option<PeripheralsFile> =
-            read_parsed(&peripherals, PERIPHERALS_SCHEMA, PERIPHERALS_FILE).unwrap_or_else(|e| {
-                tracing::error!(error = %e, "peripherals.json could not be read");
-                None
-            });
+            read_or_block(&peripherals, PERIPHERALS_SCHEMA, PERIPHERALS_FILE, &mut blocked);
+        // The fan config is the daemon's copy of what the service holds. It is read lazily by the
+        // settings export, but its readability is decided here, so the daemon never writes a
+        // default over it until the next start (#626).
+        let _: Option<FansFile> = read_or_block(
+            &home.join(FANS_LAST_FILE),
+            canvas_proto::config::FANS_SCHEMA,
+            FANS_LAST_FILE,
+            &mut blocked,
+        );
 
         let lights_value: Loaded<LightsFile> = load_checked(&home.join(LIGHTS_FILE), LIGHTS_SCHEMA, LIGHTS_FILE);
         let scenes_value: Loaded<ScenesFile> = load_checked(&home.join(SCENES_FILE), SCENES_SCHEMA, SCENES_FILE);
@@ -683,6 +722,7 @@ impl Store {
             scenes_pending: None,
             lights_blocked: false,
             scenes_blocked: false,
+            blocked,
             lights_save_warned: false,
             zones: zones_value.unwrap_or_else(|| Store::default().zones),
             effects: effects_value.unwrap_or_else(|| Store::default().effects),
@@ -1033,7 +1073,20 @@ impl Store {
         new_lights.len()
     }
 
+    /// Refuses a file that exists but could not be read at load: its in-memory value is a
+    /// default, and writing it would replace data that is still on disk. `pub(crate)` so a route
+    /// that writes a store file itself (a zone resize, the first run's sizing) checks here first.
+    pub(crate) fn ensure_writable(&self, name: &str) -> std::io::Result<()> {
+        if self.blocked.contains(name) {
+            return Err(std::io::Error::other(format!(
+                "{name} exists but could not be read at start, so it is not written over"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn save_config(&self) -> std::io::Result<()> {
+        self.ensure_writable(CONFIG_FILE)?;
         write_toml(&self.home.join(CONFIG_FILE), &self.config)
     }
 
@@ -1131,18 +1184,22 @@ impl Store {
     }
 
     pub fn save_zones(&self) -> std::io::Result<()> {
+        self.ensure_writable(ZONES_FILE)?;
         write_json(&self.home.join(ZONES_FILE), &self.zones)
     }
 
     pub fn save_displays(&self) -> std::io::Result<()> {
+        self.ensure_writable(DISPLAYS_FILE)?;
         crate::displays::save(&self.home, &self.displays)
     }
 
     pub fn save_peripherals(&self) -> std::io::Result<()> {
+        self.ensure_writable(PERIPHERALS_FILE)?;
         crate::peripherals::save(&self.home, &self.peripherals)
     }
 
     pub fn save_effects(&self) -> std::io::Result<()> {
+        self.ensure_writable(EFFECTS_FILE)?;
         write_json(&self.home.join(EFFECTS_FILE), &self.effects)
     }
 
@@ -1156,14 +1213,23 @@ impl Store {
 }
 
 /// The last fan config the daemon pushed to the service, for export while it is down.
-pub fn save_fans_last(home: &Path, fans: &FansFile) -> std::io::Result<()> {
-    write_toml(&home.join("fans.last.toml"), fans)
+///
+/// `blocked` is whether this file exists but could not be read at load (`Store::blocked`): the
+/// daemon's copy is a mirror of the service's config, so a refusal leaves the file alone and the
+/// fan change itself still reaches the service (#626).
+pub fn save_fans_last(home: &Path, fans: &FansFile, blocked: bool) -> std::io::Result<()> {
+    if blocked {
+        return Err(std::io::Error::other(format!(
+            "{FANS_LAST_FILE} exists but could not be read at start, so it is not written over"
+        )));
+    }
+    write_toml(&home.join(FANS_LAST_FILE), fans)
 }
 
-pub fn load_fans_last(home: &Path) -> Option<FansFile> {
-    read_parsed(&home.join("fans.last.toml"), canvas_proto::config::FANS_SCHEMA, "fans.last.toml")
-        .ok()
-        .flatten()
+/// Reads the daemon's copy of the last fan config. A file that exists but cannot be read is an
+/// error, never an empty copy: the caller must not save over it (#626).
+pub fn load_fans_last(home: &Path) -> Result<Option<FansFile>, StorageError> {
+    read_parsed(&home.join(FANS_LAST_FILE), canvas_proto::config::FANS_SCHEMA, FANS_LAST_FILE)
 }
 
 /// Builds the export bundle (G10). `fans` comes from the service when it is up, or from
@@ -1389,19 +1455,31 @@ fn prepared_scenes(
     (lights, scenes, changes)
 }
 
-/// Refuses an import while `lights.json` or `scenes.json` exists but cannot be read.
+/// Refuses an import while a file it would write exists but cannot be read.
 ///
 /// That is exactly the state [`Store::load_from`] holds as blocked (`lights_blocked`,
-/// `scenes_blocked`): the store promises never to write over such a file, and the import writes
-/// both. The check reads nothing and moves nothing; it only asks whether the file can be read.
-fn refuse_unreadable_scenes_files(home: &Path) -> Result<(), ImportError> {
-    for name in [LIGHTS_FILE, SCENES_FILE] {
+/// `scenes_blocked`, `blocked`): the store promises never to write over such a file, and the
+/// import writes them all. The check reads nothing and moves nothing; it only asks whether each
+/// file can be read.
+fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
+    let written = [
+        LIGHTS_FILE,
+        SCENES_FILE,
+        CONFIG_FILE,
+        ZONES_FILE,
+        EFFECTS_FILE,
+        DISPLAYS_FILE,
+        canvas_proto::stack::STACKS_FILE,
+        canvas_proto::pattern::PATTERNS_FILE,
+        FANS_LAST_FILE,
+    ];
+    for name in written {
         match paths::read_checked(&home.join(name)) {
             Err(e) => return Err(ImportError::Blocked(format!("{name} could not be read ({e})"))),
             // A file that is there but does not parse is one the load could not move aside
             // (`Loaded::Unreadable`): the store holds it as blocked, so the import must not write
             // over it either.
-            Ok(Some(text)) => {
+            Ok(Some(text)) if name == LIGHTS_FILE || name == SCENES_FILE => {
                 let parses = if name == LIGHTS_FILE {
                     serde_json::from_slice::<LightsFile>(&text).is_ok()
                 } else {
@@ -1411,7 +1489,7 @@ fn refuse_unreadable_scenes_files(home: &Path) -> Result<(), ImportError> {
                     return Err(ImportError::Blocked(format!("{name} is there but could not be read as a {name}")));
                 }
             }
-            Ok(None) => {}
+            Ok(Some(_)) | Ok(None) => {}
         }
     }
     Ok(())
@@ -1446,7 +1524,7 @@ pub fn import_bundle_rated(
     // `scenes_blocked`); an import must not either. It refuses here, before the snapshot and
     // before the first write, so a machine with a locked or unreadable file is left as it was
     // instead of half imported (§ review 323 B1).
-    refuse_unreadable_scenes_files(home)?;
+    refuse_unreadable_files(home)?;
     validate_bundle_rated(bundle, devices, rated_cpu_max_c, rated_gpu_max_c)?;
     // A snapshot before the import so a bad import is recoverable (G10).
     crate::logging::warn_if_err("the pre-import snapshot could not be taken; the import goes on without one", snapshot(home, "pre-import"));
@@ -1455,7 +1533,7 @@ pub fn import_bundle_rated(
     // current audio_source, whatever the bundle came from (#166).
     // The same goes for the white balance (#50): it is how this machine's LEDs mix, by device.
     let current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
-        .unwrap_or(None)
+        .map_err(|e| ImportError::Blocked(format!("config.toml could not be read ({e})")))?
         .unwrap_or_default();
 
     // The import is a save over the settings that are already there, so their `rev` goes up by one
@@ -1514,7 +1592,9 @@ pub fn import_bundle_rated(
     fans.schema_version = canvas_proto::config::FANS_SCHEMA;
     // The fan profiles are saved over the ones the daemon already had, so each one's `rev` goes up
     // (#473): a Fans page that read the old profile is refused on its next save.
-    let previous_fans = load_fans_last(home).unwrap_or_default();
+    let previous_fans = load_fans_last(home)
+        .map_err(|e| ImportError::Blocked(format!("{FANS_LAST_FILE} could not be read ({e})")))?
+        .unwrap_or_default();
     for profile in &mut fans.profiles {
         let now = previous_fans
             .profiles
@@ -1540,7 +1620,7 @@ pub fn import_bundle_rated(
     // none and leaves none behind. The route validates them before it gets here.
     crate::stacks::write_file(home, &bundle.stacks)?;
     // The daemon keeps its own copy so an export while the service is down still works.
-    write_toml(&home.join("fans.last.toml"), &fans)?;
+    write_toml(&home.join(FANS_LAST_FILE), &fans)?;
     Ok(())
 }
 
@@ -2968,6 +3048,57 @@ power = "running"
             dir.join(SCENES_FILE).is_dir(),
             "the unreadable scenes file was left exactly as it is"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Holds `path` open with every share mode off, so any other open of it fails on Windows.
+    #[cfg(windows)]
+    fn hold_exclusively(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .expect("the file is held")
+    }
+
+    /// #626: a store file that exists but cannot be read is not treated as missing. The store
+    /// holds it as blocked, the save refuses naming it, and its bytes are unchanged.
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_file_is_left_alone_and_its_save_refuses() {
+        let dir = temp_home("unreadable-store");
+        write_toml(&dir.join(CONFIG_FILE), &ConfigFile::default()).unwrap();
+        write_json(&dir.join(ZONES_FILE), &Store::default().zones).unwrap();
+        write_json(&dir.join(EFFECTS_FILE), &Store::default().effects).unwrap();
+        write_json(&dir.join(DISPLAYS_FILE), &DisplaysFile::default()).unwrap();
+        write_json(&dir.join(PERIPHERALS_FILE), &PeripheralsFile::default()).unwrap();
+
+        for name in [CONFIG_FILE, ZONES_FILE, EFFECTS_FILE, DISPLAYS_FILE, PERIPHERALS_FILE] {
+            let path = dir.join(name);
+            let before = std::fs::read(&path).unwrap();
+            let held = hold_exclusively(&path);
+
+            let store = Store::load_from(&dir);
+            assert!(store.blocked.contains(name), "{name} is held as blocked");
+
+            let saved = match name {
+                CONFIG_FILE => store.save_config(),
+                ZONES_FILE => store.save_zones(),
+                EFFECTS_FILE => store.save_effects(),
+                DISPLAYS_FILE => store.save_displays(),
+                _ => store.save_peripherals(),
+            };
+            let error = saved.expect_err("the save refuses an unreadable file");
+            assert!(error.to_string().contains(name), "the refusal names {name}: {error}");
+
+            drop(held);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                before,
+                "{name} is byte for byte what it was"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
