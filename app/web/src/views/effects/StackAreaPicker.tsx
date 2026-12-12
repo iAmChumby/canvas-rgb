@@ -291,7 +291,6 @@ export function StackAreaPicker({
           onPointerMove={move}
           onPointerUp={up}
           onPointerCancel={up}
-          onContextMenu={(event) => event.preventDefault()}
         >
           <g transform={`scale(${view.zoom}) translate(${view.panX} ${view.panY})`}>
             <line className="desk-line" x1={0} y1={190} x2={CANVAS_W} y2={190} />

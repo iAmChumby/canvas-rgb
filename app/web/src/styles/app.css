@@ -141,6 +141,33 @@ html[data-motion="reduced"] *::after {
   min-height: 0;
 }
 
+/* The window is an app, not a page (#641): its chrome — the nav rail, the bars, buttons, chips,
+   segmented controls, labels and menus — is not text to select. Page prose, error messages and
+   readouts keep the browser's own selection, and a field always does (below), so a path, a
+   version or a message can still be copied. */
+.rail,
+.strip,
+.banner,
+.popover,
+button,
+label,
+.chip,
+.seg {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* A field keeps its text selectable, whatever chrome it sits in. */
+input,
+textarea,
+select,
+[contenteditable=""],
+[contenteditable="true"],
+[contenteditable="plaintext-only"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* The signature: a 2 px spectrum line across the top of the window. The only place, with the
    brand ring, that the full RGB sweep appears. */
 .app::before {
