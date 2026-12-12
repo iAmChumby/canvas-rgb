@@ -578,6 +578,9 @@ pub struct Stacks {
     /// True once a load left a stack or a layer out: the file still holds it, so the first write
     /// keeps the file aside before the write erases it.
     dropped_on_load: AtomicBool,
+    /// True when `stacks.json` exists but could not be read at load: it is never written over
+    /// (#626).
+    unreadable: AtomicBool,
 }
 
 impl Stacks {
@@ -594,6 +597,7 @@ impl Stacks {
             running: Mutex::new(None),
             statuses: Arc::new(Mutex::new(Vec::new())),
             dropped_on_load: AtomicBool::new(false),
+            unreadable: AtomicBool::new(false),
         }
     }
 
@@ -623,7 +627,12 @@ impl Stacks {
         let parsed: Option<StackFile> = match crate::storage::read_parsed(&path, STACKS_SCHEMA, "stacks.json") {
             Ok(value) => value,
             Err(error) => {
-                tracing::error!(error = %error, "stacks.json could not be read; starting with no stacks");
+                self.unreadable.store(true, Ordering::SeqCst);
+                tracing::error!(
+                    path = %path.display(),
+                    error = %error,
+                    "stacks.json exists but could not be read; it is left alone and nothing is written over it"
+                );
                 None
             }
         };
@@ -666,10 +675,23 @@ impl Stacks {
 
     /// Writes what the store holds to `stacks.json`.
     pub fn save(&self) -> Result<(), std::io::Error> {
+        self.refuse_unreadable().map_err(|e| std::io::Error::other(e.to_string()))?;
         let file = read_recovering(&self.file).clone();
         self.keep_aside_after_a_dropped_load()
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         crate::storage::write_json(&self.path(), &file)
+    }
+
+    /// Refuses a write while `stacks.json` could not be read at load: the in-memory file is an
+    /// empty default, and writing it would erase the stacks still on disk (#626).
+    fn refuse_unreadable(&self) -> Result<(), StacksError> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err(StacksError::Io(
+                "stacks.json exists but could not be read at start, so it is not written over"
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Keeps the file as it was loaded aside before the first write after a load left a stack or
@@ -968,14 +990,21 @@ impl Stacks {
 /// The instance of `stacks.json` in a folder, as a bundle export sees it. A missing file is no
 /// stacks.
 pub fn read_file(home: &Path) -> StackFile {
-    crate::storage::read_parsed::<StackFile>(
+    match crate::storage::read_parsed::<StackFile>(
         &home.join(STACKS_FILE),
         STACKS_SCHEMA,
         STACKS_FILE,
-    )
-    .ok()
-    .flatten()
-    .unwrap_or_default()
+    ) {
+        Ok(file) => file.unwrap_or_default(),
+        Err(error) => {
+            tracing::error!(
+                path = %home.join(STACKS_FILE).display(),
+                error = %error,
+                "stacks.json could not be read; no stacks are exported"
+            );
+            StackFile::default()
+        }
+    }
 }
 
 /// Writes a stack file into `home`; `None` for the schema version of the file's own.
@@ -1235,6 +1264,47 @@ mod tests {
         assert!(book
             .resolve(None, &LayerArea::Rect { x: 400.0, y: 0.0, width: 10.0, height: 10.0 })
             .is_none(), "a wholly out-of-canvas rect paints nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #626: a `stacks.json` that exists but cannot be read is never written over.
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_stacks_file_is_not_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "canvas-rgb-stacks-unreadable-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let known = known();
+        Stacks::new(&dir)
+            .put(stack("stack:Kept", vec![layer("l1", "solid")]), &known)
+            .expect("the first save is written");
+        let path = dir.join(STACKS_FILE);
+        let before = std::fs::read(&path).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the file is held");
+
+        let store = Stacks::new(&dir);
+        store.reload_with(&KnownEffects::default());
+        let error = store.save().expect_err("the save refuses");
+        assert!(
+            error.to_string().contains("could not be read at start"),
+            "the store refuses because the file could not be read, not because the write failed: {error}"
+        );
+
+        drop(held);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "stacks.json is byte for byte what it was"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

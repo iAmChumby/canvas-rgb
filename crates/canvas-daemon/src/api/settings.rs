@@ -276,7 +276,13 @@ async fn last_fans(app: &Arc<App>) -> canvas_proto::config::FansFile {
         .read()
         .await
         .clone()
-        .or_else(|| crate::storage::load_fans_last(&home))
+        .or_else(|| {
+            crate::storage::load_fans_last(&home)
+                .unwrap_or_else(|e| {
+                    tracing::error!(error = %e, "fans.last.toml could not be read; it is left alone");
+                    None
+                })
+        })
         .unwrap_or_default()
 }
 

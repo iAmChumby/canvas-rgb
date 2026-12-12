@@ -446,6 +446,25 @@ or acts as if a step worked without checking that it did.
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board colour is what recovers the
   board (#312), and the colour write that follows reports `Io`.
+- [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
+  file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
+  daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
+  `effects.json`, `displays.json`, `peripherals.json`, `stacks.json`, `patterns.json` and
+  `fans.last.toml`. Fixed: `paths::read_checked` is the only read path
+  (`crates/canvas-daemon/src/paths.rs`); it returns the error for anything but `NotFound`. The
+  store holds an unreadable file as blocked (`Store::blocked`) and every save refuses with the
+  file named, as `lights.json`/`scenes.json` already did; the stacks and patterns stores refuse
+  too, and so does the daemon's copy of `fans.last.toml` (the fan change itself still reaches
+  the service). The block is set only at load, so a file blocked at start stays blocked until
+  the daemon restarts. The API token is regenerated on purpose when it cannot be read: it holds
+  no user data, and exiting would leave the user with no lights. Tests:
+  `an_unreadable_file_is_left_alone_and_its_save_refuses` (`storage.rs`),
+  `the_first_run_leaves_an_unreadable_zones_file_alone` (`tests/scenes.rs`),
+  `an_unreadable_fans_last_file_is_not_written_over` (`tests/api.rs`),
+  `an_unreadable_patterns_file_is_not_written_over` (`patterns.rs`) and
+  `an_unreadable_stacks_file_is_not_written_over` (`stacks.rs`); red on the old swallow,
+  green after. **The rule:** an error from reading a file is never "no file", except the API
+  token, which is a secret the daemon can replace.
 - A file that cannot be used is replaced by defaults, and the defaults are saved over it.
   [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
   `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
