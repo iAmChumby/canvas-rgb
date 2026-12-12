@@ -8,7 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
-- Tray and service: a saved file that exists but cannot be read (another program holds it, its permissions changed, a disk error) is no longer replaced by defaults on the next save. The tray keeps the editor and update channel you chose, a pending update and the onboarding count, and the service keeps its safe-start streak and mode: each runs from defaults in memory and leaves the file alone until it can be read. (#638)
+- Tray and service: a saved file that exists but cannot be read (another program holds it, its permissions changed, a disk error) is kept and left alone for the run, so the tray keeps the editor and update channel you chose, a pending update and the onboarding count, and the service keeps its safe-start streak and mode. A damaged file, which reads but does not parse, is copied beside itself as `*.corrupt` before defaults are used, so its bytes are never lost and the feature works again. (#638)
 - Diagnostics: saving or listing the diagnostics bundle no longer slows the rest of the app while a large log is read and zipped. (#631)
 - Fans: a program on your PC that connects to the fan service and then sends nothing, or half a message, no longer holds the connection open forever. It is closed after a few seconds, and the number of connections served at once is capped, so idle connections can no longer use up every slot and make the app and tray report the service as down. (#629)
 - Stack preview: a stack preview in a window that stopped responding no longer blocks the next one; the daemon drops the stalled preview socket after the send timeout so a new window can preview. (#630)

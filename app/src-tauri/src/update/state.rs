@@ -1,7 +1,8 @@
 //! `%LOCALAPPDATA%\canvas-rgb\tray\update.json`: what the tray remembers about updates between
 //! runs, and the schedule rules that read it. A missing file is the defaults. A damaged one is
-//! kept aside (`update.json.bad`). One that exists but cannot be read is left exactly as it is
-//! (#638): the defaults are used in memory and nothing is written over it this run.
+//! copied aside (`update.json.corrupt`) and the defaults are used, so the tray carries on. One
+//! that exists but cannot be read is left exactly as it is (#638): the defaults are used in
+//! memory and nothing is written over it this run.
 
 use std::path::Path;
 
@@ -72,19 +73,14 @@ impl Default for Stored {
 }
 
 /// Reads the file. A missing one is the defaults; one that cannot be read is logged, the
-/// defaults are used in memory, and [`save`] refuses to write over it.
+/// defaults are used in memory, and [`save`] refuses to write over it. A damaged one is copied
+/// aside first, and writes are allowed again.
 pub fn load(path: &Path) -> Loaded<Stored> {
     match std::fs::read_to_string(path) {
-        Ok(text) => Loaded::new(serde_json::from_str(&text).unwrap_or_else(|e| {
-            // Keep what was there (it may hold a pending update) instead of overwriting it later.
-            let bad = path.with_extension("json.bad");
-            let kept = match std::fs::rename(path, &bad) {
-                Ok(()) => format!("kept as {}", bad.display()),
-                Err(re) => format!("could not be kept ({re})"),
-            };
-            crate::log::append(&format!("update: {} is unreadable ({e}), {kept}; using defaults", path.display()));
-            Stored::default()
-        })),
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(stored) => Loaded::new(stored),
+            Err(e) => crate::state_file::after_parse_error(path, &e.to_string(), "update"),
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::default(),
         Err(e) => {
             crate::log::append(&format!(

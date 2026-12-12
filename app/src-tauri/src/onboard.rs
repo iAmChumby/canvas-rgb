@@ -43,10 +43,20 @@ pub fn auto_open_count(dir: &Path) -> u32 {
         .unwrap_or(0)
 }
 
+/// How a bump of the auto-open counter ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bumped {
+    /// The counter was readable and now holds this value.
+    Count(u32),
+    /// The counter exists but could not be read: it was left as it is, and the run keeps the
+    /// default count.
+    Unreadable,
+}
+
 /// Adds one to the counter and returns the new value. A counter that exists but cannot be read
 /// is not 0: the run keeps the in-memory default (0), the write is skipped, and it is logged
 /// once (#638). `Err` when the file cannot be written.
-pub fn bump_auto_open_count(dir: &Path) -> std::io::Result<u32> {
+pub fn bump_auto_open_count(dir: &Path) -> std::io::Result<Bumped> {
     let path = counter_path(dir);
     let current: u32 = match std::fs::read_to_string(&path) {
         Ok(text) => text.trim().parse().unwrap_or(0),
@@ -56,13 +66,13 @@ pub fn bump_auto_open_count(dir: &Path) -> std::io::Result<u32> {
                 "onboarding: {} could not be read ({e}); not counting this open",
                 path.display()
             ));
-            return Ok(0);
+            return Ok(Bumped::Unreadable);
         }
     };
     let next = current.saturating_add(1);
     std::fs::create_dir_all(dir)?;
     std::fs::write(&path, next.to_string())?;
-    Ok(next)
+    Ok(Bumped::Count(next))
 }
 
 /// The poll rule: the daemon answered, onboarding is not complete, this run has not opened
@@ -97,8 +107,8 @@ mod tests {
     fn the_counter_starts_at_zero_and_counts_up() {
         let dir = temp_dir("count");
         assert_eq!(auto_open_count(&dir), 0);
-        assert_eq!(bump_auto_open_count(&dir).unwrap(), 1);
-        assert_eq!(bump_auto_open_count(&dir).unwrap(), 2);
+        assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(1));
+        assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(2));
         assert_eq!(auto_open_count(&dir), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -130,7 +140,7 @@ mod tests {
             .unwrap();
         let bumped = bump_auto_open_count(&dir);
         drop(held);
-        assert_eq!(bumped.unwrap(), 0, "the run keeps the default count, with no write");
+        assert_eq!(bumped.unwrap(), Bumped::Unreadable, "the run keeps the default count, with no write");
         assert_eq!(std::fs::read_to_string(counter_path(&dir)).unwrap(), "2", "the counter keeps its bytes");
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1655,15 +1655,19 @@ fn a_timeout_after_connecting_is_not_offline() {
 }
 
 #[test]
-fn a_corrupt_state_file_is_kept_aside_not_overwritten() {
+fn a_corrupt_state_file_is_copied_aside_and_the_tray_carries_on_638() {
     let dir = TempDir::new();
     let path = dir.path().join("update.json");
-    std::fs::write(&path, r#"{"pending": {"version": "0.1.1", "notes": "n""#).unwrap(); // cut off
-    let loaded = state::load(&path);
-    assert_eq!(loaded.value, Stored::default());
-    let bad = dir.path().join("update.json.bad");
-    assert_eq!(std::fs::read_to_string(&bad).unwrap(), r#"{"pending": {"version": "0.1.1", "notes": "n""#);
-    assert!(!path.exists(), "the damaged file is not left in place to be overwritten unseen");
+    let original = r#"{"pending": {"version": "0.1.1", "notes": "n""#;
+    std::fs::write(&path, original).unwrap(); // cut off
+    let mut loaded = state::load(&path);
+    assert_eq!(loaded.skipped_version, None, "the defaults");
+    assert_eq!(std::fs::read_to_string(dir.path().join("update.json.corrupt")).unwrap(), original);
+    assert!(path.exists(), "the damaged file is not moved: its copy keeps the bytes");
+    // Skipping a version is saved and read back from the same folder.
+    loaded.skipped_version = Some("0.3.0".into());
+    state::save(&path, &loaded).unwrap();
+    assert_eq!(state::load(&path).skipped_version.as_deref(), Some("0.3.0"));
 }
 
 // ---- review fixes: restart after a failed install, off-thread start, probe, result file ----
@@ -2282,7 +2286,8 @@ fn a_damaged_prefs_file_reads_as_the_defaults_and_never_crashes() {
     let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
     assert_eq!(ctl.channel(), UpdateChannel::Stable, "the defaults");
     assert_eq!(ctl.prefs().editor, EditorChoice::React);
-    assert!(h.prefs_path().with_extension("json.bad").exists(), "the damaged file is kept aside");
+    assert!(h.prefs_path().exists(), "the damaged file is left in place");
+    assert_eq!(std::fs::read_to_string(h.prefs_path().with_extension("json.corrupt")).unwrap(), "{ not json", "its bytes are kept beside it");
 }
 
 #[test]

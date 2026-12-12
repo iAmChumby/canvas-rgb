@@ -6,7 +6,8 @@
 //! written at service start and removed when the SCM stops it; `safe-start.json` is the streak
 //! and the mode and is never deleted at stop. Nothing here deletes, renames or adopts an
 //! untrusted file - it reads as no state and the caller logs the path. A file that cannot be
-//! read or parsed is left exactly as it is and its save is refused for the run (#638).
+//! read is left exactly as it is and its save is refused for the run; one that reads but does
+//! not parse is copied aside (never moved) so the bytes stay and the state works again (#638).
 
 use crate::store::{self, StoreError};
 use canvas_proto::api::{LastExit, SafeStart, SafeStartMode, SafeStartReason};
@@ -191,20 +192,19 @@ pub fn load(home: &Path, trusted: impl Fn(&Path) -> bool) -> Loaded {
     let leftover = trusted(&run) && run.exists();
     let state = safe_start_path(home);
     let mut blocked_state = false;
+    let mut parked_state = None;
     let persisted = if trusted(&state) {
         match std::fs::read(&state) {
             Ok(bytes) => match serde_json::from_slice::<Persisted>(&bytes) {
                 Ok(s) if s.unclean_streak < u32::MAX => s,
-                Ok(_) => {
-                    // A streak no run writes normally: keep the file rather than save a
-                    // default over it later.
-                    blocked_state = true;
-                    Persisted::default()
-                }
-                Err(_) => {
-                    // The bytes are the service's own state: keep them rather than write a
-                    // default over them later.
-                    blocked_state = true;
+                Ok(_) | Err(_) => {
+                    // Damaged content: a copy keeps the bytes, then the defaults are used and
+                    // the state works again from this run. If the copy cannot be made, keep
+                    // the file and refuse every write to it instead.
+                    match store::set_aside(&state) {
+                        Ok(copy) => parked_state = Some(copy),
+                        Err(_) => blocked_state = true,
+                    }
                     Persisted::default()
                 }
             },
@@ -223,6 +223,7 @@ pub fn load(home: &Path, trusted: impl Fn(&Path) -> bool) -> Loaded {
         untrusted_run: run.exists() && !trusted(&run),
         untrusted_state: state.exists() && !trusted(&state),
         blocked_state,
+        parked_state,
     }
 }
 
@@ -234,9 +235,12 @@ pub struct Loaded {
     pub leftover: bool,
     pub untrusted_run: bool,
     pub untrusted_state: bool,
-    /// `safe-start.json` exists but could not be read or parsed: it is left exactly as it is,
-    /// and every save of it is refused for the rest of the run (#638).
+    /// `safe-start.json` exists but could not be read, or could not be copied aside: it is left
+    /// exactly as it is, and every save of it is refused for the rest of the run (#638).
     pub blocked_state: bool,
+    /// A damaged `safe-start.json` was copied to this path before the defaults were used, so
+    /// its bytes are kept and writes work again (#638).
+    pub parked_state: Option<PathBuf>,
 }
 
 /// The per-file owner check, the one the reads use, kept for every later write and delete.

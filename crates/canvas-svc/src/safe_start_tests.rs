@@ -129,15 +129,46 @@ fn an_untrusted_safe_start_file_reads_as_streak_zero_and_is_untouched() {
 }
 
 #[test]
-fn an_unparseable_or_reparse_state_file_reads_as_default() {
+fn an_unparseable_or_impossible_state_file_is_copied_aside_and_reads_as_default() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     fs::write(safe_start_path(home), b"{not json").unwrap();
-    assert_eq!(load(home, |_| true).persisted, Persisted::default());
-    assert!(load(home, |_| true).blocked_state, "a parse error blocks the save");
+    let loaded = load(home, |_| true);
+    assert_eq!(loaded.persisted, Persisted::default());
+    assert!(!loaded.blocked_state, "a damaged file does not block the save");
+    assert_eq!(loaded.parked_state.as_deref(), Some(home.join("safe-start.json.corrupt").as_path()));
+    assert_eq!(fs::read(home.join("safe-start.json.corrupt")).unwrap(), b"{not json");
     fs::write(safe_start_path(home), b"{\"unclean_streak\":4294967295,\"mode\":\"safe\"}").unwrap();
-    assert_eq!(load(home, |_| true).persisted, Persisted::default());
-    assert!(load(home, |_| true).blocked_state, "an impossible streak blocks the save");
+    let loaded = load(home, |_| true);
+    assert_eq!(loaded.persisted, Persisted::default());
+    assert!(!loaded.blocked_state, "an impossible streak does not block the save");
+    assert_eq!(
+        fs::read(home.join("safe-start.json.corrupt.1")).unwrap(),
+        b"{\"unclean_streak\":4294967295,\"mode\":\"safe\"}"
+    );
+}
+
+/// #638: a damaged state file is copied aside, so crash-loop protection comes back instead of
+/// being disabled for good by a file that never becomes readable.
+#[test]
+fn a_parse_error_is_copied_aside_and_crash_loop_protection_returns_638() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let original = b"{not json";
+    fs::write(safe_start_path(home), original).unwrap();
+    let mut third = None;
+    for boot in 0..3 {
+        let loaded = load(home, |_| true);
+        if boot == 2 {
+            third = Some(loaded.persisted.clone());
+        }
+        let mut book = Book::open(home, loaded, |_| true);
+        book.record_end(LastExit::Unclean, "t0");
+    }
+    let third = third.unwrap();
+    assert_eq!(third.mode, SafeStartMode::Safe, "the third boot is in safe start");
+    assert_eq!(third.reason, Some(SafeStartReason::CrashLoop));
+    assert_eq!(fs::read(home.join("safe-start.json.corrupt")).unwrap(), original);
 }
 
 /// #638: a state file that exists but cannot be read is not a missing one. The book runs on

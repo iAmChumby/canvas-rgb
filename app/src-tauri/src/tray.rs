@@ -200,8 +200,8 @@ fn auto_open_for_onboarding<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) {
     }
     match onboard::bump_auto_open_count(&dir) {
         // The counter could not be read: it was left alone, and bump logged it.
-        Ok(0) => {}
-        Ok(n) => log::append(&format!(
+        Ok(onboard::Bumped::Unreadable) => {}
+        Ok(onboard::Bumped::Count(n)) => log::append(&format!(
             "onboarding: the poll opened the window ({n} of {})",
             onboard::AUTO_OPEN_LIMIT
         )),
