@@ -3102,6 +3102,52 @@ power = "running"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #635: a daemon file over the size cap is never read. The store starts on the defaults,
+    /// holds the file as blocked so its save refuses, leaves the file's bytes where they are, and
+    /// the log names the file and the cap.
+    ///
+    /// The file is held with every share mode off while the store loads: a read would fail with
+    /// a sharing violation. The refusal must instead name the cap, which is only possible when
+    /// the length was checked before any read was attempted.
+    #[cfg(windows)]
+    #[test]
+    fn an_oversized_config_file_is_not_read_and_its_save_refuses() {
+        let dir = temp_home("oversized-config");
+        let path = dir.join(CONFIG_FILE);
+        // Sparse: the length is over the cap while almost no bytes are on disk.
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(crate::paths::MAX_CONFIG_BYTES + 1).unwrap();
+        drop(file);
+        let length = std::fs::metadata(&path).unwrap().len();
+
+        let held = hold_exclusively(&path);
+        // The read itself names the file and the cap...
+        let refused = crate::paths::read_checked(&path).expect_err("a file over the cap is not read");
+        let (store, logs) = crate::test_logs::captured(|| Store::load_from(&dir));
+        drop(held);
+
+        assert!(refused.to_string().contains(CONFIG_FILE), "the refusal names the file: {refused}");
+        assert!(
+            refused.to_string().contains(&crate::paths::MAX_CONFIG_BYTES.to_string()),
+            "the refusal names the cap: {refused}"
+        );
+        assert!(store.blocked.contains(CONFIG_FILE), "the store holds the file as blocked");
+        assert_eq!(store.config, ConfigFile::default(), "the store starts on the defaults");
+        let saved = store.save_config().expect_err("the save refuses a file over the cap");
+        assert!(saved.to_string().contains(CONFIG_FILE), "the save refusal names the file: {saved}");
+        assert!(logs.contains(CONFIG_FILE), "the log names the file: {logs}");
+        assert!(
+            logs.contains(&crate::paths::MAX_CONFIG_BYTES.to_string()),
+            "the log names the cap, so no read failed first: {logs}"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            length,
+            "the file is left where it is, at the same length"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `sync_lights_from` makes no light for a device the daemon never drives either.
     #[test]
     fn sync_lights_from_skips_a_device_the_daemon_never_drives() {

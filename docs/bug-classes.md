@@ -489,6 +489,24 @@ or acts as if a step worked without checking that it did.
   `an_unreadable_stacks_file_is_not_written_over` (`stacks.rs`); red on the old swallow,
   green after. **The rule:** an error from reading a file is never "no file", except the API
   token, which is a secret the daemon can replace.
+- [#635](https://github.com/iAmChumby/canvas-rgb/issues/635): every config, scenes, lights,
+  patterns and stacks file was read whole before it was parsed, so a file grown by a bug or a
+  script (a config or scenes file appended in a loop) could stall the daemon at start or fill its
+  memory before the parse refused it. Fixed:
+  `paths::read_checked` takes the file's length from its metadata before it opens the file and
+  refuses anything over `paths::MAX_CONFIG_BYTES` (8 MiB) as the same unreadable case as #626:
+  the store runs on defaults in memory, every save to it refuses, and its bytes stay where they
+  are. The read also stops one byte over the cap, so a file that grows between the check and the
+  read is caught too. The fault and the log line name the file and the cap. Regression test:
+  `an_oversized_config_file_is_not_read_and_its_save_refuses` (`storage.rs`) holds the file with
+  every share mode off, so a read would fail with a sharing violation; the refusal names the cap
+  instead, which shows the length was checked before any read. Red on the old `std::fs::read`,
+  green after. Sibling search: the store's reads all go through `read_checked`; the CLI's token
+  read and config import now do too, and so does the chain rollback's snapshot copies. The
+  service's `fans.toml`, `chip.toml`, `fans.toml.corrupt` copies, `bios-state.json` and
+  `safe-start.json`, and the tray's `prefs.json`, are read whole with no cap and are listed for a
+  follow-up. **The rule:** a file is read only after its length is under the cap; a size the
+  daemon never agreed to is a read error, not a file to parse.
 - A file that cannot be used is replaced by defaults, and the defaults are saved over it.
   [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
   `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
