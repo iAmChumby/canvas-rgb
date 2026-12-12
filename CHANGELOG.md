@@ -6,6 +6,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-12
+
 ### Removed
 
 - Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
@@ -544,7 +546,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.19.0...v0.20.0
