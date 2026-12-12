@@ -300,8 +300,19 @@ async fn open_preview_socket(
     server: &common::MemoryServer,
     extra_query: &str,
 ) -> tokio::io::DuplexStream {
+    open_preview_socket_with_buffer(server, extra_query, None).await
+}
+
+async fn open_preview_socket_with_buffer(
+    server: &common::MemoryServer,
+    extra_query: &str,
+    buffer: Option<usize>,
+) -> tokio::io::DuplexStream {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = server.connect();
+    let mut stream = match buffer {
+        Some(bytes) => server.connect_with_buffer(bytes),
+        None => server.connect(),
+    };
     let request = format!(
         "GET {}?token={TOKEN}{extra_query} HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
         routes::PREVIEW
@@ -4866,6 +4877,123 @@ async fn a_second_stack_preview_socket_is_refused_with_a_reason() {
         .expect("the first socket still streams");
     assert_eq!(opcode, 0x2, "the first socket still streams");
     assert_eq!(payload, vec![2, 0, 1, 0, 1, 2, 3, 4, 5, 6]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens() {
+    let harness = build("r3-stalled-stack-socket");
+    let server = serve(harness.router.clone());
+
+    // A pipe of 512 bytes each way, and a client that never reads: a 12,000-byte frame blocks
+    // the server's send.
+    let stalled = open_preview_socket_with_buffer(&server, "&stack=1", Some(512)).await;
+    let sink = preview_sink(&harness.preview_engine).await;
+    assert_eq!(harness.app.stack_subs.subscribers(), 1);
+
+    for _ in 0..4 {
+        sink.submit(80, 50, vec![0; 12_000]);
+    }
+
+    // Within the feed's send timeout (on tokio's paused clock), the stalled session ends and
+    // gives back the engine's preview sink.
+    let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
+    let started = tokio::time::Instant::now();
+    while harness.app.stack_subs.subscribers() != 0 && started.elapsed() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        harness.app.stack_subs.subscribers(),
+        0,
+        "the stalled stack preview still holds its subscriber slot after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        harness.preview_engine.preview.lock().unwrap().is_none(),
+        "the engine's preview sink was not released"
+    );
+
+    // A new stack preview socket can open and stream frames.
+    let mut fresh = open_preview_socket(&server, "&stack=1").await;
+    let fresh_sink = preview_sink(&harness.preview_engine).await;
+    submit_frame(&fresh_sink, &[1, 2, 3, 4, 5, 6]);
+    let (opcode, payload) = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut fresh))
+        .await
+        .expect("the new stack preview socket streams");
+    assert_eq!(opcode, 0x2, "a binary frame");
+    assert_eq!(payload, vec![2, 0, 1, 0, 1, 2, 3, 4, 5, 6]);
+    drop(stalled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_stack_preview_socket_that_never_reads_does_not_hold_the_session() {
+    let harness = build("r3-refused-stalled-socket");
+    let server = serve(harness.router.clone());
+
+    let first = open_preview_socket(&server, "&stack=1").await;
+    let _sink = preview_sink(&harness.preview_engine).await;
+    assert_eq!(harness.app.stack_subs.subscribers(), 1);
+
+    // A 32-byte duplex holds less than the 1013 close frame (~49 bytes), and this client never
+    // reads after the 101 head.
+    let stalled_second = open_preview_socket_with_buffer(&server, "&stack=1", Some(32)).await;
+    drop(first);
+
+    let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
+    let started = tokio::time::Instant::now();
+    while harness.app.stack_subs.subscribers() != 0 && started.elapsed() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        harness.app.stack_subs.subscribers(),
+        0,
+        "the refused stalled socket still holds the session after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        harness.preview_engine.preview.lock().unwrap().is_none(),
+        "the engine's preview sink was not released"
+    );
+
+    let mut third = open_preview_socket(&server, "&stack=1").await;
+    let third_sink = preview_sink(&harness.preview_engine).await;
+    submit_frame(&third_sink, &[7, 8, 9, 1, 2, 3]);
+    let (opcode, payload) = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut third))
+        .await
+        .expect("a third stack preview opens and streams");
+    assert_eq!(opcode, 0x2);
+    assert_eq!(payload, vec![2, 0, 1, 0, 7, 8, 9, 1, 2, 3]);
+    drop(stalled_second);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks() {
+    let harness = build("r3-stalled-plain-socket");
+    let server = serve(harness.router.clone());
+
+    let stalled = open_preview_socket_with_buffer(&server, "", Some(512)).await;
+    let sink = preview_sink(&harness.engine).await;
+    assert_eq!(harness.app.preview_subs.subscribers(), 1);
+
+    for _ in 0..4 {
+        sink.submit(80, 50, vec![0; 12_000]);
+    }
+
+    let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
+    let started = tokio::time::Instant::now();
+    while harness.app.preview_subs.subscribers() != 0 && started.elapsed() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        harness.app.preview_subs.subscribers(),
+        0,
+        "the stalled plain preview still holds its subscriber slot after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        harness.engine.preview.lock().unwrap().is_none(),
+        "the main engine's preview sink was not released"
+    );
+    drop(stalled);
 }
 
 // ================================================================ the review fixes

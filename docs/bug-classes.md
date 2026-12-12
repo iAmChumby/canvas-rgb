@@ -1024,6 +1024,22 @@ happens on a thread the rest of the daemon needs.
   bound and sees the client close the pipe; `POST /api/v1/diag/fail-sensor` answers 503 at the
   bound against a link that never answers; and a source scan fails with `file:line` when daemon
   code calls `pipe_client::exchange_unbounded` outside `PipeClient::request`.
+- [#630](https://github.com/iAmChumby/canvas-rgb/issues/630): a WebSocket send nothing bounds.
+  `crates/canvas-daemon/src/api/preview.rs` (`run`) sent both the stack and main preview binary
+  frames and the 1013 refusal close frame with unbounded `socket.send(...).await` while holding
+  `Session` (`stack_subs`, `preview_subs` and the engine's preview sink), whereas `run_lights`
+  and `run_group` in the same file already used `send_in_time` (`app.scene.feed.send_timeout()`,
+  `LIGHT_FEED_SEND_TIMEOUT`). An editor window that stopped reading held the stack preview sink
+  and refused every new stack preview with 1013 ("another stack preview is open; close it
+  first"). Fixed: `run` sends frames through `send_in_time` and ends the session when the
+  timeout runs out, and the 1013 refusal drops `_session` before sending through `send_in_time`.
+  Every `socket.send` in `crates/canvas-daemon/src/api/preview.rs` now goes through
+  `send_in_time`; the three `socket.recv()` arms in `tokio::select!` (`run`, `run_lights`,
+  `run_group`) are read waits paired with bounded sends and stay unbounded so an idle preview
+  stays open. Tests (`crates/canvas-daemon/tests/stacks.rs`, paused clock):
+  `a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens`,
+  `a_refused_stack_preview_socket_that_never_reads_does_not_hold_the_session`, and
+  `a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks`.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 
