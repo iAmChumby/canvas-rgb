@@ -56,11 +56,28 @@ function Get-InScopeDocs {
 
 # Every backticked span and every markdown link target on one line. Returns the raw text; the
 # classification below decides whether it names a path at all.
+# A span with spaces is a command or prose (`powershell -File tools/set-version.ps1 0.1.1`): each
+# of its words is a reference too, so a script named inside a command is checked. Inside a fenced
+# code block every word of the line is a reference. Words that start with no tracked top-level
+# folder or file are dropped later, so flags, versions and prose never count.
 function Get-LineReferences {
-    param([string]$Line)
+    param([string]$Line, [switch]$InFence)
     $refs = New-Object System.Collections.ArrayList
-    foreach ($m in [regex]::Matches($Line, '(`+)(.*?)\1')) { [void]$refs.Add($m.Groups[2].Value) }
-    foreach ($m in [regex]::Matches($Line, '\]\(\s*([^)\s]+)')) { [void]$refs.Add($m.Groups[1].Value) }
+    $spans = New-Object System.Collections.ArrayList
+    if ($InFence) { [void]$spans.Add($Line) }
+    else {
+        foreach ($m in [regex]::Matches($Line, '(`+)(.*?)\1')) {
+            [void]$refs.Add($m.Groups[2].Value)
+            if ($m.Groups[2].Value -match '\s') { [void]$spans.Add($m.Groups[2].Value) }
+        }
+        foreach ($m in [regex]::Matches($Line, '\]\(\s*([^)\s]+)')) { [void]$refs.Add($m.Groups[1].Value) }
+    }
+    foreach ($span in $spans) {
+        foreach ($word in ($span -split '\s+')) {
+            $w = $word.Trim("'", '"', '(', ')', '[', ']', ',', ';')
+            if ($w) { [void]$refs.Add($w) }
+        }
+    }
     return @($refs)
 }
 
@@ -154,8 +171,10 @@ function Get-DocRefProblems {
     foreach ($doc in $Docs) {
         if (-not (Test-Path -LiteralPath $doc.File -PathType Leaf)) { throw "missing doc: $($doc.Label)" }
         $lines = [System.IO.File]::ReadAllLines($doc.File)
+        $inFence = $false
         for ($n = 0; $n -lt $lines.Length; $n++) {
-            foreach ($raw in (Get-LineReferences $lines[$n])) {
+            if ($lines[$n] -match '^\s{0,3}(```|~~~)') { $inFence = -not $inFence; continue }
+            foreach ($raw in (Get-LineReferences $lines[$n] -InFence:$inFence)) {
                 $t = Get-ReferencePath $raw
                 if (-not $t) { continue }
                 $lower = $t.TrimEnd('/').ToLowerInvariant()
@@ -222,6 +241,8 @@ Test-Case 'a stale path and a stale tools/ script fail' {
     if ($result.Problems.Count -lt 2) { throw "expected the fixture's stale path and script, got:`n  $text" }
     if ($text -notmatch 'stale-path\.md:\d+: crates/canvas-ghost/src/missing\.rs') { throw "the stale crate path did not fail:`n  $text" }
     if ($text -notmatch 'stale-path\.md:\d+: tools/ghost-check\.ps1') { throw "the stale tools/ script did not fail:`n  $text" }
+    if ($text -notmatch 'stale-path\.md:\d+: tools/ghost-run\.ps1') { throw "a stale tools/ script inside a command span did not fail:`n  $text" }
+    if ($text -notmatch 'stale-path\.md:\d+: tools/ghost-fenced\.ps1') { throw "a stale tools/ script in a fenced block did not fail:`n  $text" }
     Write-Host "FAIL as expected  $($result.Problems.Count) stale reference(s):"
     foreach ($line in ($text -split "`n")) { Write-Host "      $line" }
 }
