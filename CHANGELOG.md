@@ -8,6 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
+- Diagnostics: saving or listing the diagnostics bundle no longer slows the rest of the app while a large log is read and zipped. (#631)
 - Fans: a program on your PC that connects to the fan service and then sends nothing, or half a message, no longer holds the connection open forever. It is closed after a few seconds, and the number of connections served at once is capped, so idle connections can no longer use up every slot and make the app and tray report the service as down. (#629)
 - Stack preview: a stack preview in a window that stopped responding no longer blocks the next one; the daemon drops the stalled preview socket after the send timeout so a new window can preview. (#630)
 - Daemon: a settings file that exists but could not be read is no longer treated as missing, so the next save cannot replace it with defaults; the file is left alone and the save refuses, naming it, until the daemon restarts. The API token is the one exception: it is a random secret with no user data, so a new one is made instead of leaving the lights dark. (#626)
