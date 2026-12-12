@@ -9,6 +9,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Fixed
 
 - Fans and settings: when the fan service takes the pipe connection and stops answering, the Fans page keeps updating and those routes answer within seconds instead of waiting for the rest of the run; the daemon closes the stalled connection and reconnects. (#628)
+- Editor: links outside the app open in your browser instead of replacing the editor, "Open link in new window" no longer opens a bare WebView2 window, Ctrl+wheel no longer zooms the window, and release builds keep devtools off. (#641)
 
 ## [0.21.2] - 2026-12-12
 
