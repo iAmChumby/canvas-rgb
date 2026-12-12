@@ -57,6 +57,11 @@ pub fn set_aside(path: &Path) -> Result<PathBuf, StoreError> {
             format!("{name}.corrupt.{copy}")
         });
         if target.exists() {
+            // The same bytes were set aside before (a restart with the file still unfixed): that
+            // copy already keeps them, so no new copy is made and restarts never use up the names.
+            if fs::read(&target).is_ok_and(|kept| kept == bytes) {
+                return Ok(target);
+            }
             continue;
         }
         write_atomic(&target, &bytes)?;
@@ -200,5 +205,17 @@ mod tests {
         assert_eq!(fs::read(&second).unwrap(), b"second");
         assert_eq!(fs::read(&first).unwrap(), b"first", "the earlier copy is kept");
         assert_eq!(fs::read(&path).unwrap(), b"second", "the original is left where it is");
+    }
+
+    #[test]
+    fn restarts_with_the_same_bytes_make_no_new_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fans.toml");
+        fs::write(&path, b"broken").unwrap();
+        for _ in 0..150 {
+            let copy = set_aside(&path).expect("the same bytes reuse their copy, so the names never run out");
+            assert_eq!(copy.file_name().unwrap(), "fans.toml.corrupt");
+        }
+        assert!(!dir.path().join("fans.toml.corrupt.1").exists(), "no second copy of the same bytes");
     }
 }
