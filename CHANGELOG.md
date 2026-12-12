@@ -6,6 +6,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Fixed
+
+- Service: a `fans.toml` or `chip.toml` that will not parse is copied beside itself as `*.corrupt` before the service starts from defaults, so the next fan save no longer destroys the profiles, curves, hot limits or header overrides it could not read. If the copy cannot be made, the service leaves the file alone for the rest of the run. (#627)
+
 ## [0.21.2] - 2026-12-12
 
 ### Removed

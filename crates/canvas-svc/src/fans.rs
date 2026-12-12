@@ -516,6 +516,11 @@ pub struct FanController {
     /// Failed restore attempts in this hold: the first `HOLD_RESTORE_RETRIES` retry quickly.
     hold_retries: u32,
     hold_retry_at: Option<Instant>,
+    /// Issue #627: `fans.toml` was unreadable and could not be copied aside, so the file is left
+    /// as the user wrote it. Every fan save is refused; the chip still works from memory.
+    fans_write_refused: Option<String>,
+    /// Issue #627: the same for `chip.toml` and its header overrides.
+    chip_write_refused: Option<String>,
 }
 
 impl FanController {
@@ -564,6 +569,8 @@ impl FanController {
             stuck: BTreeSet::new(),
             hold_retries: 0,
             hold_retry_at: None,
+            fans_write_refused: None,
+            chip_write_refused: None,
         }
     }
 
@@ -764,6 +771,9 @@ impl FanController {
     /// Writes the per-header overrides back to `chip.toml`.
     fn save_header_overrides_with(&self, overrides: &BTreeMap<String, bool>) -> Result<(), FanError> {
         let path = paths::chip_path(&self.home);
+        if let Some(why) = &self.chip_write_refused {
+            return Err(FanError::Store(StoreError::Refused { path, why: why.clone() }));
+        }
         let mut state = store::load_chip_state(&path)?;
         state.header_overrides = overrides.clone();
         store::save_chip_state(&path, &state)?;
@@ -778,6 +788,19 @@ impl FanController {
     /// Whether `bios-state.json` passed the owner check. Startup reads it only then.
     pub fn set_state_trusted(&mut self, trusted: bool) {
         self.state_trusted = trusted;
+    }
+
+    /// Issue #627: `fans.toml` could not be read and could not be copied aside, so this run
+    /// refuses every save to it. The file stays exactly as the user left it.
+    pub fn refuse_fans_writes(&mut self, why: String) {
+        tracing::error!(%why, "fans.toml writes are refused for this run; the file is left as it is");
+        self.fans_write_refused = Some(why);
+    }
+
+    /// Issue #627: the same refusal for `chip.toml` (the per-header overrides).
+    pub fn refuse_chip_writes(&mut self, why: String) {
+        tracing::error!(%why, "chip.toml writes are refused for this run; the file is left as it is");
+        self.chip_write_refused = Some(why);
     }
 
     /// Why the fan chip is unavailable, if it is (set at startup, logged then).
@@ -1491,6 +1514,12 @@ impl FanController {
     }
 
     fn persist(&self) -> Result<(), FanError> {
+        if let Some(why) = &self.fans_write_refused {
+            return Err(FanError::Store(StoreError::Refused {
+                path: paths::fans_path(&self.home),
+                why: why.clone(),
+            }));
+        }
         store::save_fans(&paths::fans_path(&self.home), &self.config)?;
         Ok(())
     }
