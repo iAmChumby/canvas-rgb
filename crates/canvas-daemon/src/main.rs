@@ -667,21 +667,15 @@ fn spawn_fan_poller(app: Arc<App>) {
                 return;
             }
             if let Ok(mut client) = canvas_daemon::pipe_client::PipeClient::connect().await {
-                let hello = canvas_proto::pipe::PipeRequest::Hello {
-                    protocol: canvas_proto::pipe::PROTOCOL_VERSION,
-                    daemon_pid: std::process::id(),
-                };
-                if client.request(&hello).await.is_ok() {
-                    if let Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) =
-                        client.request(&canvas_proto::pipe::PipeRequest::FanStatus).await
-                    {
-                        // #580 R4: only a checked, healthy chip clears a fan dismissal. The
-                        // service being up with no fans cache, or an older unchecked answer,
-                        // leaves the key alone.
-                        canvas_daemon::faults::clear_fan_if_healthy(&app, &status).await;
-                        let mut fans = app.fans.write().await;
-                        *fans = Some(status);
-                    }
+                if let Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) =
+                    canvas_daemon::pipe_client::fan_poll(&mut client).await
+                {
+                    // #580 R4: only a checked, healthy chip clears a fan dismissal. The
+                    // service being up with no fans cache, or an older unchecked answer,
+                    // leaves the key alone.
+                    canvas_daemon::faults::clear_fan_if_healthy(&app, &status).await;
+                    let mut fans = app.fans.write().await;
+                    *fans = Some(status);
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;

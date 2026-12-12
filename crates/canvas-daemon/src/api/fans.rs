@@ -316,10 +316,10 @@ async fn base_fans_config(app: &Arc<App>) -> Result<FansFile, ApiFailure> {
 }
 
 /// Sends one request to the service while the caller holds the `fans_last` lock, and gives up
-/// after `App::fans_pipe_limit` with 503 (issue #225). The pipe client has no timeout of its
-/// own, so without this bound a hung service would hold the lock and block config export and
-/// every other fans writer. Dropping the future on timeout ends the exchange; the caller's
-/// early return then releases the lock.
+/// after `App::fans_pipe_limit` with 503 (issue #225). Every pipe exchange is bounded on its own
+/// (issue #628); this tighter bound releases the lock sooner, so a hung service blocks config
+/// export and the other fans writers for at most this long. Dropping the future on timeout ends
+/// the exchange; the caller's early return then releases the lock.
 async fn send_under_fans_lock(
     app: &Arc<App>,
     request: &canvas_proto::pipe::PipeRequest,
