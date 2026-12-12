@@ -55,15 +55,10 @@ pub fn generate() -> String {
 /// older build can carry a wider ACL. When it does, the locked-down DACL is put back before the
 /// token is handed out, and the token value is left exactly as it was.
 pub fn load_or_create(path: &Path) -> std::io::Result<String> {
-    // A token file that is there but cannot be read is never treated as missing: making a new
-    // token would write over the one the app and the service already share (#626).
-    let read = crate::paths::read_checked(path).map_err(|e| {
-        std::io::Error::new(
-            e.kind(),
-            format!("the API token file {} could not be read ({e})", path.display()),
-        )
-    })?;
-    if let Some(bytes) = read {
+    // A token file that cannot be read is regenerated on purpose (#626 review): the token is a
+    // random secret with no user data, and refusing to start would leave the user with no lights.
+    // The write below is what can still fail, and that error is returned.
+    if let Some(bytes) = crate::paths::read_checked(path).ok().flatten() {
         let text = String::from_utf8_lossy(&bytes).trim().to_string();
         if !text.is_empty() {
             lock_down_existing(path)?;
@@ -602,31 +597,6 @@ mod tests {
         let dacl = read_dacl(&path).expect("the DACL is read");
         assert!(dacl.protected, "the DACL is protected from inheritance");
         assert!(dacl.is_locked_down(&user_sid), "the DACL is the locked-down one");
-    }
-
-    /// #626: a token file that exists but cannot be read is refused, never replaced by a new one.
-    #[cfg(windows)]
-    #[test]
-    fn an_unreadable_token_file_is_not_regenerated_over() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let dir = TempDir::new("unreadable");
-        let path = dir.path().join("api-token");
-        std::fs::write(&path, TOKEN).expect("the token file is written");
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&path)
-            .expect("the token file is held");
-
-        let error = load_or_create(&path).expect_err("an unreadable token is refused");
-        assert!(error.to_string().contains("api-token"), "the refusal names the file: {error}");
-
-        drop(held);
-        assert_eq!(
-            std::fs::read_to_string(&path).expect("the token file is read"),
-            TOKEN,
-            "the token file is byte for byte what it was"
-        );
     }
 
     /// A token file that is already locked down is left as it is, and the token is not changed.

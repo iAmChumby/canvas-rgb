@@ -8,7 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
-- Daemon: a settings file that exists but could not be read is no longer treated as missing, so the next save cannot replace it (or the API token) with defaults; the file is left alone and the save refuses, naming it. (#626)
+- Daemon: a settings file that exists but could not be read is no longer treated as missing, so the next save cannot replace it with defaults; the file is left alone and the save refuses, naming it, until the daemon restarts. The API token is the one exception: it is a random secret with no user data, so a new one is made instead of leaving the lights dark. (#626)
 
 ## [0.21.2] - 2026-12-12
 

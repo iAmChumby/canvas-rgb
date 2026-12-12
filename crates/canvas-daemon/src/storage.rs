@@ -28,6 +28,10 @@ use crate::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
 use crate::paths;
 use crate::peripherals::{PeripheralsFile, PERIPHERALS_FILE, PERIPHERALS_SCHEMA};
 
+/// The daemon's copy of the last fan config it pushed to the service. Only the daemon writes it,
+/// and only `Store::load_from` decides whether it can be read (`Store::blocked`).
+pub const FANS_LAST_FILE: &str = "fans.last.toml";
+
 /// A test-only gate in the atomic writer (#241).
 ///
 /// Production never creates it: [`write_atomic`] looks the gate up with `OnceLock::get`, which
@@ -447,7 +451,7 @@ pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
         canvas_proto::pattern::PATTERNS_FILE,
         DISPLAYS_FILE,
         PERIPHERALS_FILE,
-        "fans.last.toml",
+        FANS_LAST_FILE,
     ];
     for name in keep {
         let src = home.join(name);
@@ -548,8 +552,9 @@ pub struct Store {
     /// load. It is never written over.
     pub scenes_blocked: bool,
     /// The other files (`config.toml`, `zones.json`, `effects.json`, `displays.json`,
-    /// `peripherals.json`) that exist but could not be read at load. Each one's save refuses
-    /// rather than write a default over it (#626).
+    /// `peripherals.json`, `fans.last.toml`) that exist but could not be read at load. Each one's
+    /// save refuses rather than write a default over it (#626). The block is set only at load, so
+    /// it stays until the daemon restarts.
     pub blocked: BTreeSet<&'static str>,
     /// A failed save of `lights.json` after new lights were found is logged once (while the
     /// migration is pending every list would otherwise repeat it); a success clears it.
@@ -697,6 +702,15 @@ impl Store {
             read_or_block(&displays, DISPLAYS_SCHEMA, DISPLAYS_FILE, &mut blocked);
         let peripherals_value: Option<PeripheralsFile> =
             read_or_block(&peripherals, PERIPHERALS_SCHEMA, PERIPHERALS_FILE, &mut blocked);
+        // The fan config is the daemon's copy of what the service holds. It is read lazily by the
+        // settings export, but its readability is decided here, so the daemon never writes a
+        // default over it until the next start (#626).
+        let _: Option<FansFile> = read_or_block(
+            &home.join(FANS_LAST_FILE),
+            canvas_proto::config::FANS_SCHEMA,
+            FANS_LAST_FILE,
+            &mut blocked,
+        );
 
         let lights_value: Loaded<LightsFile> = load_checked(&home.join(LIGHTS_FILE), LIGHTS_SCHEMA, LIGHTS_FILE);
         let scenes_value: Loaded<ScenesFile> = load_checked(&home.join(SCENES_FILE), SCENES_SCHEMA, SCENES_FILE);
@@ -1060,8 +1074,9 @@ impl Store {
     }
 
     /// Refuses a file that exists but could not be read at load: its in-memory value is a
-    /// default, and writing it would replace data that is still on disk.
-    fn ensure_writable(&self, name: &str) -> std::io::Result<()> {
+    /// default, and writing it would replace data that is still on disk. `pub(crate)` so a route
+    /// that writes a store file itself (a zone resize, the first run's sizing) checks here first.
+    pub(crate) fn ensure_writable(&self, name: &str) -> std::io::Result<()> {
         if self.blocked.contains(name) {
             return Err(std::io::Error::other(format!(
                 "{name} exists but could not be read at start, so it is not written over"
@@ -1198,14 +1213,23 @@ impl Store {
 }
 
 /// The last fan config the daemon pushed to the service, for export while it is down.
-pub fn save_fans_last(home: &Path, fans: &FansFile) -> std::io::Result<()> {
-    write_toml(&home.join("fans.last.toml"), fans)
+///
+/// `blocked` is whether this file exists but could not be read at load (`Store::blocked`): the
+/// daemon's copy is a mirror of the service's config, so a refusal leaves the file alone and the
+/// fan change itself still reaches the service (#626).
+pub fn save_fans_last(home: &Path, fans: &FansFile, blocked: bool) -> std::io::Result<()> {
+    if blocked {
+        return Err(std::io::Error::other(format!(
+            "{FANS_LAST_FILE} exists but could not be read at start, so it is not written over"
+        )));
+    }
+    write_toml(&home.join(FANS_LAST_FILE), fans)
 }
 
 /// Reads the daemon's copy of the last fan config. A file that exists but cannot be read is an
 /// error, never an empty copy: the caller must not save over it (#626).
 pub fn load_fans_last(home: &Path) -> Result<Option<FansFile>, StorageError> {
-    read_parsed(&home.join("fans.last.toml"), canvas_proto::config::FANS_SCHEMA, "fans.last.toml")
+    read_parsed(&home.join(FANS_LAST_FILE), canvas_proto::config::FANS_SCHEMA, FANS_LAST_FILE)
 }
 
 /// Builds the export bundle (G10). `fans` comes from the service when it is up, or from
@@ -1447,7 +1471,7 @@ fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
         DISPLAYS_FILE,
         canvas_proto::stack::STACKS_FILE,
         canvas_proto::pattern::PATTERNS_FILE,
-        "fans.last.toml",
+        FANS_LAST_FILE,
     ];
     for name in written {
         match paths::read_checked(&home.join(name)) {
@@ -1569,7 +1593,7 @@ pub fn import_bundle_rated(
     // The fan profiles are saved over the ones the daemon already had, so each one's `rev` goes up
     // (#473): a Fans page that read the old profile is refused on its next save.
     let previous_fans = load_fans_last(home)
-        .map_err(|e| ImportError::Blocked(format!("fans.last.toml could not be read ({e})")))?
+        .map_err(|e| ImportError::Blocked(format!("{FANS_LAST_FILE} could not be read ({e})")))?
         .unwrap_or_default();
     for profile in &mut fans.profiles {
         let now = previous_fans
@@ -1596,7 +1620,7 @@ pub fn import_bundle_rated(
     // none and leaves none behind. The route validates them before it gets here.
     crate::stacks::write_file(home, &bundle.stacks)?;
     // The daemon keeps its own copy so an export while the service is down still works.
-    write_toml(&home.join("fans.last.toml"), &fans)?;
+    write_toml(&home.join(FANS_LAST_FILE), &fans)?;
     Ok(())
 }
 
