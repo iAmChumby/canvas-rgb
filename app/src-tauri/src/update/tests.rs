@@ -353,7 +353,7 @@ fn harness_full(
     if channel != UpdateChannel::Stable {
         crate::prefs::save(
             &settings.prefs_path,
-            &TrayPrefs { editor: EditorChoice::React, channel },
+            &crate::prefs::Loaded::new(TrayPrefs { editor: EditorChoice::React, channel }),
         )
         .unwrap();
     }
@@ -386,7 +386,7 @@ fn harness_full(
     }
     let launcher: Launcher = Arc::new(move |path: &Path| {
         // What the editor and the next start can rely on at the moment the installer starts.
-        let pending = state::load(&state_path).pending.map(|p| p.version);
+        let pending = state::load(&state_path).value.pending.map(|p| p.version);
         let write_blocked = std::fs::OpenOptions::new().write(true).open(path).is_err();
         let delete_blocked = std::fs::remove_file(path).is_err();
         seen2.calls.lock().unwrap().push(Seen { pending_in_state_file: pending, write_blocked, delete_blocked });
@@ -425,7 +425,7 @@ impl Harness {
         tauri::async_runtime::block_on(self.ctl.install())
     }
     fn stored(&self) -> Stored {
-        state::load(&self.dir.path().join("update.json"))
+        state::load(&self.dir.path().join("update.json")).value
     }
     /// The prefs file the tray reads and writes.
     fn prefs_path(&self) -> PathBuf {
@@ -524,8 +524,8 @@ fn state_file_round_trips() {
         updated_to: Some(info("0.1.0")),
         last_settled: Some("0.1.0".into()),
     };
-    state::save(&path, &stored).unwrap();
-    assert_eq!(state::load(&path), stored);
+    state::save(&path, &state::Loaded::new(stored.clone())).unwrap();
+    assert_eq!(state::load(&path).value, stored);
     assert!(!path.with_extension("json.tmp").exists(), "no temp file left behind");
 }
 
@@ -533,14 +533,31 @@ fn state_file_round_trips() {
 fn missing_corrupt_and_partial_state_files_are_defaults() {
     let dir = TempDir::new();
     let path = dir.path().join("update.json");
-    assert_eq!(state::load(&path), Stored::default());
+    assert_eq!(state::load(&path).value, Stored::default());
     assert!(Stored::default().auto_check, "automatic check is on by default");
     std::fs::write(&path, "{ not json").unwrap();
-    assert_eq!(state::load(&path), Stored::default());
+    assert_eq!(state::load(&path).value, Stored::default());
     std::fs::write(&path, r#"{"skipped_version":"0.3.0","future_field":1}"#).unwrap();
     let loaded = state::load(&path);
     assert_eq!(loaded.skipped_version.as_deref(), Some("0.3.0"));
     assert!(loaded.auto_check, "fields missing from the file take their defaults");
+}
+
+/// #638: a state file that exists but cannot be read is not a missing one. The load keeps the
+/// defaults in memory and the save refuses, so the file keeps its bytes.
+#[cfg(windows)]
+#[test]
+fn an_unreadable_state_file_is_left_alone_by_a_save_638() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TempDir::new();
+    let path = dir.path().join("update.json");
+    let original = r#"{"pending":{"version":"9.9.9","notes":""}}"#;
+    std::fs::write(&path, original).unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let loaded = state::load(&path);
+    drop(held);
+    assert!(state::save(&path, &loaded).is_err(), "a save refuses a file it could not read");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "the file keeps its bytes");
 }
 
 // ---- the schedule ----
@@ -925,7 +942,7 @@ fn fake_service(answer: ServiceAnswer) -> (ServiceAsker, Arc<Mutex<Vec<Asked>>>)
         log.lock().unwrap().push(Asked {
             signature: signature.to_string(),
             file_held: std::fs::OpenOptions::new().write(true).open(path).is_err(),
-            pending_in_state_file: state::load(&state_file).pending.map(|p| p.version),
+            pending_in_state_file: state::load(&state_file).value.pending.map(|p| p.version),
         });
         answer.clone()
     });
@@ -1030,7 +1047,7 @@ fn a_stale_pending_does_not_hide_a_newer_install_from_the_command_line() {
     let h = harness("0.1.5", "test.key.pub", Launch::Starts);
     state::save(
         &h.dir.path().join("update.json"),
-        &Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() },
+        &state::Loaded::new(Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
     std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.5","ok":true}"#).unwrap();
@@ -1048,7 +1065,7 @@ fn a_pending_older_than_the_running_version_is_dropped_without_a_failure() {
     let h = harness("0.1.5", "test.key.pub", Launch::Starts);
     state::save(
         &h.dir.path().join("update.json"),
-        &Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() },
+        &state::Loaded::new(Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
     let ctl = after_update_controller(&h, "0.1.5");
@@ -1062,7 +1079,7 @@ fn a_pending_for_the_running_version_still_settles_with_its_notes() {
     let h = harness("0.1.5", "test.key.pub", Launch::Starts);
     state::save(
         &h.dir.path().join("update.json"),
-        &Stored { pending: Some(info("0.1.5")), pending_since_ms: Some(now_ms()), ..Stored::default() },
+        &state::Loaded::new(Stored { pending: Some(info("0.1.5")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
     std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.5","ok":true}"#).unwrap();
@@ -1194,7 +1211,7 @@ fn settle_decides_from_the_running_version_and_the_installers_report() {
 #[test]
 fn start_after_update_turns_pending_into_updated_to() {
     let h = harness("0.1.1", "test.key.pub", Launch::Starts);
-    state::save(&h.dir.path().join("update.json"), &Stored { pending: Some(info("0.1.1")), ..Stored::default() }).unwrap();
+    state::save(&h.dir.path().join("update.json"), &state::Loaded::new(Stored { pending: Some(info("0.1.1")), ..Stored::default() })).unwrap();
     std::fs::create_dir_all(h.dir.path().join("updates")).unwrap();
     std::fs::write(h.installer(), b"left over").unwrap();
     let ctl = Controller::new(
@@ -1219,7 +1236,7 @@ fn start_after_update_turns_pending_into_updated_to() {
 #[test]
 fn start_with_a_failed_install_reports_the_installers_message() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
-    state::save(&h.dir.path().join("update.json"), &Stored { pending: Some(info("0.1.1")), ..Stored::default() }).unwrap();
+    state::save(&h.dir.path().join("update.json"), &state::Loaded::new(Stored { pending: Some(info("0.1.1")), ..Stored::default() })).unwrap();
     std::fs::write(
         h.dir.path().join("update-result.json"),
         r#"{"version":"0.1.1","ok":false,"code":10,"message":"Setup could not finish."}"#,
@@ -1643,7 +1660,7 @@ fn a_corrupt_state_file_is_kept_aside_not_overwritten() {
     let path = dir.path().join("update.json");
     std::fs::write(&path, r#"{"pending": {"version": "0.1.1", "notes": "n""#).unwrap(); // cut off
     let loaded = state::load(&path);
-    assert_eq!(loaded, Stored::default());
+    assert_eq!(loaded.value, Stored::default());
     let bad = dir.path().join("update.json.bad");
     assert_eq!(std::fs::read_to_string(&bad).unwrap(), r#"{"pending": {"version": "0.1.1", "notes": "n""#);
     assert!(!path.exists(), "the damaged file is not left in place to be overwritten unseen");
@@ -1654,7 +1671,7 @@ fn a_corrupt_state_file_is_kept_aside_not_overwritten() {
 /// A tray that restarted after a failed `/UPDATE` run: `pending` is stored, the installer's report is
 /// on disk, and no plugin `Update` object exists. Returns the controller and a launch counter.
 fn restarted(h: &Harness, current: &str, pending: &str) -> (Arc<Controller>, Arc<AtomicU32>) {
-    state::save(&h.dir.path().join("update.json"), &Stored { pending: Some(info(pending)), ..Stored::default() }).unwrap();
+    state::save(&h.dir.path().join("update.json"), &state::Loaded::new(Stored { pending: Some(info(pending)), ..Stored::default() })).unwrap();
     std::fs::write(
         h.dir.path().join("update-result.json"),
         format!(r#"{{"version":"{pending}","ok":false,"code":10,"message":"Setup could not finish."}}"#),

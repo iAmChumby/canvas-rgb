@@ -1,5 +1,7 @@
 //! `%LOCALAPPDATA%\canvas-rgb\tray\update.json`: what the tray remembers about updates between
-//! runs, and the schedule rules that read it. A missing or unreadable file is the defaults.
+//! runs, and the schedule rules that read it. A missing file is the defaults. A damaged one is
+//! kept aside (`update.json.bad`). One that exists but cannot be read is left exactly as it is
+//! (#638): the defaults are used in memory and nothing is written over it this run.
 
 use std::path::Path;
 
@@ -7,6 +9,8 @@ use canvas_proto::tauri::{CheckFailReason, UpdateInfo};
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
+
+pub use crate::state_file::Loaded;
 
 /// The automatic check runs when this long has passed since the last finished check.
 pub const CHECK_EVERY: Duration = Duration::hours(24);
@@ -67,9 +71,11 @@ impl Default for Stored {
     }
 }
 
-pub fn load(path: &Path) -> Stored {
+/// Reads the file. A missing one is the defaults; one that cannot be read is logged, the
+/// defaults are used in memory, and [`save`] refuses to write over it.
+pub fn load(path: &Path) -> Loaded<Stored> {
     match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+        Ok(text) => Loaded::new(serde_json::from_str(&text).unwrap_or_else(|e| {
             // Keep what was there (it may hold a pending update) instead of overwriting it later.
             let bad = path.with_extension("json.bad");
             let kept = match std::fs::rename(path, &bad) {
@@ -78,8 +84,15 @@ pub fn load(path: &Path) -> Stored {
             };
             crate::log::append(&format!("update: {} is unreadable ({e}), {kept}; using defaults", path.display()));
             Stored::default()
-        }),
-        Err(_) => Stored::default(),
+        })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::default(),
+        Err(e) => {
+            crate::log::append(&format!(
+                "update: {} could not be read ({e}); using defaults and leaving it as it is",
+                path.display()
+            ));
+            Loaded { value: Stored::default(), blocked: true }
+        }
     }
 }
 
@@ -119,8 +132,10 @@ fn is_reparse(_meta: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Writes next to the file, then renames over it, so a crash never leaves half a file.
-pub fn save(path: &Path, stored: &Stored) -> std::io::Result<()> {
+/// Writes next to the file, then renames over it, so a crash never leaves half a file. Refused
+/// when the file could not be read: its bytes stay.
+pub fn save(path: &Path, stored: &Loaded<Stored>) -> std::io::Result<()> {
+    let stored = stored.writable(path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

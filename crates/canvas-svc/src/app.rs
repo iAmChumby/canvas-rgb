@@ -231,6 +231,9 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         if l.untrusted_state {
             tracing::error!(path = %safe_start::safe_start_path(home).display(), "safe-start.json is not trusted; reading streak 0 and leaving it alone");
         }
+        if l.blocked_state {
+            tracing::error!(path = %safe_start::safe_start_path(home).display(), "safe-start.json could not be read; running from defaults in memory and leaving it alone");
+        }
         l
     } else {
         safe_start::Loaded::default()

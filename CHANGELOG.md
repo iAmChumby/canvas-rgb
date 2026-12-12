@@ -8,6 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
+- Tray and service: a saved file that exists but cannot be read (another program holds it, its permissions changed, a disk error) is no longer replaced by defaults on the next save. The tray keeps the editor and update channel you chose, a pending update and the onboarding count, and the service keeps its safe-start streak and mode: each runs from defaults in memory and leaves the file alone until it can be read. (#638)
 - Service: a `fans.toml` or `chip.toml` that will not parse is copied beside itself as `*.corrupt` before the service starts from defaults, so the next fan save no longer destroys the profiles, curves, hot limits or header overrides it could not read. If the copy cannot be made, the service leaves the file alone for the rest of the run. (#627)
 - Fans and settings: when the fan service takes the pipe connection and stops answering, the Fans page keeps updating and those routes answer within seconds instead of waiting for the rest of the run; the daemon closes the stalled connection and reconnects. (#628)
 

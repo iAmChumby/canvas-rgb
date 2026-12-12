@@ -34,7 +34,8 @@ fn counter_path(dir: &Path) -> PathBuf {
     dir.join("onboard-auto-opens")
 }
 
-/// How many times the poll has opened the window. A missing or unreadable file is 0.
+/// How many times the poll has opened the window. A missing file is 0; one that cannot be read
+/// is 0 in memory (the file itself is left alone).
 pub fn auto_open_count(dir: &Path) -> u32 {
     std::fs::read_to_string(counter_path(dir))
         .ok()
@@ -42,11 +43,25 @@ pub fn auto_open_count(dir: &Path) -> u32 {
         .unwrap_or(0)
 }
 
-/// Adds one to the counter and returns the new value. `Err` when the file cannot be written.
+/// Adds one to the counter and returns the new value. A counter that exists but cannot be read
+/// is not 0: the run keeps the in-memory default (0), the write is skipped, and it is logged
+/// once (#638). `Err` when the file cannot be written.
 pub fn bump_auto_open_count(dir: &Path) -> std::io::Result<u32> {
-    let next = auto_open_count(dir).saturating_add(1);
+    let path = counter_path(dir);
+    let current: u32 = match std::fs::read_to_string(&path) {
+        Ok(text) => text.trim().parse().unwrap_or(0),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => {
+            crate::log::append(&format!(
+                "onboarding: {} could not be read ({e}); not counting this open",
+                path.display()
+            ));
+            return Ok(0);
+        }
+    };
+    let next = current.saturating_add(1);
     std::fs::create_dir_all(dir)?;
-    std::fs::write(counter_path(dir), next.to_string())?;
+    std::fs::write(&path, next.to_string())?;
     Ok(next)
 }
 
@@ -94,6 +109,29 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(counter_path(&dir), "not a number").unwrap();
         assert_eq!(auto_open_count(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #638: a counter that exists but cannot be read is not 0: a bump must not write 1 over it.
+    /// The file is held so that reads fail while a write still goes through (the share mode
+    /// allows write only), which is the one way to show the overwrite on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_counter_is_not_written_over_638() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_WRITE: u32 = 2;
+        let dir = temp_dir("unreadable-counter");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(counter_path(&dir), "2").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_WRITE)
+            .open(counter_path(&dir))
+            .unwrap();
+        let bumped = bump_auto_open_count(&dir);
+        drop(held);
+        assert_eq!(bumped.unwrap(), 0, "the run keeps the default count, with no write");
+        assert_eq!(std::fs::read_to_string(counter_path(&dir)).unwrap(), "2", "the counter keeps its bytes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

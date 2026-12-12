@@ -134,8 +134,29 @@ fn an_unparseable_or_reparse_state_file_reads_as_default() {
     let home = dir.path();
     fs::write(safe_start_path(home), b"{not json").unwrap();
     assert_eq!(load(home, |_| true).persisted, Persisted::default());
+    assert!(load(home, |_| true).blocked_state, "a parse error blocks the save");
     fs::write(safe_start_path(home), b"{\"unclean_streak\":4294967295,\"mode\":\"safe\"}").unwrap();
     assert_eq!(load(home, |_| true).persisted, Persisted::default());
+    assert!(load(home, |_| true).blocked_state, "an impossible streak blocks the save");
+}
+
+/// #638: a state file that exists but cannot be read is not a missing one. The book runs on
+/// the defaults in memory and its flush refuses, so the file keeps its bytes.
+#[cfg(windows)]
+#[test]
+fn an_unreadable_safe_start_file_is_left_alone_by_the_book_638() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = safe_start_path(home);
+    let original = b"{\"unclean_streak\":2,\"mode\":\"safe\",\"reason\":\"crash_loop\"}";
+    fs::write(&path, original).unwrap();
+    let held = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let loaded = load(home, |_| true);
+    drop(held);
+    let mut book = Book::open(home, loaded, |_| true);
+    book.record_end(LastExit::Unclean, "t0");
+    assert_eq!(fs::read(&path).unwrap(), original, "the safe-start file keeps its bytes");
 }
 
 #[test]

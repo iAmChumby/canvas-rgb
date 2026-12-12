@@ -468,8 +468,26 @@ or acts as if a step worked without checking that it did.
   is saved later, but it is an internal crash-restore record rebuilt from the live chip before
   every manual write, and startup restores BIOS regardless, so no user data is lost; left.
   `safe-start.json` falls back to `Persisted::default()` and is saved later; its read and parse
-  errors are issue #638, left there. The update marker and `svc-run.json` are never defaulted
+  errors are fixed in #638, below. The update marker and `svc-run.json` are never defaulted
   over: a failed read is an error.
+- [#638](https://github.com/iAmChumby/canvas-rgb/issues/638): the siblings of #626 outside the
+  daemon, found by its sibling search. A read error was a missing file at four sites:
+  `app/src-tauri/src/prefs.rs` and `app/src-tauri/src/update/state.rs` (`Err(_) => default`),
+  `app/src-tauri/src/onboard.rs` (an unreadable counter read as 0) and
+  `crates/canvas-svc/src/safe_start.rs` (`Persisted::default()`), and each was written over
+  later. What the person loses: the editor and update channel they chose (`prefs.json`), a
+  pending update, the skipped version and the snooze (`update.json`), and the unclean streak
+  and safe-start mode (`safe-start.json`); the counter holds only how often the onboarding
+  opened itself, so it takes the lighter fix. Fixed: only `NotFound` is a missing file. The
+  tray's `state_file::Loaded` carries the value and a blocked flag, and both saves refuse a
+  file that could not be read; the counter keeps the in-memory default and skips its write;
+  the service's `Book` refuses its save for the run (`Loaded::blocked_state`). Each logs the
+  path once and keeps running on the defaults in memory. Tests:
+  `an_unreadable_prefs_file_is_left_alone_by_a_save_638`,
+  `an_unreadable_state_file_is_left_alone_by_a_save_638`,
+  `an_unreadable_counter_is_not_written_over_638` and
+  `an_unreadable_safe_start_file_is_left_alone_by_the_book_638`; red on the old swallow,
+  green after. **The rule:** a read error is never "no file".
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
