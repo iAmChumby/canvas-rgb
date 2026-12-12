@@ -48,7 +48,9 @@ pub fn window_action(url: &Url) -> WindowAction {
 fn is_editor_origin(url: &Url) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
+        // No port: WebView2 serves the app only on the bare host. `tauri.localhost:9430` would be
+        // a real loopback service (`*.localhost` resolves to 127.0.0.1), not the editor.
+        "http" | "https" => url.host_str() == Some("tauri.localhost") && url.port().is_none(),
         _ => false,
     }
 }
@@ -274,6 +276,8 @@ mod tests {
             "https://github.com/iAmChumby/canvas-rgb",
             "http://example.com/a?b=c",
             "https://tauri.localhost.evil.example/",
+            "http://tauri.localhost:9430/",
+            "https://tauri.localhost:8443/x",
             "https://user@tauri.localhost.example/",
         ] {
             assert_eq!(window_action(&u(url)), WindowAction::OpenInBrowser, "{url}");
