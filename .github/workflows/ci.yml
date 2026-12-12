@@ -91,10 +91,17 @@ jobs:
               - 'deny.toml'
               - 'tools/poison-compare/**'
               # The agent skills quote the command line (#377). This job builds the CLI and runs
-              # the doc-lint, so a change to the text or to the lint has to reach it.
+              # the doc-lint, so a change to the text or to the lint has to reach it. The
+              # doc-reference checks (#623) read every doc in scope too.
               - '.claude/skills/**'
               - 'AGENTS.md'
+              - 'README.md'
+              - 'CONTRIBUTING.md'
+              - 'docs/**'
               - 'tools/tests/SkillDoc.Tests.ps1'
+              - 'tools/tests/DocRefs.Tests.ps1'
+              - 'tools/tests/doc-refs-allow.txt'
+              - 'tools/tests/fixtures/doc-refs/**'
               # The in-router example test reads the published reference; the generator writes it.
               - 'site/content/docs/api-reference.json'
               - 'site/scripts/gen-api-reference.mjs'

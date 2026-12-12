@@ -26,8 +26,9 @@ The editor asks "what is under the pointer?" with `document.elementsFromPoint`. 
 elements with `pointer-events: none`, so a press on such an element lands on whatever sits behind it.
 
 - [#3](https://github.com/iAmChumby/canvas-rgb/issues/3): grabbing a part inside the case drags the
-  whole case. Offline zones have `pointer-events: none` (`app/web/src/views/desk.module.css`), so the
-  case's `partUnder()` guard in `PreviewStage.tsx` finds no part and starts a case move.
+  whole case. Offline zones had `pointer-events: none` in the pre-#3 editor's desk stylesheet (since
+  removed), so the case's `partUnder()` guard in its `PreviewStage.tsx` found no part and started a
+  case move.
 - **Class fix:** done (#3). The layout stage no longer asks the DOM what is under the pointer: one
   geometric hit-test, `app/web/src/lib/hitTest.ts`, picks the target from live geometry (rotation
   included) by a fixed rule, with unit tests. Siblings: the fan curve points now need 4 px of travel
