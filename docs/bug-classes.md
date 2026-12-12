@@ -1029,6 +1029,25 @@ happens on a thread the rest of the daemon needs.
     alone on purpose: a takeover that is not applied leaves the lights on the old effect,
     so a bounded wait there needs its own answer (a refusal the caller can see), not a
     silent skip.
+- [#628](https://github.com/iAmChumby/canvas-rgb/issues/628): a pipe exchange nothing bounds.
+  The daemon's requests to the fan service (`crates/canvas-daemon/src/pipe_client.rs`,
+  `PipeClient::request`) had no time limit, so a service that took the connection and stopped
+  answering froze the fan poller, the heartbeat loop and the routes that ask it (config
+  export, diagnostics, safe start, update) for the rest of the run. The service's slowest
+  ordinary answer is a fan write holding its core lock for `READBACK_SETTLE` (3 s) per
+  header; the daemon already gives writers under the fans lock 5 s (#225).
+- **Class fix:** done (#628). One bounded exchange is the only way to the pipe:
+  `PipeClient::request` applies `pipe_client::EXCHANGE_LIMIT` (10 s), chosen above the 6 s the
+  service's own #129 test measures for two stuck headers and above the 5 s fans bound; an
+  update install uses `INSTALL_EXCHANGE_LIMIT` (110 s, inside the tray's 120 s route timeout).
+  A timeout drops the connection handle, so a late answer cannot be read as the next reply and
+  the loops reconnect. Routes go through `pipe_client::send`, which bounds the app's `PipeLink`
+  with the same helper; `send_under_fans_lock` keeps its tighter `App::fans_pipe_limit`.
+  Tests (`crates/canvas-daemon/tests/pipe_timeouts.rs`, paused clock): a fake named pipe that
+  answers `Hello` and then stalls gives `pipe_client::fan_poll` `PipeError::Timeout` at the
+  bound and sees the client close the pipe; `POST /api/v1/diag/fail-sensor` answers 503 at the
+  bound against a link that never answers; and a source scan fails with `file:line` when daemon
+  code calls `pipe_client::exchange_unbounded` outside `PipeClient::request`.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 
