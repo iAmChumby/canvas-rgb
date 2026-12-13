@@ -148,6 +148,9 @@ pub fn hint_for(code: &str) -> &'static str {
         "not_found" => "The item may have been removed. Refresh the list and try again.",
         "validation" => "Change the value shown and try again.",
         "service_unavailable" => "The fan service is not answering. Check it in the tray, then try again.",
+        // #636: the router's own two answers.
+        "request_timeout" => "Wait a moment, then try again. If it keeps happening, save diagnostics and report it.",
+        "daemon_busy" => "The daemon is busy with other requests. Wait a moment, then try again.",
         "conflict" => "The item is in use. Close the other editor and try again.",
         "gone" => "Refresh the list and try again.",
         "internal" => "Save diagnostics in Help & About, then report the problem.",
@@ -177,7 +180,7 @@ mod tests {
     fn every_error_code_has_a_next_step() {
         for code in [
             "unauthorized", "forbidden_origin", "bad_host", "not_found", "validation",
-            "service_unavailable", "conflict", "gone", "internal", "other",
+            "service_unavailable", "request_timeout", "daemon_busy", "conflict", "gone", "internal", "other",
         ] {
             assert!(!hint_for(code).is_empty(), "{code}");
         }
