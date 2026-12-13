@@ -46,19 +46,23 @@ the editor) and a `type`.
 | Type | What it is | Example |
 | --- | --- | --- |
 | `color` | A colour. The default is a hex string. | `<meta property="tint" label="Tint" type="color" default="#19e6ff" />` |
-| `number` | A number with a range. `min`, `max` and `step` are optional; they default to 0, 100 and 1. | `<meta property="speed" label="Speed" type="number" min="0" max="100" default="12" />` |
+| `number` | A number with a range. `min`, `max` and `step` are optional; they default to 0, 100 and 1. `step` must be above zero. | `<meta property="speed" label="Speed" type="number" min="0" max="100" default="12" />` |
 | `boolean` | A switch. The default is `true` or `1`. | `<meta property="glow" label="Glow" type="boolean" default="true" />` |
 | `combobox` | A list of choices. `values` holds the options, separated by commas. The default must be one of them; if it is not, the first one wins. | `<meta property="shape" label="Shape" type="combobox" values="circle,square" default="circle" />` |
-| `hue` | A hue in degrees. The editor shows 0 to 360. | `<meta property="hue" label="Hue" type="hue" default="180" />` |
+| `hue` | A hue in degrees. The editor shows 0 to 360. The default must be a finite number. | `<meta property="hue" label="Hue" type="hue" default="180" />` |
 | `textfield` | A free-form string. | `<meta property="label" label="Label" type="textfield" default="hello" />` |
 
 `list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the
 runtime does not know is read as a text field.
 
 A colour default may be `#rgb` or `#rrggbb`. A number default that is not a number falls
-back to `min`. A number property whose `min` is above its `max`, or whose `min`, `max` or
-default is not finite (`NaN`, `inf`), is ignored with a warning like any other property the
-file describes badly: the effect loads and runs, and the editor shows one property less.
+back to `min`. Every numeric attribute of a property tag — a number's `min`, `max`, `step`
+and default, and a hue's default — must be a finite number: `NaN`, `inf`, `-inf`,
+`Infinity` and a value that overflows to infinity are reported, and the property is ignored
+with a warning like any other property the file describes badly. A number's `step` must
+also be above zero: the editor divides by it, so zero gives no value, and a negative step
+moves the slider backwards. A number property whose `min` is above its `max` is ignored the
+same way. The effect loads and runs, and the editor shows one property less.
 
 ## The library tile
 

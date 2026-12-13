@@ -655,7 +655,6 @@ fn property_kind(
 ) -> Result<PropKind, HtmlError> {
     let ty = meta.attr("type").unwrap_or("").trim().to_ascii_lowercase();
     let default = meta.attr("default").unwrap_or("").trim().to_string();
-    let number = |v: &str| -> Option<f64> { v.trim().parse::<f64>().ok() };
 
     match ty.as_str() {
         "color" => {
@@ -677,19 +676,15 @@ fn property_kind(
             Ok(PropKind::Color { default: rgb })
         }
         "number" => {
-            let min = number(meta.attr("min").unwrap_or("0")).unwrap_or(0.0);
-            let max = number(meta.attr("max").unwrap_or("100")).unwrap_or(100.0);
-            let step = number(meta.attr("step").unwrap_or("1")).unwrap_or(1.0);
-            let default = number(&default).unwrap_or(min);
+            // min, max, step and the default are the numeric attributes of a number property,
+            // and every one of them goes through `numeric_attr` (#668).
+            let min = numeric_attr(meta, "min", 0.0, label, NumberRange::Finite)?;
+            let max = numeric_attr(meta, "max", 100.0, label, NumberRange::Finite)?;
+            let step = numeric_attr(meta, "step", 1.0, label, NumberRange::AboveZero)?;
+            let default = numeric_attr(meta, "default", min, label, NumberRange::Finite)?;
             // The range is held to what `f64::clamp` accepts: it panics on a minimum above the
-            // maximum and on a NaN bound. "inf" and "NaN" parse as numbers, so the file can say
-            // either. A property that cannot be clamped is ignored with a warning, like any
+            // maximum. A property that cannot be clamped is ignored with a warning, like any
             // other part of the file the runtime cannot read.
-            if !min.is_finite() || !max.is_finite() || !default.is_finite() {
-                return Err(HtmlError::Parse(format!(
-                    "{label}: the minimum ({min}), the maximum ({max}) and the default ({default}) must be finite numbers"
-                )));
-            }
             if min > max {
                 return Err(HtmlError::Parse(format!(
                     "{label}: the minimum ({min}) is above the maximum ({max})"
@@ -722,7 +717,8 @@ fn property_kind(
             Ok(PropKind::Choice { options, default })
         }
         "hue" => {
-            let default = number(&default).unwrap_or(0.0);
+            // A hue's only numeric attribute is its default.
+            let default = numeric_attr(meta, "default", 0.0, label, NumberRange::Finite)?;
             Ok(PropKind::Hue { default })
         }
         "textfield" | "text" => {
@@ -733,6 +729,51 @@ fn property_kind(
         // An unknown type is treated as a text field rather than failing the load.
         _ => Ok(PropKind::Choice { options: vec![default.clone()], default }),
     }
+}
+
+/// The range a numeric attribute of a property tag is allowed to take.
+#[derive(Debug, Clone, Copy)]
+enum NumberRange {
+    /// Any finite number.
+    Finite,
+    /// A finite number above zero.
+    AboveZero,
+}
+
+/// Reads one numeric attribute of a property tag, and refuses a value the runtime cannot use.
+///
+/// Every numeric attribute of a property goes through here (#668), so a new one cannot skip
+/// the finite test: `NaN`, `inf`, `-inf`, `Infinity` and a value that overflows to infinity all
+/// parse as numbers, and would otherwise reach the effect's globals, the API (where a NaN is
+/// serialised as `null`) and the editor's slider. A value that is not a number at all keeps the
+/// documented fallback, as it did before. A `step` must also be above zero: the editor's slider
+/// divides by it (zero gives NaN) and multiplies by it (a negative step moves the cap the wrong
+/// way).
+fn numeric_attr(
+    meta: &parse::MetaTag,
+    name: &str,
+    fallback: f64,
+    label: &str,
+    range: NumberRange,
+) -> Result<f64, HtmlError> {
+    let value = match meta.attr(name).map(str::trim).filter(|text| !text.is_empty()) {
+        None => return Ok(fallback),
+        Some(text) => match text.parse::<f64>() {
+            Ok(value) => value,
+            Err(_) => return Ok(fallback),
+        },
+    };
+    if !value.is_finite() {
+        return Err(HtmlError::Parse(format!(
+            "{label}: the {name} ({value}) must be finite"
+        )));
+    }
+    if matches!(range, NumberRange::AboveZero) && value <= 0.0 {
+        return Err(HtmlError::Parse(format!(
+            "{label}: the {name} ({value}) must be above zero"
+        )));
+    }
+    Ok(value)
 }
 
 /// Builds the library tile's recipe from a `<meta thumbnail ...>` tag:
@@ -937,36 +978,72 @@ mod tests {
     /// BREAK: `property_kind` refuses a non-finite minimum, maximum or default for a `number`
     /// property (the #16 sibling), but a `hue` property's default and a `number` property's
     /// `step` take any parseable float. `default="NaN"` on a hue loads with no warning and
-    /// installs NaN in the effect; `step="NaN"` reaches the editor's slider.
+    /// installs NaN in the effect; `step="NaN"` reaches the editor's slider. A `step` of zero
+    /// gives the slider NaN and a negative step moves it backwards, so both are refused too.
+    ///
+    /// Every numeric attribute of a property tag is covered, with every spelling of a value
+    /// that is not a finite number, and each case names the property and the attribute.
     #[test]
-    #[ignore = "break: a hue default of NaN and a number step of NaN load with no warning; issue to be filed"]
     fn break_a_non_finite_hue_default_or_step_loads_silently() {
         let meta = |attrs: &[(&str, &str)]| super::parse::MetaTag {
             attrs: attrs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect(),
         };
-        let hue = meta(&[("property", "hue"), ("label", "Hue"), ("type", "hue"), ("default", "NaN")]);
-        match super::property_kind(&hue, "Hue") {
-            Ok(super::PropKind::Hue { default }) => {
-                assert!(!default.is_nan(), "a hue property's NaN default was accepted into the effect")
+        let refuse = |case: &str, kind: Result<super::PropKind, HtmlError>, wants: &str| {
+            match kind {
+                Err(HtmlError::Parse(text)) => assert!(
+                    text.contains(wants),
+                    "{case}: refused for the wrong reason: {text}"
+                ),
+                Err(other) => panic!("{case}: unexpected error {other:?}"),
+                Ok(other) => panic!("{case}: accepted into the effect as {other:?}"),
             }
-            Ok(other) => panic!("unexpected {other:?}"),
-            Err(_) => {}
+        };
+        // NaN and the infinities, in the forms a file can write. `1e999` overflows to infinity
+        // when it is parsed.
+        for value in ["NaN", "inf", "-inf", "Infinity", "1e999"] {
+            let hue = meta(&[
+                ("property", "hue"),
+                ("label", "Hue"),
+                ("type", "hue"),
+                ("default", value),
+            ]);
+            refuse(
+                &format!("hue default={value}"),
+                super::property_kind(&hue, "Hue"),
+                "must be finite",
+            );
+            // The numeric attributes of a number property: min, max, step and the default.
+            for attribute in ["min", "max", "step", "default"] {
+                let tag = meta(&[
+                    ("property", "n"),
+                    ("label", "N"),
+                    ("type", "number"),
+                    (attribute, value),
+                ]);
+                refuse(
+                    &format!("N {attribute}={value}"),
+                    super::property_kind(&tag, "N"),
+                    "must be finite",
+                );
+            }
         }
-        let step = meta(&[
-            ("property", "n"),
-            ("label", "N"),
-            ("type", "number"),
-            ("min", "0"),
-            ("max", "10"),
-            ("step", "NaN"),
-            ("default", "5"),
-        ]);
-        match super::property_kind(&step, "N") {
-            Ok(super::PropKind::Number { step, .. }) => {
-                assert!(step.is_finite(), "a number property's NaN step was accepted into the effect")
-            }
-            Ok(other) => panic!("unexpected {other:?}"),
-            Err(_) => {}
+        // The editor's slider divides by the step and multiplies by it: zero gives NaN and a
+        // negative step moves the cap the wrong way. Both are refused like a non-finite one.
+        for value in ["0", "-1", "-0.5"] {
+            let tag = meta(&[
+                ("property", "n"),
+                ("label", "N"),
+                ("type", "number"),
+                ("min", "0"),
+                ("max", "10"),
+                ("step", value),
+                ("default", "5"),
+            ]);
+            refuse(
+                &format!("N step={value}"),
+                super::property_kind(&tag, "N"),
+                "must be above zero",
+            );
         }
     }
 }

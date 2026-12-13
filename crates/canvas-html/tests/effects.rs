@@ -1274,6 +1274,23 @@ fn a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs() {
             "extra7",
             "must be finite",
         ),
+        // A hue's default and a number's step are numeric attributes too (#668). Zero breaks
+        // the editor's slider, which divides by the step and multiplies by it.
+        (
+            r#"<meta property="extra8" label="Extra 8" type="hue" default="NaN" />"#,
+            "extra8",
+            "must be finite",
+        ),
+        (
+            r#"<meta property="extra9" label="Extra 9" type="number" min="0" max="10" step="inf" default="5" />"#,
+            "extra9",
+            "must be finite",
+        ),
+        (
+            r#"<meta property="extra10" label="Extra 10" type="number" min="0" max="10" step="0" default="5" />"#,
+            "extra10",
+            "must be above zero",
+        ),
     ] {
         let effect = HtmlEffect::from_source("html:t", &with_recipe(tag), &Props::new())
             .unwrap_or_else(|e| panic!("{tag} must not stop the effect loading: {e}"));
