@@ -1423,7 +1423,6 @@ happens on a thread the rest of the daemon needs.
   keep no bound, because each of their waits is already bounded elsewhere (the diagnostics
   bundle and the config import by the disk on the blocking pool, the effect import by its
   budgets, the thumbnails by the 30 s render budget, the update install by the pipe's own
-  budgets, the thumbnails by the 30 s render budget, the update install by the pipe's own
   110 s limit) — the exemption table is in the middleware's doc comment. Tests
   (`crates/canvas-daemon/tests/request_bounds.rs`, paused clock or events): the held handler
   answers the timeout error and releases its gate, a half-sent body is cut at the bound, the

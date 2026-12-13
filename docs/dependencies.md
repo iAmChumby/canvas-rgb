@@ -180,18 +180,18 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | @tauri-apps/cli | npm, prod | 2.12.6 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | @testing-library/dom | npm, dev | 10.4.2 | MIT | approved (baseline 2026-11-05) |
 | @testing-library/react | npm, dev | 16.3.3 | MIT | approved (baseline 2026-11-05) |
-| @types/node | npm, dev | 26.6.11 | MIT | approved (baseline 2026-11-05) |
-| @types/react | npm, dev | 19.3.3 | MIT | approved (baseline 2026-11-05) |
+| @types/node | npm, dev | 26.6.6 | MIT | approved (baseline 2026-11-05) |
+| @types/react | npm, dev | 19.3.0 | MIT | approved (baseline 2026-11-05) |
 | @types/react-dom | npm, dev | 19.3.0 | MIT | approved (baseline 2026-11-05) |
 | eslint | npm, dev | 10.15.0 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | eslint-config-next | npm, dev | 16.4.6 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | jsdom | npm, dev | 31.0.1 | MIT | approved (baseline 2026-11-05) |
-| next | npm, prod | 16.5.0 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
-| playwright | npm, dev | 1.65.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| next | npm, prod | 16.4.6 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| playwright | npm, dev | 1.65.1 | Apache-2.0 | approved (baseline 2026-11-05) |
 | react | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | react-dom | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | sonner | npm, prod | 2.0.8 | MIT | approved (2026-11-05) |
-| typescript | npm, dev | 7.0.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| typescript | npm, dev | 5.9.3 | Apache-2.0 | approved (baseline 2026-11-05) |
 | vitest | npm, dev | 5.1.0 | MIT | approved (baseline 2026-11-05) |
 
 ### npm: packages with an install script
