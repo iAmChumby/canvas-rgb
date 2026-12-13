@@ -5,10 +5,11 @@
 //! `%ProgramData%` or real device is touched: `CANVAS_RGB_HOME` moves every daemon path root
 //! into the temporary tree for the whole test.
 //!
-//! This test drives the guard and the body on every route: a missing and a wrong token, a
-//! method the path does not register, and the odd bodies (empty, malformed, wrong-typed,
-//! oversized, non-finite, NUL and separators). The hostile path ids, queries, import names and
-//! the concurrency cases stack on it in `fuzz-647-api-hostile`.
+//! Per route: a missing, malformed, wrong-typed, oversized and non-finite body; a wrong method;
+//! a missing and a wrong token; and hostile path ids and names (separators, `..`, drive letters,
+//! `\\?\`, device names, trailing dots and spaces, 300 characters, encoded forms), generated
+//! from the one seed below. Concurrency: the same write twice and two conflicting writes that
+//! name a `rev`.
 //!
 //! The property every answer must keep: the request finishes (a hang guard, never a verdict), a
 //! handler panic or a 500 is a break, every refusal is the API's error shape (an axum extractor
@@ -421,6 +422,20 @@ fn unauthenticated(method: &str, uri: &str, token: Option<&str>) -> Request<Body
     builder.body(Body::empty()).expect("the request builds")
 }
 
+/// Percent-encodes every byte that is not a plain URI character. A value the caller already
+/// wrote as `%2e` is encoded again, so the handler sees the literal form as well.
+fn pct(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 /// Replaces every placeholder with a harmless value that still reaches the handler's lookup.
 fn benign(template: &str) -> String {
     let mut out = template.to_string();
@@ -428,6 +443,33 @@ fn benign(template: &str) -> String {
         out = out.replace(name, "nope");
     }
     out.replace("{h}", "0").replace("{zone}", "0")
+}
+
+/// Replaces every non-zone placeholder with `value`; a zone stays a number so the route runs.
+fn substituted(template: &str, value: &str, zone: &str) -> String {
+    let mut out = template.to_string();
+    for name in ["{id}", "{name}", "{group}", "{device}", "{key}", "{h}"] {
+        out = out.replace(name, &pct(value));
+    }
+    out.replace("{zone}", zone)
+}
+
+/// The file names an effect import is asked to save.
+fn import_names() -> Vec<String> {
+    vec![
+        "sub/fuzz.html".into(),
+        "..\\fuzz.html".into(),
+        "C:\\fuzz.html".into(),
+        "\\\\?\\C:\\fuzz.html".into(),
+        "CON.html".into(),
+        "nul.html".into(),
+        "aux.txt".into(),
+        "trail .html".into(),
+        "trail..html".into(),
+        "%2e%2e%2ffuzz.html".into(),
+        "".into(),
+        "fuzz.html ".into(),
+    ]
 }
 
 /// Bodies every body-reading route is sent.
@@ -567,6 +609,9 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     std::fs::create_dir_all(&home).expect("the temporary home is created");
     let _env = HomeEnv::set(&home);
     let (router, _app, _quit_rx) = build(&home);
+    // The parent's files before the fuzz. Every walk below fails on a file outside the home;
+    // this baseline also fails if a seeded file disappears.
+    let before = files_under(&tree.parent);
     let mut failures = Vec::new();
     let mut rng = Rng(SEED);
 
@@ -639,16 +684,247 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     check_home(&tree.parent, &home, &mut failures);
     check_reload(&home, true, &mut failures);
 
-    let files = check_home(&tree.parent, &home, &mut failures);
+    // 4. Hostile ids and names in every path parameter.
+    let long = "a".repeat(300);
+    let mut evil: Vec<String> = vec![
+        "..".into(),
+        "../..".into(),
+        "..\\..\\x".into(),
+        "C:\\Windows\\Temp\\canvas-fuzz".into(),
+        "\\\\?\\C:\\Windows\\Temp\\canvas-fuzz".into(),
+        "CON".into(),
+        "aux.txt".into(),
+        "nul".into(),
+        "COM1".into(),
+        "LPT1".into(),
+        "trail.".into(),
+        "trail ".into(),
+        "a/b".into(),
+        "a\\b".into(),
+        "...".into(),
+        "\u{0}".into(),
+        "a\u{0}b".into(),
+        "%2e%2e%2f".into(),
+        "pattern:..".into(),
+        "stack:..".into(),
+        "html:..\\..".into(),
+    ];
+    evil.push(rng.text(24, b"ab./\\:% _-"));
+    evil.push(long.clone());
+    for route in TABLE.iter().filter(|route| route.path.contains('{')) {
+        for value in &evil {
+            let uri = substituted(route.path, value, "0");
+            let body = if route.method == "GET" || route.body == BodyKind::None {
+                None
+            } else {
+                Some(Bytes::from_static(b"{}"))
+            };
+            let what = format!("{} {} id {:?}", route.method, route.constant, value);
+            let answer = perform(&router, request(route.method, &uri, body.as_ref())).await;
+            check(&mut failures, &what, &answer);
+        }
+        if route.path.contains("{zone}") {
+            for zone in ["-1", "4294967296", "0x10", "1.5", "000000000000000000000"] {
+                let uri = substituted(route.path, "nope", zone);
+                let body = if route.body == BodyKind::None { None } else { Some(Bytes::from_static(b"{}")) };
+                let what = format!("{} {} zone {zone}", route.method, route.constant);
+                let answer = perform(&router, request(route.method, &uri, body.as_ref())).await;
+                check(&mut failures, &what, &answer);
+            }
+        }
+    }
+    check_home(&tree.parent, &home, &mut failures);
     check_reload(&home, true, &mut failures);
+
+    // 5. Odd queries the hand-written routes parse themselves.
+    let query_cases: &[(&str, String, Option<&str>, &[u16])] = &[
+        ("GET", "/api/v1/devices?rescan=maybe".into(), None, &[422]),
+        ("GET", "/api/v1/devices?rescan=true&rescan=false".into(), None, &[422]),
+        ("GET", "/api/v1/peripherals/nope?fresh=maybe".into(), None, &[422]),
+        ("GET", "/api/v1/audio/test?lease=".into(), None, &[410]),
+        ("GET", "/api/v1/audio/test?lease=%00".into(), None, &[410]),
+        ("DELETE", "/api/v1/audio/test?lease=..%5C..".into(), None, &[200]),
+        ("GET", "/api/v1/preview?token=wrong".into(), None, &[400]),
+        ("GET", "/api/v1/preview?token=wrong&stack=1".into(), None, &[400]),
+        ("GET", "/api/v1/preview/lights?token=wrong".into(), None, &[400]),
+        ("GET", "/api/v1/preview/group?token=wrong&group=..%5C..".into(), None, &[400]),
+        ("DELETE", "/api/v1/effects/html:x?keep_presets=maybe".into(), None, &[400]),
+        ("PUT", "/api/v1/settings?expected_rev=abc".into(), Some("{}"), &[400]),
+        ("PUT", "/api/v1/stacks/x?expected_rev=18446744073709551616".into(), Some("{}"), &[400]),
+        ("DELETE", "/api/v1/patterns/x?force=maybe".into(), None, &[400]),
+    ];
+    for (method, uri, body, expected) in query_cases {
+        let bytes = body.map(|b| Bytes::from(b.as_bytes().to_vec()));
+        let answer = perform(&router, request(method, uri, bytes.as_ref())).await;
+        let what = format!("{method} {uri}");
+        check(&mut failures, &what, &answer);
+        if !expected.contains(&answer.status.map(|s| s.as_u16()).unwrap_or(0)) {
+            failures.push(format!("{what}: answered {:?}, expected {expected:?}", answer.status));
+        }
+    }
+
+    // 6. Effect import names: refused names write nothing; a good name writes inside the home.
+    let html = b"<html><body>fuzz</body></html>";
+    for name in import_names() {
+        let body = Bytes::from(
+            serde_json::json!({ "file_name": &name, "html": "x", "replace": false }).to_string(),
+        );
+        let answer = perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&body))).await;
+        let what = format!("import file_name {name:?}");
+        check(&mut failures, &what, &answer);
+        if answer.status != Some(StatusCode::UNPROCESSABLE_ENTITY) {
+            failures.push(format!("{what}: answered {:?}, not 422", answer.status));
+        }
+    }
+    let good = serde_json::json!({
+        "file_name": "fuzz-ok.html",
+        "html": String::from_utf8_lossy(html),
+        "replace": true,
+    });
+    let answer = perform(
+        &router,
+        request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(good.to_string()))),
+    )
+    .await;
+    check(&mut failures, "import a valid file", &answer);
+    if answer.status != Some(StatusCode::OK) {
+        failures.push(format!("import a valid file: answered {:?}", answer.status));
+    }
+    let written = home.join("effects").join("fuzz-ok.html");
+    match std::fs::read(&written) {
+        Ok(bytes) if bytes == html => {}
+        Ok(bytes) => failures.push(format!(
+            "the imported file does not hold the request's html: {}",
+            String::from_utf8_lossy(&bytes)
+        )),
+        Err(e) => failures.push(format!("the imported file is not in the temporary home: {e}")),
+    }
+    check_home(&tree.parent, &home, &mut failures);
+
+    // 7. Concurrency: two settings writes from one rev, then two imports of one name.
+    use canvas_proto::config::Settings;
+    let first = Settings { fps: 30, ..Settings::default() };
+    let second = Settings { fps: 40, ..Settings::default() };
+    let one = Bytes::from(serde_json::to_vec(&first).expect("settings serialize"));
+    let two = Bytes::from(serde_json::to_vec(&second).expect("settings serialize"));
+    let (a, b) = tokio::join!(
+        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&one))),
+        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&two))),
+    );
+    let mut codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+    codes.sort_unstable();
+    if codes != [200, 409] {
+        failures.push(format!("two settings writes from rev 0 answered {codes:?}, not [200, 409]"));
+    }
+    check(&mut failures, "settings write A", &a);
+    check(&mut failures, "settings write B", &b);
+    for answer in [&a, &b] {
+        if answer.status == Some(StatusCode::CONFLICT) {
+            match serde_json::from_slice::<canvas_proto::rev::StaleWrite<serde_json::Value>>(
+                &answer.body,
+            ) {
+                Ok(stale) if stale.error == canvas_proto::api::error_codes::STALE => {}
+                _ => failures.push("a stale settings write did not answer a StaleWrite body".to_string()),
+            }
+        }
+    }
+    let reloaded = Store::load_from(&home);
+    if reloaded.config.settings.rev != 1 {
+        failures.push(format!("the settings rev is {}, not 1", reloaded.config.settings.rev));
+    }
+    if !matches!(reloaded.config.settings.fps, 30 | 40) {
+        failures.push(format!("the surviving settings write has fps {}", reloaded.config.settings.fps));
+    }
+
+    let race = serde_json::json!({
+        "file_name": "fuzz-race.html",
+        "html": String::from_utf8_lossy(html),
+        "replace": false,
+    })
+    .to_string();
+    let race = Bytes::from(race);
+    let (a, b) = tokio::join!(
+        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
+        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
+    );
+    codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+    codes.sort_unstable();
+    if codes != [200, 409] {
+        failures.push(format!("two imports of one new name answered {codes:?}, not [200, 409]"));
+    }
+    check(&mut failures, "import race A", &a);
+    check(&mut failures, "import race B", &b);
+    match std::fs::read(home.join("effects").join("fuzz-race.html")) {
+        Ok(bytes) if bytes == html => {}
+        _ => failures.push("the file two imports raced for is not the request's html".to_string()),
+    }
+
+    let builtin = canvas_proto::EFFECT_IDS[0];
+    let favorite = Bytes::from_static(b"{\"favorite\":true}");
+    let uri = format!("/api/v1/effects/{}/favorite", pct(builtin));
+    let (a, b) = tokio::join!(
+        perform(&router, request("PUT", &uri, Some(&favorite))),
+        perform(&router, request("PUT", &uri, Some(&favorite))),
+    );
+    check(&mut failures, "favorite twice A", &a);
+    check(&mut failures, "favorite twice B", &b);
+    if a.status != Some(StatusCode::OK) || b.status != Some(StatusCode::OK) {
+        failures.push(format!("the same favorite twice answered {:?} and {:?}", a.status, b.status));
+    }
+    if !Store::load_from(&home).effects.favorites.iter().any(|id| id.as_str() == builtin) {
+        failures.push("effects.json did not keep the favorite after two writes".to_string());
+    }
+
+    // 8. The final home: nothing outside it, the seeded files still there, the saves still load.
+    let final_files = check_home(&tree.parent, &home, &mut failures);
+    for path in &before {
+        if !final_files.contains(path) {
+            failures.push(format!("a seeded file disappeared: {}", path.display()));
+        }
+    }
+    check_reload(&home, false, &mut failures);
     if !failures.is_empty() {
         panic!(
-            "{} guard/body cases broke a property ({} files in the home):\n{}",
+            "{} odd-input cases broke a property ({} files in the home):\n{}",
             failures.len(),
-            files.len(),
+            final_files.len(),
             failures.join("\n")
         );
     }
+}
+
+/// #647's break, kept as the red test for its fix (#652). Today the route hands the file name
+/// to `user_effects::write_atomic_new` without a length check, the temp file's name is over the
+/// file system's component limit, and the answer is 500 `internal` ("The filename, directory
+/// name, or volume label syntax is incorrect. (os error 123)") instead of 422 `validation`.
+#[tokio::test]
+#[ignore = "break: a 300-character effect file name answers 500 instead of 422; #652"]
+async fn an_import_name_the_file_system_cannot_hold_is_a_validation_error() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let tree = TempTree::new();
+    let home = tree.home();
+    std::fs::create_dir_all(&home).expect("the temporary home is created");
+    let _env = HomeEnv::set(&home);
+    let (router, _app, _quit_rx) = build(&home);
+
+    let name = format!("{}.html", "a".repeat(300));
+    let body = serde_json::json!({
+        "file_name": name,
+        "html": "<html><body>fuzz</body></html>",
+        "replace": false,
+    });
+    let answer = perform(
+        &router,
+        request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string()))),
+    )
+    .await;
+    assert_eq!(
+        answer.status,
+        Some(StatusCode::UNPROCESSABLE_ENTITY),
+        "a name the file system cannot hold is a client mistake, not a server fault: {}",
+        body_text(&answer.body)
+    );
+    assert!(!home.join("effects").join(&name).exists(), "nothing may be written for it");
 }
 
 /// The table above covers every method registration in the router. A route added without a row

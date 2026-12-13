@@ -1228,8 +1228,24 @@ impl Client {
             .unwrap_or_else(canvas_proto::consts::api_base_url);
         peer::check_base(&base).map_err(|refusal| CliError::NotTrusted(refusal.message()))?;
         let token_path = crate::paths::token_file();
-        let token = match std::fs::read_to_string(&token_path) {
-            Ok(text) => text.trim().to_string(),
+        // Through the daemon's one read path, so a token file over the size cap is refused
+        // instead of read whole (#635).
+        let token = match crate::paths::read_checked(&token_path) {
+            Ok(Some(bytes)) => match String::from_utf8(bytes) {
+                Ok(text) => text.trim().to_string(),
+                Err(_) => {
+                    return Err(CliError::Other(format!(
+                        "the API token at {} is not text",
+                        token_path.display()
+                    )))
+                }
+            },
+            Ok(None) => {
+                return Err(CliError::Other(format!(
+                    "the API token at {} does not exist",
+                    token_path.display()
+                )))
+            }
             Err(e) => {
                 return Err(CliError::Other(format!(
                     "could not read the API token at {}: {e}",

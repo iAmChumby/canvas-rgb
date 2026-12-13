@@ -90,7 +90,11 @@ pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()
         let source = from.join(name);
         let target = home.join(name);
         if source.exists() {
-            let bytes = std::fs::read(&source)?;
+            // The copies are daemon files: a snapshot one grown over the cap is refused like any
+            // other read, instead of being read whole (#635).
+            let bytes = paths::read_checked(&source)?.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, format!("{} is gone", source.display()))
+            })?;
             storage::write_atomic(&target, &bytes)?;
         } else if target.exists() {
             std::fs::remove_file(&target)?;
