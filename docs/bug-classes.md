@@ -706,6 +706,22 @@ or acts as if a step worked without checking that it did.
   `the_first_run_writes_what_the_stores_hold`, `the_first_run_leaves_an_unreadable_scenes_file_alone`
   and `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes`
   (`crates/canvas-daemon/tests/scenes.rs`).
+  The first run is marked done only when that set landed (#692): a failed set leaves
+  `first_run_done` false so the next start runs the first run again, and the header is resized
+  only after the set landed, so a failed save never leaves a sized header beside a store that
+  says it is unsized. A header the device reports as not resizable is left out before the set is
+  built, so no size or light is recorded for a resize the device would refuse. The resize runs
+  through the supervisor's own refresh body, so a zone already at its saved size is skipped and a
+  refused resize (a dropped link) is applied by the next 5 s refresh. A `zones.json` the store
+  holds as blocked keeps the sizing in memory and on the device only, and the first run is not
+  done then either. `lights_save_warned` stays set when `lights.json` is left out of the set, as
+  main's refused `save_lights` left it. Tests:
+  `a_first_run_whose_sizing_cannot_be_saved_runs_again_on_the_next_start`,
+  `a_header_the_device_reports_as_not_resizable_is_left_out_of_the_first_run`,
+  `a_resize_that_fails_after_the_set_lands_is_applied_by_the_supervisor_refresh`,
+  `a_second_start_does_not_resize_a_header_already_at_its_saved_size`, and
+  `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes` asserts the
+  warning.
   **Sibling search:** every multi-file action #681 listed is one set now. The chain records are
   one pair: a commit writes the setup's restore record with its intent as one set, so a failed
   write leaves the record the setup wrote and no intent. The effect import writes one file and
@@ -1460,8 +1476,8 @@ work the request was carrying stops half way.
   the task can hold it.
 - **Sibling search:** every `adapter.lock()` in the daemon's API is now inside such a task. Left,
   and why: the display adapter's own `disconnect` (`crates/canvas-daemon/src/api/displays.rs:143`)
-  is another protocol with no reply to misalign, and the first run's resize
-  (`crates/canvas-daemon/src/first_run.rs:383`) runs in the daemon's own task, not in a request.
+  is another protocol with no reply to misalign, and the first run's resize (`size_headers` in
+  `crates/canvas-daemon/src/first_run.rs`) runs in the daemon's own task, not in a request.
 
 ### `cause:css-layout`: a pane's scroll rule and the phone fallback key on different widths
 
