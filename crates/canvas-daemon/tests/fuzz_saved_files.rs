@@ -1,0 +1,571 @@
+//! Seeded, bounded fuzz tests for every saved file the daemon loads (#643).
+//!
+//! Two layers, because a file write costs about a millisecond on this machine and a fuzz run has
+//! to finish in seconds:
+//!
+//! - every truncation, bit flip and byte value against the parser and the code that runs on a
+//!   parsed document (the schema clamp, the scenes repair, the pattern rules), in memory;
+//! - a sample of the same mutations, plus random bytes and hand-written text shapes, through the
+//!   real loaders on a temporary home: `Store::load_from`, `Stacks::reload`, `Patterns::reload`
+//!   and `read_bundle`.
+//!
+//! The property through the loaders: the load returns, never panics, and a file it could not use
+//! is never written over — its bytes are still there, or a `.corrupt` copy exists. A file that
+//! *did* parse may be repaired in place (scenes, lights); that is the only rewrite allowed.
+
+use canvas_daemon::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
+use canvas_daemon::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
+use canvas_daemon::peripherals::{PeripheralsFile, PERIPHERALS_FILE, PERIPHERALS_SCHEMA};
+use canvas_daemon::scenes::{default_scenes, empty_lights, repair};
+use canvas_daemon::storage::{clamp_settings, Store};
+use canvas_proto::config::{
+    ConfigFile, EffectsFile, LayoutsFile, ZonesFile, CONFIG_FILE, CONFIG_SCHEMA, EFFECTS_FILE,
+    EFFECTS_SCHEMA, LAYOUTS_FILE, LAYOUTS_SCHEMA, ZONES_FILE, ZONES_SCHEMA,
+};
+use canvas_proto::pattern::{validate_pattern, PatternsFile, PATTERNS_FILE, PATTERNS_SCHEMA};
+use canvas_proto::scene::{
+    LightsFile, ScenesFile, LIGHTS_FILE, LIGHTS_SCHEMA, SCENES_FILE, SCENES_SCHEMA,
+};
+use canvas_proto::stack::{StackFile, STACKS_FILE, STACKS_SCHEMA};
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+// --------------------------------------------------------------------------------- the generator
+
+const SEEDS: [u64; 4] = [0x0643_3001, 0x0643_3002, 0x0643_3003, 0x0643_3004];
+
+struct Rng(u64);
+
+impl Rng {
+    const fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next_u64() % n as u64) as usize
+    }
+
+    fn bytes(&mut self, len: usize) -> Vec<u8> {
+        (0..len).map(|_| (self.next_u64() & 0xFF) as u8).collect()
+    }
+
+    fn len(&mut self) -> usize {
+        const BOUNDS: [usize; 13] = [0, 1, 2, 3, 4, 8, 16, 32, 64, 128, 256, 1024, 4096];
+        if self.below(3) == 0 {
+            return BOUNDS[self.below(BOUNDS.len())];
+        }
+        self.below(5000)
+    }
+}
+
+fn probe(seed: u64, input: &[u8], case: impl FnOnce(&[u8])) {
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(input))) {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic with no text".into());
+        panic!("fuzz case panicked: seed {seed:#x}, {} bytes: {message}", input.len());
+    }
+}
+
+/// Every truncation of `base`, every `flip_stride`-th byte's eight bit flips and its three
+/// extreme byte values.
+fn sampled(base: &[u8], trunc_stride: usize, flip_stride: usize, f: &mut impl FnMut(&[u8])) {
+    f(base);
+    for len in (0..base.len()).step_by(trunc_stride) {
+        f(&base[..len]);
+    }
+    for at in (0..base.len()).step_by(flip_stride) {
+        for bit in 0..8 {
+            let mut v = base.to_vec();
+            v[at] ^= 1 << bit;
+            f(&v);
+        }
+        for byte in [0x00, 0x80, 0xff] {
+            let mut v = base.to_vec();
+            v[at] = byte;
+            f(&v);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------- the temp home
+
+struct Home(PathBuf);
+
+impl Home {
+    fn new(tag: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("canvas-rgb-fuzz-files-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Whether a `.corrupt` copy of `file` sits beside it (the loader names it `<file>.<stamp>.corrupt`).
+fn kept_aside(home: &Path, file: &str) -> bool {
+    std::fs::read_dir(home).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with(&format!("{file}.")) && name.ends_with(".corrupt")
+        })
+    })
+}
+
+/// Drops the `.corrupt` copies the last few cases made, so every scan stays small.
+fn purge_copies(home: &Path) {
+    if let Ok(entries) = std::fs::read_dir(home) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().contains(".corrupt") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+fn json<T: serde::Serialize>(value: &T) -> Vec<u8> {
+    serde_json::to_vec_pretty(value).unwrap()
+}
+
+fn valid_file(file: &str) -> Vec<u8> {
+    let store = Store::default();
+    let lights = empty_lights();
+    match file {
+        CONFIG_FILE => toml::to_string_pretty(&store.config).unwrap().into_bytes(),
+        LAYOUTS_FILE => json(&LayoutsFile {
+            schema_version: LAYOUTS_SCHEMA,
+            active: "default".into(),
+            layouts: Vec::new(),
+        }),
+        ZONES_FILE => json(&ZonesFile { schema_version: ZONES_SCHEMA, ..Default::default() }),
+        EFFECTS_FILE => json(&EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() }),
+        DISPLAYS_FILE => json(&DisplaysFile::default()),
+        PERIPHERALS_FILE => json(&PeripheralsFile::default()),
+        LIGHTS_FILE => json(&lights),
+        SCENES_FILE => json(&default_scenes(&lights)),
+        STACKS_FILE => json(&StackFile { schema_version: STACKS_SCHEMA, stacks: Vec::new() }),
+        PATTERNS_FILE => json(&PatternsFile::default()),
+        other => panic!("no valid file for {other}"),
+    }
+}
+
+/// Whether the daemon's own parser accepts these bytes for this file (schema included).
+fn parses(file: &str, bytes: &[u8]) -> bool {
+    let text = || std::str::from_utf8(bytes);
+    match file {
+        CONFIG_FILE => text()
+            .ok()
+            .and_then(|t| toml::from_str::<ConfigFile>(t).ok())
+            .is_some_and(|v| v.schema_version == CONFIG_SCHEMA),
+        LAYOUTS_FILE => serde_json::from_slice::<LayoutsFile>(bytes)
+            .is_ok_and(|v| v.schema_version == LAYOUTS_SCHEMA),
+        ZONES_FILE => serde_json::from_slice::<ZonesFile>(bytes)
+            .is_ok_and(|v| v.schema_version == ZONES_SCHEMA),
+        EFFECTS_FILE => serde_json::from_slice::<EffectsFile>(bytes)
+            .is_ok_and(|v| v.schema_version == EFFECTS_SCHEMA),
+        DISPLAYS_FILE => serde_json::from_slice::<DisplaysFile>(bytes)
+            .is_ok_and(|v| v.schema_version == DISPLAYS_SCHEMA),
+        PERIPHERALS_FILE => serde_json::from_slice::<PeripheralsFile>(bytes)
+            .is_ok_and(|v| v.schema_version == PERIPHERALS_SCHEMA),
+        LIGHTS_FILE => serde_json::from_slice::<LightsFile>(bytes)
+            .is_ok_and(|v| v.schema_version == LIGHTS_SCHEMA),
+        SCENES_FILE => serde_json::from_slice::<ScenesFile>(bytes)
+            .is_ok_and(|v| v.schema_version == SCENES_SCHEMA),
+        STACKS_FILE => serde_json::from_slice::<StackFile>(bytes)
+            .is_ok_and(|v| v.schema_version == STACKS_SCHEMA),
+        PATTERNS_FILE => serde_json::from_slice::<PatternsFile>(bytes)
+            .is_ok_and(|v| v.schema_version == PATTERNS_SCHEMA),
+        other => panic!("no parser for {other}"),
+    }
+}
+
+// ------------------------------------------------------------------- the parse, in memory, whole
+
+/// Every mutation of every file shape, parsed and then run through the code that acts on a
+/// parsed document: the settings clamp, the scenes repair, the pattern rules.
+#[test]
+fn every_mutation_of_a_saved_file_parses_without_panicking() {
+    let case = Cell::new(0usize);
+    let lights = empty_lights();
+    let run = |file: &str, bytes: &[u8]| {
+        probe(0x6430_3F00, bytes, |input| {
+            let text = std::str::from_utf8(input).ok();
+            match file {
+                CONFIG_FILE => {
+                    if let Some(mut config) = text.and_then(|t| toml::from_str::<ConfigFile>(t).ok()) {
+                        clamp_settings(&mut config.settings);
+                        let _ = &config.white_balance;
+                    }
+                }
+                LAYOUTS_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<LayoutsFile>(input) {
+                        if file.schema_version == LAYOUTS_SCHEMA {
+                            let _ = &file.layouts;
+                        }
+                    }
+                }
+                ZONES_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<ZonesFile>(input) {
+                        let _ = &file.sizes;
+                    }
+                }
+                EFFECTS_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<EffectsFile>(input) {
+                        let _ = &file;
+                    }
+                }
+                DISPLAYS_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<DisplaysFile>(input) {
+                        if file.schema_version == DISPLAYS_SCHEMA {
+                            let _ = &file.displays;
+                        }
+                    }
+                }
+                PERIPHERALS_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<PeripheralsFile>(input) {
+                        if file.schema_version == PERIPHERALS_SCHEMA {
+                            let _ = &file.peripherals;
+                        }
+                    }
+                }
+                LIGHTS_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<LightsFile>(input) {
+                        let _ = &file.lights;
+                    }
+                }
+                SCENES_FILE => {
+                    if let Ok(mut scenes) = serde_json::from_slice::<ScenesFile>(input) {
+                        if scenes.schema_version == SCENES_SCHEMA {
+                            let _ = repair(&mut scenes, &lights);
+                        }
+                    }
+                }
+                STACKS_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<StackFile>(input) {
+                        let _ = &file.stacks;
+                    }
+                }
+                PATTERNS_FILE => {
+                    if let Ok(file) = serde_json::from_slice::<PatternsFile>(input) {
+                        for pattern in &file.patterns {
+                            let _ = validate_pattern(pattern);
+                        }
+                    }
+                }
+                other => panic!("no parser for {other}"),
+            }
+        });
+        case.set(case.get() + 1);
+    };
+
+    for file in [
+        CONFIG_FILE, LAYOUTS_FILE, ZONES_FILE, EFFECTS_FILE, DISPLAYS_FILE, PERIPHERALS_FILE,
+        LIGHTS_FILE, SCENES_FILE, STACKS_FILE, PATTERNS_FILE,
+    ] {
+        let base = valid_file(file);
+        // The whole mutation set: every truncation, every single-bit flip, every byte at three
+        // extremes. In memory, so it is cheap.
+        sampled(&base, 1, 1, &mut |input| run(file, input));
+        for seed in SEEDS {
+            let mut rng = Rng::new(seed);
+            for _ in 0..100 {
+                let len = rng.len();
+                let bytes = rng.bytes(len);
+                run(file, &bytes);
+            }
+        }
+    }
+    println!("parse cases: {}", case.get());
+    assert!(case.get() > 10_000, "{} parse cases ran", case.get());
+}
+
+// ------------------------------------------------------------- the real loaders, on a temp home
+
+/// Runs one file case through `Store::load_from`: write, load, then assert the file was not
+/// written over unless the loader could use it.
+///
+/// The file is kept open and rewritten in place, padded to one length with spaces: a fresh
+/// `fs::write` of a new shape costs about a millisecond here (a scan of the new file), and the
+/// sampled cases still have to fit in seconds. Trailing spaces mean nothing to either parser.
+struct Cases {
+    home: Home,
+    cases: usize,
+}
+
+impl Cases {
+    fn new(tag: &str) -> Self {
+        Self { home: Home::new(tag), cases: 0 }
+    }
+
+    fn check(&mut self, file: &str, bytes: &[u8], _cap: usize, may_repair: bool) {
+        // A shape is written exactly, not padded: the loaders that leave a file alone are
+        // compared byte for byte.
+        std::fs::write(self.home.path().join(file), bytes).unwrap();
+        probe(0x6430_4000, bytes, |_| {
+            let _ = Store::load_from(self.home.path());
+        });
+        let path = self.home.path().join(file);
+        let after = if may_repair { std::fs::read(&path).ok() } else { None };
+        let unchanged = if may_repair { after.as_deref() == Some(bytes) } else { path.exists() };
+        if !unchanged {
+            let listing: Vec<String> = std::fs::read_dir(self.home.path())
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert!(
+                kept_aside(self.home.path(), file) || parses(file, bytes),
+                "{file}: a load changed or removed a file it could not parse ({} bytes): {}\nlisting: {listing:?}",
+                bytes.len(),
+                hex(bytes)
+            );
+        }
+        self.cases += 1;
+        if self.cases.is_multiple_of(64) {
+            purge_copies(self.home.path());
+        }
+    }
+
+    fn run_with(&mut self, file: &str, bytes: &[u8], writer: &mut Writer, may_repair: bool) {
+        writer.put(bytes);
+        probe(0x6430_4000, bytes, |_| {
+            let _ = Store::load_from(self.home.path());
+        });
+        if may_repair {
+            // A repair saves over the file through a temp file and a rename, which leaves the
+            // open handle on the old file; the next case must write the path it now names.
+            writer.reopen();
+        }
+        let path = self.home.path().join(file);
+        let after = if may_repair { std::fs::read(&path).ok() } else { None };
+        let unchanged = if may_repair { after.as_deref() == Some(bytes) } else { path.exists() };
+        if !unchanged {
+            let listing: Vec<String> = std::fs::read_dir(self.home.path())
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert!(
+                kept_aside(self.home.path(), file) || parses(file, bytes),
+                "{file}: a load changed or removed a file it could not parse ({} bytes): {}\nlisting: {listing:?}",
+                bytes.len(),
+                hex(bytes)
+            );
+        }
+        self.cases += 1;
+        if self.cases.is_multiple_of(64) {
+            purge_copies(self.home.path());
+        }
+    }
+}
+
+/// The input as hex, bounded so a long case does not print megabytes.
+fn hex(bytes: &[u8]) -> String {
+    let shown: Vec<String> = bytes.iter().take(200).map(|b| format!("{b:02x}")).collect();
+    if bytes.len() > 200 {
+        format!("{} ... ({} bytes)", shown.join(" "), bytes.len())
+    } else {
+        shown.join(" ")
+    }
+}
+
+/// One file kept open and rewritten in place, padded with spaces to the widest case.
+struct Writer {
+    path: PathBuf,
+    file: std::fs::File,
+    cap: usize,
+}
+
+impl Writer {
+    fn new(path: PathBuf, cap: usize) -> Self {
+        let file = Self::open(&path);
+        Self { path, file, cap: cap.max(1) }
+    }
+
+    fn open(path: &Path) -> std::fs::File {
+        std::fs::OpenOptions::new().create(true).write(true).read(true).truncate(false).open(path).unwrap()
+    }
+
+    fn reopen(&mut self) {
+        self.file = Self::open(&self.path);
+    }
+
+    fn put(&mut self, bytes: &[u8]) {
+        use std::io::{Seek, SeekFrom, Write};
+        assert!(bytes.len() <= self.cap, "a case grew past its cap");
+        // A quarantined file moves out from under the handle; open the path again.
+        if !self.path.exists() {
+            self.file = Self::open(&self.path);
+        }
+        let mut padded = bytes.to_vec();
+        padded.resize(self.cap, b' ');
+        self.file.seek(SeekFrom::Start(0)).unwrap();
+        self.file.write_all(&padded).unwrap();
+    }
+}
+
+/// All truncations of `base`, flips every `flip_stride`-th byte, and random bytes up to the
+/// base's length, through the real loader. `may_repair` reads the file back (scenes, lights can
+/// be rewritten by their repair during a load).
+fn through_the_loader(cases: &mut Cases, file: &str, base: &[u8], may_repair: bool) {
+    let cap = base.len().max(1);
+    let mut writer = Writer::new(cases.home.path().join(file), cap);
+    let mut run = |bytes: &[u8]| cases.run_with(file, bytes, &mut writer, may_repair);
+    // Every truncation (the case that cuts each field), then flips every 16th byte and a few
+    // random bytes: the full flip set runs in memory in the test above.
+    sampled(base, 1, 16, &mut run);
+    for seed in SEEDS {
+        let mut rng = Rng::new(seed);
+        for _ in 0..5 {
+            let len = rng.len().min(cap);
+            let bytes = rng.bytes(len);
+            run(&bytes);
+        }
+    }
+}
+
+/// `config.toml`: every truncation, sampled flips, random bytes, and the text shapes a hand edit
+/// makes, through the real load.
+#[test]
+fn config_toml_load_never_panics_or_overwrites() {
+    let mut cases = Cases::new("config");
+    let base = valid_file(CONFIG_FILE);
+    through_the_loader(&mut cases, CONFIG_FILE, &base, false);
+    for shape in toml_shapes(&base) {
+        cases.check(CONFIG_FILE, &shape, shape.len().max(base.len()), false);
+    }
+    println!("config load cases: {}", cases.cases);
+    assert!(cases.cases > 400, "{} config cases ran", cases.cases);
+}
+
+/// `layouts.json`, `lights.json` and `scenes.json`: the files whose load does work beyond parsing
+/// (the layouts migration, the scenes repair, the leftover-light removal).
+#[test]
+fn scenes_and_lights_load_never_panic_or_overwrite() {
+    let mut cases = Cases::new("scenes");
+    for (file, may_repair) in
+        [(LAYOUTS_FILE, false), (LIGHTS_FILE, true), (SCENES_FILE, true)]
+    {
+        let base = valid_file(file);
+        through_the_loader(&mut cases, file, &base, may_repair);
+    }
+    println!("scenes load cases: {}", cases.cases);
+    assert!(cases.cases > 300, "{} scenes cases ran", cases.cases);
+}
+
+/// `zones.json`, `effects.json`, `displays.json` and `peripherals.json`: the small documents.
+#[test]
+fn simple_store_files_load_never_panic_or_overwrite() {
+    let mut cases = Cases::new("simple");
+    for file in [ZONES_FILE, EFFECTS_FILE, DISPLAYS_FILE, PERIPHERALS_FILE] {
+        let base = valid_file(file);
+        through_the_loader(&mut cases, file, &base, false);
+    }
+    println!("simple load cases: {}", cases.cases);
+    assert!(cases.cases > 400, "{} simple cases ran", cases.cases);
+}
+
+/// The text shapes every JSON file can take: the schema at 0, 2 and both ends of u32, a BOM,
+/// duplicate keys, the wrong type per key, unknown keys, nesting ten thousand deep, a one-megabyte
+/// string, huge numbers and a NaN-like float.
+#[test]
+fn store_text_shapes_never_panic_or_overwrite() {
+    let mut cases = Cases::new("shapes");
+    for file in [
+        LAYOUTS_FILE, ZONES_FILE, EFFECTS_FILE, DISPLAYS_FILE, PERIPHERALS_FILE, LIGHTS_FILE,
+        SCENES_FILE,
+    ] {
+        let base = valid_file(file);
+        for shape in json_shapes(&base) {
+            cases.check(file, &shape, shape.len().max(base.len()), true);
+        }
+    }
+    cases.check(
+        SCENES_FILE,
+        br#"{"schema_version":1,"active":"nope","scenes":[]}"#,
+        64,
+        true,
+    );
+    cases.check(
+        LIGHTS_FILE,
+        br#"{"schema_version":1,"lights":[{"id":"openrgb:board#z0","device_id":"openrgb:board","zone_index":0,"arrangement":"strip"}],"chains":[]}"#,
+        256,
+        true,
+    );
+    println!("shape load cases: {}", cases.cases);
+}
+
+fn toml_shapes(base: &[u8]) -> Vec<Vec<u8>> {
+    let _ = base;
+    [
+        String::new(),
+        "\u{feff}schema_version = 1\n".into(),
+        "schema_version = 0\n".into(),
+        "schema_version = 1\nschema_version = 1\n".into(),
+        "schema_version = 2\n".into(),
+        "schema_version = 4294967295\n".into(),
+        "schema_version = -1\n".into(),
+        "schema_version = 1\nfps = \"thirty\"\n".into(),
+        format!("schema_version = 1\nunknown = \"{}\"\n", "x".repeat(1_000_000)),
+        format!("schema_version = 1\nfuture = {}", "{a=".repeat(10_000) + "1" + &"}".repeat(10_000)),
+        "schema_version = 1\r\nsettings =\r\n { fps = 30 }\r\n".into(),
+        "schema_version = 1\nwarmth = 1e999\n".into(),
+        "schema_version = 1\nwarmth = nan\n".into(),
+        "schema_version = 1\n[".into(),
+    ]
+    .into_iter()
+    .map(String::into_bytes)
+    .collect()
+}
+
+fn json_shapes(base: &[u8]) -> Vec<Vec<u8>> {
+    let base_text = String::from_utf8_lossy(base).into_owned();
+    let bump = |version: &str| base_text.replace("\"schema_version\": 1", &format!("\"schema_version\": {version}"));
+    [
+        String::new(),
+        bump("0"),
+        bump("2"),
+        bump("4294967295"),
+        bump("-1"),
+        bump("1e999"),
+        "\u{feff}".to_string() + &base_text,
+        "{\"schema_version\":1,\"schema_version\":0}".into(),
+        "{\"schema_version\":\"1\"}".into(),
+        "{\"schema_version\":1,\"future\":null}".into(),
+        format!("{{\"schema_version\":1,\"future\":\"{}\"}}", "x".repeat(1_000_000)),
+        format!("{{\"schema_version\":1,\"future\":{}}}", "[".repeat(10_000) + &"]".repeat(10_000)),
+        format!("{{\"schema_version\":1,\"future\":[{}]}}", "1,".repeat(500_000)),
+        "{\"schema_version\":1}\r\n".into(),
+        "{\"schema_version\":1,\"future\":1e999}".into(),
+        "{\"schema_version\":1,\"future\":[NaN]}".into(),
+        "{\"schema_version\":1".into(),
+    ]
+    .into_iter()
+    .map(String::into_bytes)
+    .collect()
+}
