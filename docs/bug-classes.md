@@ -691,11 +691,17 @@ or acts as if a step worked without checking that it did.
   `a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing` and
   `a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing`; red on the sequential writes
   and the 500, green after.
-  **Sibling search:** the first run's zone sizes and scenes are still written one after the other,
-  and the chain records (`write_restore` then `write_intent`) and the effect import's file and
-  favourite are left as they are: #681 fixes the actions above, and these are the follow-ups it
-  lists. The service's settings and token are one file each and stay out. **The rule:** files
-  that must agree are written as one set through `storage::write_set`, never one after another.
+  The first run's zone sizes, lights and scenes are one set through
+  `Store::prepare_finish_scenes` (the build half of `Store::finish_scenes_at`, split out so the
+  held migration is written with the sizing instead of before it) and `write_set`; tests:
+  `a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were`,
+  `a_failed_first_run_save_leaves_lights_and_scenes_as_they_were` and
+  `the_first_run_writes_what_the_stores_hold` (`crates/canvas-daemon/tests/scenes.rs`).
+  **Sibling search:** the chain records (`write_restore` then `write_intent`) and the effect
+  import's file and favourite are left as they are: #681 fixes the actions above, and these are
+  the follow-ups it lists. The service's settings and token are one file each and stay out.
+  **The rule:** files that must agree are written as one set through `storage::write_set`, never
+  one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 

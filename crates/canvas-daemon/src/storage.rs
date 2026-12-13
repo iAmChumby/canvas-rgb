@@ -1069,6 +1069,16 @@ impl PendingScenes {
     }
 }
 
+/// What [`Store::prepare_finish_scenes`] built, for the log the write's caller keeps (#681).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PreparedScenes {
+    /// How many layouts the migration came from (0 for the first-run scene).
+    pub(crate) from_layouts: usize,
+    /// How many lights and scenes it made.
+    pub(crate) lights: usize,
+    pub(crate) scenes: usize,
+}
+
 impl Default for Store {
     fn default() -> Self {
         Self {
@@ -1418,14 +1428,29 @@ impl Store {
         Some(SCENES_DEVICE_WAIT.saturating_sub(now.saturating_duration_since(first)))
     }
 
-    /// [`Store::finish_scenes`] with the clock passed in, so a test drives the wait.
-    pub fn finish_scenes_at(&mut self, devices: &[DeviceInfo], now: Instant) -> bool {
+    /// Builds what [`Store::finish_scenes_at`] writes, without writing it, and puts the built
+    /// lights and scenes on the store (#681).
+    ///
+    /// The first run lands them with the zone sizes it saved as one set, and clears
+    /// `scenes_pending` only once that set landed. `None` means there is nothing to migrate yet:
+    /// no held migration, a blocked file, an empty list, or the wait for the devices the layouts
+    /// place still running. The same refusals and the same wait as [`Store::finish_scenes_at`]
+    /// apply.
+    pub(crate) fn prepare_finish_scenes(&mut self, devices: &[DeviceInfo]) -> Option<PreparedScenes> {
+        self.prepare_finish_scenes_at(devices, clock())
+    }
+
+    /// The build half of [`Store::finish_scenes_at`]: the migration's lights and scenes are put
+    /// on the store, and what they hold is returned for the log the write's caller keeps.
+    fn prepare_finish_scenes_at(
+        &mut self,
+        devices: &[DeviceInfo],
+        now: Instant,
+    ) -> Option<PreparedScenes> {
         if self.lights_blocked || self.scenes_blocked || devices.is_empty() {
-            return false;
+            return None;
         }
-        let Some(pending) = self.scenes_pending.as_mut() else {
-            return false;
-        };
+        let pending = self.scenes_pending.as_mut()?;
         let first_list_at = *pending.first_list_at.get_or_insert(now);
         let absent: Vec<String> = pending
             .placed_devices()
@@ -1444,7 +1469,7 @@ impl Store {
                         "the scenes wait for the devices the layouts place before they migrate"
                     );
                 }
-                return false;
+                return None;
             }
             tracing::warn!(
                 absent = ?absent,
@@ -1460,8 +1485,23 @@ impl Store {
         }
         let layouts = pending.layouts.clone();
         let (lights, scenes) = Self::build_scenes(&pending.held_lights, layouts.as_ref(), devices);
-        let written = json_bytes(LIGHTS_FILE, &lights).and_then(|lights_bytes| {
-            let scenes_bytes = json_bytes(SCENES_FILE, &scenes)?;
+        let prepared = PreparedScenes {
+            from_layouts: layouts.as_ref().map_or(0, |l| l.layouts.len()),
+            lights: lights.lights.len(),
+            scenes: scenes.scenes.len(),
+        };
+        self.lights = lights;
+        self.scenes = scenes;
+        Some(prepared)
+    }
+
+    /// [`Store::finish_scenes`] with the clock passed in, so a test drives the wait.
+    pub fn finish_scenes_at(&mut self, devices: &[DeviceInfo], now: Instant) -> bool {
+        let Some(prepared) = self.prepare_finish_scenes_at(devices, now) else {
+            return false;
+        };
+        let written = json_bytes(LIGHTS_FILE, &self.lights).and_then(|lights_bytes| {
+            let scenes_bytes = json_bytes(SCENES_FILE, &self.scenes)?;
             write_set(&[
                 (self.home.join(LIGHTS_FILE), lights_bytes),
                 (self.home.join(SCENES_FILE), scenes_bytes),
@@ -1472,13 +1512,11 @@ impl Store {
             written,
         );
         tracing::info!(
-            from_layouts = layouts.as_ref().map_or(0, |l| l.layouts.len()),
-            lights = lights.lights.len(),
-            scenes = scenes.scenes.len(),
+            from_layouts = prepared.from_layouts,
+            lights = prepared.lights,
+            scenes = prepared.scenes,
             "the scenes were made from the first device list"
         );
-        self.lights = lights;
-        self.scenes = scenes;
         if wrote.is_some() {
             self.scenes_pending = None;
             true
