@@ -50,6 +50,115 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// The largest effect file the daemon reads from the effects folder: 8 MiB.
+///
+/// [`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`] is the import's own limit and stays 1 MiB:
+/// only a file imported through the API is held to it. A file placed in the folder by hand, or
+/// edited in place past 1 MiB, is not an import, and refusing it at 1 MiB would take away an
+/// effect that plays today. The read cap is the daemon's cap for a file it holds whole
+/// ([`crate::paths::MAX_CONFIG_BYTES`]): 8 MiB is nearly 600 times the largest effect that ships
+/// (the 14 KiB `wet-smear.html`), so every real effect still plays while a file grown to a
+/// gigabyte is refused before its bytes reach memory (#656).
+pub const EFFECT_READ_MAX_BYTES: u64 = crate::paths::MAX_CONFIG_BYTES;
+
+/// Why an effect file could not be read.
+#[derive(Debug)]
+pub enum EffectReadError {
+    /// The file's length is over the cap. Its bytes were never read.
+    TooLarge { length: u64, limit: u64 },
+    /// The file could not be read.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for EffectReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge { length, limit } => {
+                // A file that grew between the check and the read can be one byte over the
+                // cap, whose words round to the cap's own. Say the exact bytes then, so the
+                // sentence cannot read "8 MiB; the limit is 8 MiB".
+                let shown = size_words(*length);
+                let limit_words = size_words(*limit);
+                if shown == limit_words {
+                    write!(f, "this effect file is {length} bytes; the limit is {limit_words}")
+                } else {
+                    write!(f, "this effect file is {shown}; the limit is {limit_words}")
+                }
+            }
+            Self::Io(e) => write!(f, "could not read the file: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for EffectReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::TooLarge { .. } => None,
+        }
+    }
+}
+
+/// A byte count in the words the editor shows: `512 bytes`, `1.5 KiB`, `8 MiB`, `1.0 GiB`.
+fn size_words(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    const GIB: u64 = 1024 * MIB;
+    let (value, unit, keep_decimal) = if bytes >= GIB {
+        (bytes as f64 / GIB as f64, "GiB", true)
+    } else if bytes >= MIB {
+        (bytes as f64 / MIB as f64, "MiB", false)
+    } else if bytes >= KIB {
+        (bytes as f64 / KIB as f64, "KiB", false)
+    } else {
+        return format!("{bytes} bytes");
+    };
+    let mut text = format!("{value:.1}");
+    if !keep_decimal {
+        if let Some(whole) = text.strip_suffix(".0") {
+            text = whole.to_string();
+        }
+    }
+    format!("{text} {unit}")
+}
+
+/// Reads one effect file whole, after checking its length from its metadata.
+///
+/// This is the one read path for an effect file: the rescan's load, the listing's content
+/// hash, the editor's source route and the CLI's check and import all go through it. The
+/// length comes from the directory entry before the file is opened, so a file over
+/// [`EFFECT_READ_MAX_BYTES`] is refused without its bytes ever reaching memory, and the read
+/// stops one byte over the cap so a file that grows after the check is caught too. The same
+/// approach as [`crate::paths::read_checked`] (#635), at the effect read cap rather than the
+/// daemon's config cap.
+pub fn read_effect_file(path: &Path) -> Result<Vec<u8>, EffectReadError> {
+    read_effect_file_at_most(path, EFFECT_READ_MAX_BYTES)
+}
+
+/// Reads a file that is being installed as an effect, at the import's cap.
+///
+/// An import stays limited to [`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`] (1 MiB), so
+/// the CLI refuses a file the daemon's import route would refuse, and with its own sentence.
+pub fn read_effect_file_for_import(path: &Path) -> Result<Vec<u8>, EffectReadError> {
+    read_effect_file_at_most(path, canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES as u64)
+}
+
+/// [`read_effect_file`] and [`read_effect_file_for_import`] with the cap passed in.
+fn read_effect_file_at_most(path: &Path, cap: u64) -> Result<Vec<u8>, EffectReadError> {
+    use std::io::Read as _;
+    let length = std::fs::metadata(path).map_err(EffectReadError::Io)?.len();
+    if length > cap {
+        return Err(EffectReadError::TooLarge { length, limit: cap });
+    }
+    let file = std::fs::File::open(path).map_err(EffectReadError::Io)?;
+    let mut bytes = Vec::with_capacity(length as usize);
+    file.take(cap + 1).read_to_end(&mut bytes).map_err(EffectReadError::Io)?;
+    if bytes.len() as u64 > cap {
+        return Err(EffectReadError::TooLarge { length: bytes.len() as u64, limit: cap });
+    }
+    Ok(bytes)
+}
+
 /// The runtime's position in a draft, from its own message: the `eval_script:<line>:<col>` (or
 /// `eval_script:<line>`) a thrown script puts in its stack. `(None, None)` when it gave none.
 ///
@@ -844,8 +953,10 @@ impl UserEffects {
             .to_string_lossy()
             .into_owned();
         let id = format!("{USER_EFFECT_PREFIX}{stem}");
-        let source = std::fs::read_to_string(path)
-            .map_err(|e| ParseFailure::plain(format!("could not read the file: {e}")))?;
+        let source = read_effect_file(path).map_err(|e| ParseFailure::plain(e.to_string()))?;
+        let source = String::from_utf8(source).map_err(|_| {
+            ParseFailure::plain("could not read the file: it is not text (UTF-8)".to_string())
+        })?;
         let effect = (self.builder)(&id, &source).map_err(ParseFailure::from_error)?;
         let mut schema = effect.schema();
         // The id is the file's, whatever the effect reports.
@@ -869,7 +980,9 @@ fn listing(dir: &Path) -> Result<BTreeMap<PathBuf, Stamp>, String> {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
-        let hash = std::fs::read(&path).map(|bytes| fnv1a(&bytes)).unwrap_or(0);
+        // The length is checked before the bytes are read, so an over-cap file is never
+        // opened here; the rescan's load names it as failed with the size and the limit.
+        let hash = read_effect_file(&path).map(|bytes| fnv1a(&bytes)).unwrap_or(0);
         out.insert(path, (meta.modified().ok(), meta.len(), hash));
     }
     Ok(out)
@@ -1337,6 +1450,58 @@ mod tests {
         assert!(failures[0].0.ends_with("bad.html"));
         assert_eq!(failures[0].1, "parse: no script");
         assert!(effects.create("html:bad").is_none());
+    }
+
+    /// #656: a file over the read cap is never read or hashed, and the library names it as
+    /// unusable with its size and the limit. The file is sparse (its length is set without
+    /// writing the bytes) and held with every share mode off, so any attempt to open it fails
+    /// with a sharing violation: the refusal names the cap instead, which is only possible when
+    /// the length was checked before any read was tried.
+    #[cfg(windows)]
+    #[test]
+    fn an_effect_file_over_the_read_cap_is_listed_unusable_and_never_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = TempDir::new("oversized-effect");
+        dir.write("good.html", "Good\n<canvas></canvas>");
+        let path = dir.0.join("big.html");
+        let file = std::fs::File::create(&path).expect("the sparse file is created");
+        file.set_len(1024 * 1024 * 1024).expect("the file is one GiB without the bytes");
+        drop(file);
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the file is held with every share mode off");
+
+        let parses = Arc::new(AtomicUsize::new(0));
+        let effects = UserEffects::new(fake_builder(parses.clone()));
+        assert!(effects.rescan(&dir.0), "the listing answers and reports the new file");
+        let failures = effects.failures();
+        drop(held);
+
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].0.ends_with("big.html"), "{failures:?}");
+        assert!(
+            failures[0].1.contains("1.0 GiB"),
+            "the reason states the file's size: {:?}",
+            failures[0].1
+        );
+        assert!(
+            failures[0].1.contains("the limit is 8 MiB"),
+            "the reason states the limit: {:?}",
+            failures[0].1
+        );
+        assert!(
+            !failures[0].1.contains("could not read"),
+            "the file was opened and read: {:?}",
+            failures[0].1
+        );
+        // Every other effect is unaffected: it lists and still plays.
+        assert_eq!(names(&effects), vec![("html:good".to_string(), "Good".to_string())]);
+        assert_eq!(parses.load(Ordering::SeqCst), 1, "only the good file was parsed");
+        assert!(effects.create("html:good").is_some(), "the good effect still plays");
+        assert!(effects.create("html:big").is_none(), "the oversized file never plays");
     }
 
     #[test]
