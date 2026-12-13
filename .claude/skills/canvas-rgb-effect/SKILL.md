@@ -29,6 +29,9 @@ specific set, and a call it does not have either throws or silently draws nothin
 - Every script runs with a deadline: two seconds for the top-level script, 100 ms for
   each frame's callbacks. A script that runs over is stopped. A `while (true) {}` never
   ends, so it is never in an effect.
+- A script may hold 256 MB of memory. A script that allocates past it is stopped: at load
+  the effect is refused, and in a frame the frame is dropped. Nothing in an effect may
+  allocate without end.
 - Use only the calls in the guide's supported list.
 
 ## 3. Check it

@@ -81,6 +81,8 @@ const BOUND_ALLOWED: &[(&str, &str, &str)] = &[
     ("canvas-daemon/tests/engine_calls.rs", "answer.took < Duration::from_millis(250)", "the property: the settings route must answer well inside the route's own 500 ms bound on the render engine, or a reader that holds the store's lock across the engine wait shows up (that way it waits about 390 ms)"),
     ("canvas-html/tests/effects.rs", "started.elapsed().as_millis() <= 2_000", "hang guard: a frame after a runaway loop must not be stuck as well; 2 s"),
     ("canvas-html/tests/effects.rs", "elapsed.as_millis() < 30 * canvas_html::FRAME_BUDGET_MS as u128", "hang guard: 30 frames against 30 frame budgets of the engine"),
+    ("canvas-html/tests/effects.rs", "elapsed.as_millis() < canvas_html::LOAD_BUDGET_MS as u128", "safe: the memory-limit shapes reach 256 MB in 0 to about 0.25 s against a 2 s load budget (an 8x margin), and the test reads a `Script` error, which the runtime only makes when the deadline did not fire; the bound catches a future engine slow enough for the clock to be the limit instead"),
+    ("canvas-html/tests/effects.rs", "elapsed.as_millis() < canvas_html::FRAME_BUDGET_MS as u128", "safe: the frame's 8 MB chunks reach 256 MB in about 7 ms against a 100 ms frame budget (a 14x margin), and the test reads a `Script` error, which the runtime only makes when the deadline did not fire"),
 ];
 
 /// Allow-list for rule 2 (sleep-then-assert): (path suffix, text the sleep line or the three lines after it must contain, why).
