@@ -116,6 +116,9 @@ jobs:
               - '.cargo/**'
             installer:
               - 'installer/**'
+              # installer/tests/Detect.Tests.ps1 reads these to check the installer and the
+              # service name the same PawnIO files (#689).
+              - 'crates/canvas-svc/src/pawnio*.rs'
               - 'tools/*.ps1'
               - '.github/workflows/release.yml'
               - '.github/workflows/test-build.yml'
