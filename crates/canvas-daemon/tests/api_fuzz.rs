@@ -10,13 +10,18 @@
 //! path ids and names (separators, `..`, drive letters, `\\?\`, device names, trailing dots and
 //! spaces, 300 characters, encoded forms), generated from the one seed below. Every hostile id
 //! and odd body pins its exact expected status in the route table, so a 2xx on an input the route
-//! exists to refuse is a failure, not a pass (#654).
+//! exists to refuse is a failure, not a pass (#654). Concurrency runs on a multi-thread runtime,
+//! two `tokio::spawn`ed requests released by a barrier, 50 rounds, with the exact combined
+//! outcome asserted each time.
 //!
 //! The property every answer must keep: the request finishes (a hang guard, never a verdict), a
 //! handler panic or a 500 is a break, every refusal is the API's error shape (an axum extractor
-//! rejection may be its own plain text), no file lands outside the temporary home, and the
-//! store loads cleanly afterwards with the seeded data still in it. The table's size is checked
-//! against the router source, so a route added without a row here fails the coverage test.
+//! rejection may be its own plain text), no file lands inside the harness folder outside the
+//! temporary home, no entry of the harness folder's parent (a private temp root) changes outside
+//! the harness folder, and the store loads cleanly afterwards with the seeded data still in it. A
+//! path a store builds from an id is asserted to stay under the temporary home. The table's size
+//! is checked against the router source, so a route added without a row here fails the coverage
+//! test.
 
 mod common;
 
@@ -473,6 +478,43 @@ impl Drop for HomeEnv {
     }
 }
 
+/// Points `TMP` and `TEMP` at a private root under the real system temp for the duration of the
+/// main test, so the parent listing sees only what the daemon writes. Every other program's temp
+/// files stay in the real system temp, and the harness folder's parent is a tree this test owns.
+/// A write that escapes the harness folder (`home/../..`) lands in this root and is caught; the
+/// folder is removed when the guard drops.
+struct TempEnv {
+    root: PathBuf,
+    previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+impl TempEnv {
+    fn set() -> Self {
+        let root = std::env::temp_dir().join(format!("canvas-rgb-fuzz654-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("the private temp root is created");
+        let mut previous = Vec::new();
+        for key in ["TMP", "TEMP"] {
+            previous.push((key, std::env::var_os(key)));
+            std::env::set_var(key, &root);
+        }
+        Self { root, previous }
+    }
+}
+
+impl Drop for TempEnv {
+    fn drop(&mut self) {
+        for (key, value) in self.previous.drain(..) {
+            if let Some(value) = value {
+                std::env::set_var(key, value);
+            } else {
+                std::env::remove_var(key);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
 /// The service pipe, answered in process. Nothing here is a real pipe.
 struct FakePipe;
 
@@ -804,6 +846,102 @@ fn check_home(parent: &Path, home: &Path, failures: &mut Vec<String>) -> Vec<Pat
     files
 }
 
+/// One direct child of the harness folder's parent, as the outside-the-home walk sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TempEntry {
+    is_dir: bool,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+/// The direct children of `temp`, by name, without the harness's own folder. Direct children
+/// only: a walk of the whole temp tree would be slow and would see files this test does not own.
+/// A changed size or modified time is how a write that escaped the harness shows itself.
+fn outside_entries(
+    temp: &Path,
+    harness: &Path,
+) -> std::collections::BTreeMap<String, TempEntry> {
+    let harness_name = harness.file_name().map(|name| name.to_string_lossy().into_owned());
+    let mut entries = std::collections::BTreeMap::new();
+    let Ok(read) = std::fs::read_dir(temp) else { return entries };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if harness_name.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else { continue };
+        entries.insert(
+            name,
+            TempEntry {
+                is_dir: metadata.is_dir(),
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+            },
+        );
+    }
+    entries
+}
+
+/// Fails on any new or changed direct child of the harness folder's parent outside the harness
+/// folder (#654): a write that escapes the harness parent lands here, where the old home-only
+/// walk could not see it. Called before and after every family, so the culprit is a small set.
+/// A removed entry is not failed: another program cleaning up its own temp files would fail a
+/// run this one cannot have caused, and the brief asks for new or changed entries.
+fn check_outside(
+    temp: &Path,
+    harness: &Path,
+    before: &std::collections::BTreeMap<String, TempEntry>,
+    failures: &mut Vec<String>,
+    what: &str,
+) {
+    let now = outside_entries(temp, harness);
+    for (name, entry) in &now {
+        match before.get(name) {
+            Some(old) if old == entry => {}
+            Some(_) => failures.push(format!(
+                "{what}: the temp entry {name:?} changed outside the harness folder"
+            )),
+            None => failures.push(format!(
+                "{what}: a new temp entry {name:?} appeared outside the harness folder"
+            )),
+        }
+    }
+}
+
+/// The stores that build a path from an id: the user-effects folder (user_effects.rs:1117). Every
+/// hostile value is run through the same check the routes use, and every path either function
+/// returns is asserted to stay under the temporary home. No production function is added: these
+/// two are already public and are the ones the routes call.
+fn check_effect_paths(home: &Path, values: &[String], failures: &mut Vec<String>) {
+    let dir = home.join("effects");
+    if !dir.starts_with(home) {
+        failures.push("the effects folder is outside the temporary home".to_string());
+    }
+    for value in values {
+        let file_name = format!("{value}.html");
+        if let Ok(id) = canvas_daemon::user_effects::check_file_name(&file_name) {
+            if !id.starts_with(canvas_daemon::user_effects::USER_EFFECT_PREFIX) {
+                failures.push(format!("an accepted effect name did not become an html: id: {id}"));
+            }
+            let path = dir.join(&file_name);
+            if !path.starts_with(home) {
+                failures.push(format!(
+                    "an accepted effect name resolves outside the temporary home: {}",
+                    path.display()
+                ));
+            }
+        }
+        if let Some(path) = canvas_daemon::user_effects::existing_file(&dir, &file_name) {
+            if !path.starts_with(home) {
+                failures.push(format!(
+                    "a user-effect lookup returned a path outside the temporary home: {}",
+                    path.display()
+                ));
+            }
+        }
+    }
+}
+
 fn check_reload(home: &Path, expect_seeded_fps: bool, failures: &mut Vec<String>) {
     let reloaded = Store::load_from(home);
     if !reloaded.blocked.is_empty() {
@@ -867,17 +1005,54 @@ fn build(home: &Path) -> (axum::Router, Arc<App>, tokio::sync::mpsc::UnboundedRe
 /// `CANVAS_RGB_HOME` is process-global: only one test in this binary may set it at a time.
 static HOME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-#[tokio::test]
+/// Two requests released together by a barrier on a multi-thread runtime: the barrier is the
+/// only coordination and both are `tokio::spawn`ed, so they can run on different workers. A
+/// `tokio::join!` on a current-thread runtime cannot show a race that needs two threads (#654).
+async fn race_once(router: &axum::Router, a: Request<Body>, b: Request<Body>) -> (Answer, Answer) {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let first_router = router.clone();
+    let second_router = router.clone();
+    let first_barrier = Arc::clone(&barrier);
+    let first = tokio::spawn(async move {
+        first_barrier.wait().await;
+        perform(&first_router, a).await
+    });
+    let second = tokio::spawn(async move {
+        barrier.wait().await;
+        perform(&second_router, b).await
+    });
+    (
+        first.await.expect("the first racing request did not finish"),
+        second.await.expect("the second racing request did not finish"),
+    )
+}
+
+/// The rounds each race runs. Every round is asserted, so one failure is one line, not a lucky
+/// interleaving.
+const RACE_ROUNDS: usize = 50;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     let _home_guard = HOME_LOCK.lock().await;
+    // The parent listing is deterministic: `TMP`/`TEMP` point at a private root under the real
+    // system temp, so no other program's temp files appear in it.
+    let _temp_env = TempEnv::set();
     let tree = TempTree::new();
     let home = tree.home();
     std::fs::create_dir_all(&home).expect("the temporary home is created");
     let _env = HomeEnv::set(&home);
     let (router, _app, _quit_rx) = build(&home);
     // The parent's files before the fuzz. Every walk below fails on a file outside the home;
-    // this baseline also fails if a seeded file disappears.
+    // this baseline also fails if a seeded file disappears. The harness folder's parent (the
+    // private temp root) is snapshotted direct children only, so a write that escapes the harness
+    // parent is caught (#654).
     let before = files_under(&tree.parent);
+    let system_temp = tree
+        .parent
+        .parent()
+        .expect("the harness folder is inside the private temp root")
+        .to_path_buf();
+    let before_temp = outside_entries(&system_temp, &tree.parent);
     let mut failures = Vec::new();
     let mut rng = Rng(SEED);
 
@@ -925,6 +1100,7 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         check_status(&mut failures, &what, &answer, 405);
     }
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "guards");
 
     // 3. Every body shape, on every route whose handler reads one. The route table pins the
     // exact status per shape; a route that reads no body is sent one to prove it ignores it, and
@@ -945,6 +1121,7 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         }
     }
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "bodies");
     check_reload(&home, true, &mut failures);
 
     // 4. Hostile ids and names in every path parameter. The status is pinned per route family
@@ -1002,7 +1179,12 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
             }
         }
     }
+    // The one store that builds a path from an id is the user-effects folder. Run every hostile
+    // value through the same check the routes use, and assert every returned path stays under
+    // the temporary home.
+    check_effect_paths(&home, &evil, &mut failures);
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "hostile ids");
     check_reload(&home, true, &mut failures);
 
     // 5. Odd queries the hand-written routes parse themselves.
@@ -1029,6 +1211,7 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         check_status(&mut failures, &what, &answer, *expected);
     }
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "queries");
 
     // 6. Effect import names: refused names write nothing; a good name writes inside the home.
     let html = b"<html><body>fuzz</body></html>";
@@ -1061,80 +1244,135 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         Err(e) => failures.push(format!("the imported file is not in the temporary home: {e}")),
     }
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "imports");
 
-    // 7. Concurrency: two settings writes from one rev, then two imports of one name.
+    // 7. The races, on a multi-thread runtime, 50 rounds each, the exact combined outcome
+    // asserted every round.
     use canvas_proto::config::Settings;
     let first = Settings { fps: 30, ..Settings::default() };
     let second = Settings { fps: 40, ..Settings::default() };
     let one = Bytes::from(serde_json::to_vec(&first).expect("settings serialize"));
     let two = Bytes::from(serde_json::to_vec(&second).expect("settings serialize"));
-    let (a, b) = tokio::join!(
-        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&one))),
-        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&two))),
-    );
-    let mut codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
-    codes.sort_unstable();
-    if codes != [200, 409] {
-        failures.push(format!("two settings writes from rev 0 answered {codes:?}, not [200, 409]"));
-    }
-    check_shape(&mut failures, "settings write A", &a);
-    check_shape(&mut failures, "settings write B", &b);
-    for answer in [&a, &b] {
-        if answer.status == Some(StatusCode::CONFLICT) {
-            match serde_json::from_slice::<canvas_proto::rev::StaleWrite<serde_json::Value>>(
-                &answer.body,
-            ) {
-                Ok(stale) if stale.error == canvas_proto::api::error_codes::STALE => {}
-                _ => failures.push("a stale settings write did not answer a StaleWrite body".to_string()),
+
+    // Two settings writes from one rev: the store lock serializes them, the second sees the rev
+    // moved and answers 409 `stale`, and the stored rev advanced by exactly one.
+    for round in 0..RACE_ROUNDS {
+        let rev = Store::load_from(&home).config.settings.rev;
+        let uri = format!("/api/v1/settings?expected_rev={rev}");
+        let (a, b) = race_once(
+            &router,
+            request("PUT", &uri, Some(&one)),
+            request("PUT", &uri, Some(&two)),
+        )
+        .await;
+        let mut codes =
+            [a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+        codes.sort_unstable();
+        if codes != [200, 409] {
+            failures.push(format!(
+                "settings race round {round} from rev {rev}: answered {codes:?}, not [200, 409]"
+            ));
+        }
+        for answer in [&a, &b] {
+            let expected = if answer.status == Some(StatusCode::CONFLICT) { 409 } else { 200 };
+            check_status(&mut failures, &format!("settings race round {round}"), answer, expected);
+            if answer.status == Some(StatusCode::CONFLICT) {
+                match serde_json::from_slice::<canvas_proto::rev::StaleWrite<serde_json::Value>>(
+                    &answer.body,
+                ) {
+                    Ok(stale) if stale.error == canvas_proto::api::error_codes::STALE => {}
+                    _ => failures.push(format!(
+                        "settings race round {round}: a stale write did not answer a StaleWrite body"
+                    )),
+                }
             }
         }
-    }
-    let reloaded = Store::load_from(&home);
-    if reloaded.config.settings.rev != 1 {
-        failures.push(format!("the settings rev is {}, not 1", reloaded.config.settings.rev));
-    }
-    if !matches!(reloaded.config.settings.fps, 30 | 40) {
-        failures.push(format!("the surviving settings write has fps {}", reloaded.config.settings.fps));
-    }
-
-    let race = serde_json::json!({
-        "file_name": "fuzz-race.html",
-        "html": String::from_utf8_lossy(html),
-        "replace": false,
-    })
-    .to_string();
-    let race = Bytes::from(race);
-    let (a, b) = tokio::join!(
-        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
-        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
-    );
-    codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
-    codes.sort_unstable();
-    if codes != [200, 409] {
-        failures.push(format!("two imports of one new name answered {codes:?}, not [200, 409]"));
-    }
-    check_shape(&mut failures, "import race A", &a);
-    check_shape(&mut failures, "import race B", &b);
-    match std::fs::read(home.join("effects").join("fuzz-race.html")) {
-        Ok(bytes) if bytes == html => {}
-        _ => failures.push("the file two imports raced for is not the request's html".to_string()),
+        let reloaded = Store::load_from(&home);
+        if reloaded.config.settings.rev != rev + 1 {
+            failures.push(format!(
+                "settings race round {round}: the stored rev is {}, not {}",
+                reloaded.config.settings.rev,
+                rev + 1
+            ));
+        }
+        if !matches!(reloaded.config.settings.fps, 30 | 40) {
+            failures.push(format!(
+                "settings race round {round}: the surviving write has fps {}, not one body's",
+                reloaded.config.settings.fps
+            ));
+        }
     }
 
+    // Two imports of one new name: one creates the file with 200, the other loses the atomic
+    // create and answers 409 `conflict`; the file holds exactly one of the two bodies, whole.
+    let html_a = b"<html><body>race A</body></html>";
+    let html_b = b"<html><body>race B</body></html>";
+    let text_a = String::from_utf8_lossy(html_a);
+    let text_b = String::from_utf8_lossy(html_b);
+    for round in 0..RACE_ROUNDS {
+        let name = format!("fuzz-race-{round}.html");
+        let race = |html: &str| {
+            Bytes::from(
+                serde_json::json!({ "file_name": &name, "html": html, "replace": false })
+                    .to_string(),
+            )
+        };
+        let (a, b) = race_once(
+            &router,
+            request("POST", routes::EFFECTS_IMPORT, Some(&race(&text_a))),
+            request("POST", routes::EFFECTS_IMPORT, Some(&race(&text_b))),
+        )
+        .await;
+        let mut codes =
+            [a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+        codes.sort_unstable();
+        if codes != [200, 409] {
+            failures.push(format!(
+                "import race round {round} for {name}: answered {codes:?}, not [200, 409]"
+            ));
+        }
+        for answer in [&a, &b] {
+            let expected = if answer.status == Some(StatusCode::CONFLICT) { 409 } else { 200 };
+            check_status(&mut failures, &format!("import race round {round}"), answer, expected);
+        }
+        match std::fs::read(home.join("effects").join(&name)) {
+            Ok(bytes) if bytes.as_slice() == html_a || bytes.as_slice() == html_b => {}
+            Ok(bytes) => failures.push(format!(
+                "import race round {round}: the file holds neither body whole: {:?}",
+                String::from_utf8_lossy(&bytes)
+            )),
+            Err(e) => failures.push(format!("import race round {round}: the file is not there: {e}")),
+        }
+    }
+
+    // The same favourite written twice: `put_favorite` sets the value under the store lock and
+    // has no rev, so both writes succeed (the second is a no-op), and the list holds the id once.
     let builtin = canvas_proto::EFFECT_IDS[0];
     let favorite = Bytes::from_static(b"{\"favorite\":true}");
     let uri = format!("/api/v1/effects/{}/favorite", pct(builtin));
-    let (a, b) = tokio::join!(
-        perform(&router, request("PUT", &uri, Some(&favorite))),
-        perform(&router, request("PUT", &uri, Some(&favorite))),
-    );
-    check_shape(&mut failures, "favorite twice A", &a);
-    check_shape(&mut failures, "favorite twice B", &b);
-    if a.status != Some(StatusCode::OK) || b.status != Some(StatusCode::OK) {
-        failures.push(format!("the same favorite twice answered {:?} and {:?}", a.status, b.status));
+    for round in 0..RACE_ROUNDS {
+        let (a, b) = race_once(
+            &router,
+            request("PUT", &uri, Some(&favorite)),
+            request("PUT", &uri, Some(&favorite)),
+        )
+        .await;
+        check_status(&mut failures, &format!("favorite race round {round}"), &a, 200);
+        check_status(&mut failures, &format!("favorite race round {round}"), &b, 200);
+        let count = Store::load_from(&home)
+            .effects
+            .favorites
+            .iter()
+            .filter(|id| id.as_str() == builtin)
+            .count();
+        if count != 1 {
+            failures.push(format!(
+                "favorite race round {round}: the favourite is listed {count} times, not once"
+            ));
+        }
     }
-    if !Store::load_from(&home).effects.favorites.iter().any(|id| id.as_str() == builtin) {
-        failures.push("effects.json did not keep the favorite after two writes".to_string());
-    }
+    check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "races");
 
     // 8. The final home: nothing outside it, the seeded files still there, the saves still load.
     let final_files = check_home(&tree.parent, &home, &mut failures);
@@ -1144,6 +1382,7 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         }
     }
     check_reload(&home, false, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "final");
     if !failures.is_empty() {
         panic!(
             "{} odd-input cases broke a property (seed {SEED:#x}; {} files in the home):\n{}",
