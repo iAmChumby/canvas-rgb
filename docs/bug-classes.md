@@ -610,6 +610,24 @@ or acts as if a step worked without checking that it did.
   `a_parse_error_is_copied_aside_and_crash_loop_protection_returns_638` and
   `a_corrupt_state_file_is_copied_aside_and_the_tray_carries_on_638`; red on the old swallow,
   green after. **The rule:** a read error is never "no file".
+- [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`
+  stored any device id in `peripherals.json` with no cap on the id's length or on the number of
+  entries (`PeripheralsFile::set`, `crates/canvas-daemon/src/peripherals.rs`). A script holding
+  the API token could grow the file past the 8 MiB read cap, after which the daemon could not
+  read its own file and every saved mouse and controller permission was ignored. Fixed: a new id
+  is 1 to 256 bytes and the map holds at most 128 devices (`PERIPHERAL_ACCESS_MAX_ID_LEN`,
+  `PERIPHERAL_ACCESS_MAX_DEVICES` in `crates/canvas-daemon/src/api/peripherals.rs`), decided
+  under the store writer mutex and refused with a 422 that names the limit. The caps apply to a
+  new id only: a file that already holds more entries or a longer id still loads, and each entry
+  in it can still be changed and switched off through the route. An access of both off removes
+  the entry, because every reader takes a missing id as both off. Tests:
+  `a_new_device_id_over_the_length_limit_is_refused`,
+  `a_129th_new_device_is_refused_and_the_first_128_are_kept`,
+  `a_saved_file_over_the_caps_still_loads_and_every_entry_can_be_changed_and_switched_off` and
+  `an_access_of_both_off_stores_nothing_for_a_new_id` (`crates/canvas-daemon/tests/peripherals.rs`);
+  the API fuzz pins the 422 for a 300-byte id (`crates/canvas-daemon/tests/api_fuzz.rs`).
+  **The rule:** a route that stores a caller-chosen key in a saved file bounds the key and the
+  map, applies the bound to new keys only, and removes a key whose value means "absent".
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 

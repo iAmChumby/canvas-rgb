@@ -8,6 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
+- Peripherals: saving Read or Change is limited to a 256-byte device id and 128 saved devices, so a script with the API token can no longer grow `peripherals.json` until the daemon cannot read it and every saved mouse and controller permission is ignored; a file that already holds more entries or a longer id still loads, and each of its devices can still be changed and switched off. (#684)
 - Daemon: first-run setup reads at most 8 MiB of the newest SignalRGB log, so a log grown to a gigabyte no longer stalls setup or fills the daemon's memory; an over-cap log is skipped, the log line names its size, and the JARGB header counts stay unknown until the guided step. (#676)
 - Effects: a hue's default or a number's step that is not a finite number (`NaN`, infinity) is now reported and the property is left out, so the editor no longer gets a control that does nothing; a step of zero or below keeps the property with the default step of 1 and a warning that names it. (#668)
 - Effects: an effect file dropped straight into the effects folder is read only after its size is checked, so a file grown to a gigabyte no longer stalls the daemon or the editor's effect list; it is listed as a file that did not load, with its size and the 8 MiB limit, and never plays, while an import stays limited to 1 MiB. (#656)

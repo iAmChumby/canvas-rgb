@@ -133,7 +133,10 @@ to the `peripherals` vector in `main.rs` (lines 117 to 120), and add `pub mod yo
 `crates/canvas-adapters/src/lib.rs`.
 
 The hub never opens a device on its own. `peripherals.json` holds `PeripheralAccess`
-(`reads`, `writes`) per device id, and a device with no entry has both off.
+(`reads`, `writes`) per device id, and a device with no entry has both off. The route saves at
+most 128 devices and a new id is 1 to 256 bytes (`crates/canvas-daemon/src/api/peripherals.rs`),
+so a script with the API token cannot grow the file past the daemon's read cap; an access of both
+off removes the entry, because a missing entry already means both off.
 
 ## 5. How the settings reach the editor
 
