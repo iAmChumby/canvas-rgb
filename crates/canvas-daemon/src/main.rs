@@ -352,10 +352,7 @@ async fn daemon_main(fakes: bool) -> Exit {
     tracing::info!(address = %address, "the API is listening");
 
     let server = tokio::spawn(async move {
-        let result = axum::serve(listener, router).await;
-        if let Err(e) = result {
-            tracing::error!(error = %e, "the API stopped");
-        }
+        canvas_daemon::api::serve::serve(listener, router).await;
     });
 
     // Wait for the quit signal: Ctrl+C, console close/logoff/shutdown, or the API's quit route.

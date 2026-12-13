@@ -1392,11 +1392,17 @@ happens on a thread the rest of the daemon needs.
   daemon must not look like a broken engine or a dead one. Dropping the handler future at
   the bound gives back its locks and its slot; work it had already put on a task of its own
   (a chain commit, a readback) keeps running to its own end. The body side of a slow sender
-  is covered (axum runs every extractor inside the handler future); the head side is not:
-  `axum::serve` builds hyper's connection with no header-read timeout and no way to set one
-  without `hyper-util` as a direct dependency (owner decision). The long-by-design routes
+  is covered (axum runs every extractor inside the handler future); the head side is covered
+  at the listener, in `crates/canvas-daemon/src/api/serve.rs`, which replaced `axum::serve`
+  (it exposes no header-read timeout): every connection's HTTP/1 header read carries
+  `HEADER_READ_TIMEOUT` (10 s) with the `TokioTimer` hyper needs (without a timer it panics),
+  and so does the up-to-24-byte read hyper-util does to tell HTTP/2's preface from an HTTP/1
+  request line, so a client that connects and sends nothing at all is cut too. A connection
+  that sends nothing, a half-sent head, and an idle keep-alive connection are all closed at
+  that bound; the editor's next request opens a new connection. The long-by-design routes
   keep no bound, because each of their waits is already bounded elsewhere (the diagnostics
   bundle and the config import by the disk on the blocking pool, the effect import by its
+  budgets, the thumbnails by the 30 s render budget, the update install by the pipe's own
   budgets, the thumbnails by the 30 s render budget, the update install by the pipe's own
   110 s limit) — the exemption table is in the middleware's doc comment. Tests
   (`crates/canvas-daemon/tests/request_bounds.rs`, paused clock or events): the held handler
@@ -1406,6 +1412,12 @@ happens on a thread the rest of the daemon needs.
   answers `daemon_busy` at once and serves again after one slot frees, the busy and timeout
   answers to an allowed origin carry the CORS headers, a request with no token is refused
   401 by the guard while the cap is full, and status answers 200 while the cap is full.
+  Tests (`crates/canvas-daemon/tests/header_read_bound.rs`, a real loopback listener on port
+  0): a half-sent head is cut at the bound, a connection that sends nothing is cut at the
+  bound, an idle keep-alive connection is closed at the bound, a normal request and a token
+  route answer through the new loop, the guard still answers 200 for an allowed host and
+  token and 401 and 403 for the refusals, two requests on one keep-alive connection both
+  answer, and a preview WebSocket still upgrades and carries a frame.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 
