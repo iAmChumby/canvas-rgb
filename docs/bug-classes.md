@@ -520,6 +520,24 @@ or acts as if a step worked without checking that it did.
   `safe-start.json`, and the tray's `prefs.json`, are read whole with no cap and are listed for a
   follow-up. **The rule:** a file is read only after its length is under the cap; a size the
   daemon never agreed to is a read error, not a file to parse.
+- [#656](https://github.com/iAmChumby/canvas-rgb/issues/656): the 1 MiB effect import cap
+  (`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`) covered only the import and editor routes,
+  so a file placed straight in the user effects folder was read whole on every rescan, and
+  hashed whole, with no cap. Fixed: every effect-file read goes through
+  `user_effects::read_effect_file`, which takes the length from the directory entry before it
+  opens the file and stops the read at cap + 1. The folder's cap is `EFFECT_READ_MAX_BYTES`
+  (8 MiB, the daemon's `paths::MAX_CONFIG_BYTES`), while the import stays at 1 MiB: an effect
+  that plays today is not refused because the import's smaller limit never applied to it. An
+  over-cap file appears in the effects answer's `failed` list, the same shape and place as a
+  file that does not parse (#16), with its size and the limit ("this effect file is 1.0 GiB;
+  the limit is 8 MiB"); it is never read, hashed, parsed or played, and it can still be
+  deleted. Tests: `an_effect_file_over_the_read_cap_is_listed_unusable_and_never_read`
+  (`user_effects.rs`, a sparse 1 GiB file held with every share mode off),
+  `an_effect_file_over_the_read_cap_is_listed_as_too_large` and
+  `an_effect_file_over_the_read_cap_can_still_be_deleted` (`tests/effects_import.rs`), and
+  `a_broken_effect_file_over_the_cap_is_refused` (`tests/effects_editor.rs`). **The rule:**
+  every read of a file the user can place in a folder goes through one length check, and the
+  folder's cap is not the import's cap.
 - A file that cannot be used is replaced by defaults, and the defaults are saved over it.
   [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
   `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or

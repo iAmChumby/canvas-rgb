@@ -320,7 +320,9 @@ canvas-rgb effects check sample-effect.html
 
 The check needs no daemon. It parses the file with the same runtime the daemon uses and
 renders 120 frames on the 320x200 canvas. It prints the name, the properties, the frame
-times, and whether the picture moves and whether it is more than one flat colour.
+times, and whether the picture moves and whether it is more than one flat colour. The check
+reads the file at the import's 1 MiB cap, so a file it refuses is one an import would refuse
+too.
 
 It also renders the effect's library tile (see [The library tile](#the-library-tile)) and
 prints how lit it is, whether every row and column is lit, and how much the loop jumps
@@ -362,6 +364,12 @@ Copy the file into the effects folder:
 
 The daemon picks it up within five seconds. The effect's id is `html:` plus the file's
 name without the extension, so `sample-effect.html` becomes `html:sample-effect`.
+
+A file copied in by hand is read with a cap: an effect file over 8 MiB is never read. The
+library lists it under the files that did not load, with its size and the limit, so you can
+see which file it is; it never plays, and it can still be deleted. The import limit below is
+smaller (1 MiB): a file that came through `effects import` is always under 1 MiB, while a
+file copied into the folder or edited there may be larger, up to the 8 MiB read cap.
 
 Or let the daemon write the file:
 
