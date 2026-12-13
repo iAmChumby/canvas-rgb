@@ -933,4 +933,40 @@ mod tests {
         assert!(!HtmlError::Parse("x".into()).to_string().starts_with("timeout: "));
         assert!(!HtmlError::Script("x".into()).to_string().starts_with("timeout: "));
     }
+
+    /// BREAK: `property_kind` refuses a non-finite minimum, maximum or default for a `number`
+    /// property (the #16 sibling), but a `hue` property's default and a `number` property's
+    /// `step` take any parseable float. `default="NaN"` on a hue loads with no warning and
+    /// installs NaN in the effect; `step="NaN"` reaches the editor's slider.
+    #[test]
+    #[ignore = "break: a hue default of NaN and a number step of NaN load with no warning; issue to be filed"]
+    fn break_a_non_finite_hue_default_or_step_loads_silently() {
+        let meta = |attrs: &[(&str, &str)]| super::parse::MetaTag {
+            attrs: attrs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect(),
+        };
+        let hue = meta(&[("property", "hue"), ("label", "Hue"), ("type", "hue"), ("default", "NaN")]);
+        match super::property_kind(&hue, "Hue") {
+            Ok(super::PropKind::Hue { default }) => {
+                assert!(!default.is_nan(), "a hue property's NaN default was accepted into the effect")
+            }
+            Ok(other) => panic!("unexpected {other:?}"),
+            Err(_) => {}
+        }
+        let step = meta(&[
+            ("property", "n"),
+            ("label", "N"),
+            ("type", "number"),
+            ("min", "0"),
+            ("max", "10"),
+            ("step", "NaN"),
+            ("default", "5"),
+        ]);
+        match super::property_kind(&step, "N") {
+            Ok(super::PropKind::Number { step, .. }) => {
+                assert!(step.is_finite(), "a number property's NaN step was accepted into the effect")
+            }
+            Ok(other) => panic!("unexpected {other:?}"),
+            Err(_) => {}
+        }
+    }
 }
