@@ -690,7 +690,11 @@ or acts as if a step worked without checking that it did.
   `a_removal_that_fails_after_the_set_names_the_file_and_keeps_the_set`,
   `a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing` and
   `a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing`; red on the sequential writes
-  and the 500, green after.
+  and the 500, green after. The chain records and the effect import are covered in the same issue:
+  `the_commit_records_are_one_set`, `a_commit_that_cannot_write_its_records_changes_nothing`,
+  `a_commit_writes_what_the_stores_hold_and_leaves_no_records`,
+  `a_restore_record_that_cannot_be_deleted_after_a_commit_leaves_the_files_alone` and
+  `an_import_writes_only_the_effect_file_and_never_effects_json`.
   The first run's zone sizes, lights and scenes are one set through
   `Store::prepare_finish_scenes` (the build half of `Store::finish_scenes_at`, split out so the
   held migration is written with the sizing instead of before it) and `write_set`, published
@@ -702,11 +706,12 @@ or acts as if a step worked without checking that it did.
   `the_first_run_writes_what_the_stores_hold`, `the_first_run_leaves_an_unreadable_scenes_file_alone`
   and `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes`
   (`crates/canvas-daemon/tests/scenes.rs`).
-  **Sibling search:** the chain records (`write_restore` then `write_intent`) and the effect
-  import's file and favourite are left as they are: #681 fixes the actions above, and these are
-  the follow-ups it lists. The service's settings and token are one file each and stay out.
-  **The rule:** files that must agree are written as one set through `storage::write_set`, never
-  one after another.
+  **Sibling search:** every multi-file action #681 listed is one set now. The chain records are
+  one pair: a commit writes the setup's restore record with its intent as one set, so a failed
+  write leaves the record the setup wrote and no intent. The effect import writes one file and
+  never `effects.json`, so there is no file-then-favourite pair on that path; a test pins it. The
+  service's settings and token are one file each and stay out. **The rule:** files that must agree
+  are written as one set through `storage::write_set`, never one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
