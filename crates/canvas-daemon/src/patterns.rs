@@ -34,6 +34,11 @@ pub enum PatternsError {
     /// A name that is already another pattern's, ignoring case (409).
     #[error("{0}")]
     Conflict(String),
+    /// The saved pattern changed since the body's `expected_rev`, or was removed since it was read
+    /// (409 `stale`). The value is the pattern as it is now, or `None` when it was removed (boxed,
+    /// so the error stays small enough for every caller's `Result`).
+    #[error("the pattern is stale")]
+    Stale(Option<Box<Pattern>>),
     /// The file could not be written (500).
     #[error("{0}")]
     Io(String),
@@ -51,6 +56,9 @@ pub struct Patterns {
     /// True once a load left a pattern out: the file still holds it, so the first write keeps the
     /// file aside before the write erases it.
     dropped_on_load: AtomicBool,
+    /// True when `patterns.json` exists but could not be read at load: it is never written over
+    /// (#626).
+    unreadable: AtomicBool,
 }
 
 impl Patterns {
@@ -62,6 +70,7 @@ impl Patterns {
             writer: std::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
             dropped_on_load: AtomicBool::new(false),
+            unreadable: AtomicBool::new(false),
         }
     }
 
@@ -123,7 +132,19 @@ impl Patterns {
     /// out. Its id is logged with the reason where the entry still gives one, and the first write
     /// after such a load keeps the file aside, so nothing is erased silently.
     fn read_file(&self, path: &Path) -> Option<PatternsFile> {
-        let bytes = crate::paths::read_optional(path)?;
+        let bytes = match crate::paths::read_checked(path) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return None,
+            Err(error) => {
+                self.unreadable.store(true, Ordering::SeqCst);
+                tracing::error!(
+                    path = %path.display(),
+                    error = %error,
+                    "patterns.json exists but could not be read; it is left alone and nothing is written over it"
+                );
+                return None;
+            }
+        };
         let shape: serde_json::Value = match serde_json::from_slice(&bytes) {
             Ok(value) => value,
             Err(error) => {
@@ -220,9 +241,35 @@ impl Patterns {
     /// The file is written first: a save that cannot be written leaves the store as it was,
     /// rather than holding a pattern the next start will not see.
     pub fn put(&self, pattern: Pattern) -> Result<Pattern, PatternsError> {
+        self.put_checked(pattern, None)
+    }
+
+    /// [`Patterns::put`], with the `rev` the written pattern was made from (#473).
+    ///
+    /// The saved pattern's own `rev` is compared under the writer lock that the save holds, so two
+    /// writes cannot both start from the same document: the one that read the older `rev` is
+    /// [`PatternsError::Stale`] and nothing is written. `Ok` holds the pattern with the `rev` it
+    /// was saved at. A `rev` in `pattern` is ignored: the daemon sets it.
+    pub fn put_checked(
+        &self,
+        mut pattern: Pattern,
+        expected_rev: Option<u64>,
+    ) -> Result<Pattern, PatternsError> {
         let name = pattern.name().to_string();
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         let guard = read_recovering(&self.file).clone();
+        let saved = guard
+            .patterns
+            .iter()
+            .find(|existing| existing.id == pattern.id)
+            .cloned();
+        match canvas_proto::rev::check_rev(expected_rev, saved.as_ref().map(|now| now.rev)) {
+            Ok(rev) => pattern.rev = rev,
+            Err(canvas_proto::rev::Stale::Changed { .. }) => {
+                return Err(PatternsError::Stale(saved.map(Box::new)))
+            }
+            Err(canvas_proto::rev::Stale::Removed) => return Err(PatternsError::Stale(None)),
+        }
         let others: Vec<Pattern> = guard
             .patterns
             .iter()
@@ -245,6 +292,7 @@ impl Patterns {
             Some(existing) => *existing = pattern.clone(),
             None => file.patterns.push(pattern.clone()),
         }
+        self.refuse_unreadable()?;
         self.keep_aside_after_a_dropped_load()?;
         crate::storage::write_json(&self.path(), &file)
             .map_err(|e| PatternsError::Io(e.to_string()))?;
@@ -267,12 +315,60 @@ impl Patterns {
         };
         let mut file = guard.clone();
         let removed = file.patterns.remove(index);
+        self.refuse_unreadable()?;
         self.keep_aside_after_a_dropped_load()?;
         crate::storage::write_json(&self.path(), &file)
             .map_err(|e| PatternsError::Io(e.to_string()))?;
         *write_recovering(&self.file) = file;
         self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(Some(removed))
+    }
+
+    /// Removes a pattern and writes the new `patterns.json` with `files` as one set (#681): a
+    /// reported error leaves every file as it was, so no favourite points at a pattern that is
+    /// gone while the file that holds the favourite is new.
+    ///
+    /// `files` are the other files the same user action writes, with the bytes they must hold. The
+    /// caller builds them under its own writer lock (the store's), and this holds the patterns
+    /// writer from the read to the swap, so no pattern save can land between the set's files.
+    /// `Ok(false)` when there is no such pattern: nothing is written, and `files` is untouched.
+    pub fn delete_with_files(
+        &self,
+        id: &str,
+        mut files: Vec<(PathBuf, Vec<u8>)>,
+    ) -> Result<bool, PatternsError> {
+        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = read_recovering(&self.file).clone();
+        let Some(index) = guard.patterns.iter().position(|pattern| {
+            pattern.id.eq_ignore_ascii_case(id) || pattern.name().eq_ignore_ascii_case(id)
+        }) else {
+            return Ok(false);
+        };
+        let mut file = guard.clone();
+        file.patterns.remove(index);
+        self.refuse_unreadable()?;
+        self.keep_aside_after_a_dropped_load()?;
+        files.push((
+            self.path(),
+            crate::storage::json_bytes(PATTERNS_FILE, &file)
+                .map_err(|e| PatternsError::Io(e.to_string()))?,
+        ));
+        crate::storage::write_set(&files).map_err(|e| PatternsError::Io(e.to_string()))?;
+        *write_recovering(&self.file) = file;
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        Ok(true)
+    }
+
+    /// Refuses a write while `patterns.json` could not be read at load: the in-memory file is an
+    /// empty default, and writing it would erase the patterns still on disk (#626).
+    fn refuse_unreadable(&self) -> Result<(), PatternsError> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err(PatternsError::Io(
+                "patterns.json exists but could not be read at start, so it is not written over"
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Keeps the file as it was loaded aside before the first write after a load left a pattern
@@ -322,15 +418,22 @@ fn other_fields(file: &serde_json::Value) -> serde_json::Map<String, serde_json:
         .collect()
 }
 
-/// Writes a patterns file into `home`, replacing the one there: what a config import does with
-/// the bundle's patterns.
-pub fn write_file(home: &Path, patterns: &[Pattern]) -> std::io::Result<()> {
+/// The bytes a `patterns.json` carrying these patterns has, for a set write that lands several
+/// files together.
+pub fn file_bytes(patterns: &[Pattern]) -> std::io::Result<Vec<u8>> {
     let file = PatternsFile {
         schema_version: PATTERNS_SCHEMA,
         patterns: patterns.to_vec(),
         extra: serde_json::Map::new(),
     };
-    crate::storage::write_json(&home.join(PATTERNS_FILE), &file)
+    serde_json::to_vec_pretty(&file)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Writes a patterns file into `home`, replacing the one there: what a config import does with
+/// the bundle's patterns.
+pub fn write_file(home: &Path, patterns: &[Pattern]) -> std::io::Result<()> {
+    crate::storage::write_atomic(&home.join(PATTERNS_FILE), &file_bytes(patterns)?)
 }
 
 #[cfg(test)]
@@ -356,6 +459,7 @@ mod tests {
         let mut colors = vec![Rgb8::BLACK; 12];
         colors[0] = Rgb8::new(255, 0, 0);
         Pattern {
+            rev: 0,
             id: format!("pattern:{name}"),
             built_on: BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None },
             frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
@@ -374,15 +478,16 @@ mod tests {
 
         assert_eq!(store.get("pattern:Intake"), Some(saved.clone()));
         assert_eq!(store.get("Intake"), Some(saved.clone()));
-        assert_eq!(store.get("intake"), Some(saved), "the name is matched ignoring case");
+        assert_eq!(store.get("intake"), Some(saved.clone()), "the name is matched ignoring case");
         assert_eq!(store.get("pattern:INTAKE").map(|p| p.name().to_string()), Some("Intake".into()));
         assert_eq!(store.get("nothing"), None);
 
-        // The file is there, and a fresh store reads the same pattern back.
+        // The file is there, and a fresh store reads the same pattern back, rev and all.
         assert!(store.path().exists());
+        assert_eq!(saved.rev, 1, "the first save is rev 1");
         let again = Patterns::new(&dir);
         again.reload();
-        assert_eq!(again.all(), vec![pattern("Intake")]);
+        assert_eq!(again.all(), vec![saved]);
         assert_eq!(again.generation(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -398,6 +503,38 @@ mod tests {
         // The same pattern saved again replaces itself, whatever its case.
         store.put(pattern("Intake")).expect("a save of the same id replaces it");
         assert_eq!(store.all().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #626: a `patterns.json` that exists but cannot be read is never written over.
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_patterns_file_is_not_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = dir("unreadable");
+        Patterns::new(&dir).put(pattern("Kept")).expect("the first save is written");
+        let path = dir.join(PATTERNS_FILE);
+        let before = std::fs::read(&path).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the file is held");
+
+        let store = Patterns::new(&dir);
+        store.reload();
+        let outcome = store.put(pattern("New"));
+        assert!(
+            matches!(&outcome, Err(PatternsError::Io(message)) if message.contains("could not be read at start")),
+            "the store refuses because the file could not be read, not because the write failed: {outcome:?}"
+        );
+
+        drop(held);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "patterns.json is byte for byte what it was"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

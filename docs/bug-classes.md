@@ -26,8 +26,9 @@ The editor asks "what is under the pointer?" with `document.elementsFromPoint`. 
 elements with `pointer-events: none`, so a press on such an element lands on whatever sits behind it.
 
 - [#3](https://github.com/iAmChumby/canvas-rgb/issues/3): grabbing a part inside the case drags the
-  whole case. Offline zones have `pointer-events: none` (`app/web/src/views/desk.module.css`), so the
-  case's `partUnder()` guard in `PreviewStage.tsx` finds no part and starts a case move.
+  whole case. Offline zones had `pointer-events: none` in the pre-#3 editor's desk stylesheet (since
+  removed), so the case's `partUnder()` guard in its `PreviewStage.tsx` found no part and started a
+  case move.
 - **Class fix:** done (#3). The layout stage no longer asks the DOM what is under the pointer: one
   geometric hit-test, `app/web/src/lib/hitTest.ts`, picks the target from live geometry (rotation
   included) by a fixed rule, with unit tests. Siblings: the fan curve points now need 4 px of travel
@@ -83,6 +84,43 @@ APIs, so the tests pass.
   messages" (Window Features, Message-Only Windows); that is the likely cause but is UNKNOWN until one
   real sleep logs `reason="suspend"` and `reason="resume"` (the first-notification line alone also fires for display-state changes, so it settles nothing). The display-state notifications were never
   handled before; they are registered and logged now, and acting on them is a follow-up. See also `cause:sleep-state`.
+- [#641](https://github.com/iAmChumby/canvas-rgb/issues/641): the editor window let WebView2's own
+  browser behaviour show through. A right-click on a link offered the browser's menu ("Open link
+  in new window", "Save link as", "Copy link"), "Open link in new window", Ctrl/Shift/middle-click,
+  `target="_blank"` and `window.open` opened a bare WebView2 window, a plain click on an outside
+  link navigated the editor away, links and images could be dragged out, and the browser's keys
+  and Ctrl+wheel still reloaded, printed, found and zoomed. `app/src-tauri/src/editor.rs` built the
+  window with no policy. Fixed at the window and at the page: `editor::window_action` is the one
+  rule — the editor's own origin (`http(s)://tauri.localhost`, `tauri://localhost`) stays, any
+  other http/https address goes to the default browser through the opener plugin, and every other
+  scheme (`file:`, `javascript:`, `data:`, `mailto:`, `about:`, …) is refused. The builder wires it
+  to `on_navigation` and to `on_new_window`, which always answers `NewWindowResponse::Deny`; it
+  turns zoom hotkeys off and keeps devtools off in release builds, and `harden_webview` turns the
+  WebView2 status bar and zoom control off through the controller's own settings.
+  `app/web/src/lib/browserGuard.ts`, installed once by the shell in the Tauri host only, refuses
+  the context menu everywhere except text fields (so Cut/Copy/Paste stays native), refuses link
+  and image drags, and refuses F5, Ctrl+R, Ctrl+Shift+R, Ctrl+P, Ctrl+F, Ctrl+G, Ctrl+U, Ctrl+S,
+  Ctrl+wheel, Ctrl+plus/minus/0 and Alt+Left/Right without taking the editor's own keys.
+  Tests: `editor::tests` in `app/src-tauri/src/editor.rs` (own origin, an outside page, every
+  refused scheme, a spoofed host, a source scan that fails when the builder stops wiring the
+  policy, and a window built on the mock runtime) and
+  `app/web/src/lib/__tests__/browserGuard.test.ts`. The webview's own
+  `AreBrowserAcceleratorKeysEnabled` switch needs a direct `webview2-com` dependency, which the
+  ledger does not allow, so the browser keys are refused in the page; whether WebView2 honours
+  `preventDefault` for every accelerator key is UNKNOWN until one real press in the window.
+- [#659](https://github.com/iAmChumby/canvas-rgb/issues/659): the service opened `PawnIOLib.dll`
+  with `Library::new`, which applies the default load flags, so the DLL's own dependencies
+  resolved through the standard search order (the program folder, System32, then PATH) in a
+  LocalSystem process. Fixed: every service DLL load goes through one of two seams that own its
+  flags. `crates/canvas-svc/src/nvml_load.rs` loads `nvml.dll` from System32 only;
+  `crates/canvas-svc/src/pawnio_load.rs` loads `PawnIOLib.dll` from its admin-owned folder with
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` and refuses a relative
+  folder before any load. `crates/canvas-svc/tests/nvml_source.rs` fails with `file:line` on
+  any library load in `crates/canvas-svc/src` outside the two seams, whatever DLL it names, and
+  keeps the workspace-wide NVML rule. Tests: the flag pair and the relative-folder refusal in
+  `pawnio_load.rs`, and the scan's own fixtures. UNKNOWN until the first hardware session:
+  whether the installed `PawnIOLib.dll` has a dependency outside its folder and System32; the
+  fix holds whichever way that answers.
 - **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is
@@ -293,6 +331,47 @@ or acts as if a step worked without checking that it did.
   queue drops a refresh hint), and best-effort UI calls that claim nothing afterwards.
 - **How to check a new notice or log line:** name the field or the measurement behind it. If there
   is none, it is this bug.
+- [#572](https://github.com/iAmChumby/canvas-rgb/issues/572): over a connection that carries no
+  settings (the 8BitDo pad on Bluetooth, or in DInput mode on its receiver) the page promised a
+  background read, offered Change and Read again, and showed `error.to_string()` with its
+  `protocol:` prefix. The mouse's empty page promised a background read it never gets (#567).
+  Fixed: the adapter says from its enumeration that the connection has none
+  (`Peripheral::settings_unavailable`, `crates/canvas-daemon/src/peripherals.rs`) and describes no
+  section, a plain GET answers the reason, and the page switches Change and Read again off. Every
+  adapter error a person reads goes through one function, `peripherals::user_words`; an adapter's
+  `Protocol` and `Unsupported` text is written for that person, and the technical text goes to the
+  log. The same pass closed three more sights of the class: the 8BitDo and X6 write paths named
+  settings by internal key, debug-quoted mode ids and hex chunks; the API's write guards and the
+  `Zone` arm printed ids and fragments; and the page's kept read was keyed by device id alone, so a
+  pad that moved from receiver to Bluetooth briefly showed the receiver's sections and an enabled
+  Change. Now the write paths name a setting by its schema label or give a sentence about what to
+  pick, the guards name the device's display name and the UI's Change and Read switches, and
+  `adapter_failure` turns every adapter error into words through `user_words` while logging the id,
+  zone and link cause. A write that may have sent bytes keeps the adapter's sentence all the way
+  to the answer: the write paths wrap it in an `Io` whose source is `write_failure::WriteFailure`,
+  which `user_words` reads back, and a bare `Io` during a write says the change may be incomplete
+  and to press Read again (`PARTIAL_WRITE`). The kept read is keyed by id **and** connection
+  (`location` and `name`), so a different connection cannot borrow the earlier one's sections.
+  That key alone was not enough with the page left open: the page now asks for the list again
+  every 10 s (`usePoll`, the rail's `REFRESH_MS` cadence) and, when the selected device's
+  connection changes, drops the loaded detail and asks for the new one, drawing a head with no
+  sections and Change switched off while the answer is on its way. Tests:
+  `a_connection_with_no_settings_offers_none_and_says_why_in_plain_words`,
+  `a_refused_change_is_in_plain_words_on_the_fake_pad` and
+  `a_refused_write_is_in_plain_words_on_the_fake_mouse` (adapters),
+  `a_pad_over_bluetooth_says_why_on_a_plain_get_and_offers_no_settings`,
+  `a_failed_read_is_told_in_plain_words`, `write_guards_and_a_missing_device_are_in_plain_words`,
+  `a_partly_applied_write_says_so_in_the_http_answer_for_both_devices`,
+  `a_refused_write_is_in_plain_words_on_the_http_answer_for_both_devices` and
+  `a_missing_device_is_named_on_one_sentence` (`tests/peripherals.rs`; the two write-answer tests drive
+  the fake peripheral, so the mouse adapter's own sentence is covered only by its adapter unit test),
+  `a_zone_failure_is_told_in_plain_words_by_the_shared_helper` (`peripherals.rs`),
+  `app/web/src/views/__tests__/PeripheralNoSettings.test.tsx` and
+  `app/web/src/views/__tests__/PeripheralConnectionCache.test.tsx` (the page stays mounted across the
+  connection change, with the new answer held back too, and a failed background list refresh keeps
+  the page). Sibling search: the other
+  peripheral adapter (the mouse) has its messages rewritten; displays and lighting devices report
+  their errors through other routes and were left.
 - A second mechanism, same cause: the editor draws a value it never received. A control, a count or a
   figure falls back to a default (`?? 0`, `?? "1"`, `?? "#ffffff"`, a schema default) when the answer
   is missing, so an unknown value reads as a real one.
@@ -373,6 +452,267 @@ or acts as if a step worked without checking that it did.
   - The daemon's other files (`config.toml`, `scenes.json`, the effects folder) are user data in the
     user's own folder: no secret, and no restricted ACL to keep.
 
+- [#534](https://github.com/iAmChumby/canvas-rgb/issues/534) and
+  [#568](https://github.com/iAmChumby/canvas-rgb/issues/568): a replugged device kept its dead
+  link, and the code went on as if it still worked. In #568 the Attack Shark X6's `read_report`
+  (`crates/canvas-adapters/src/attack_shark_x6/mod.rs`) wrapped every failed HID call as a
+  protocol refusal, so the hub, which closes a device only on `AdapterError::Io` or `NotConnected`
+  (`device_failure` in `crates/canvas-daemon/src/peripherals.rs`), kept the dead handle for 17
+  hours. Fixed: a failed HID call is `ReadFailure::Transport`, the pass sends nothing more on it,
+  and a read with nothing back is `Io`. Tests on the fake receiver:
+  `a_dead_handle_is_an_io_error_and_the_pass_stops_568`,
+  `a_handle_that_dies_mid_pass_keeps_what_was_read_568` and
+  `a_replug_while_waiting_for_the_mouse_to_wake_is_io_not_asleep_568`; the hub's close and reopen
+  after `Io` is asserted in `a_failed_read_drops_the_kept_values` (`tests/peripherals.rs`).
+  Sibling search: the 8BitDo adapter already maps link failures to `Io` (`io_failure`); the
+  ROYUAN keyboard (`royuan.rs`) and the CHIONE display (`chione.rs`) still report a failed HID
+  write as `Protocol`: [#570](https://github.com/iAmChumby/canvas-rgb/issues/570). Fixed in #570:
+  every adapter that talks HID now shares one helper, `io_failure` in
+  `crates/canvas-adapters/src/link.rs` (the 8BitDo and the X6 use it too), and a failed HID call
+  is `Io`: the ROYUAN's direct-mode report on a connect, the direct report a resume arms, and the
+  whole-board colour write; the CHIONE's query write and read, the display write and the ack read.
+  Tests on each adapter's fake: `a_dead_handle_on_the_colour_write_is_io_570`,
+  `a_dead_handle_on_the_connect_report_is_io_570`,
+  `a_dead_handle_on_the_direct_report_is_io_570`, `a_failed_query_write_is_io_570`,
+  `a_failed_query_read_is_io_570` and `a_failed_ack_read_is_io_and_drops_the_device_570`, each red
+  on the old mapping (`Protocol("unplugged")`) and green after. **The rule:** a HID call that
+  returns an error is the link, `AdapterError::Io`; a reply with the wrong bytes or length, a
+  checksum that does not match, or a request the device answered and refused stays `Protocol`.
+  Left: an `open()` failure stays `Protocol` (Windows could not open the collection: another
+  program holds it, as with the X6's `not_opened`); a short write stays `Protocol` (a length
+  error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
+  connection on purpose, because falling back to the whole-board colour is what recovers the
+  board (#312), and the colour write that follows reports `Io`.
+- [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
+  file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
+  daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
+  `effects.json`, `displays.json`, `peripherals.json`, `stacks.json`, `patterns.json` and
+  `fans.last.toml`. Fixed: `paths::read_checked` is the only read path
+  (`crates/canvas-daemon/src/paths.rs`); it returns the error for anything but `NotFound`. The
+  store holds an unreadable file as blocked (`Store::blocked`) and every save refuses with the
+  file named, as `lights.json`/`scenes.json` already did; the stacks and patterns stores refuse
+  too, and so does the daemon's copy of `fans.last.toml` (the fan change itself still reaches
+  the service). The block is set only at load, so a file blocked at start stays blocked until
+  the daemon restarts. The API token is regenerated on purpose when it cannot be read: it holds
+  no user data, and exiting would leave the user with no lights. Tests:
+  `an_unreadable_file_is_left_alone_and_its_save_refuses` (`storage.rs`),
+  `the_first_run_leaves_an_unreadable_zones_file_alone` (`tests/scenes.rs`),
+  `an_unreadable_fans_last_file_is_not_written_over` (`tests/api.rs`),
+  `an_unreadable_patterns_file_is_not_written_over` (`patterns.rs`) and
+  `an_unreadable_stacks_file_is_not_written_over` (`stacks.rs`); red on the old swallow,
+  green after. **The rule:** an error from reading a file is never "no file", except the API
+  token, which is a secret the daemon can replace.
+- [#635](https://github.com/iAmChumby/canvas-rgb/issues/635): every config, scenes, lights,
+  patterns and stacks file was read whole before it was parsed, so a file grown by a bug or a
+  script (a config or scenes file appended in a loop) could stall the daemon at start or fill its
+  memory before the parse refused it. Fixed:
+  `paths::read_checked` takes the file's length from its metadata before it opens the file and
+  refuses anything over `paths::MAX_CONFIG_BYTES` (8 MiB) as the same unreadable case as #626:
+  the store runs on defaults in memory, every save to it refuses, and its bytes stay where they
+  are. The read also stops one byte over the cap, so a file that grows between the check and the
+  read is caught too. The fault and the log line name the file and the cap. Regression test:
+  `an_oversized_config_file_is_not_read_and_its_save_refuses` (`storage.rs`) holds the file with
+  every share mode off, so a read would fail with a sharing violation; the refusal names the cap
+  instead, which shows the length was checked before any read. Red on the old `std::fs::read`,
+  green after. Sibling search: the store's reads all go through `read_checked`; the CLI's token
+  read and config import now do too, and so does the chain rollback's snapshot copies. The
+  service's `fans.toml`, `chip.toml`, `fans.toml.corrupt` copies, `bios-state.json` and
+  `safe-start.json`, and the tray's `prefs.json`, are read whole with no cap and are listed for a
+  follow-up. **The rule:** a file is read only after its length is under the cap; a size the
+  daemon never agreed to is a read error, not a file to parse.
+- [#656](https://github.com/iAmChumby/canvas-rgb/issues/656): the 1 MiB effect import cap
+  (`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`) covered only the import and editor routes,
+  so a file placed straight in the user effects folder was read whole on every rescan, and
+  hashed whole, with no cap. Fixed: every effect-file read goes through
+  `user_effects::read_effect_file`, which takes the length from the directory entry before it
+  opens the file and stops the read at cap + 1. The folder's cap is `EFFECT_READ_MAX_BYTES`
+  (8 MiB, the daemon's `paths::MAX_CONFIG_BYTES`), while the import stays at 1 MiB: an effect
+  that plays today is not refused because the import's smaller limit never applied to it. An
+  over-cap file appears in the effects answer's `failed` list, the same shape and place as a
+  file that does not parse (#16), with its size and the limit ("this effect file is 1.0 GiB;
+  the limit is 8 MiB"); it is never read, hashed, parsed or played, and it can still be
+  deleted. Tests: `an_effect_file_over_the_read_cap_is_listed_unusable_and_never_read`
+  (`user_effects.rs`, a sparse 1 GiB file held with every share mode off),
+  `an_effect_file_over_the_read_cap_is_listed_as_too_large` and
+  `an_effect_file_over_the_read_cap_can_still_be_deleted` (`tests/effects_import.rs`), and
+  `a_broken_effect_file_over_the_cap_is_refused` (`tests/effects_editor.rs`). **The rule:**
+  every read of a file the user can place in a folder goes through one length check, and the
+  folder's cap is not the import's cap. The first run's read of SignalRGB's newest log goes
+  through `paths::read_checked` too (#676): a log over the cap is skipped, its size is in the
+  log line, and the JARGB header counts stay unknown.
+- A file that cannot be used is replaced by defaults, and the defaults are saved over it.
+  [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
+  `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
+  `ChipState::unconfirmed()` (`crates/canvas-svc/src/app.rs`). The next fan save then wrote the
+  defaults over the file, so the user's profiles, curves, hot limits and header overrides were
+  gone. Fixed: before defaults are used, the unreadable file is copied beside itself as
+  `<name>.corrupt` (then `.corrupt.1`, and so on, so an earlier copy is never overwritten;
+  `store::set_aside`) and the copy's path is logged. The copy is made through the store's
+  `write_atomic` inside the secured home, so SYSTEM owns it like the service's other files. The
+  original is left in place: the service never deletes or renames anything under its home. The one
+  chip.toml save path that ignored a parse error, `--confirm-channel-map`, now copies the file
+  aside before it replaces it. If the copy cannot be made, every save to that file is refused
+  for the rest of the run with a `StoreError::Refused`, and the chip keeps working from
+  memory. Regression tests:
+  `a_malformed_fans_toml_is_copied_aside_before_a_fan_save_overwrites_it` and
+  `a_malformed_chip_toml_is_copied_aside_before_defaults_are_used` (`app_tests.rs`), the
+  confirmation path (`a_malformed_chip_toml_is_copied_aside_before_a_confirmation_replaces_it`),
+  the refusal guards (`fans_tests.rs`) and the copy naming (`store.rs`). Sibling search in
+  `canvas-svc`: `bios-state.json` also falls back to `BiosState::default()` on a parse error and
+  is saved later, but it is an internal crash-restore record rebuilt from the live chip before
+  every manual write, and startup restores BIOS regardless, so no user data is lost; left.
+  `safe-start.json` falls back to `Persisted::default()` and is saved later; its read and parse
+  errors are fixed in #638, below. The update marker and `svc-run.json` are never defaulted
+  over: a failed read is an error.
+- [#652](https://github.com/iAmChumby/canvas-rgb/issues/652): an effect import trusted the file
+  system to accept a file name it never measured. `check_file_name`
+  (`crates/canvas-daemon/src/user_effects.rs`) checked the characters, extension, reserved names
+  and `..` but not the length, and the write goes through `.{name}.tmp{pid}-{counter}`, so a
+  300-unit name failed at the temp file and the import answered 500 `internal` (os error 123)
+  instead of 422. Fixed: `MAX_FILE_NAME_UNITS` is the file system's 255-unit component limit less
+  the widest overhead `temp_path`'s format can add (`.` + `.tmp` + 10 pid digits + `-` + 20
+  counter digits = 219 units). It is checked by a separate `check_new_file_name`, used only where
+  a name is created (a first import, Save as, a rename or duplicate target); `check_file_name`
+  keeps the safety rules and no length rule, so a route that addresses an existing file (delete,
+  the editor's open, replace) still works on a longer name that imported before the rule. The
+  import route maps the OS path errors (123, 206, 3) to a 422 only when the name or the full path
+  is in fact long; on a short legal name they stay the internal error with the OS text.
+  Tests: `a_new_file_name_at_the_length_limit_is_accepted_and_one_more_is_refused` and
+  `a_multi_byte_file_name_is_measured_in_utf16_units` (`user_effects.rs`),
+  `an_import_name_the_file_system_cannot_hold_is_a_validation_error` (the #647 fuzz test, now
+  un-ignored), the length, multi-byte and existing-file cases in `tests/api_fuzz.rs`, and
+  `a_path_windows_refuses_is_a_validation_failure_only_when_it_is_long` (`api/effects.rs`).
+  **The rule:** a new-name length rule belongs in its own check; a shared safety check must not
+  gain a rule that refuses files that already exist. A new validation rule on a shared name
+  check must not apply to routes that address existing files.
+- [#638](https://github.com/iAmChumby/canvas-rgb/issues/638): the siblings of #626 outside the
+  daemon, found by its sibling search. A read error was a missing file at four sites:
+  `app/src-tauri/src/prefs.rs` and `app/src-tauri/src/update/state.rs` (`Err(_) => default`),
+  `app/src-tauri/src/onboard.rs` (an unreadable counter read as 0) and
+  `crates/canvas-svc/src/safe_start.rs` (`Persisted::default()`), and each was written over
+  later. What the person loses: the editor and update channel they chose (`prefs.json`), a
+  pending update, the skipped version and the snooze (`update.json`), and the unclean streak
+  and safe-start mode (`safe-start.json`); the counter holds only how often the onboarding
+  opened itself. Fixed: only `NotFound` is a missing file. A read error other than `NotFound`
+  keeps the bytes: the tray's `state_file::Loaded` carries the value and a blocked flag, and
+  both saves refuse a file that could not be read; the service's `Book` refuses its save for
+  the run (`Loaded::blocked_state`). A file that reads but does not parse is damaged, not
+  unreadable: it is copied beside itself as `<name>.corrupt` (an identical copy is reused, so
+  restarts never use up the names), the defaults are then used, and writes proceed - in the
+  tray (`state_file::set_aside`) and in the service (`store::set_aside`), so crash-loop
+  protection comes back after a bad `safe-start.json`. If the copy cannot be made, the writes
+  are refused for the run instead. The onboarding counter holds no user data: a garbled value
+  is replaced by the count as before, and an unreadable one is logged and not written. Tests:
+  `an_unreadable_prefs_file_is_left_alone_by_a_save_638`,
+  `an_unreadable_state_file_is_left_alone_by_a_save_638`,
+  `an_unreadable_counter_is_not_written_over_638`,
+  `an_unreadable_safe_start_file_is_left_alone_by_the_book_638`,
+  `a_parse_error_is_copied_aside_and_crash_loop_protection_returns_638` and
+  `a_corrupt_state_file_is_copied_aside_and_the_tray_carries_on_638`; red on the old swallow,
+  green after. **The rule:** a read error is never "no file".
+- [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`
+  stored any device id in `peripherals.json` with no cap on the id's length or on the number of
+  entries (`PeripheralsFile::set`, `crates/canvas-daemon/src/peripherals.rs`). A script holding
+  the API token could grow the file past the 8 MiB read cap, after which the daemon could not
+  read its own file and every saved mouse and controller permission was ignored. Fixed: a new id
+  is 1 to 256 bytes and the map holds at most 128 devices (`PERIPHERAL_ACCESS_MAX_ID_LEN`,
+  `PERIPHERAL_ACCESS_MAX_DEVICES` in `crates/canvas-daemon/src/api/peripherals.rs`), decided
+  under the store writer mutex and refused with a 422 that names the limit. The caps apply to a
+  new id only: a file that already holds more entries or a longer id still loads, and each entry
+  in it can still be changed and switched off through the route. An access of both off removes
+  the entry, because every reader takes a missing id as both off. Tests:
+  `a_new_device_id_over_the_length_limit_is_refused`,
+  `a_129th_new_device_is_refused_and_the_first_128_are_kept`,
+  `a_saved_file_over_the_caps_still_loads_and_every_entry_can_be_changed_and_switched_off` and
+  `an_access_of_both_off_stores_nothing_for_a_new_id` (`crates/canvas-daemon/tests/peripherals.rs`);
+  the API fuzz pins the 422 for a 300-byte id (`crates/canvas-daemon/tests/api_fuzz.rs`).
+  **The rule:** a route that stores a caller-chosen key in a saved file bounds the key and the
+  map, applies the bound to new keys only, and removes a key whose value means "absent".
+- [#632](https://github.com/iAmChumby/canvas-rgb/issues/632): a save that writes several files
+  wrote them one after another, so a write error or a full disk left a mixed set no version of
+  the app ever made: a new `config.toml` beside an old `effects.json`. Fixed:
+  `storage::write_set` writes a set in two phases - every file to its `.<name>.set.tmp` and
+  synced to disk, then the temps renamed into place in order - and a reported error leaves every
+  file as it was. A rename that fails puts back the files already renamed; the error names the
+  file that failed and any file that could not be put back. Before putting a file back, the
+  rollback reads it and leaves it alone, naming it as "changed by another save, left as is", when
+  a single-file save or another program wrote newer bytes there; the compare-read is
+  `paths::read_checked`, so a file over the cap counts as another save's and is never read whole
+  (#681); `write_atomic` takes the same set-writer lock, so an in-process single-file save cannot
+  land between the set's renames. The
+  old bytes are held in memory,
+  because a rename over the target never leaves it missing, while a `.old` sibling leaves it
+  absent between its two renames. `Store::save_all`, the first-run scenes migration, a chain
+  commit and the leftover-light cleanup go through it, and so does the config import: its nine
+  files (the store files, `stacks.json`, `patterns.json` and `fans.last.toml`) land together or
+  not at all. The pre-import snapshot is required for exactly those nine files; every other file
+  on the snapshot's keep list is best effort: a file that cannot be read is skipped, logged and
+  recorded in `snapshot-skips.json`, and a restore leaves a recorded file exactly as it is
+  instead of deleting or replacing it. A file the import will write that cannot be snapshotted
+  refuses the import before it changes anything, as a conflict that names the file and the
+  reason. Snapshot folders are created new (`<stamp>-<label>`, then `-1`, `-2`, ...), so two
+  imports in one second never share, reuse or delete each other's folder.
+  A crash between two renames of phase two
+  still leaves a mixed set: this is failure-atomic, not crash-atomic, and no journal is added;
+  a leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
+  Tests: `a_save_that_fails_on_its_third_file_leaves_every_file_as_it_was` and the first/last
+  variants, `a_save_puts_every_file_back_when_a_rename_fails`,
+  `a_save_names_the_files_that_stay_new_when_putting_them_back_fails`,
+  `a_rollback_leaves_a_file_another_save_changed_alone`,
+  `the_first_device_list_writes_lights_and_scenes_as_a_set`,
+  `a_chain_plan_writes_scenes_lights_and_zones_as_a_set`,
+  `an_import_that_fails_on_its_third_file_leaves_every_file_as_it_was` and its first/last
+  variants, `an_import_puts_every_file_back_when_a_rename_fails`,
+  `an_import_names_the_files_that_stay_new_when_putting_them_back_fails`,
+  `an_import_refuses_before_writing_when_the_snapshot_cannot_be_written`,
+  `an_oversized_peripherals_file_does_not_refuse_the_import`,
+  `a_locked_layouts_file_does_not_refuse_the_import`,
+  `an_import_conflicts_when_a_file_it_writes_cannot_be_snapshotted`,
+  `a_snapshot_at_the_same_second_uses_a_new_folder_and_leaves_the_first_alone`,
+  `a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore`; red on the sequential
+  writes and the all-required snapshot, green after. #681 finished the remaining actions outside
+  `storage.rs`: the light delete (`lights.json` and `scenes.json`),
+  the pattern and stack delete (`effects.json` with `patterns.json`/`stacks.json`), and the chain
+  rollback's snapshot restore (three files) are one set each, with the same set writer; the
+  rollback's compare-read is capped (see above), and a file the snapshot lacks is removed only
+  after the set landed (a removal that fails is named and the set stays). A pattern or stack that
+  another request removed before the set write still answers 404, not 500. Tests:
+  `a_failed_light_delete_leaves_lights_and_scenes_as_they_were`,
+  `a_light_delete_writes_what_the_store_holds`,
+  `a_failed_pattern_delete_leaves_effects_and_patterns_as_they_were`,
+  `a_pattern_delete_writes_what_the_stores_hold`,
+  `a_failed_stack_delete_leaves_effects_and_stacks_as_they_were`,
+  `a_stack_delete_writes_what_the_stores_hold`,
+  `a_restore_that_fails_on_its_third_file_puts_none_of_them_back` and
+  `the_import_set_and_import_files_name_the_same_files` (the import's write list and
+  `IMPORT_FILES` name the same nine files),
+  `a_restore_that_fails_before_its_set_keeps_the_extra_file_and_a_skipped_file`,
+  `a_removal_that_fails_after_the_set_names_the_file_and_keeps_the_set`,
+  `a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing` and
+  `a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing`; red on the sequential writes
+  and the 500, green after. The chain records and the effect import are covered in the same issue:
+  `the_commit_records_are_one_set`, `a_commit_that_cannot_write_its_records_changes_nothing`,
+  `a_commit_writes_what_the_stores_hold_and_leaves_no_records`,
+  `a_restore_record_that_cannot_be_deleted_after_a_commit_leaves_the_files_alone` and
+  `an_import_writes_only_the_effect_file_and_never_effects_json`.
+  The first run's zone sizes, lights and scenes are one set through
+  `Store::prepare_finish_scenes` (the build half of `Store::finish_scenes_at`, split out so the
+  held migration is written with the sizing instead of before it) and `write_set`, published
+  through `store_save_rolled` so a failed set leaves the store's zone sizes, lights, scenes and
+  held migration as they were; each file keeps the `may_write_scenes_files` guard the single-file
+  saves use, so a `lights.json` or `scenes.json` the store could not read at load is never written
+  over (#626). Tests: `a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were`,
+  `a_failed_first_run_save_leaves_lights_and_scenes_as_they_were`,
+  `the_first_run_writes_what_the_stores_hold`, `the_first_run_leaves_an_unreadable_scenes_file_alone`
+  and `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes`
+  (`crates/canvas-daemon/tests/scenes.rs`).
+  **Sibling search:** every multi-file action #681 listed is one set now. The chain records are
+  one pair: a commit writes the setup's restore record with its intent as one set, so a failed
+  write leaves the record the setup wrote and no intent. The effect import writes one file and
+  never `effects.json`, so there is no file-then-favourite pair on that path; a test pins it. The
+  service's settings and token are one file each and stay out. **The rule:** files that must agree
+  are written as one set through `storage::write_set`, never one after another.
+
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
 An effect file is a small HTML document: a head with tags and a body with a script. The
@@ -397,8 +737,74 @@ runs without it.
   `f64::clamp` when the property was set. It is the same class (a part of the file that cannot
   be used, not reported): `property_kind` now returns an error for it, so it takes the
   ignored-with-a-warning path above. The same test lists the three cases.
+- Siblings (#668, found by the #643 fuzz): a number property's `step` and a hue property's
+  default were read without the finite test that covered the number's `min`, `max` and default,
+  so `step="NaN"` or a hue `default="NaN"` loaded with no warning. The hue default reached the
+  effect's globals and the API as JSON `null`; the step reached the editor's slider, which
+  divides by it (zero gives NaN) and multiplies by it (a negative step moves the cap the wrong
+  way). Fixed as one helper, `numeric_attr` (`crates/canvas-html/src/lib.rs`), that every
+  numeric attribute of a property tag goes through — a number's `min`, `max`, `step` and
+  default, and a hue's default. A non-finite value drops the property with the ignored-part
+  warning from above. A `step` of zero or below is kept, because a third-party file that ships
+  `step="0"` should not lose its control: the step becomes the default (`1`), and a second
+  helper, `kept_part`, pushes a warning that names the property and says the step was not above
+  zero and 1 was used. A value that is not a number at all keeps its documented fallback (a
+  number default falls back to `min`). Tests:
+  `tests::break_a_non_finite_hue_default_or_step_loads_silently` covers each attribute with
+  `NaN`, `inf`, `-inf`, `Infinity` and `1e999`;
+  `a_step_at_or_below_zero_keeps_the_property_with_the_default_step_and_a_warning` covers
+  `step="0"` and `"-1"` (the property, step 1, the unchanged default and one warning);
+  `a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs` covers the ignored
+  warning, the dropped property and the effect still running. Sibling search (a number from a file):
+  `canvas-effects` `props_util`'s `number`, `hue` and `angle` already refuse a non-finite value
+  and fall back to the schema default; the thumbnail's `warm_up`, `loop`, `crossfade` and
+  `props` values are checked in `thumbnail_recipe`, and the daemon clamps the recipe again; a
+  live value is held to its range and replaced when it is not finite (`HtmlEffect::init`); the
+  default overrides are JSON, which carries no `NaN`, and every daemon caller passes an empty
+  map. Left: the effect's own script numbers (`js.rs`) belong to the program, not to a property
+  value.
 - **How to check a new part of a file:** read it into a value, and on a bad one push a
   warning and carry on. Never `?` out of the loader.
+
+### `cause:blocking-io`: work that grows with the square of an input the app accepts
+
+A size cap says how much one pass over an input may cost. Code that rescans the whole input
+once per element inside it turns that pass into a square, so an input under the cap still
+holds the thread that loads it. The work is measured in bytes read, never by the clock.
+
+- [#667](https://github.com/iAmChumby/canvas-rgb/issues/667): the effect HTML scanner lowercased
+  the whole file to find one `</title>` or `</script>` tag, once per tag
+  (`crates/canvas-html/src/parse.rs`, `read_text_until` and `skip_past_close`). A file of tags at
+  the 1 MiB import cap (`EFFECT_IMPORT_MAX_BYTES`) stalls the import past the editor's 60 s
+  deadline and holds the daemon's blocking load thread. Fixed: the positions of every `</title`,
+  every `</script` and every `>` are collected in one pass over the file at the start of the parse
+  (`CloseTags`), and the two reads binary-search that index. The scan position keeps main's exact
+  rules (a title does not move it), so the parsed result is unchanged as well as the work. The
+  fuzz test (`parse::fuzz::break_every_tag_lowercases_the_whole_file`) counts bytes examined by
+  the index and fails when a lookup begins behind an earlier one: 64 empty titles, 10,000 script
+  pairs, an unclosed script with 100 KiB behind it, mixed-case tags, 64 titles with one close at
+  the end, and 10,000 unclosed titles or scripts each stay within four times the file length.
+  `parse::fuzz::the_scanner_matches_main_for_every_input` compares the branch with a copy of
+  main's old scanner for the review's three inputs, the whole fuzz corpus, every effect file in
+  the repo and the close-tag shapes; `parse::tests::bundled_effects_parse_to_the_same_shape` pins
+  the title, property names and script count of every bundled effect.
+- **The rule:** a scan collects what every element needs in one pass, or each search starts where
+  the last one stopped. A size cap is a budget for one pass, not for one element.
+- Sibling search (#667, `crates/canvas-html/src` and `crates/canvas-daemon/src/user_effects.rs`):
+  - `parse.rs` `MetaTag::attr` and `tag_name`: a `find` and a `to_ascii_lowercase` over one tag's
+    own bytes, with a fixed number of lookups per tag: linear in the tag. Left.
+  - `parse.rs` `find_tag_end`, `parse_attrs` and `find_sub` (comments): one scan over one tag or
+    one comment, and the outer loop resumes past it: linear in the file. Left.
+  - `parse.rs` `read_text_until` and `skip_past_close`: the bug; fixed as above, with the close
+    positions indexed once and searched by binary search.
+  - `lib.rs` `property_kind`'s per-attribute `to_ascii_lowercase` and `split`: one pass over one
+    attribute: linear in the tag. Left.
+  - `lib.rs` `thumbnail_recipe`: `properties.iter().find` for each `key=value` pair in the
+    thumbnail's `props` attribute was properties × pairs. Fixed here with a map built once
+    (the first property of a repeated key wins, as before).
+  - `user_effects.rs`: the `to_lowercase` and `find` calls there are one per effect name or one
+    per lookup (sorting, reserved names, a file name in a directory listing), not inside the tag
+    or property loops: linear in the effect list. Left.
 
 ### `cause:react-lifecycle`: an effect restarts because a parent re-rendered
 An effect lists a callback or object that a parent creates inline. The shell re-renders every
@@ -931,6 +1337,75 @@ happens on a thread the rest of the daemon needs.
     alone on purpose: a takeover that is not applied leaves the lights on the old effect,
     so a bounded wait there needs its own answer (a refusal the caller can see), not a
     silent skip.
+- [#628](https://github.com/iAmChumby/canvas-rgb/issues/628): a pipe exchange nothing bounds.
+  The daemon's requests to the fan service (`crates/canvas-daemon/src/pipe_client.rs`,
+  `PipeClient::request`) had no time limit, so a service that took the connection and stopped
+  answering froze the fan poller, the heartbeat loop and the routes that ask it (config
+  export, diagnostics, safe start, update) for the rest of the run. The service's slowest
+  ordinary answer is a fan write holding its core lock for `READBACK_SETTLE` (3 s) per
+  header; the daemon already gives writers under the fans lock 5 s (#225).
+- **Class fix:** done (#628). One bounded exchange is the only way to the pipe:
+  `PipeClient::request` applies `pipe_client::EXCHANGE_LIMIT` (10 s), chosen above the 6 s the
+  service's own #129 test measures for two stuck headers and above the 5 s fans bound; an
+  update install uses `INSTALL_EXCHANGE_LIMIT` (110 s, inside the tray's 120 s route timeout).
+  A timeout drops the connection handle, so a late answer cannot be read as the next reply and
+  the loops reconnect. Routes go through `pipe_client::send`, which bounds the app's `PipeLink`
+  with the same helper; `send_under_fans_lock` keeps its tighter `App::fans_pipe_limit`.
+  Tests (`crates/canvas-daemon/tests/pipe_timeouts.rs`, paused clock): a fake named pipe that
+  answers `Hello` and then stalls gives `pipe_client::fan_poll` `PipeError::Timeout` at the
+  bound and sees the client close the pipe; `POST /api/v1/diag/fail-sensor` answers 503 at the
+  bound against a link that never answers; and a source scan fails with `file:line` when daemon
+  code calls `pipe_client::exchange_unbounded` outside `PipeClient::request`.
+- [#630](https://github.com/iAmChumby/canvas-rgb/issues/630): a WebSocket send nothing bounds.
+  `crates/canvas-daemon/src/api/preview.rs` (`run`) sent both the stack and main preview binary
+  frames and the 1013 refusal close frame with unbounded `socket.send(...).await` while holding
+  `Session` (`stack_subs`, `preview_subs` and the engine's preview sink), whereas `run_lights`
+  and `run_group` in the same file already used `send_in_time` (`app.scene.feed.send_timeout()`,
+  `LIGHT_FEED_SEND_TIMEOUT`). An editor window that stopped reading held the stack preview sink
+  and refused every new stack preview with 1013 ("another stack preview is open; close it
+  first"). Fixed: `run` sends frames through `send_in_time` and ends the session when the
+  timeout runs out, and the 1013 refusal drops `_session` before sending through `send_in_time`.
+  Every `socket.send` in `crates/canvas-daemon/src/api/preview.rs` now goes through
+  `send_in_time`; the three `socket.recv()` arms in `tokio::select!` (`run`, `run_lights`,
+  `run_group`) are read waits paired with bounded sends and stay unbounded so an idle preview
+  stays open. Tests (`crates/canvas-daemon/tests/stacks.rs`, paused clock):
+  `a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens`,
+  `a_refused_stack_preview_socket_that_never_reads_does_not_hold_the_session`, and
+  `a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks`.
+- [#636](https://github.com/iAmChumby/canvas-rgb/issues/636): the HTTP router itself had no
+  time bound and no concurrency cap, so a handler waiting on something that never answers, or
+  a request whose body never finishes, held a connection and a task without end — enough of
+  them and the editor showed "Daemon connecting" while the port still listened. Fixed in
+  `crates/canvas-daemon/src/api/bounds.rs`, one middleware layered so that it runs inside
+  the auth guard (a later `.layer` wraps earlier ones, so the bounds are added before the
+  guard: a request the guard refuses never holds a slot, and the bounds' own answers pass
+  back through the guard, which adds the CORS headers an allowed origin needs to read them
+  — without that, the webview blocks a 503 and the editor's client reports "unreachable"
+  and drops the token) and inside the scrub layer (so the two new answers are scrubbed and
+  hinted like every other error): every request runs under `REQUEST_TIMEOUT` (60 s, above
+  the pipe's 10 s exchange so the user gets the pipe's own error, and above every device and
+  editor bound), and at most `MAX_CONCURRENT_REQUESTS` (48) run at once, answered
+  `daemon_busy` with `Retry-After: 1` beyond it, never queued — the shape the preview routes
+  already answer when both render slots are busy. `GET /status` is outside the cap (it keeps
+  the time bound): it is the tray's health check, where any failure says the daemon is
+  offline, and the editor reads its only 503 as the render engine not answering, so a busy
+  daemon must not look like a broken engine or a dead one. Dropping the handler future at
+  the bound gives back its locks and its slot; work it had already put on a task of its own
+  (a chain commit, a readback) keeps running to its own end. The body side of a slow sender
+  is covered (axum runs every extractor inside the handler future); the head side is not:
+  `axum::serve` builds hyper's connection with no header-read timeout and no way to set one
+  without `hyper-util` as a direct dependency (owner decision). The long-by-design routes
+  keep no bound, because each of their waits is already bounded elsewhere (the diagnostics
+  bundle and the config import by the disk on the blocking pool, the effect import by its
+  budgets, the thumbnails by the 30 s render budget, the update install by the pipe's own
+  110 s limit) — the exemption table is in the middleware's doc comment. Tests
+  (`crates/canvas-daemon/tests/request_bounds.rs`, paused clock or events): the held handler
+  answers the timeout error and releases its gate, a half-sent body is cut at the bound, the
+  stalled pipe still answers its own error, a preview socket stays open past the bound, the
+  bundle write and the config import answer past twice the default bound, the full cap
+  answers `daemon_busy` at once and serves again after one slot frees, the busy and timeout
+  answers to an allowed origin carry the CORS headers, a request with no token is refused
+  401 by the guard while the cap is full, and status answers 200 while the cap is full.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 
@@ -1181,6 +1656,18 @@ scroll, so the content was clipped and unreachable.
   `.build/screens/469/measure-469.mjs` (in the main checkout): it sweeps the sheet's scroll from top
   to bottom with a list long enough to pass the band, and fails on an overlap, a strip above the
   band or a clipped box.
+
+- A seventh mechanism, same cause: a page box clips what grows past it, and a row's height is fixed while its words are not.
+  [#596](https://github.com/iAmChumby/canvas-rgb/issues/596): Credits had no scrolling pane of its own, so on a desktop window everything below the first panel was cut off by `.content` and could not be reached.
+  [#597](https://github.com/iAmChumby/canvas-rgb/issues/597): Devices in a wide, short window pinned its rows at 36 px after the wide layout had let a long name wrap, so the name drew over the row below (and an ARGB header's state words ran under the Set up key).
+  [#591](https://github.com/iAmChumby/canvas-rgb/issues/591): below 720 px the page bar (Save, Apply, Revert) scrolled away with the page, so a change made far down Fans or Peripherals had no key left to send it.
+- **Class fix, seventh mechanism:** done (#591, #596, #597). `tools/bar-check.mjs` (already in the editor CI job, `.github/workflows/ci.yml`) walks every view and state it already measures, at the six editor sizes and 360x780, in both themes, and fails when
+  (1) content that carries words or media reaches past the page box on an axis the page box clips, with no scroller between it and the page to bring it back (#596);
+  (2) two sibling rows' boxes overlap, or a row whose content spills below its own box paints over the row under it (#597); or
+  (3) at phone width the bar's primary action is outside the viewport with the page scrolled to its bottom (#591).
+  Each failure names what it found: the element, the box and the pixels lost for a clip; both rows and the shared area for an overlap; and the phone check proves the page really scrolled before it judges the key.
+  Proved against the bugs: with pre-#598 CSS, or the Credits pane made non-scrolling in a fixture that serves the real view a full notices asset, Credits reports thousands of px past the page box with no scroller to reach it; with the device rows pinned to 36 px, Devices reports `div.rd-dev-row paints 1030x21px over div.rd-light-row` at 1280x800; on origin/main's strip both Fans and Peripherals report "the primary action left the viewport when the page scrolled to its bottom" at 390x844 and 360x780 in both themes. On the fix the whole walk is 448 measurements with 0 failures.
+  Left, and why: sideways overflow is the existing `docOverflow` check's job, not this one; a control's own words are laid out by the control (the overflow check owns them); tooltips and popovers are not counted as a row's ink; and only the states bar-check already drives are measured, not every dialog.
 
 ### `cause:control-loop`: a closed loop that winds up on the signal it is meant to hold
 
@@ -1439,6 +1926,20 @@ anywhere.
   a row per branch to the printer and run the script; a copy on the editor's side fails the
   editor's test until it follows.
 
+**A fourth mechanism, same cause: a guard wired to a fixed value while the thing it guards is built from another.**
+
+- [#633](https://github.com/iAmChumby/canvas-rgb/issues/633): the tray built its API client from
+  `consts::api_base_url()`, which honours `CANVAS_RGB_TEST_API_PORT` in a debug build, while
+  `canvas_client::token::read_token` verified the listener on the fixed `consts::API_PORT`. A
+  debug run with the test port set checked 9430 and then sent the token to the test port's holder.
+  Fixed: `read_token_for_base(base)` is the only token read, it runs `peer::check_base` on the
+  base it is given, and the tray's client passes its own base. `get_api_config` builds the base
+  and reads the token from one value, and the tray's status poll checks the same `client.base()`.
+  Tests: `the_token_check_verifies_the_port_the_client_talks_to` (tray; red on the fixed-port
+  check, green after) and `the_owner_check_verifies_the_base_the_client_talks_to`
+  (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
+  check that gates a second value takes that value from its one producer, never a constant beside it.
+
 ### `cause:regression`: one sampling rule for every effect darkens an effect it was not written for
 
 A strip LED reads a part of the effect's picture, and one rule decided which part for every
@@ -1527,7 +2028,7 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   other readers take only the store lock. The same class holds for every other write an async
   handler makes, and each runs on `spawn_blocking`, never under a store guard: the snapshots and
   the chain records (`chain_records::*_async`, used by every `api/chains.rs` call), the pattern
-  and stack `put`s and deletes, the config import's three writes and its read-back, the first
+  and stack `put`s and deletes, the config import's set write and its read-back, the first
   run's zone sizes, the peripheral hub's kept values (`save_kept`, serialised by the hub's `kept_writer`: it takes
   the mutex first, builds the snapshot of the values after that, and writes in a spawned task that
   owns the guard, so a dropped caller cannot free the mutex mid-write, two writes never overlap and
@@ -1543,6 +2044,7 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   `bin/cli.rs`, `bundle.rs`) is not async code; `openrgb_supervisor::start_server` makes one
   `create_dir_all` on its own task, holds no lock and syncs nothing; the config import's
   `stacks.reload_with` and `patterns.reload` read their files under the import's draft gate.
+- **#631 (same class, one more site):** `POST /api/v1/diag/bundle` read the logs and zipped them inside the async handler, holding the scrubber mutex, so a large log or a slow disk held one of the two runtime workers. `GET /api/v1/diag/bundle` read the same logs the same way. Both now run on `spawn_blocking` in `crates/canvas-daemon/src/api/diag.rs`; the handler clones the scrubber under a short lock and holds no guard across an await. Tests: `crates/canvas-daemon/tests/diag_bundle_blocking.rs` holds the helper's write on the blocking pool and asserts another task on a one-thread runtime still runs; `crates/canvas-daemon/tests/diag_bundle_route.rs` sends both routes through the router and fails when either handler does its file work on the runtime thread (#649).
 - **Regression tests:** `crates/canvas-daemon/tests/blocking_saves.rs` parks a `PUT
   /api/v1/settings` in the gate and asserts a concurrent `GET` answers while it is parked.
   `crates/canvas-daemon/tests/store_guarantees.rs` covers the three rules: two preset creates
@@ -1556,3 +2058,12 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
 - **How to check a new store write:** it goes through `store_save` (or `store_edit` when it does
   not write). A `Store` save called directly while an `app.store.write()` guard is held is this
   bug again.
+
+## Known limit: crash detection (#577)
+
+Safe start's verdict comes from the service, which sees every process exit and heartbeat
+(`crates/canvas-svc/src/safe_start.rs`). Two ends are deliberately not detected: a panic on a
+non-main thread is logged by `exit_log.rs` (`OtherThread`) and the daemon carries on, and a
+frozen render thread that keeps sending heartbeats looks healthy. Neither produces an unclean
+verdict, so neither turns safe start on. Both are UNKNOWN by construction, not a pass: a test
+that needs them must make the daemon's own threads report the fault.

@@ -10,7 +10,7 @@ import { demoRequest } from "@/lib/demo";
 import { ApiFailure, messageOf } from "@/lib/errors";
 import { routes } from "@/proto/routes";
 
-export { ApiFailure, isUnreachable, messageOf } from "@/lib/errors";
+export { ApiFailure, hintOf, isScrubbedMessage, isUnreachable, messageOf } from "@/lib/errors";
 
 let cachedConfig: ApiConfig | null = null;
 let pendingConfig: Promise<ApiConfig> | null = null;
@@ -322,7 +322,10 @@ async function send<T>(
         // in the header; milliseconds everywhere in the editor.
         const retry = Number(res.headers.get("retry-after"));
         const retryAfterMs = Number.isFinite(retry) && retry > 0 ? retry * 1000 : undefined;
-        throw new ApiFailure(res.status, code, message, retryAfterMs);
+        const hint = typeof parsed.hint === "string" && parsed.hint.length > 0 ? parsed.hint : undefined;
+        // The whole body goes with the failure: a stale write's 409 carries the document as
+        // it is now (#473), and `staleWriteOf` hands it back to the editor.
+        throw new ApiFailure(res.status, code, message, retryAfterMs, hint, parsed);
       }
       // The body is read under the same deadline: a body that never finishes is a timeout too.
       return await read(res);
@@ -369,6 +372,9 @@ function racedAgainstAbort<T>(work: Promise<T>, signal: AbortSignal | undefined)
   });
 }
 
+/** Told of every write the daemon accepted. Scenes uses it to say when a save will apply (#577). */
+export const writeListeners = new Set<(method: Method, path: string) => void>();
+
 export async function request<T>(
   method: Method,
   path: string,
@@ -384,7 +390,7 @@ export async function request<T>(
     // ignored there. The caller drops the answer anyway.
     return (await demoRequest(method, path, body)) as T;
   }
-  return send(
+  const answer = await send<T>(
     method,
     path,
     body,
@@ -396,6 +402,8 @@ export async function request<T>(
     },
     opts,
   );
+  if (method !== "GET") for (const heard of writeListeners) heard(method, path);
+  return answer;
 }
 
 /** A GET whose answer is binary (the effect thumbnails). */

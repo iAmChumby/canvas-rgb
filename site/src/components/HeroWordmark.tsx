@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Wordmark } from "@editor/components/BrandMark";
-import { DT_MAX, TAU_FOLLOW, TAU_SETTLE, easeK, moveCap } from "./glow";
+import { TAU_FOLLOW, TAU_SETTLE, createClock, easeK, moveCap } from "./glow";
 
 /** The editor's spectrum, read from its own tokens. */
 const SPECTRUM = ["--rgb-1", "--rgb-2", "--rgb-3", "--rgb-4", "--rgb-5", "--rgb-6"];
@@ -488,7 +488,8 @@ export function HeroWordmark() {
       .getEntriesByType("paint")
       .find((e) => e.name === "first-contentful-paint");
     const t0 = paint ? paint.startTime : 0;
-    let last = 0;
+    // The light's own clock: how much wall time a frame may ease over (./glow, issue #611).
+    let clock = createClock();
     /**
      * The site's own QA hook: a harness can set it to read a frame from the inside. It is a
      * development-only hook: the production build folds NODE_ENV away and ships no reference
@@ -499,15 +500,15 @@ export function HeroWordmark() {
         ? (globalThis as { __heroGlow?: (f: GlowFrame) => void }).__heroGlow
         : undefined;
     const frame = (now: number) => {
-      const t = (now - t0) / 1000;
       // Time, not frames: the same gap closes in the same seconds at any refresh rate. The
-      // elapsed time is capped, so a frame that is late (a long task, a hidden tab, a laptop
-      // waking up) eases the light back into place over the next frames instead of snapping
-      // it there. There is no cliff at any gap: the light's own move is capped too, so every
-      // frame moves it by at most the same distance.
-      const gap = last ? (now - last) / 1000 : 0;
-      const dt = Math.min(gap || 1 / 60, DT_MAX);
-      last = now;
+      // elapsed time is the wall clock's, not the frame's timestamp: after a long task the
+      // browser runs several catch-up frames whose timestamps are a normal frame apart while
+      // almost no wall time passes between them, and reading the timestamps let that burst
+      // move the light a whole frame's worth each (#611, ./glow). The elapsed time is capped,
+      // so a frame that is late (a long task, a hidden tab, a laptop waking up) eases the
+      // light back into place over the next frames instead of snapping it there.
+      const t = (now - t0) / 1000;
+      const { gap, dt } = clock.at(performance.now());
       const following = inside && seen && !touched;
       const tau = following ? TAU_FOLLOW : TAU_SETTLE;
       const k = easeK(dt, tau);
@@ -527,7 +528,8 @@ export function HeroWordmark() {
     };
     const start = () => {
       if (raf) return;
-      last = 0;
+      // A restarted loop measures its own first frame, not the time the loop was stopped.
+      clock = createClock();
       raf = requestAnimationFrame(frame);
     };
     const stop = () => {

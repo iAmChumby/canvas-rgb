@@ -81,6 +81,7 @@ mod tests {
 
         // The stack: the every-layer rule.
         let flames = Stack {
+            rev: 0,
             id: "stack:Guard".into(),
             layers: vec![layer("l1", "fire"), layer("l2", "fire")],
         };
@@ -91,6 +92,7 @@ mod tests {
             "a stack of flames answers the column"
         );
         let mixed = Stack {
+            rev: 0,
             id: "stack:Guard".into(),
             layers: vec![layer("l1", "fire"), layer("l2", "rain")],
         };
@@ -207,6 +209,7 @@ mod tests {
     /// A saved pattern.
     fn pattern() -> Pattern {
         Pattern {
+            rev: 0,
             id: "pattern:Guard".into(),
             built_on: BuiltOn {
                 led_count: 12,

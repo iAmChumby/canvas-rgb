@@ -1,6 +1,131 @@
 {
   "entries": [
     {
+      "path": "/api/v1/about",
+      "title": "About",
+      "area": "Status and output",
+      "methods": [
+        "GET"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "GET": "Reports the app version, build, Windows edition, service version and how the previous run ended."
+      },
+      "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/about\""
+      },
+      "requestType": {
+        "GET": "none"
+      },
+      "responseType": {
+        "GET": "About"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "GET": {
+          "label": "About",
+          "fields": [
+            {
+              "name": "version",
+              "type": "string",
+              "meaning": "The daemon's version (`CARGO_PKG_VERSION`), the same as `version`"
+            },
+            {
+              "name": "commit",
+              "type": "string or null",
+              "meaning": "The short commit the daemon was built from, when the build knew it",
+              "optional": true
+            },
+            {
+              "name": "build_date",
+              "type": "string or null",
+              "meaning": "The build date, `YYYY-MM-DD`, when the build knew it",
+              "optional": true
+            },
+            {
+              "name": "os",
+              "type": "string or null",
+              "meaning": "Windows edition and build, for example `Windows 11 Home 10.0.26300`, when it could be read",
+              "optional": true
+            },
+            {
+              "name": "service_version",
+              "type": "string or null",
+              "meaning": "The service's version from its `Hello`, when the service is connected",
+              "optional": true
+            },
+            {
+              "name": "last_exit",
+              "type": "LastExit",
+              "meaning": "How the previous run ended"
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "GET": []
+      },
+      "queryType": {}
+    },
+    {
+      "path": "/api/v1/about/report",
+      "title": "About report",
+      "area": "Status and output",
+      "methods": [
+        "GET"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "GET": "Returns the scrubbed support report the editor shows and copies, with the fields the bug report template fills."
+      },
+      "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/about/report\""
+      },
+      "requestType": {
+        "GET": "none"
+      },
+      "responseType": {
+        "GET": "AboutReport"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "GET": {
+          "label": "AboutReport",
+          "fields": [
+            {
+              "name": "markdown",
+              "type": "string",
+              "meaning": "The whole report as GitHub Markdown: what the preview shows and Copy puts on the clipboard"
+            },
+            {
+              "name": "version",
+              "type": "string",
+              "meaning": "The bug template's `version` field"
+            },
+            {
+              "name": "windows",
+              "type": "string",
+              "meaning": "The bug template's `windows` field"
+            },
+            {
+              "name": "hardware",
+              "type": "string",
+              "meaning": "The bug template's `hardware` field: one line per device, model-level only"
+            },
+            {
+              "name": "other_rgb_apps",
+              "type": "string",
+              "meaning": "The bug template's `other-rgb-apps` field"
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "GET": []
+      },
+      "queryType": {}
+    },
+    {
       "path": "/api/v1/audio/source",
       "title": "Audio source",
       "area": "Audio",
@@ -1100,6 +1225,94 @@
       },
       "queryParams": {
         "PATCH": []
+      },
+      "queryType": {}
+    },
+    {
+      "path": "/api/v1/diag/bundle",
+      "title": "Diagnostics bundle",
+      "area": "Diagnostics",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "GET": "Lists the files and sizes a diagnostics zip would hold, before anything is written. Every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. Nothing is saved by this request.",
+        "POST": "Writes the diagnostics zip to the app's one diagnostics folder and answers with its path, the file list, how many names and device ids were replaced and why the service logs were included or not. A destination cannot be chosen in the body: an existing zip is never overwritten. The API token is never in the zip, and the machine-wide log folder is only read: never written, deleted or adopted."
+      },
+      "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/diag/bundle\"",
+        "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/diag/bundle\""
+      },
+      "requestType": {
+        "GET": "none",
+        "POST": "none"
+      },
+      "responseType": {
+        "GET": "DiagBundle",
+        "POST": "DiagBundle"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "GET": {
+          "label": "DiagBundle",
+          "fields": [
+            {
+              "name": "path",
+              "type": "string or null",
+              "meaning": "Where the zip was written. `null` for the `GET` preview",
+              "optional": true
+            },
+            {
+              "name": "files",
+              "type": "array of DiagFile",
+              "meaning": "The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything."
+            },
+            {
+              "name": "replaced",
+              "type": "number",
+              "meaning": "How many names, paths and device ids the scrub replaced. 0 for the `GET` preview"
+            },
+            {
+              "name": "service_logs",
+              "type": "string or null",
+              "meaning": "Why the service logs are not included, when they are not (a refused folder, a reparse point, a read error). `null` when they are included",
+              "optional": true
+            }
+          ]
+        },
+        "POST": {
+          "label": "DiagBundle",
+          "fields": [
+            {
+              "name": "path",
+              "type": "string or null",
+              "meaning": "Where the zip was written. `null` for the `GET` preview",
+              "optional": true
+            },
+            {
+              "name": "files",
+              "type": "array of DiagFile",
+              "meaning": "The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything."
+            },
+            {
+              "name": "replaced",
+              "type": "number",
+              "meaning": "How many names, paths and device ids the scrub replaced. 0 for the `GET` preview"
+            },
+            {
+              "name": "service_logs",
+              "type": "string or null",
+              "meaning": "Why the service logs are not included, when they are not (a refused folder, a reparse point, a read error). `null` when they are included",
+              "optional": true
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "GET": [],
+        "POST": []
       },
       "queryType": {}
     },
@@ -2550,6 +2763,12 @@
               "meaning": "The names of the profiles the fan service knows."
             },
             {
+              "name": "profile_revs",
+              "type": "an object keyed by text, with number values",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
+              "optional": true
+            },
+            {
               "name": "floor_percent",
               "type": "number",
               "meaning": "The lowest duty the fan service allows, in percent."
@@ -2558,6 +2777,17 @@
               "name": "hot",
               "type": "array of HotLimitStatus",
               "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
+            },
+            {
+              "name": "chip_problem",
+              "type": "ChipProblem or null",
+              "meaning": "Why the fan chip could not be reached, when it could not.",
+              "optional": true
+            },
+            {
+              "name": "chip_checked",
+              "type": "boolean",
+              "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
             }
           ]
         }
@@ -2727,6 +2957,11 @@
               "meaning": "The profiles the service knows."
             },
             {
+              "name": "profile_revs",
+              "type": "JSON object",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save."
+            },
+            {
               "name": "floor_percent",
               "type": "number",
               "meaning": "The lowest duty the service allows."
@@ -2735,6 +2970,16 @@
               "name": "hot",
               "type": "array of JSON objects",
               "meaning": "The hot line in force for each source kind."
+            },
+            {
+              "name": "chip_problem",
+              "type": "string or null",
+              "meaning": "Why the fan chip could not be reached, when it could not."
+            },
+            {
+              "name": "chip_checked",
+              "type": "boolean",
+              "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
             }
           ]
         }
@@ -2824,6 +3069,12 @@
               "meaning": "The names of the profiles the fan service knows."
             },
             {
+              "name": "profile_revs",
+              "type": "an object keyed by text, with number values",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
+              "optional": true
+            },
+            {
               "name": "floor_percent",
               "type": "number",
               "meaning": "The lowest duty the fan service allows, in percent."
@@ -2832,6 +3083,17 @@
               "name": "hot",
               "type": "array of HotLimitStatus",
               "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
+            },
+            {
+              "name": "chip_problem",
+              "type": "ChipProblem or null",
+              "meaning": "Why the fan chip could not be reached, when it could not.",
+              "optional": true
+            },
+            {
+              "name": "chip_checked",
+              "type": "boolean",
+              "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
             }
           ]
         }
@@ -2947,6 +3209,12 @@
               "meaning": "The name of the fan profile."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "headers",
               "type": "an object keyed by text, with FanMode values",
               "meaning": "The mode of each fan header, by header id. Headers that are not listed stay on BIOS."
@@ -2980,6 +3248,12 @@
               "meaning": "The name of the fan profile."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "headers",
               "type": "an object keyed by text, with FanMode values",
               "meaning": "The mode of each fan header, by header id. Headers that are not listed stay on BIOS."
@@ -2988,7 +3262,78 @@
         }
       },
       "queryParams": {
-        "PUT": [],
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ],
+        "DELETE": []
+      },
+      "queryType": {
+        "PUT": "WriteQuery"
+      }
+    },
+    {
+      "path": "/api/v1/faults/{key}/dismiss",
+      "title": "Dismiss fault",
+      "area": "Settings and update",
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "pathParams": [
+        {
+          "name": "key",
+          "type": "string",
+          "meaning": "The dismissal key of the note to hide, read from the status response."
+        }
+      ],
+      "descriptions": {
+        "POST": "Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.",
+        "DELETE": "Shows a hidden hardware note again while its condition is still active."
+      },
+      "examples": {
+        "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/faults/<key>/dismiss\"",
+        "DELETE": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X DELETE -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/faults/<key>/dismiss\""
+      },
+      "requestType": {
+        "POST": "none",
+        "DELETE": "none"
+      },
+      "responseType": {
+        "POST": "JSON object",
+        "DELETE": "JSON object"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "POST": {
+          "label": "JSON object",
+          "note": "The fields the daemon sends: the hardware note was hidden.",
+          "fields": [
+            {
+              "name": "ok",
+              "type": "boolean",
+              "meaning": "True when the note was hidden."
+            }
+          ]
+        },
+        "DELETE": {
+          "label": "JSON object",
+          "note": "The fields the daemon sends: the hardware note was shown again.",
+          "fields": [
+            {
+              "name": "ok",
+              "type": "boolean",
+              "meaning": "True when the note was shown again."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "POST": [],
         "DELETE": []
       },
       "queryType": {}
@@ -3469,6 +3814,12 @@
               "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "built_on",
               "type": "BuiltOn",
               "meaning": "The device shape the pattern was built on."
@@ -3503,6 +3854,12 @@
               "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "built_on",
               "type": "BuiltOn",
               "meaning": "The device shape the pattern was built on."
@@ -3532,6 +3889,12 @@
               "name": "id",
               "type": "string",
               "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             },
             {
               "name": "built_on",
@@ -3585,7 +3948,14 @@
       },
       "queryParams": {
         "GET": [],
-        "PUT": [],
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ],
         "DELETE": [
           {
             "name": "force",
@@ -3596,6 +3966,7 @@
         ]
       },
       "queryType": {
+        "PUT": "WriteQuery",
         "DELETE": "DeletePatternQuery"
       }
     },
@@ -3746,7 +4117,7 @@
         }
       ],
       "descriptions": {
-        "PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported."
+        "PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry."
       },
       "examples": {
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"reads\":true,\"writes\":true}' \"http://127.0.0.1:9430/api/v1/peripherals/<id>/access\""
@@ -4006,6 +4377,60 @@
       },
       "queryParams": {
         "POST": []
+      },
+      "queryType": {}
+    },
+    {
+      "path": "/api/v1/safe-start",
+      "title": "Safe start",
+      "area": "Other",
+      "methods": [
+        "PUT"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "PUT": "Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing."
+      },
+      "examples": {
+        "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"mode\":\"normal\"}' \"http://127.0.0.1:9430/api/v1/safe-start\""
+      },
+      "requestType": {
+        "PUT": "SafeStartPut"
+      },
+      "responseType": {
+        "PUT": "SafeStartAnswer"
+      },
+      "requestShape": {
+        "PUT": {
+          "label": "SafeStartPut",
+          "fields": [
+            {
+              "name": "mode",
+              "type": "SafeStartMode",
+              "meaning": "The mode to restart in: normal or safe."
+            }
+          ]
+        }
+      },
+      "responseShape": {
+        "PUT": {
+          "label": "SafeStartAnswer",
+          "fields": [
+            {
+              "name": "mode",
+              "type": "SafeStartMode",
+              "meaning": "The mode that was asked for"
+            },
+            {
+              "name": "restarting",
+              "type": "boolean",
+              "meaning": "True when the daemon is about to restart in that mode; false when it was already in force"
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "PUT": []
       },
       "queryType": {}
     },
@@ -4608,6 +5033,12 @@
               "type": "number",
               "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged.",
               "optional": true
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             }
           ]
         }
@@ -4650,6 +5081,12 @@
               "name": "warmth",
               "type": "number",
               "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             }
           ]
         },
@@ -4690,15 +5127,30 @@
               "name": "warmth",
               "type": "number",
               "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             }
           ]
         }
       },
       "queryParams": {
         "GET": [],
-        "PUT": []
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ]
       },
-      "queryType": {}
+      "queryType": {
+        "PUT": "WriteQuery"
+      }
     },
     {
       "path": "/api/v1/stacks",
@@ -4784,6 +5236,12 @@
               "meaning": "The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string."
             },
             {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
               "name": "layers",
               "type": "array of StackLayer",
               "meaning": "The layers of the stack, bottom first: the first layer is painted first.",
@@ -4815,6 +5273,12 @@
               "name": "id",
               "type": "string",
               "meaning": "The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
             },
             {
               "name": "layers",
@@ -4857,7 +5321,14 @@
       },
       "queryParams": {
         "GET": [],
-        "PUT": [],
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ],
         "DELETE": [
           {
             "name": "force",
@@ -4868,6 +5339,7 @@
         ]
       },
       "queryType": {
+        "PUT": "WriteQuery",
         "DELETE": "DeleteStackQuery"
       }
     },
@@ -5114,6 +5586,17 @@
               "name": "onboarding_complete",
               "type": "boolean",
               "meaning": "False until the person finishes the first-run onboarding. While it is false the tray opens the window by itself onto the onboarding."
+            },
+            {
+              "name": "safe_start",
+              "type": "SafeStart or null",
+              "meaning": "Safe start. `null` (and a daemon from before it, which sends none) reads as not active",
+              "optional": true
+            },
+            {
+              "name": "faults",
+              "type": "array of Fault",
+              "meaning": "Hardware notes, dismissed ones included. Empty from an older daemon."
             }
           ]
         }
@@ -5217,6 +5700,80 @@
     }
   ],
   "types": {
+    "About": {
+      "fields": [
+        {
+          "name": "version",
+          "type": "string",
+          "optional": false,
+          "meaning": "The daemon's version (`CARGO_PKG_VERSION`), the same as `version`"
+        },
+        {
+          "name": "commit",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "The short commit the daemon was built from, when the build knew it"
+        },
+        {
+          "name": "build_date",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "The build date, `YYYY-MM-DD`, when the build knew it"
+        },
+        {
+          "name": "os",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "Windows edition and build, for example `Windows 11 Home 10.0.26300`, when it could be read"
+        },
+        {
+          "name": "service_version",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "The service's version from its `Hello`, when the service is connected"
+        },
+        {
+          "name": "last_exit",
+          "type": "LastExit",
+          "optional": false,
+          "meaning": "How the previous run ended"
+        }
+      ]
+    },
+    "AboutReport": {
+      "fields": [
+        {
+          "name": "markdown",
+          "type": "string",
+          "optional": false,
+          "meaning": "The whole report as GitHub Markdown: what the preview shows and Copy puts on the clipboard"
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "optional": false,
+          "meaning": "The bug template's `version` field"
+        },
+        {
+          "name": "windows",
+          "type": "string",
+          "optional": false,
+          "meaning": "The bug template's `windows` field"
+        },
+        {
+          "name": "hardware",
+          "type": "string",
+          "optional": false,
+          "meaning": "The bug template's `hardware` field: one line per device, model-level only"
+        },
+        {
+          "name": "other_rgb_apps",
+          "type": "string",
+          "optional": false,
+          "meaning": "The bug template's `other-rgb-apps` field"
+        }
+      ]
+    },
     "AudioSource": {
       "fields": [
         {
@@ -5649,6 +6206,34 @@
           "type": "number",
           "optional": false,
           "meaning": "How many LEDs the zone holds."
+        }
+      ]
+    },
+    "DiagBundle": {
+      "fields": [
+        {
+          "name": "path",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "Where the zip was written. `null` for the `GET` preview"
+        },
+        {
+          "name": "files",
+          "type": "array of DiagFile",
+          "optional": false,
+          "meaning": "The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything."
+        },
+        {
+          "name": "replaced",
+          "type": "number",
+          "optional": false,
+          "meaning": "How many names, paths and device ids the scrub replaced. 0 for the `GET` preview"
+        },
+        {
+          "name": "service_logs",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "Why the service logs are not included, when they are not (a refused folder, a reparse point, a read error). `null` when they are included"
         }
       ]
     },
@@ -6187,6 +6772,12 @@
           "meaning": "The names of the profiles the fan service knows."
         },
         {
+          "name": "profile_revs",
+          "type": "an object keyed by text, with number values",
+          "optional": true,
+          "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none."
+        },
+        {
           "name": "floor_percent",
           "type": "number",
           "optional": false,
@@ -6197,6 +6788,18 @@
           "type": "array of HotLimitStatus",
           "optional": false,
           "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
+        },
+        {
+          "name": "chip_problem",
+          "type": "ChipProblem or null",
+          "optional": true,
+          "meaning": "Why the fan chip could not be reached, when it could not."
+        },
+        {
+          "name": "chip_checked",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
         }
       ]
     },
@@ -6292,6 +6895,12 @@
           "type": "string",
           "optional": false,
           "meaning": "The name of the fan profile."
+        },
+        {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
         },
         {
           "name": "headers",
@@ -6474,6 +7083,12 @@
           "meaning": "The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused."
         },
         {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
+        },
+        {
           "name": "built_on",
           "type": "BuiltOn",
           "optional": false,
@@ -6612,6 +7227,32 @@
           "type": "number",
           "optional": false,
           "meaning": "The reports the read will make; 0 when the adapter does not know a count."
+        }
+      ]
+    },
+    "SafeStartPut": {
+      "fields": [
+        {
+          "name": "mode",
+          "type": "SafeStartMode",
+          "optional": false,
+          "meaning": "The mode to restart in: normal or safe."
+        }
+      ]
+    },
+    "SafeStartAnswer": {
+      "fields": [
+        {
+          "name": "mode",
+          "type": "SafeStartMode",
+          "optional": false,
+          "meaning": "The mode that was asked for"
+        },
+        {
+          "name": "restarting",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when the daemon is about to restart in that mode; false when it was already in force"
         }
       ]
     },
@@ -6878,6 +7519,12 @@
           "type": "number",
           "optional": false,
           "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+        },
+        {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
         }
       ]
     },
@@ -6914,6 +7561,12 @@
           "type": "string",
           "optional": false,
           "meaning": "The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string."
+        },
+        {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused"
         },
         {
           "name": "layers",
@@ -7128,6 +7781,18 @@
           "type": "boolean",
           "optional": false,
           "meaning": "False until the person finishes the first-run onboarding. While it is false the tray opens the window by itself onto the onboarding."
+        },
+        {
+          "name": "safe_start",
+          "type": "SafeStart or null",
+          "optional": true,
+          "meaning": "Safe start. `null` (and a daemon from before it, which sends none) reads as not active"
+        },
+        {
+          "name": "faults",
+          "type": "array of Fault",
+          "optional": false,
+          "meaning": "Hardware notes, dismissed ones included. Empty from an older daemon."
         }
       ]
     },
@@ -7184,6 +7849,16 @@
           "type": "string",
           "optional": true,
           "meaning": "The page's epoch: the editor page's session counter. A delete from a page that does not own the draft leaves the draft running."
+        }
+      ]
+    },
+    "WriteQuery": {
+      "fields": [
+        {
+          "name": "expected_rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does."
         }
       ]
     },
@@ -7266,6 +7941,32 @@
           "type": "string",
           "optional": true,
           "meaning": "The page's epoch: the editor page's session counter. A delete from a page that does not own the preview leaves the preview running."
+        }
+      ]
+    },
+    "LastExit": {
+      "fields": [],
+      "note": "One of: \"clean\", \"planned\", \"unclean\", \"startup_failure\", \"unknown\".",
+      "values": [
+        {
+          "value": "clean",
+          "meaning": "The previous run ended on purpose."
+        },
+        {
+          "value": "planned",
+          "meaning": "The previous run was stopped by a reboot, a logoff, an update or a service stop."
+        },
+        {
+          "value": "unclean",
+          "meaning": "The previous run ended without a clean stop."
+        },
+        {
+          "value": "startup_failure",
+          "meaning": "The previous run failed while starting, before it was ready."
+        },
+        {
+          "value": "unknown",
+          "meaning": "There is no record of the previous run yet."
         }
       ]
     },
@@ -7717,6 +8418,22 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True when the device is attached right now."
+        }
+      ]
+    },
+    "DiagFile": {
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The path inside the zip, for example `logs/canvas-rgbd.2026-11-27.log` or `config/zones.json`"
+        },
+        {
+          "name": "bytes",
+          "type": "number",
+          "optional": false,
+          "meaning": "Its size on disk before scrubbing"
         }
       ]
     },
@@ -8220,6 +8937,20 @@
         }
       ]
     },
+    "ChipProblem": {
+      "fields": [],
+      "note": "One of: \"pawn_io_unavailable\", \"chip_not_found\".",
+      "values": [
+        {
+          "value": "pawn_io_unavailable",
+          "meaning": "PawnIO, the driver used to reach the fan chip, is unavailable."
+        },
+        {
+          "value": "chip_not_found",
+          "meaning": "No supported fan chip was found on the board."
+        }
+      ]
+    },
     "TempSource": {
       "fields": [
         {
@@ -8520,6 +9251,18 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True when the adapter has the device open."
+        },
+        {
+          "name": "battery",
+          "type": "number or null",
+          "optional": true,
+          "meaning": "The battery in percent, when an open device's own input reports carry it. Read passively from a device that is already open: nothing is sent to get it"
+        },
+        {
+          "name": "charging",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True while the device charges, false while it does not; `null` with no battery"
         }
       ]
     },
@@ -8576,6 +9319,20 @@
         {
           "value": "reading",
           "meaning": "Settings are being read, one report at a time."
+        }
+      ]
+    },
+    "SafeStartMode": {
+      "fields": [],
+      "note": "One of: \"normal\", \"safe\".",
+      "values": [
+        {
+          "value": "normal",
+          "meaning": "The saved scene, effects, fan profile and readings run as usual."
+        },
+        {
+          "value": "safe",
+          "meaning": "Safe start: the saved scene, effects and readings are off, the lights breathe and the fans stay on BIOS control."
         }
       ]
     },
@@ -8939,6 +9696,98 @@
         {
           "value": "signal_rgb",
           "meaning": "SignalRGB is running and will fight canvas-rgb for the devices."
+        }
+      ]
+    },
+    "SafeStart": {
+      "fields": [
+        {
+          "name": "active",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True while this run is in safe start."
+        },
+        {
+          "name": "reason",
+          "type": "SafeStartReason or null",
+          "optional": true,
+          "meaning": "Why safe start is on; empty when the service gave no reason."
+        },
+        {
+          "name": "unclean_streak",
+          "type": "number",
+          "optional": false,
+          "meaning": "Crashes in a row, as the service counts them"
+        },
+        {
+          "name": "since",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "When safe start began, RFC 3339"
+        },
+        {
+          "name": "fans_on_bios",
+          "type": "boolean or null",
+          "optional": true,
+          "meaning": "`true` once the service confirms every fan header is on BIOS control, `false` when a header could not be released, `null` while unknown"
+        },
+        {
+          "name": "lights",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "What the lights run, in words: \"Breathing\", or the fallback such as \"One steady colour, blue\". The daemon fills it; `null` from the service and before the lights start"
+        }
+      ]
+    },
+    "Fault": {
+      "fields": [
+        {
+          "name": "kind",
+          "type": "FaultKind",
+          "optional": false,
+          "meaning": "What the note is about: the fan chip or OpenRGB."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "optional": false,
+          "meaning": "The stable key used to dismiss the note."
+        },
+        {
+          "name": "device",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "The device the note names, when it names one."
+        },
+        {
+          "name": "affected",
+          "type": "string",
+          "optional": false,
+          "meaning": "What does not work."
+        },
+        {
+          "name": "cause",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "Why it does not work, when the cause is known."
+        },
+        {
+          "name": "fix",
+          "type": "string",
+          "optional": false,
+          "meaning": "What to do about it."
+        },
+        {
+          "name": "ignore_if",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "When the note can be ignored."
+        },
+        {
+          "name": "dismissed",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when this note was hidden by the person using the app."
         }
       ]
     },
@@ -9579,6 +10428,38 @@
           "type": "number",
           "optional": false,
           "meaning": "How strongly the mask applies, from 0 to 100. 0 leaves the layer whole; 100 applies it fully."
+        }
+      ]
+    },
+    "SafeStartReason": {
+      "fields": [],
+      "note": "One of: \"unclean_once\", \"crash_loop\", \"user_chose\".",
+      "values": [
+        {
+          "value": "unclean_once",
+          "meaning": "The previous run did not end cleanly."
+        },
+        {
+          "value": "crash_loop",
+          "meaning": "Several runs in a row did not end cleanly."
+        },
+        {
+          "value": "user_chose",
+          "meaning": "The user asked for safe start; it stays on until they start normally."
+        }
+      ]
+    },
+    "FaultKind": {
+      "fields": [],
+      "note": "One of: \"fan_chip\", \"open_rgb_down\".",
+      "values": [
+        {
+          "value": "fan_chip",
+          "meaning": "The note is about the fan chip."
+        },
+        {
+          "value": "open_rgb_down",
+          "meaning": "The note is about lights reached through OpenRGB."
         }
       ]
     },

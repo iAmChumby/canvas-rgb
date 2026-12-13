@@ -379,7 +379,7 @@ fn build_snippet(decoded: &[Decoded]) -> (Option<String>, Vec<String>) {
     if headers.is_empty() {
         return (None, notes);
     }
-    let snippet = Snippet { profiles: vec![FanProfile { name: "BIOS mirror".into(), headers }] };
+    let snippet = Snippet { profiles: vec![FanProfile { rev: 0, name: "BIOS mirror".into(), headers }] };
     let text = toml::to_string_pretty(&snippet).unwrap_or_else(|e| format!("# could not encode the snippet: {e}\n"));
     (Some(text), notes)
 }

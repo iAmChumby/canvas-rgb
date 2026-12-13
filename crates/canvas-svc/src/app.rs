@@ -18,6 +18,7 @@ use crate::openrgb::{AdapterFactory, OpenRgbSupervisor};
 use crate::paths;
 use crate::pipe_server;
 use crate::process::{ProcessSpawner, StdSpawner};
+use crate::safe_start::{self, Book};
 use crate::secure::{windows_acl, SecureDir};
 use crate::service::{Core, PowerEvent};
 use crate::store::{self, ChipState};
@@ -39,7 +40,7 @@ use tokio::sync::Mutex as AsyncMutex;
 pub struct Boot {
     home: PathBuf,
     secure_error: Option<String>,
-    trust: Box<dyn SecureDir>,
+    trust: Arc<Mutex<Box<dyn SecureDir>>>,
 }
 
 impl Boot {
@@ -58,14 +59,21 @@ impl Boot {
     /// True when `path` may be read: the home is secured and the path's owner is SYSTEM or
     /// Administrators, and it is not a reparse point.
     pub fn trusted(&self, path: &Path) -> bool {
-        self.secured() && self.trust.trusted(path)
+        self.secured() && self.trust.lock().unwrap_or_else(|p| p.into_inner()).trusted(path)
+    }
+
+    /// The same owner check, for a caller that outlives the boot (safe start's writes).
+    pub fn trust_check(&self) -> impl Fn(&Path) -> bool + Send + 'static {
+        let secured = self.secured();
+        let trust = Arc::clone(&self.trust);
+        move |path: &Path| secured && trust.lock().unwrap_or_else(|p| p.into_inner()).trusted(path)
     }
 }
 
 /// Step 1: secures the machine home. A failure is recorded, not panicked on.
 pub fn secure_boot(home: &Path, mut secure: Box<dyn SecureDir>) -> Boot {
     let secure_error = secure.secure(home).err().map(|e| format!("{}: {e}", home.display()));
-    Boot { home: home.to_path_buf(), secure_error, trust: secure }
+    Boot { home: home.to_path_buf(), secure_error, trust: Arc::new(Mutex::new(secure)) }
 }
 
 /// Reads permission for one file: `false` (treated as missing) when it is not trusted.
@@ -79,12 +87,40 @@ fn trusted_file(boot: &Boot, path: &Path) -> bool {
     false
 }
 
+/// Issue #627: a file that exists but will not parse is copied aside before the service runs on
+/// defaults, so the next save cannot be the only thing that keeps the user's bytes. The copy is
+/// `*.corrupt` beside the file ([`store::set_aside`]). Returns the reason writes to the file must
+/// be refused for the rest of the run when the copy could not be made.
+fn set_aside_unreadable(path: &Path, what: &str) -> Option<String> {
+    match store::set_aside(path) {
+        Ok(copy) => {
+            tracing::error!(
+                path = %path.display(),
+                copy = %copy.display(),
+                "{what} is unreadable; its bytes were copied aside and defaults are used"
+            );
+            None
+        }
+        Err(e) => {
+            let why = format!("{what} is unreadable and could not be copied aside ({e})");
+            tracing::error!(
+                path = %path.display(),
+                error = %e,
+                "{why}; it will not be overwritten for the rest of this run"
+            );
+            Some(why)
+        }
+    }
+}
+
 /// Injected process and session seams, plus where the install directory is.
 pub struct Deps {
     pub spawner: Box<dyn ProcessSpawner>,
     pub launcher: Box<dyn SessionLauncher>,
     pub adapter: AdapterFactory,
     pub install_dir: PathBuf,
+    /// Opens the fan chip and the temperature sensors. Tests give fakes.
+    pub hardware: Box<dyn FnOnce() -> hardware::Hardware + Send>,
     /// The update installer. `None` builds the production one (when the home is secured).
     pub updates: Option<Arc<UpdateInstaller>>,
 }
@@ -97,6 +133,7 @@ pub fn production_deps() -> Deps {
         launcher: Box::new(crate::daemon::WtsLauncher),
         adapter: Box::new(|| Box::new(OpenRgbAdapter::new(OPENRGB_HOST, OPENRGB_PORT))),
         install_dir: install_dir(),
+        hardware: Box::new(hardware::open),
         updates: None,
     }
 }
@@ -113,14 +150,19 @@ pub fn install_dir() -> PathBuf {
 pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     let home = boot.home();
     let now = Instant::now();
-    let (chip, chip_error, temps, file, confirmed, gpu_rated_max_c) = if boot.secured() {
-        let hardware = hardware::open();
+    let mut chip_write_refused = None;
+    let mut fans_write_refused = None;
+    let (chip, chip_error, temps, file, confirmed, gpu_rated_max_c, chip_problem, chip_checked) = if boot.secured() {
+        let hardware = (deps.hardware)();
+        // #580 R13: taken before the move below, so the controller knows an open was tried.
+        let (chip_problem, chip_checked) = (hardware.chip_problem, hardware.chip_checked);
         let chip_path = paths::chip_path(home);
         let chip_state = if trusted_file(boot, &chip_path) {
             match store::load_chip_state(&chip_path) {
                 Ok(state) => state,
                 Err(e) => {
                     tracing::error!(error = %e, "chip.toml is unreadable; the channel map is unconfirmed");
+                    chip_write_refused = set_aside_unreadable(&chip_path, "chip.toml");
                     ChipState::unconfirmed()
                 }
             }
@@ -134,13 +176,14 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
                 Ok(None) => FansFile::default(),
                 Err(e) => {
                     tracing::error!(error = %e, "fans.toml is unreadable; starting from defaults");
+                    fans_write_refused = set_aside_unreadable(&fans_path, "fans.toml");
                     FansFile::default()
                 }
             }
         } else {
             FansFile::default()
         };
-        (hardware.chip, hardware.chip_error, hardware.temps, file, chip_state.confirmed_map, hardware.gpu_rated_max_c)
+        (hardware.chip, hardware.chip_error, hardware.temps, file, chip_state.confirmed_map, hardware.gpu_rated_max_c, chip_problem, chip_checked)
     } else {
         let reason = boot.secure_error().unwrap_or("unknown").to_string();
         tracing::error!(
@@ -148,10 +191,20 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
             "machine home could not be secured: no config read, no chip access, no OpenRGB; every header stays on BIOS"
         );
         let chip: Option<Box<dyn FanChip>> = None;
-        (chip, Some(format!("machine home not secured: {reason}")), std::collections::BTreeMap::new(), FansFile::default(), None, None)
+        // No chip was opened here: unchecked, so no note and no dismissal is cleared (R13, R4).
+        (chip, Some(format!("machine home not secured: {reason}")), std::collections::BTreeMap::new(), FansFile::default(), None, None, None, false)
     };
 
     let mut fans = FanController::new(home.to_path_buf(), chip, chip_error, temps, file, confirmed);
+    fans.set_chip_open(chip_problem, chip_checked);
+    // Issue #627: the unreadable file could not be copied aside, so its write is refused for
+    // this run. The chip keeps working from memory.
+    if let Some(why) = fans_write_refused {
+        fans.refuse_fans_writes(why);
+    }
+    if let Some(why) = chip_write_refused {
+        fans.refuse_chip_writes(why);
+    }
     // Issue #130: the rated maxima the hot lines are measured from. The CPU one comes
     // from the CPUID brand string, the GPU one from NVML's slowdown threshold.
     fans.set_rated(crate::fans::cpu_brand_string().as_deref(), gpu_rated_max_c);
@@ -168,9 +221,30 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
             }
         }
     }
+    // #577: the mode is decided before fans.startup, so a safe start never applies a profile
+    // and there is no window where a header is driven before the hold begins.
+    let loaded = if boot.secured() {
+        let l = safe_start::load(home, |p| boot.trusted(p));
+        if l.untrusted_run {
+            tracing::error!(path = %safe_start::svc_run_path(home).display(), "svc-run.json is not trusted; leaving it alone");
+        }
+        if l.untrusted_state {
+            tracing::error!(path = %safe_start::safe_start_path(home).display(), "safe-start.json is not trusted; reading streak 0 and leaving it alone");
+        }
+        if l.blocked_state {
+            tracing::error!(path = %safe_start::safe_start_path(home).display(), "safe-start.json could not be read; running from defaults in memory and leaving it alone");
+        }
+        if let Some(copy) = &l.parked_state {
+            tracing::error!(path = %safe_start::safe_start_path(home).display(), copy = %copy.display(), "safe-start.json could not be used; copied it aside and running from defaults");
+        }
+        l
+    } else {
+        safe_start::Loaded::default()
+    };
+    let safe = loaded.persisted.mode == canvas_proto::api::SafeStartMode::Safe;
     if boot.secured() {
         fans.set_state_trusted(trusted_file(boot, &paths::bios_state_path(home)));
-        fans.startup(now);
+        fans.startup_in_mode(now, safe);
     }
 
     let config_dir = paths::openrgb_config_dir(home);
@@ -189,6 +263,13 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     }
 
     let mut daemon = DaemonSupervisor::new(deps.install_dir.join(DAEMON_EXE), deps.launcher);
+    if boot.secured() {
+        let book = Book::open(home, loaded, boot.trust_check());
+        book.mark_running();
+        daemon.set_book(book);
+    } else {
+        daemon.set_book(Book::disabled(home));
+    }
     daemon.start(now);
     let mut core = Core::new(fans, openrgb, daemon);
     if boot.secured() {
@@ -280,8 +361,28 @@ pub fn confirm_channel_map(boot: &Boot, name: &str) -> Result<(), String> {
     let chip = hardware::open_chip()?;
     check_confirmation(chip.map_name(), name)?;
     let path = paths::chip_path(boot.home());
-    let state = confirmed_state(store::load_chip_state(&path).ok(), name);
+    let existing = load_chip_before_confirm(&path)?;
+    let state = confirmed_state(existing, name);
     store::save_chip_state(&path, &state).map_err(|e| e.to_string())
+}
+
+/// Reads `chip.toml` before `--confirm-channel-map` replaces it. An unreadable file is copied
+/// aside first, so the confirmation never destroys overrides it could not read (#627). An error
+/// means the copy could not be made, so the write is refused.
+pub(crate) fn load_chip_before_confirm(path: &Path) -> Result<Option<ChipState>, String> {
+    match store::load_chip_state(path) {
+        Ok(state) => Ok(Some(state)),
+        Err(e) => {
+            tracing::error!(
+                path = %path.display(),
+                error = %e,
+                "chip.toml is unreadable; its bytes are copied aside before the confirmation replaces it"
+            );
+            store::set_aside(path).map(|_| None).map_err(|e| {
+                format!("refusing to write chip.toml: it is unreadable and could not be copied aside ({e})")
+            })
+        }
+    }
 }
 
 /// The state `--confirm-channel-map` saves: the confirmation, keeping any per-header override

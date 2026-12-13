@@ -101,7 +101,7 @@ jobs:
           "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           Write-Host "dev version: $v"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -113,6 +113,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # build-installer.ps1 generates the Credits page's notices from cargo-about.
+      # Pin 0.9.3 with the same action SHA as ci.yml.
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+        with:
+          tool: cargo-about@0.9.3
 
       - name: Installer tests
         shell: pwsh
@@ -192,7 +198,7 @@ jobs:
           $got = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path dist $Matches[2])).Hash.ToLowerInvariant()
           if ($got -ne $Matches[1]) { throw "SHA-256 mismatch for $($Matches[2]): $got" }
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

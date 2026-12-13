@@ -1,4 +1,5 @@
 "use client";
+import { ErrorState } from "@/components/ErrorState";
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "@phosphor-icons/react";
@@ -7,8 +8,10 @@ import { Panel, StateDot } from "@/components/Panel";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { UpdatesShape } from "@/components/LoadShapes";
 import { canUpdate, openLogsFolder, tauriHost, updateCheckNow, updateDismissUpdated, updateInstall, updateSkip } from "@/lib/host";
-import { messageOf } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
+import { BUNDLED_RELEASES, whatsNewReleases } from "@/lib/releaseHistory";
 import { refreshUpdate, useSnap } from "@/lib/store";
+import { cameFromVersion, readSeenVersion, rememberVersion } from "@/lib/updateFrom";
 import { sendUpdate } from "@/lib/updateActions";
 import {
   KEY_LABELS,
@@ -24,8 +27,8 @@ import {
   uacLine,
 } from "@/lib/updateWords";
 import type { UpdateState } from "@/proto/UpdateState";
-import { PageTitle } from "@/shell/PageHeader";
-import { WhatsNewPanel } from "@/views/updates/ReleaseNotes";
+import { BarContextMirror, PageTitle } from "@/shell/PageHeader";
+import { WhatsNewHistory, WhatsNewPanel } from "@/views/updates/ReleaseNotes";
 
 /** How long the tray has to answer before the page says that it did not. */
 export const TRAY_TIMEOUT_MS = 5000;
@@ -33,7 +36,7 @@ export const TRAY_TIMEOUT_MS = 5000;
 
 /** The Update now key, and the 4 px slot under it that fills from real bytes. No spinner. */
 function UpdateKey({ u }: { u: UpdateState }) {
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Failure | null>(null);
   const step = keyStep(u);
   const fill = slotFill(u);
   const busy = isInstalling(u);
@@ -67,7 +70,7 @@ function UpdateKey({ u }: { u: UpdateState }) {
           />
         </div>
       </div>
-      {err && <p className="error-line">{err}</p>}
+      {err && <ErrorState compact error={err} />}
     </>
   );
 }
@@ -89,7 +92,7 @@ function StateLine({ u }: { u: UpdateState }) {
 
 export function UpdatesView() {
   const u = useSnap((s) => s.update);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Failure | null>(null);
   // The tray has not answered for this long: the page says so, instead of waiting for good.
   const [silent, setSilent] = useState(false);
   // How many times the page has asked the tray. Every ask gets its own deadline: a Try again
@@ -101,6 +104,22 @@ export function UpdatesView() {
   const [seenNotes, setSeenNotes] = useState<UpdateState["updated_to"]>(() => u?.updated_to ?? null);
   // The tray clones updated_to on every state push; the dismiss is sent once per release.
   const dismissedFor = useRef<string | null>(null);
+
+  // The version this build replaced (#595): the one the editor last ran at, remembered across a
+  // restart, since the tray's state names only the version running and the one installed. Read
+  // once, kept for the visit, so What's new can list the releases an update skipped. A missing
+  // memory (first run, storage refused) leaves the page exactly as it was.
+  const [cameFrom, setCameFrom] = useState<string | null>(null);
+  const seenVersion = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const current = u?.current_version;
+    if (!current) return;
+    if (seenVersion.current === undefined) seenVersion.current = readSeenVersion();
+    const from = cameFromVersion(seenVersion.current, current);
+    if (from) setCameFrom(from);
+    rememberVersion(current);
+    seenVersion.current = current;
+  }, [u?.current_version]);
 
   // Opening What's new counts as seen: this page dismisses `updated_to` through the same command
   // the banner's × sends, so the marker stays gone. The notes stay on screen for the visit.
@@ -123,6 +142,7 @@ export function UpdatesView() {
     return (
       <div className="rd-page rd-updates">
         <PageTitle title="Updates" />
+        <BarContextMirror className="fig">Version not read yet</BarContextMirror>
         {/* The state comes from the tray, not the daemon: there is no error to show while the tray
             is still answering. When it stays quiet the page says so and offers a way to ask again. */}
         <LoadFrame
@@ -147,6 +167,16 @@ export function UpdatesView() {
 
   const avail = u.available;
   const notesOf = avail ?? u.updated_to ?? seenNotes;
+  // What's new covers the whole move: from the running version up to the one offered, or, after
+  // an install, from the remembered previous version up to the running one (#595).
+  const from = avail ? u.current_version : cameFrom;
+  const to = avail ? avail.version : u.current_version;
+  const history = whatsNewReleases(
+    from,
+    to,
+    BUNDLED_RELEASES,
+    notesOf ? { version: notesOf.version, date: notesOf.pub_date ?? null, notes: notesOf.notes } : null,
+  );
   const acts = canUpdate();
   const busy = isInstalling(u);
 
@@ -166,6 +196,10 @@ export function UpdatesView() {
           </span>
         }
       />
+      <BarContextMirror className="fig">
+        {u.current_version}
+        {avail ? ` → ${avail.version}` : ""}
+      </BarContextMirror>
 
       {/* The notes column is the pane that scrolls when the notes run past the window (R1, #124); the update card stays in view. */}
       <div className="settings-grid rd-updates-grid">
@@ -197,7 +231,7 @@ export function UpdatesView() {
                     disabled={tauriHost() === null}
                     onClick={() => {
                       setErr(null);
-                      openLogsFolder().catch((e: unknown) => setErr(messageOf(e)));
+                      openLogsFolder().catch((e: unknown) => setErr(caught(e)));
                     }}
                   >
                     Open logs folder
@@ -207,7 +241,7 @@ export function UpdatesView() {
                   <span className="mute upd-note">Tray app only</span>
                 )}
               </div>
-              {err && <p className="error-line">{err}</p>}
+              {err && <ErrorState compact error={err} />}
             </Panel>
           ) : (
             <Panel title="Up to date">
@@ -227,14 +261,18 @@ export function UpdatesView() {
                   {acts ? `Last checked ${fmtChecked(u.last_check)}` : "Tray app only"}
                 </span>
               </div>
-              {err && <p className="error-line">{err}</p>}
+              {err && <ErrorState compact error={err} />}
             </Panel>
           )}
         </div>
 
         <div className="stack rd-updates-notes">
-          {notesOf && (
-            <WhatsNewPanel version={notesOf.version} date={notesOf.pub_date} notes={notesOf.notes} />
+          {history.length > 0 ? (
+            <WhatsNewHistory releases={history} />
+          ) : (
+            notesOf && (
+              <WhatsNewPanel version={notesOf.version} date={notesOf.pub_date} notes={notesOf.notes} />
+            )
           )}
         </div>
       </div>

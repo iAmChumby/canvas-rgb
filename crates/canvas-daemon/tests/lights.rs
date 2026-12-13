@@ -1184,6 +1184,60 @@ async fn a_failed_save_refuses_the_delete_and_changes_nothing() {
     assert!(app.store.read().await.lights.lights.iter().any(|l| l.id == id), "the light stayed");
 }
 
+/// #681: the light delete writes `lights.json` then `scenes.json`, and its best-effort rollback
+/// of `lights.json` can fail too. On the old code that leaves a new lights file beside an old
+/// scenes file; through the set writer the failure leaves both byte for byte as they were.
+#[tokio::test]
+async fn a_failed_light_delete_leaves_lights_and_scenes_as_they_were() {
+    let (router, _app, home, id) = build_delete_pair().await;
+    let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
+    let scenes_path = home.path.join(canvas_proto::scene::SCENES_FILE);
+    let lights_before = std::fs::read(&lights_path).expect("lights.json is on disk");
+    let scenes_before = std::fs::read(&scenes_path).expect("scenes.json is on disk");
+
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    // The snapshot copies the two files first, so `scenes.json` is the fourth write and the old
+    // rollback of `lights.json` the fifth. The second failure is what leaves the pair mixed on
+    // the old code; the fixed set write never reaches it.
+    gate.fail_write_of(scenes_path.clone());
+    gate.fail_write_at(5);
+    let response = router.oneshot(delete_request(&id)).await.expect("the router answers");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    assert_eq!(
+        std::fs::read(&lights_path).expect("lights.json is still there"),
+        lights_before,
+        "lights.json holds its old bytes"
+    );
+    assert_eq!(
+        std::fs::read(&scenes_path).expect("scenes.json is still there"),
+        scenes_before,
+        "scenes.json holds its old bytes"
+    );
+    // The fixed code never reached the old rollback write: consume the armed failure it left.
+    let _ = canvas_daemon::storage::write_atomic(&home.path.join("consume-681.txt"), b"x");
+}
+
+/// #681: a light delete that succeeds writes exactly what the store holds, the way main's
+/// `save_lights` and `save_scenes` did, byte for byte.
+#[tokio::test]
+async fn a_light_delete_writes_what_the_store_holds() {
+    let (router, app, home, id) = build_delete_pair().await;
+    let response = router.oneshot(delete_request(&id)).await.expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let store = app.store.read().await;
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_proto::scene::LIGHTS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.lights).unwrap(),
+        "lights.json is the store's lights file"
+    );
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_proto::scene::SCENES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.scenes).unwrap(),
+        "scenes.json is the store's scenes file"
+    );
+}
+
 /// A light of a device that is here but has no such zone is named after the device.
 #[tokio::test]
 async fn a_light_of_a_zone_the_device_does_not_have_is_labelled_with_the_device_name() {

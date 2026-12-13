@@ -147,6 +147,14 @@
   border-top: 0;
 }
 
+/* What's new after an update that skipped releases (#595): one released version after another
+   in the same card, newest first, each held apart by the same rule its sections use. */
+.notes-history-release + .notes-history-release {
+  margin-top: var(--s5);
+  padding-top: var(--s5);
+  border-top: 1px solid var(--line);
+}
+
 .notes-sec-title {
   display: flex;
   align-items: center;

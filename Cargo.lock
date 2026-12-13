@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-adapters"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "async-trait",
  "canvas-proto",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-client"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "canvas-proto",
  "windows",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-core"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "canvas-effects",
  "canvas-html",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-daemon"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -570,6 +570,7 @@ dependencies = [
  "bytes",
  "canvas-adapters",
  "canvas-core",
+ "canvas-diag",
  "canvas-effects",
  "canvas-html",
  "canvas-proto",
@@ -595,8 +596,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "canvas-diag"
+version = "0.21.2"
+dependencies = [
+ "canvas-proto",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows",
+ "zip",
+]
+
+[[package]]
 name = "canvas-effects"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "canvas-proto",
  "rand 0.10.4",
@@ -607,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-html"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "canvas-proto",
  "rquickjs",
@@ -618,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-proto"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "async-trait",
  "serde",
@@ -629,9 +642,10 @@ dependencies = [
 
 [[package]]
 name = "canvas-rgb-tray"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "canvas-client",
+ "canvas-diag",
  "canvas-proto",
  "reqwest",
  "semver",
@@ -650,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "canvas-svc"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3171,7 +3185,7 @@ dependencies = [
 
 [[package]]
 name = "poison-compare"
-version = "0.18.1"
+version = "0.21.2"
 dependencies = [
  "canvas-html",
  "canvas-proto",
@@ -3864,9 +3878,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

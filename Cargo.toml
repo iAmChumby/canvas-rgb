@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/canvas-proto",
+    "crates/canvas-diag",
     "crates/canvas-client",
     "crates/canvas-core",
     "crates/canvas-effects",
@@ -14,13 +15,14 @@ members = [
 ]
 
 [workspace.package]
-version = "0.18.1"
+version = "0.21.2"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.85"
 
 [workspace.dependencies]
 canvas-proto = { path = "crates/canvas-proto" }
+canvas-diag = { path = "crates/canvas-diag" }
 canvas-client = { path = "crates/canvas-client" }
 canvas-core = { path = "crates/canvas-core" }
 canvas-effects = { path = "crates/canvas-effects" }

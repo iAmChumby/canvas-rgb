@@ -10,10 +10,12 @@ use canvas_proto::api::{
     DeleteStackQuery, DeleteStackResponse, StackDetail, StackLayerState, StackLayerStatus,
     StackSummary, StacksResponse,
 };
+use canvas_proto::config::EFFECTS_FILE;
+use canvas_proto::rev::WriteQuery;
 use canvas_proto::stack::{Stack, STACK_ID_PREFIX};
 use std::sync::Arc;
 
-use crate::api::{effects, ApiFailure, ApiResult};
+use crate::api::{effects, ApiFailure, ApiResult, WriteFailure};
 use crate::state::App;
 use crate::stacks::{KnownEffects, StacksError};
 
@@ -111,14 +113,17 @@ fn layer_statuses(app: &Arc<App>, stack: &Stack, group: Option<&str>) -> Vec<Sta
 
 /// `PUT /api/v1/stacks/{id}`.
 ///
-/// The whole document in, the saved stack out. 409 when the name is another stack's, ignoring
-/// case; 422 for a name, a layer id, a cap or a value that breaks the rules; 404 is not used: a
-/// PUT of a new stack creates it.
+/// The whole document in, the saved stack out. `?expected_rev=N` names the `rev` the body was
+/// made from: a save from an older one is `409` with `error` `stale` and the stack as it is now in
+/// `current` (this is the Conflicts flow, #473). 409 `conflict` when the name is another stack's,
+/// ignoring case; 422 for a name, a layer id, a cap or a value that breaks the rules; 404 is not
+/// used: a PUT of a new stack creates it. The answer carries the `rev` the stack was saved at.
 pub async fn put_stack(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
+    Query(query): Query<WriteQuery>,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
-) -> ApiResult<Json<Stack>> {
+) -> Result<Json<Stack>, WriteFailure> {
     // The body is read as bytes, so a body that is not a stack is answered with the API's own
     // error shape and its reason (an unknown blend mode, say), not axum's plain text.
     let bytes = crate::api::limited_body(body, effects::IMPORT_BODY_LIMIT)?;
@@ -136,7 +141,8 @@ pub async fn put_stack(
         return Err(ApiFailure::validation(format!(
             "the stack's id in the body ({}) does not match the path ({canonical})",
             stack.id
-        )));
+        ))
+        .into());
     }
 
     let known = KnownEffects::from_user(&app.user_effects);
@@ -160,16 +166,11 @@ pub async fn put_stack(
         .map_err(ApiFailure::validation)?;
     // The file is written on a blocking thread: the write syncs to disk (#241).
     let stacks = Arc::clone(&app.stacks);
-    let saved = tokio::task::spawn_blocking(move || stacks.put(stack, &known))
+    let expected_rev = query.expected_rev;
+    let saved = tokio::task::spawn_blocking(move || stacks.put_checked(stack, &known, expected_rev))
         .await
         .map_err(|e| ApiFailure::internal(format!("the stack save did not finish: {e}")))?
-        .map_err(|error| match error {
-        StacksError::Invalid(message) => ApiFailure::validation(message),
-        StacksError::Conflict(message) => ApiFailure::conflict(message),
-        StacksError::Io(message) => {
-            ApiFailure::internal(format!("could not save the stack: {message}"))
-        }
-    })?;
+        .map_err(stack_failure)?;
 
     // A save of the stack that is on the engine updates its live values, so a blend or an
     // opacity shows at once; a changed structure waits for the activation that Save also does.
@@ -185,6 +186,19 @@ pub async fn put_stack(
     Ok(Json(saved))
 }
 
+/// Why a stack save failed, as the route answers it: a stale `rev` carries the stack as it is now.
+fn stack_failure(error: StacksError) -> WriteFailure {
+    match error {
+        StacksError::Invalid(message) => ApiFailure::validation(message).into(),
+        StacksError::Conflict(message) => ApiFailure::conflict(message).into(),
+        StacksError::Stale(Some(current)) => WriteFailure::changed("stack", &*current),
+        StacksError::Stale(None) => WriteFailure::removed("stack"),
+        StacksError::Io(message) => {
+            ApiFailure::internal(format!("could not save the stack: {message}")).into()
+        }
+    }
+}
+
 /// `DELETE /api/v1/stacks/{id}`.
 ///
 /// A stack a group plays is only deleted with `?force=true`: a group of some scene names it,
@@ -192,9 +206,9 @@ pub async fn put_stack(
 /// used. A forced delete removes the stack, its presets and its favourite, and the group that
 /// played it goes dark with a note (D95.1.6, D95.4.7).
 ///
-/// The whole delete runs on a task of its own, as a chain commit does: it is two writes
-/// (`effects.json`, then the stack file) and a client that goes away between them must not leave
-/// the presets gone and the stack standing.
+/// The whole delete runs on a task of its own, as a chain commit does: `effects.json` and
+/// `stacks.json` are one set write (#681), so a client that goes away or a failed write never
+/// leaves the presets and favourite gone and the stack standing.
 pub async fn delete_stack(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -234,8 +248,25 @@ async fn delete_the_stack(
     }
 
     // Its presets and its favourite are keyed by the id and would be unreachable with it gone.
-    // They go first: a failed write of effects.json puts them back and leaves the stack alone.
+    // They leave in the same set write as the stack: a failed write puts both files back, so a
+    // preset or favourite never points at a stack that is gone (#681).
+    finish_stack_delete(Arc::clone(&app), id, stack, named_by).await
+}
+
+/// The write and the rest of a stack delete, for a stack the route read a moment ago.
+///
+/// Public so a test can drive the delete with a stack another request removed before the set
+/// write: that is a 404, as the two-write delete answered, never a 500 (#681).
+pub async fn finish_stack_delete(
+    app: Arc<App>,
+    requested: String,
+    stack: Stack,
+    named_by: Vec<(String, String)>,
+) -> ApiResult<Json<DeleteStackResponse>> {
     let sid = stack.id.clone();
+    let stacks = Arc::clone(&app.stacks);
+    let save_sid = sid.clone();
+    let missing_id = requested.clone();
     let (taken_presets, favorite_removed) = crate::store_io::store_save_rolled(
         &app,
         |store| {
@@ -246,37 +277,30 @@ async fn delete_the_stack(
             let favorite_removed = store.effects.favorites.len() != before;
             Ok(((taken_presets, favorite_removed), effects_before))
         },
-        |store| store.save_effects(),
-        |before, store, e, _| {
+        move |store| {
+            let files = vec![(store.home.join(EFFECTS_FILE), store.effects_set_bytes()?)];
+            match stacks.delete_with_files(&save_sid, files) {
+                Ok(true) => Ok(()),
+                // The stack vanished between the read above and the set write: nothing was
+                // written, and the rollback below puts the memory back.
+                Ok(false) => Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "the stack is gone",
+                )),
+                Err(e) => Err(std::io::Error::other(e.to_string())),
+            }
+        },
+        move |before, store, e, _| {
             store.effects = before;
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return ApiFailure::not_found(format!("no stack with the id or name {missing_id}"));
+            }
             ApiFailure::internal(format!("the stack and its presets were left as they were: {e}"))
         },
     )
     .await?;
     let presets_removed = taken_presets.as_ref().map_or(0, Vec::len);
-
-    // The stack file is written on a blocking thread: the write syncs to disk.
-    let stacks = Arc::clone(&app.stacks);
-    let target = stack.id.clone();
-    let deleted = tokio::task::spawn_blocking(move || stacks.delete(&target))
-        .await
-        .map_err(|e| ApiFailure::internal(format!("the stack delete did not finish: {e}")))?;
-    let removed = match deleted {
-        Ok(Some(removed)) => removed,
-        Ok(None) => {
-            restore_effects(&app, &sid, taken_presets, favorite_removed).await;
-            return Err(ApiFailure::not_found(format!(
-                "no stack with the id or name {id}"
-            )));
-        }
-        Err(e) => {
-            // The stack file was not written: put its presets and its favourite back too.
-            restore_effects(&app, &sid, taken_presets, favorite_removed).await;
-            return Err(ApiFailure::internal(format!(
-                "the stack could not be deleted, and nothing was removed: {e}"
-            )));
-        }
-    };
+    let removed = stack;
 
     // A stack a group plays ends with that group dark and a note, the ending a deleted prior
     // effect gets.
@@ -301,9 +325,12 @@ async fn delete_the_stack(
         if !app.draft.is_active() {
             crate::scenes::apply_active_ungated(&app, false).await;
         }
-        note = Some(format!(
-            "{} was deleted while a group played it, so that group is dark",
-            removed.id
+        note = Some(crate::api::scrub_errors::scrub_error_text(
+            &app.scrubber.lock().unwrap_or_else(|e| e.into_inner()),
+            &format!(
+                "{} was deleted while a group played it, so that group is dark",
+                removed.id
+            ),
         ));
         tracing::warn!(stack = %removed.id, "a stack a group played was deleted");
     }
@@ -316,41 +343,4 @@ async fn delete_the_stack(
         favorite_removed,
         note,
     }))
-}
-
-/// Puts a deleted stack's presets and favourite back after the stack file could not be changed.
-///
-/// Only what the delete took goes back, read and written inside the writer-serialised section: a
-/// copy of all of `effects.json` taken before the delete would overwrite a preset or a favourite
-/// another request saved in between.
-async fn restore_effects(
-    app: &Arc<App>,
-    id: &str,
-    presets: Option<Vec<canvas_proto::props::Preset>>,
-    favorite_removed: bool,
-) {
-    if presets.is_none() && !favorite_removed {
-        return;
-    }
-    let id = id.to_string();
-    let result = crate::store_io::store_save(
-        app,
-        |store| {
-            if let Some(list) = presets {
-                store.effects.presets.insert(id.clone(), list);
-            }
-            if favorite_removed && !store.effects.favorites.contains(&id) {
-                store.effects.favorites.push(id.clone());
-                store.effects.favorites.sort();
-            }
-            Ok(())
-        },
-        |store| {
-            store
-                .save_effects()
-                .map_err(|e| ApiFailure::internal(e.to_string()))
-        },
-    )
-    .await;
-    crate::logging::warn_if_err("a stack's presets could not be put back", result.map_err(|e| e.message));
 }

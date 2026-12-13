@@ -300,8 +300,19 @@ async fn open_preview_socket(
     server: &common::MemoryServer,
     extra_query: &str,
 ) -> tokio::io::DuplexStream {
+    open_preview_socket_with_buffer(server, extra_query, None).await
+}
+
+async fn open_preview_socket_with_buffer(
+    server: &common::MemoryServer,
+    extra_query: &str,
+    buffer: Option<usize>,
+) -> tokio::io::DuplexStream {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = server.connect();
+    let mut stream = match buffer {
+        Some(bytes) => server.connect_with_buffer(bytes),
+        None => server.connect(),
+    };
     let request = format!(
         "GET {}?token={TOKEN}{extra_query} HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
         routes::PREVIEW
@@ -390,7 +401,7 @@ fn with_area(mut layer: StackLayer, area: LayerArea) -> StackLayer {
 }
 
 fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-    Stack { id: id.to_string(), layers }
+    Stack { rev: 0, id: id.to_string(), layers }
 }
 
 /// A clock the tests move by hand: `Instant` plus a millisecond offset.
@@ -747,7 +758,7 @@ async fn stacks_round_trip_and_a_broken_file_never_stops_the_daemon() {
     assert_eq!(reread.home, harness.home.path);
     let fresh = canvas_daemon::stacks::Stacks::new(&harness.home.path);
     fresh.reload(&harness.app.user_effects);
-    assert_eq!(fresh.all(), vec![saved.clone()]);
+    assert_eq!(fresh.all(), vec![Stack { rev: 1, ..saved.clone() }], "a save is rev 1, and a load keeps it");
 
     // A corrupt file is quarantined and the daemon starts with none.
     let corrupt = TempHome::new("t1-corrupt");
@@ -903,6 +914,152 @@ async fn a_delete_whose_presets_cannot_be_saved_removes_nothing() {
     assert!(
         store.effects.favorites.iter().any(|favorite| favorite == "stack:Doomed"),
         "its favourite is back"
+    );
+}
+
+/// #681: the stack delete writes `effects.json` then `stacks.json`. When the second write fails
+/// and the presets' rollback fails too, the old code left the stack standing with its presets and
+/// favourite gone. One set write leaves both files as they were.
+#[tokio::test]
+async fn a_failed_stack_delete_leaves_effects_and_stacks_as_they_were() {
+    let harness = build("t-delete-681");
+    let stack = stack("stack:Doomed", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+    {
+        let mut store = harness.app.store.write().await;
+        store.effects.presets.insert("stack:Doomed".into(), Vec::new());
+        store.effects.favorites.push("stack:Doomed".into());
+        store.effects.favorites.sort();
+        store.save_effects().expect("effects.json is written");
+    }
+    let effects_path = harness.home.path.join(EFFECTS_FILE);
+    let stacks_path = harness.home.path.join(STACKS_FILE);
+    let effects_before = std::fs::read(&effects_path).expect("effects.json is on disk");
+    let stacks_before = std::fs::read(&stacks_path).expect("stacks.json is on disk");
+
+    let gate = canvas_daemon::storage::write_gate_in(&harness.home.path);
+    // `effects.json` is the first write and `stacks.json` the second; the old rollback of the
+    // presets and favourite is the third, and failing it too is what left the pair mixed.
+    gate.fail_write_of(stacks_path.clone());
+    gate.fail_write_at(3);
+    let response = harness
+        .router
+        .clone()
+        .oneshot(request("DELETE", &stack_path("stack:Doomed")))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    assert_eq!(
+        std::fs::read(&effects_path).expect("effects.json is still there"),
+        effects_before,
+        "effects.json holds its old bytes"
+    );
+    assert_eq!(
+        std::fs::read(&stacks_path).expect("stacks.json is still there"),
+        stacks_before,
+        "stacks.json holds its old bytes"
+    );
+    assert!(harness.app.stacks.get("stack:Doomed").is_some(), "the stack is still there");
+    {
+        let store = harness.app.store.read().await;
+        assert!(store.effects.presets.contains_key("stack:Doomed"), "its presets are back in memory");
+        assert!(
+            store.effects.favorites.iter().any(|favorite| favorite == "stack:Doomed"),
+            "its favourite is back in memory"
+        );
+    }
+    // The fixed code never reached the old rollback write: consume the armed failure it left.
+    let _ = canvas_daemon::storage::write_atomic(&harness.home.path.join("consume-681.txt"), b"x");
+}
+
+/// #681: a stack delete that succeeds writes exactly what the stores hold, the way main's
+/// `save_effects` and `Stacks::delete` did, byte for byte.
+#[tokio::test]
+async fn a_stack_delete_writes_what_the_stores_hold() {
+    let harness = build("t-delete-681-ok");
+    let stack = stack("stack:Doomed", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+    {
+        let mut store = harness.app.store.write().await;
+        store.effects.presets.insert("stack:Doomed".into(), Vec::new());
+        store.effects.favorites.push("stack:Doomed".into());
+        store.effects.favorites.sort();
+        store.save_effects().expect("effects.json is written");
+    }
+
+    let response = harness
+        .router
+        .clone()
+        .oneshot(request("DELETE", &stack_path("stack:Doomed")))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "no scene plays the stack");
+    let store = harness.app.store.read().await;
+    assert_eq!(
+        std::fs::read(harness.home.path.join(EFFECTS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.effects).unwrap(),
+        "effects.json is the store's effects file"
+    );
+    let stacks = canvas_proto::stack::StackFile {
+        schema_version: canvas_proto::stack::STACKS_SCHEMA,
+        stacks: harness.app.stacks.all(),
+    };
+    assert_eq!(
+        std::fs::read(harness.home.path.join(STACKS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&stacks).unwrap(),
+        "stacks.json is the stacks store's file"
+    );
+}
+
+/// #681 review: a stack another request deleted between the route's read and the set write is a
+/// 404, as the two-write delete answered, never a 500. The save is driven with the stack the route
+/// read while the store no longer has it; nothing is written and the presets and favourite are
+/// rolled back in memory.
+#[tokio::test]
+async fn a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing() {
+    let harness = build("t-delete-681-gone");
+    let stack = stack("stack:Doomed", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+    {
+        let mut store = harness.app.store.write().await;
+        store.effects.presets.insert("stack:Doomed".into(), Vec::new());
+        store.effects.favorites.push("stack:Doomed".into());
+        store.effects.favorites.sort();
+        store.save_effects().expect("effects.json is written");
+    }
+    let effects_path = harness.home.path.join(EFFECTS_FILE);
+    let effects_before = std::fs::read(&effects_path).expect("effects.json is on disk");
+    // The other request: the stack is gone from the store before the set write.
+    harness.app.stacks.delete("stack:Doomed").expect("the other request deleted it");
+
+    let failure = match canvas_daemon::api::stacks::finish_stack_delete(
+        harness.app.clone(),
+        "stack:Doomed".to_string(),
+        stack,
+        Vec::new(),
+    )
+    .await
+    {
+        Ok(_) => panic!("the stack is gone, so the delete cannot succeed"),
+        Err(failure) => failure,
+    };
+    assert_eq!(failure.status, StatusCode::NOT_FOUND);
+    assert!(
+        failure.message.contains("stack:Doomed") && failure.message.contains("no stack"),
+        "the 404 names it as main did: {}",
+        failure.message
+    );
+    assert_eq!(
+        std::fs::read(&effects_path).expect("effects.json is still there"),
+        effects_before,
+        "effects.json is byte for byte what it was"
+    );
+    let store = harness.app.store.read().await;
+    assert!(store.effects.presets.contains_key("stack:Doomed"), "its presets are back in memory");
+    assert!(
+        store.effects.favorites.iter().any(|favorite| favorite == "stack:Doomed"),
+        "its favourite is back in memory"
     );
 }
 
@@ -4868,6 +5025,126 @@ async fn a_second_stack_preview_socket_is_refused_with_a_reason() {
     assert_eq!(payload, vec![2, 0, 1, 0, 1, 2, 3, 4, 5, 6]);
 }
 
+/// Waits on tokio's clock (paused in these tests, so no wall time passes) while `busy` holds, for
+/// at most `limit`. The caller asserts on the state afterwards.
+async fn wait_while_within(limit: Duration, busy: impl Fn() -> bool) {
+    let started = tokio::time::Instant::now();
+    while busy() && started.elapsed() < limit {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stack_preview_client_that_never_reads_is_dropped_and_the_next_opens() {
+    let harness = build("r3-stalled-stack-socket");
+    let server = serve(harness.router.clone());
+
+    // A pipe of 512 bytes each way, and a client that never reads: a 12,000-byte frame blocks
+    // the server's send.
+    let stalled = open_preview_socket_with_buffer(&server, "&stack=1", Some(512)).await;
+    let sink = preview_sink(&harness.preview_engine).await;
+    assert_eq!(harness.app.stack_subs.subscribers(), 1);
+
+    for _ in 0..4 {
+        sink.submit(80, 50, vec![0; 12_000]);
+    }
+
+    // Within the feed's send timeout (on tokio's paused clock), the stalled session ends and
+    // gives back the engine's preview sink.
+    let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
+    let started = tokio::time::Instant::now();
+    wait_while_within(limit, || harness.app.stack_subs.subscribers() != 0).await;
+    assert_eq!(
+        harness.app.stack_subs.subscribers(),
+        0,
+        "the stalled stack preview still holds its subscriber slot after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        harness.preview_engine.preview.lock().unwrap().is_none(),
+        "the engine's preview sink was not released"
+    );
+
+    // A new stack preview socket can open and stream frames.
+    let mut fresh = open_preview_socket(&server, "&stack=1").await;
+    let fresh_sink = preview_sink(&harness.preview_engine).await;
+    submit_frame(&fresh_sink, &[1, 2, 3, 4, 5, 6]);
+    let (opcode, payload) = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut fresh))
+        .await
+        .expect("the new stack preview socket streams");
+    assert_eq!(opcode, 0x2, "a binary frame");
+    assert_eq!(payload, vec![2, 0, 1, 0, 1, 2, 3, 4, 5, 6]);
+    drop(stalled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_stack_preview_socket_that_never_reads_does_not_hold_the_session() {
+    let harness = build("r3-refused-stalled-socket");
+    let server = serve(harness.router.clone());
+
+    let first = open_preview_socket(&server, "&stack=1").await;
+    let _sink = preview_sink(&harness.preview_engine).await;
+    assert_eq!(harness.app.stack_subs.subscribers(), 1);
+
+    // A 32-byte duplex holds less than the 1013 close frame (~49 bytes), and this client never
+    // reads after the 101 head.
+    let stalled_second = open_preview_socket_with_buffer(&server, "&stack=1", Some(32)).await;
+    drop(first);
+
+    let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
+    let started = tokio::time::Instant::now();
+    wait_while_within(limit, || harness.app.stack_subs.subscribers() != 0).await;
+    assert_eq!(
+        harness.app.stack_subs.subscribers(),
+        0,
+        "the refused stalled socket still holds the session after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        harness.preview_engine.preview.lock().unwrap().is_none(),
+        "the engine's preview sink was not released"
+    );
+
+    let mut third = open_preview_socket(&server, "&stack=1").await;
+    let third_sink = preview_sink(&harness.preview_engine).await;
+    submit_frame(&third_sink, &[7, 8, 9, 1, 2, 3]);
+    let (opcode, payload) = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut third))
+        .await
+        .expect("a third stack preview opens and streams");
+    assert_eq!(opcode, 0x2);
+    assert_eq!(payload, vec![2, 0, 1, 0, 7, 8, 9, 1, 2, 3]);
+    drop(stalled_second);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks() {
+    let harness = build("r3-stalled-plain-socket");
+    let server = serve(harness.router.clone());
+
+    let stalled = open_preview_socket_with_buffer(&server, "", Some(512)).await;
+    let sink = preview_sink(&harness.engine).await;
+    assert_eq!(harness.app.preview_subs.subscribers(), 1);
+
+    for _ in 0..4 {
+        sink.submit(80, 50, vec![0; 12_000]);
+    }
+
+    let limit = harness.app.scene.feed.send_timeout() + Duration::from_millis(200);
+    let started = tokio::time::Instant::now();
+    wait_while_within(limit, || harness.app.preview_subs.subscribers() != 0).await;
+    assert_eq!(
+        harness.app.preview_subs.subscribers(),
+        0,
+        "the stalled plain preview still holds its subscriber slot after {:?}",
+        started.elapsed()
+    );
+    assert!(
+        harness.engine.preview.lock().unwrap().is_none(),
+        "the main engine's preview sink was not released"
+    );
+    drop(stalled);
+}
+
 // ================================================================ the review fixes
 
 /// A spawned HTML draft PUT, so a test can hold one build and move on.
@@ -6632,3 +6909,109 @@ fn slow_column_leaves(clock: &ManualClock) -> LeafBuilder {
     })
 }
 
+
+
+// ---------------------------------------------------------------- #473: the save carries a rev
+
+/// A PUT of a stack with the `expected_rev` the two windows read, through the real router.
+async fn put_stack_expecting(
+    harness: &Harness,
+    stack: &Stack,
+    expected_rev: Option<u64>,
+) -> (StatusCode, serde_json::Value) {
+    let body = serde_json::to_string(stack).expect("a stack writes");
+    let path = match expected_rev {
+        Some(rev) => format!("{}?expected_rev={rev}", stack_path(&stack.id)),
+        None => stack_path(&stack.id),
+    };
+    let response = harness
+        .router
+        .clone()
+        .oneshot(request_with_body("PUT", &path, &body))
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    (status, json(response).await)
+}
+
+/// Two editor windows read the same stack, then both save. The second is refused with `stale` and
+/// the stack it missed, and its own change is never written (#473).
+#[tokio::test]
+async fn a_stack_save_from_an_older_rev_is_stale_and_carries_the_saved_stack() {
+    let harness = build("rev-stale");
+    let base = stack("stack:Two windows", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &base).await, StatusCode::OK);
+    let read = harness.app.stacks.get("stack:Two windows").expect("the stack saved");
+    assert_eq!(read.rev, 1, "a first save is rev 1");
+
+    // Both windows read rev 1, then each changes one value.
+    let mut window_a = read.clone();
+    window_a.layers[0].opacity = 40;
+    let mut window_b = read.clone();
+    window_b.layers[0].opacity = 90;
+
+    let (status, answer) = put_stack_expecting(&harness, &window_a, Some(1)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["rev"], 1 + 1, "the save lands at rev 2: {answer}");
+
+    let (status, answer) = put_stack_expecting(&harness, &window_b, Some(1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"]["rev"], 2, "the body carries the stack as it is now: {answer}");
+    assert_eq!(answer["current"]["layers"][0]["opacity"], 40, "current is the other window's save");
+
+    let stored = harness.app.stacks.get("stack:Two windows").expect("the stack is there");
+    assert_eq!(stored.layers[0].opacity, 40, "the stale window's change is not saved");
+}
+
+/// The CLI and any client older than #473 send no `expected_rev`: the write still wins, and the
+/// rev still goes up.
+#[tokio::test]
+async fn a_stack_save_without_a_rev_still_wins_and_raises_the_rev() {
+    let harness = build("rev-absent");
+    let mut once = stack("stack:No rev", vec![layer("l1", "solid")]);
+    let (status, first) = put_stack_expecting(&harness, &once, None).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["rev"], 1);
+    once.layers[0].opacity = 60;
+    let (status, second) = put_stack_expecting(&harness, &once, None).await;
+    assert_eq!(status, StatusCode::OK, "a save with no expected_rev is never refused: {second}");
+    assert_eq!(second["rev"], 2);
+    assert_eq!(second["layers"][0]["opacity"], 60);
+}
+
+/// The query string is read by the real router: `?expected_rev=3` on a stack at rev 3 saves, and
+/// one the same shape at rev 1 is stale.
+#[tokio::test]
+async fn the_expected_rev_query_parses_through_the_router() {
+    let harness = build("rev-query");
+    let mut stack = stack("stack:Parsed", vec![layer("l1", "solid")]);
+    // Rev 1, 2, then 3.
+    for _ in 0..3 {
+        let (status, _) = put_stack_expecting(&harness, &stack, None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let mut at_three = stack.clone();
+    at_three.layers[0].opacity = 70;
+    let (status, answer) = put_stack_expecting(&harness, &at_three, Some(3)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["rev"], 4, "{answer}");
+
+    stack.layers[0].opacity = 10;
+    let (status, answer) = put_stack_expecting(&harness, &stack, Some(1)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"], "stale");
+}
+
+/// A stack read from the file keeps its saved rev, so a daemon restart never forgets it (#473).
+#[tokio::test]
+async fn a_stack_loaded_from_disk_keeps_its_rev() {
+    let home = TempHome::new("rev-reload");
+    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] };
+    canvas_daemon::stacks::write_file(&home.path, std::slice::from_ref(&saved))
+        .expect("stacks.json is written");
+    let harness = harness_at(home);
+    let loaded = harness.app.stacks.get("stack:Kept").expect("the stack loads");
+    assert_eq!(loaded.rev, 7, "a load carries the saved rev, never resets it");
+    assert_eq!(loaded, saved);
+}

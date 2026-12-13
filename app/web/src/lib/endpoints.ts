@@ -3,8 +3,14 @@
 
 import { apiConfig, request, requestBinary, type RequestOptions } from "@/lib/api";
 import { isDemo } from "@/lib/host";
+import { writeQuery } from "@/lib/staleWrite";
 import { routes } from "@/proto/routes";
 import type { Status } from "@/proto/Status";
+import type { About } from "@/proto/About";
+import type { AboutReport } from "@/proto/AboutReport";
+import type { DiagBundle } from "@/proto/DiagBundle";
+import type { SafeStartAnswer } from "@/proto/SafeStartAnswer";
+import type { SafeStartMode } from "@/proto/SafeStartMode";
 import type { OutputState } from "@/proto/OutputState";
 import type { PatchOutput } from "@/proto/PatchOutput";
 import type { DevicesResponse } from "@/proto/DevicesResponse";
@@ -82,6 +88,14 @@ import type { AudioTestState } from "@/proto/AudioTestState";
  * The chain routes (`routes::CHAINS`, `routes::CHAIN_SETUP*`). `proto/routes.ts` mirrors the
  * spine by hand and does not carry them yet, so they are spelled here.
  */
+/**
+ * The Help & About routes (`routes::ABOUT` and `ABOUT_REPORT`). `proto/routes.ts` mirrors the
+ * spine by hand and does not carry them yet, so they are spelled here, as the chains below are.
+ */
+const ABOUT = "/api/v1/about";
+const ABOUT_REPORT = "/api/v1/about/report";
+/** `PUT /api/v1/safe-start` (#577); the TS route mirror does not carry it yet. */
+const SAFE_START = "/api/v1/safe-start";
 const CHAINS = "/api/v1/chains";
 /**
  * The pattern routes (`routes::PATTERNS`, `routes::PATTERN`, 0.16.0). `proto/routes.ts` mirrors the
@@ -121,6 +135,16 @@ async function cancelAndLeave(path: string, body: SetupEmpty): Promise<void> {
 
 export const api = {
   status: () => request<Status>("GET", routes.status),
+
+  /** The identity facts, once per visit to Help & About (#574). */
+  about: () => request<About>("GET", ABOUT),
+  /** The finished markdown and template fields; never rebuilt by the editor (#574 R1). */
+  aboutReport: () => request<AboutReport>("GET", ABOUT_REPORT),
+  /** #575: list, then write, the scrubbed diagnostics zip. */
+  diagBundleList: () => request<DiagBundle>("GET", routes.diagBundle),
+  diagBundleSave: () => request<DiagBundle>("POST", routes.diagBundle),
+  /** Enter or leave safe start (#577). The daemon answers first, then the service relaunches it. */
+  setSafeStart: (mode: SafeStartMode) => request<SafeStartAnswer>("PUT", SAFE_START, { mode }),
 
   output: () => request<OutputState>("GET", routes.output),
   patchOutput: (body: PatchOutput) => request<OutputState>("PATCH", routes.output, body),
@@ -210,8 +234,13 @@ export const api = {
   stacks: () => request<StacksResponse>("GET", routes.stacks),
   /** One stack and what each of its layers is doing. */
   stack: (id: string) => request<StackDetail>("GET", routes.stack(id)),
-  /** The whole document in, the saved stack out (409 on a taken name, 422 on a broken value). */
-  putStack: (id: string, body: Stack) => request<Stack>("PUT", routes.stack(id), body),
+  /**
+   * The whole document in, the saved stack out (409 on a taken name, 422 on a broken value).
+   * `expectedRev` is the `rev` the stack was read at: a stack another window changed is refused
+   * with `409` `stale` and the stack as it is now (#473).
+   */
+  putStack: (id: string, body: Stack, expectedRev?: number) =>
+    request<Stack>("PUT", writeQuery(routes.stack(id), expectedRev), body),
   /** Removes a stack and what points at it; `force` is needed while it runs. */
   deleteStack: (id: string, force = false) =>
     request<DeleteStackResponse>("DELETE", `${routes.stack(id)}${force ? "?force=true" : ""}`),
@@ -233,8 +262,13 @@ export const api = {
   patterns: () => request<PatternsResponse>("GET", PATTERNS),
   /** One pattern, by its `pattern:` id or its bare name. */
   pattern: (id: string) => request<Pattern>("GET", patternPath(id)),
-  /** The whole document in, the saved pattern out (409 on a taken name, 422 on a broken frame). */
-  putPattern: (id: string, body: Pattern) => request<Pattern>("PUT", patternPath(id), body),
+  /**
+   * The whole document in, the saved pattern out (409 on a taken name, 422 on a broken frame).
+   * `expectedRev` is the `rev` the pattern was read at: one another window changed is refused
+   * with `409` `stale` and the pattern as it is now (#473).
+   */
+  putPattern: (id: string, body: Pattern, expectedRev?: number) =>
+    request<Pattern>("PUT", writeQuery(patternPath(id), expectedRev), body),
   /** Removes a pattern and its favourite; `force` is needed while a scene still plays it. */
   deletePattern: (id: string, force = false) =>
     request<DeletePatternResponse>(
@@ -335,12 +369,14 @@ export const api = {
   fanProfile: () => request<FanProfileName>("GET", routes.fanProfile),
   switchFanProfile: (name: string) =>
     request<FanProfileName>("PATCH", routes.fanProfile, { name }),
-  putFanProfile: (name: string, profile: FanProfile) =>
-    request<FanProfile>("PUT", routes.fanProfiles(name), profile),
+  putFanProfile: (name: string, profile: FanProfile, expectedRev?: number) =>
+    request<FanProfile>("PUT", writeQuery(routes.fanProfiles(name), expectedRev), profile),
   deleteFanProfile: (name: string) => request<unknown>("DELETE", routes.fanProfiles(name)),
 
   settings: () => request<Settings>("GET", routes.settings),
-  putSettings: (body: Settings) => request<Settings>("PUT", routes.settings, body),
+  /** The whole settings in, saved at the `rev` they were read at (#473). */
+  putSettings: (body: Settings, expectedRev?: number) =>
+    request<Settings>("PUT", writeQuery(routes.settings, expectedRev), body),
 
   /** The endpoints to pick from and what the current choice resolved to (#166). */
   audioSources: () => request<AudioSources>("GET", routes.audioSources),
@@ -355,6 +391,10 @@ export const api = {
   releaseAudioTest: (lease: string) =>
     request<unknown>("DELETE", `${routes.audioTest}?lease=${encodeURIComponent(lease)}`),
   dismissZonePanel: () => request<unknown>("POST", routes.dismissZonePanel),
+  /** Hides one hardware note on every viewer (#580). It comes back when its cause clears and returns. */
+  dismissFault: (key: string) => request<unknown>("POST", routes.faultDismiss(key)),
+  /** Puts a hidden hardware note back on its page while its condition is still active (#580 C2). */
+  showFaultAgain: (key: string) => request<unknown>("DELETE", routes.faultDismiss(key)),
   /** The owner reached the end of the onboarding: the window stops opening by itself. */
   completeOnboarding: () => request<unknown>("POST", routes.onboardingComplete),
 

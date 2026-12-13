@@ -1,16 +1,15 @@
 "use client";
+import { ErrorState } from "@/components/ErrorState";
 
 import { useEffect, useState } from "react";
 import { Button, ButtonLink } from "@/components/Button";
 import { Field, StateDot } from "@/components/Panel";
-import { Segmented } from "@/components/Segmented";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { Toggle } from "@/components/Toggle";
-import { messageOf } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
 import {
   canUpdate,
   getTrayPrefs,
-  setEditor,
   setUpdateChannel,
   updateCheckNow,
   updateSetAuto,
@@ -18,15 +17,8 @@ import {
 } from "@/lib/host";
 import { useSnap } from "@/lib/store";
 import { sendUpdate } from "@/lib/updateActions";
-import { fmtChecked, isExperimentalVersion, isInstalling, isSkipped, settingsStatus } from "@/lib/updateWords";
-import type { EditorChoice } from "@/proto/EditorChoice";
+import { fmtChecked, isInstalling, isSkipped, settingsStatus } from "@/lib/updateWords";
 import type { TrayPrefs } from "@/proto/TrayPrefs";
-
-/** The editors the tray can open (#202). */
-const EDITORS: { value: EditorChoice; label: string }[] = [
-  { value: "react", label: "React" },
-  { value: "gpui", label: "GPUI" },
-];
 
 /**
  * Settings > Updates: the automatic check, when it last ran, Check now, and the status. It is the
@@ -35,7 +27,7 @@ const EDITORS: { value: EditorChoice; label: string }[] = [
  */
 export function UpdatesPanel() {
   const u = useSnap((s) => s.update);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Failure | null>(null);
   // The tray's own preferences: which feed it reads (#203).
   const [prefs, setPrefs] = useState<TrayPrefs | null>(null);
   const acts = canUpdate();
@@ -56,17 +48,7 @@ export function UpdatesPanel() {
     setErr(null);
     void setUpdateChannel(experimental ? "experimental" : "stable")
       .then(setPrefs)
-      .catch((e: unknown) => setErr(messageOf(e)));
-  };
-
-  // The editor the tray opens (#202). Only an experimental build has the choice: the running
-  // version is the one that says so.
-  const experimental = u ? isExperimentalVersion(u.current_version) : false;
-  const chooseEditor = (editor: EditorChoice) => {
-    setErr(null);
-    void setEditor(editor)
-      .then(setPrefs)
-      .catch((e: unknown) => setErr(messageOf(e)));
+      .catch((e: unknown) => setErr(caught(e)));
   };
 
   const status = u ? settingsStatus(u) : null;
@@ -102,17 +84,6 @@ export function UpdatesPanel() {
           onChange={setChannel}
         />
       </Field>
-      {experimental && (
-        <Field label="Editor" hint="GPUI is experimental">
-          <Segmented<EditorChoice>
-            label="Editor"
-            options={EDITORS}
-            value={prefs?.editor ?? "react"}
-            disabled={!prefs}
-            onChange={chooseEditor}
-          />
-        </Field>
-      )}
       <div className="upd-status">
         {status && u ? (
           <>
@@ -135,7 +106,7 @@ export function UpdatesPanel() {
         )}
       </div>
       {!acts && <p className="mute upd-note">Tray app only</p>}
-      {err && <p className="error-line">{err}</p>}
+      {err && <ErrorState compact error={err} />}
     </>
   );
 }

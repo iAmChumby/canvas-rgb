@@ -3,7 +3,9 @@
 //! Every route is under `/api/v1`. The G9 guards (bearer token, Origin, Host) run as
 //! middleware on the whole router.
 
+pub mod about;
 pub mod audio;
+pub mod bounds;
 pub mod chains;
 pub mod diag;
 pub mod devices;
@@ -16,7 +18,9 @@ pub mod output;
 pub mod patterns;
 pub mod peripherals;
 pub mod preview;
+pub mod safe_start;
 pub mod scenes;
+pub mod scrub_errors;
 pub mod settings;
 pub mod stack_preview;
 pub mod stacks;
@@ -34,6 +38,9 @@ use crate::state::App;
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .route(routes::STATUS, get(status::status))
+        .route(routes::ABOUT, get(about::about))
+        .route(routes::ABOUT_REPORT, get(about::report))
+        .route(routes::SAFE_START, put(safe_start::put_safe_start))
         .route(routes::OUTPUT, get(output::get_output).patch(output::patch_output))
         .route(routes::DEVICES, get(devices::list_devices))
         .route(
@@ -146,20 +153,39 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::AUDIO_SOURCE, put(audio::put_source))
         .route(routes::AUDIO_TEST, put(audio::put_test).get(audio::get_test).delete(audio::delete_test))
         .route(routes::DISMISS_ZONE_PANEL, post(settings::dismiss_zone_panel))
+        .route(
+            routes::FAULT_DISMISS,
+            post(settings::dismiss_fault).delete(settings::show_fault_again),
+        )
         .route(routes::ONBOARDING_COMPLETE, post(settings::complete_onboarding))
         .route(routes::CONFIG_EXPORT, get(settings::config_export))
         .route(routes::CONFIG_IMPORT, post(settings::config_import))
         .route(routes::QUIT, post(status::quit))
         .route(routes::UPDATE_INSTALL, post(update::install))
         .route(routes::DIAG_READBACK, get(diag::readback))
+        .route(routes::DIAG_BUNDLE, get(diag::bundle_list).post(diag::bundle_write))
         .route("/api/v1/diag/fail-sensor", post(diag::fail_sensor))
         .route(routes::PREVIEW, get(preview::preview))
         .route(routes::PREVIEW_LIGHTS, get(preview::preview_lights))
         .route(routes::PREVIEW_GROUP, get(preview::preview_group));
 
+    // The layers, in the order they run (the last `.layer` added is the outermost): the
+    // scrub layer runs outermost, so it sees the guard's refusals, the bounds' timeout and
+    // busy answers, and the routes' own errors and axum's plain-text extractor rejections.
+    // The bounds run inside the guard, so a request the guard refuses never holds one of
+    // the concurrency cap's slots, and the bounds' answers pass back through the guard,
+    // which adds the CORS headers an allowed origin needs to read them (#636).
     api.layer(axum::middleware::from_fn_with_state(
         app.clone(),
+        bounds::bounds,
+    ))
+    .layer(axum::middleware::from_fn_with_state(
+        app.clone(),
         crate::auth::guard,
+    ))
+    .layer(axum::middleware::from_fn_with_state(
+        app.clone(),
+        scrub_errors::scrub_errors,
     ))
     .with_state(app)
 }
@@ -244,6 +270,8 @@ impl axum::response::IntoResponse for ApiFailure {
             message: self.message,
             line: self.line,
             column: self.column,
+            // #576: the next step, in plain words. The response layer scrubs it with the message.
+            hint: Some(scrub_errors::hint_for(self.code).to_string()),
         };
         let mut response = (self.status, axum::Json(body)).into_response();
         if let Some(seconds) = self.retry_after {
@@ -257,6 +285,65 @@ impl axum::response::IntoResponse for ApiFailure {
 
 /// The result type every handler returns.
 pub type ApiResult<T> = Result<T, ApiFailure>;
+
+/// A whole-document write's failure: the API's usual error, or the `409` that means its `rev` is
+/// stale (#473, the Conflicts flow).
+///
+/// A stale save answers `409` with `error` [`canvas_proto::api::error_codes::STALE`] and a
+/// [`canvas_proto::rev::StaleWrite`] body whose `current` is the document as it is now (`null` when
+/// it was removed). The other `409`s keep [`canvas_proto::api::error_codes::CONFLICT`], so a client
+/// tells them apart by the `error` code, never by the status.
+pub enum WriteFailure {
+    /// Any other failure, answered as the API always answers it.
+    Api(ApiFailure),
+    /// The document changed in another window (`current` is it as it is now) or was removed.
+    Stale { message: String, current: serde_json::Value },
+}
+
+impl WriteFailure {
+    /// A save made from an older `rev`: `current` is the document as it is now.
+    pub fn changed<T: serde::Serialize>(what: &str, current: &T) -> Self {
+        Self::Stale {
+            message: format!(
+                "this {what} was changed in another window; its current state is in `current`"
+            ),
+            current: serde_json::to_value(current).unwrap_or(serde_json::Value::Null),
+        }
+    }
+
+    /// A save made from a `rev` for a document that was removed in another window.
+    pub fn removed(what: &str) -> Self {
+        Self::Stale {
+            message: format!("this {what} was removed in another window"),
+            current: serde_json::Value::Null,
+        }
+    }
+}
+
+impl From<ApiFailure> for WriteFailure {
+    fn from(failure: ApiFailure) -> Self {
+        Self::Api(failure)
+    }
+}
+
+impl axum::response::IntoResponse for WriteFailure {
+    fn into_response(self) -> axum::response::Response {
+        match self {
+            Self::Api(failure) => axum::response::IntoResponse::into_response(failure),
+            Self::Stale { message, current } => (
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(canvas_proto::rev::StaleWrite {
+                    error: canvas_proto::api::error_codes::STALE.to_string(),
+                    message,
+                    // `Some(null)` and `None` both write `"current": null`; the document's place
+                    // is always there, so a reader's own shape never changes.
+                    current: Some(current),
+                }),
+            )
+                .into_response(),
+        }
+    }
+}
 
 /// Reads the boolean query parameter `key` from the raw query: `true` or `1` is on; `false`, `0` or
 /// no `key` is off. Any other value, or `key` given twice, is a validation error in the API's JSON

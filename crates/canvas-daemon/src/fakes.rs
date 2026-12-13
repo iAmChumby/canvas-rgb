@@ -390,6 +390,9 @@ pub struct FakePeripheral {
     values: canvas_proto::props::Props,
     connected: bool,
     writes_enabled: bool,
+    /// What the real adapter answers to `background_reads`, so fakes mode reads the fake mouse
+    /// exactly when the daemon would read the real one (#567).
+    background_reads: bool,
 }
 
 impl FakePeripheral {
@@ -403,19 +406,23 @@ impl FakePeripheral {
         // Marked like the fake display, so a screenshot is never mistaken for the real device.
         info.name = format!("{} (fake)", info.name);
         let values = schema.properties().map(|def| (def.key.clone(), def.kind.default_value())).collect();
-        Self { name, info, schema, values, connected: false, writes_enabled: false }
+        Self { name, info, schema, values, connected: false, writes_enabled: false, background_reads: true }
     }
 
     /// The fake mouse, shaped like the Attack Shark X6.
     pub fn mouse() -> Self {
         let adapter = canvas_adapters::attack_shark_x6::AttackSharkX6::new();
-        Self::from_adapter("fake-attack-shark-x6", adapter.info(), adapter.schema())
+        let mut fake = Self::from_adapter("fake-attack-shark-x6", adapter.info(), adapter.schema());
+        fake.background_reads = crate::peripherals::Peripheral::background_reads(&adapter);
+        fake
     }
 
     /// The fake controller, shaped like the 8BitDo Ultimate 2.
     pub fn controller() -> Self {
         let adapter = canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::new();
-        Self::from_adapter("fake-eightbitdo-ultimate-2", adapter.info(), adapter.schema())
+        let mut fake = Self::from_adapter("fake-eightbitdo-ultimate-2", adapter.info(), adapter.schema());
+        fake.background_reads = crate::peripherals::Peripheral::background_reads(&adapter);
+        fake
     }
 
     fn check_id(&self, device: &canvas_proto::device::DeviceId) -> Result<(), canvas_proto::traits::AdapterError> {
@@ -443,22 +450,22 @@ fn check_fake_value(
     use canvas_proto::traits::AdapterError;
     let wrong = || {
         AdapterError::Protocol(format!(
-            "the setting {} does not take that kind of value: {value:?}",
-            def.key
+            "{} does not take that kind of value. Pick another value.",
+            def.label
         ))
     };
     match (&def.kind, value) {
         (PropKind::Number { min, max, step, .. }, PropValue::Number(number)) => {
             if *number < *min || *number > *max {
                 return Err(AdapterError::Protocol(format!(
-                    "{} is {number}; it takes {min} to {max}",
-                    def.key
+                    "{} is {number}; it takes {min} to {max}.",
+                    def.label
                 )));
             }
             if *step > 0.0 && ((*number - *min) / *step).fract() != 0.0 {
                 return Err(AdapterError::Protocol(format!(
-                    "{} is {number}; it takes steps of {step}",
-                    def.key
+                    "{} is {number}; it takes steps of {step}.",
+                    def.label
                 )));
             }
             Ok(())
@@ -470,7 +477,10 @@ fn check_fake_value(
             if options.iter().any(|option| option == choice) {
                 Ok(())
             } else {
-                Err(AdapterError::Protocol(format!("{} has no option {choice:?}", def.key)))
+                Err(AdapterError::Protocol(format!(
+                    "{} does not offer that option. Pick one the page offers.",
+                    def.label
+                )))
             }
         }
         (PropKind::Choice { .. }, _) => Err(wrong()),
@@ -541,18 +551,21 @@ impl canvas_proto::traits::PeripheralAdapter for FakePeripheral {
         }
         if !self.writes_enabled {
             return Err(AdapterError::Unsupported(
-                "config writes are off: turn them on with set_writes_enabled(true) first",
+                "Changes are off for this device. Turn on Change first.",
             ));
         }
         // Every key is checked before anything changes: a refused write changes nothing.
         for (key, value) in props {
             let Some(def) = self.schema.property(key) else {
-                return Err(AdapterError::Protocol(format!(
-                    "the peripheral has no setting called {key}"
-                )));
+                return Err(AdapterError::Protocol(
+                    "This device has no setting with that name. Pick one the page offers.".to_string(),
+                ));
             };
             if !self.schema.is_writable(key) {
-                return Err(AdapterError::Protocol(format!("{key} is read-only")));
+                return Err(AdapterError::Protocol(format!(
+                    "{} cannot be changed.",
+                    def.label
+                )));
             }
             check_fake_value(def, value)?;
         }
@@ -570,6 +583,10 @@ impl canvas_proto::traits::PeripheralAdapter for FakePeripheral {
 impl crate::peripherals::Peripheral for FakePeripheral {
     fn set_config_writes(&mut self, on: bool) {
         self.writes_enabled = on;
+    }
+
+    fn background_reads(&self) -> bool {
+        self.background_reads
     }
 }
 
@@ -652,6 +669,9 @@ pub fn fake_fans_status() -> FansStatus {
         override_available: None,
     };
     FansStatus {
+        profile_revs: Default::default(),
+        chip_problem: None,
+        chip_checked: true,
         chip: Some("NCT6687D-R @ 0xA20 (fake)".into()),
         hardware_watchdog: Some(false),
         headers: vec![
@@ -709,11 +729,18 @@ pub fn fake_fans_file() -> canvas_proto::config::FansFile {
 /// `\\.\pipe\canvas-rgb-svc`.
 pub struct FakePipeLink {
     config: std::sync::Mutex<canvas_proto::config::FansFile>,
+    /// Test-only: `CANVAS_RGB_FAKE_SAFE_START` makes this fake service answer the start
+    /// `Hello` with Safe / Unclean, so a screenshot run can show the safe-start surfaces.
+    /// It never reaches the real service or any hardware.
+    safe: bool,
 }
 
 impl Default for FakePipeLink {
     fn default() -> Self {
-        Self { config: std::sync::Mutex::new(fake_fans_file()) }
+        Self {
+            config: std::sync::Mutex::new(fake_fans_file()),
+            safe: std::env::var_os("CANVAS_RGB_FAKE_SAFE_START").is_some(),
+        }
     }
 }
 
@@ -724,6 +751,17 @@ impl crate::pipe_client::PipeLink for FakePipeLink {
             PipeRequest::Hello { .. } => Ok(PipeResponse::Hello {
                 protocol: canvas_proto::pipe::PROTOCOL_VERSION,
                 service_version: "fake".into(),
+                start_mode: if self.safe {
+                    canvas_proto::api::SafeStartMode::Safe
+                } else {
+                    canvas_proto::api::SafeStartMode::Normal
+                },
+                last_exit: if self.safe {
+                    canvas_proto::api::LastExit::Unclean
+                } else {
+                    canvas_proto::api::LastExit::Unknown
+                },
+                safe_start: None,
             }),
             PipeRequest::FanStatus => Ok(PipeResponse::FanStatus { status: fake_fans_status() }),
             PipeRequest::OpenRgbState => Ok(PipeResponse::OpenRgb {
@@ -754,6 +792,18 @@ impl crate::pipe_client::PipeLink for FakePipeLink {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn the_safe_fake_service_answers_the_start_hello_in_safe_mode() {
+        use crate::pipe_client::PipeLink;
+        let link = FakePipeLink { config: std::sync::Mutex::new(fake_fans_file()), safe: true };
+        let reply = link.exchange(&PipeRequest::Hello { protocol: 1, daemon_pid: 1 }).await.unwrap();
+        assert!(matches!(
+            reply,
+            PipeResponse::Hello { start_mode: canvas_proto::api::SafeStartMode::Safe,
+                last_exit: canvas_proto::api::LastExit::Unclean, .. }
+        ), "{reply:?}");
+    }
 
     #[test]
     fn fakes_mode_skips_every_real_touchpoint() {

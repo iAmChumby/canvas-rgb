@@ -291,6 +291,8 @@ export function StackAreaPicker({
           onPointerMove={move}
           onPointerUp={up}
           onPointerCancel={up}
+          // A right-button drag pans the picker, so its release must open no menu. The browser
+          // guard covers the app window; this covers the browser demo, where no guard installs.
           onContextMenu={(event) => event.preventDefault()}
         >
           <g transform={`scale(${view.zoom}) translate(${view.panX} ${view.panY})`}>

@@ -14,11 +14,14 @@ pub mod fans;
 pub mod gpu_fans;
 pub mod hardware;
 pub mod logging;
+mod nvml_load;
 pub mod openrgb;
 pub mod paths;
 pub mod pawnio;
+mod pawnio_load;
 pub mod pipe_server;
 pub mod process;
+pub mod safe_start;
 pub mod secure;
 pub mod service;
 pub mod store;
@@ -34,6 +37,8 @@ mod fans_tests;
 mod gpu_fans_tests;
 #[cfg(test)]
 mod openrgb_tests;
+#[cfg(test)]
+mod safe_start_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]

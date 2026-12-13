@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Icon } from "@phosphor-icons/react";
-import { Fan, FilmSlate, GameController, Gear, Monitor, Circuitry, Sparkle } from "@phosphor-icons/react";
+import { Fan, FilmSlate, GameController, Gear, Monitor, Circuitry, Question, Sparkle } from "@phosphor-icons/react";
 import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { useSnap } from "@/lib/store";
 import { useRailData, type RailValues } from "@/shell/RailData";
@@ -37,8 +37,11 @@ const PAGES: NavItem[] = [
 /** The settings row, which sits under the deck. */
 const SETTINGS: NavItem = { href: "/settings/", label: "Settings", icon: Gear };
 
+/** The help row, beside Settings: one click from any page, and in the palette for every width. */
+export const HELP: NavItem = { href: "/help/", label: "Help & About", icon: Question };
+
 /** Every page, in the order the command palette offers them. */
-export const NAV: NavItem[] = [...PAGES, SETTINGS];
+export const NAV: NavItem[] = [...PAGES, SETTINGS, HELP];
 
 interface MarkerBox {
   /** Wide layout: the bar sits on the rail's left edge, level with the active link. */
@@ -207,6 +210,9 @@ export function Rail({ pathname }: { pathname: string }) {
       <RailDeck />
 
       <RailLink item={SETTINGS} current={SETTINGS.href === pathname} />
+      {/* The eighth dock item. The dock gate (R5) may hide it at phone widths; NAV keeps the
+          palette door at every size, and Settings carries a row there as well. */}
+      <RailLink item={HELP} current={HELP.href === pathname} className="rail-help" />
 
       <div className="rail-status">
         <span className="rail-status-dot" data-tone={engineTone} aria-hidden="true" />
@@ -217,14 +223,14 @@ export function Rail({ pathname }: { pathname: string }) {
   );
 }
 
-function RailLink({ item, current, children }: { item: NavItem; current: boolean; children?: ReactNode }) {
+function RailLink({ item, current, children, className }: { item: NavItem; current: boolean; children?: ReactNode; className?: string }) {
   const Glyph = item.icon;
   const router = useRouter();
   return (
     <Link
       href={item.href}
       prefetch={false}
-      className="rail-link"
+      className={className ? `rail-link ${className}` : "rail-link"}
       data-label={item.label}
       aria-current={current ? "page" : undefined}
       onClick={(e) => {
@@ -245,39 +251,79 @@ function RailLink({ item, current, children }: { item: NavItem; current: boolean
 }
 
 /**
+ * A value is shown whole or not at all (#586 R5). Names are user-chosen and of any length, so no
+ * CSS width can decide. The observer measures the value against its own box; while it is hidden
+ * the full words stay in `title` and in the accessible name. `visibility: hidden` keeps the box
+ * and its measurement stable, so the observer never oscillates.
+ */
+function RailValue({ value, className, children }: { value: string; className?: string; children?: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [fits, setFits] = useState(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setFits(el.scrollWidth <= el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    // B15: the whole value is a tooltip on the focusable row, not an aria-label on a role-less
+    // span that is hidden from the accessibility tree.
+    const link = el.closest<HTMLElement>(".rail-link");
+    if (link) link.title = `${link.dataset.label ?? ""} ${value}`.trim();
+    return () => {
+      ro.disconnect();
+      // A value that goes away (a deleted scene) must not leave its tooltip on the row.
+      if (link) link.removeAttribute("title");
+    };
+  }, [value]);
+  return (
+    <span
+      ref={ref}
+      className={className ? `rail-value ${className}` : "rail-value"}
+      data-fits={fits ? "true" : "false"}
+      title={value}
+      aria-hidden={fits ? undefined : "true"}
+    >
+      {children ?? value}
+    </span>
+  );
+}
+
+/**
  * The value at the end of a row: what that page is doing now. A value the daemon has not
  * given is left out, so the row says nothing rather than something made up.
  */
 function PageValue({ href, values }: { href: string; values: RailValues }) {
   if (href === "/") {
-    return values.scene ? <span className="rail-value">{values.scene}</span> : null;
+    return values.scene ? <RailValue value={values.scene} /> : null;
   }
   if (href === "/effects/") {
     if (!values.effect) return null;
     return (
-      <span className="rail-value rail-value-name">
+      <RailValue value={values.effect} className="rail-value-name">
         {/* The light's own dot: it is lit while the lights run, and dim while they are paused. */}
         <span className="rail-led" data-on={values.paused ? "off" : "live"} aria-hidden="true" />
         {values.effect}
-      </span>
+      </RailValue>
     );
   }
   if (href === "/devices/") {
     if (!values.devices) return null;
+    const value = `${values.devices.connected}/${values.devices.total}`;
     return (
-      <span className="rail-value">
+      <RailValue value={value}>
         <span className="rail-value-ok">{values.devices.connected}</span>/{values.devices.total}
-      </span>
+      </RailValue>
     );
   }
   if (href === "/displays/") {
-    return values.displays === null ? null : <span className="rail-value">{values.displays}</span>;
+    return values.displays === null ? null : <RailValue value={String(values.displays)} />;
   }
   if (href === "/peripherals/") {
-    return values.peripherals === null ? null : <span className="rail-value">{values.peripherals}</span>;
+    return values.peripherals === null ? null : <RailValue value={String(values.peripherals)} />;
   }
   if (href === "/fans/") {
-    return values.fans ? <span className="rail-value">{values.fans}</span> : null;
+    return values.fans ? <RailValue value={values.fans} /> : null;
   }
   return null;
 }

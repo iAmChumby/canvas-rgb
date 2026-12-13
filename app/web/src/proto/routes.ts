@@ -59,6 +59,8 @@ export const routes = {
   // PUT takes a lease; GET ?lease=<id> reads and renews it (410 when expired).
   audioTest: "/api/v1/audio/test",
   dismissZonePanel: "/api/v1/first-run/dismiss-zone-panel",
+  // POST, no body: hide one hardware note (#580). The key is the fault's own dismissal key.
+  faultDismiss: (key: string) => `/api/v1/faults/${encodeURIComponent(key)}/dismiss`,
   // POST, no body: the owner reached the end of the onboarding (Status.onboarding_complete).
   onboardingComplete: "/api/v1/onboarding/complete",
   // GET every numeric display with its config and the value it shows now; PUT a DisplayConfig
@@ -70,6 +72,8 @@ export const routes = {
   configImport: "/api/v1/config/import",
   quit: "/api/v1/quit",
   diagReadback: "/api/v1/diag/readback",
+  // #575: GET lists the files a diagnostics zip would hold; POST writes it.
+  diagBundle: "/api/v1/diag/bundle",
   // WebSocket; binary frames: u16 LE width, u16 LE height, width*height*3 RGB bytes.
   // Browsers cannot set headers on a WebSocket: pass the token as `?token=`.
   preview: "/api/v1/preview",

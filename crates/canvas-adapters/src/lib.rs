@@ -8,12 +8,20 @@ pub mod eightbitdo_ultimate2;
 pub mod fake;
 pub mod fake_pad;
 pub mod frame_lane;
+mod link;
 pub mod openrgb;
 mod protocol;
 pub mod resume;
 pub mod royuan;
+pub mod write_failure;
 pub mod zones;
 
+#[cfg(test)]
+mod fuzz_decoders;
+#[cfg(test)]
+mod fuzz_protocol;
+#[cfg(test)]
+mod fuzz_support;
 #[cfg(test)]
 mod test_logs;
 

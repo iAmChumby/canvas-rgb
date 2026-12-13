@@ -174,6 +174,7 @@ fn pattern(name: &str) -> Pattern {
     let mut colors = vec![Rgb8::BLACK; LEDS as usize];
     colors[0] = rgb(RED);
     Pattern {
+        rev: 0,
         id: format!("pattern:{name}"),
         built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
@@ -570,6 +571,7 @@ async fn put_creates_get_reads_and_the_list_has_it() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+    let warm = Pattern { rev: 1, ..warm };
     assert_eq!(saved(&answer), warm, "the saved pattern comes back");
 
     // By the id, and by the bare name.
@@ -772,6 +774,125 @@ async fn a_forced_delete_removes_the_pattern_and_its_favourite() {
     assert!(!list.effects.iter().any(|e| e.id == INTAKE), "and from the library");
 }
 
+/// #681: the pattern delete writes `effects.json` then `patterns.json`. When the second write
+/// fails and the favourite's rollback fails too, the old code left the pattern standing with its
+/// favourite gone. One set write leaves both files as they were.
+#[tokio::test]
+async fn a_failed_pattern_delete_leaves_effects_and_patterns_as_they_were() {
+    let rig = rig().await;
+    let body = serde_json::json!({ "favorite": true });
+    let (status, answer) =
+        send(&rig, "PUT", &route(routes::EFFECT_FAVORITE, &[("id", INTAKE)]), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let effects_path = rig.home.path.join(canvas_proto::config::EFFECTS_FILE);
+    let patterns_path = rig.home.path.join(canvas_proto::pattern::PATTERNS_FILE);
+    let effects_before = std::fs::read(&effects_path).expect("effects.json is on disk");
+    let patterns_before = std::fs::read(&patterns_path).expect("patterns.json is on disk");
+
+    let gate = canvas_daemon::storage::write_gate_in(&rig.home.path);
+    // `effects.json` is the first write and `patterns.json` the second; the old rollback of the
+    // favourite is the third, and failing it too is what left the pair mixed.
+    gate.fail_write_of(patterns_path.clone());
+    gate.fail_write_at(3);
+    let (status, answer) =
+        send(&rig, "DELETE", &format!("{}?force=true", pattern_path(INTAKE)), None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+
+    assert_eq!(
+        std::fs::read(&effects_path).expect("effects.json is still there"),
+        effects_before,
+        "effects.json holds its old bytes"
+    );
+    assert_eq!(
+        std::fs::read(&patterns_path).expect("patterns.json is still there"),
+        patterns_before,
+        "patterns.json holds its old bytes"
+    );
+    assert!(rig.app.patterns.get(INTAKE).is_some(), "the pattern is still there");
+    assert!(
+        rig.app.store.read().await.effects.favorites.iter().any(|f| f == INTAKE),
+        "the favourite is back in memory"
+    );
+    // The fixed code never reached the old rollback write: consume the armed failure it left.
+    let _ = canvas_daemon::storage::write_atomic(&rig.home.path.join("consume-681.txt"), b"x");
+}
+
+/// #681: a forced pattern delete that succeeds writes exactly what the stores hold, the way main's
+/// `save_effects` and `Patterns::delete` did, byte for byte.
+#[tokio::test]
+async fn a_pattern_delete_writes_what_the_stores_hold() {
+    let rig = rig().await;
+    let body = serde_json::json!({ "favorite": true });
+    let (status, answer) =
+        send(&rig, "PUT", &route(routes::EFFECT_FAVORITE, &[("id", INTAKE)]), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, answer) =
+        send(&rig, "DELETE", &format!("{}?force=true", pattern_path(INTAKE)), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let store = rig.app.store.read().await;
+    assert_eq!(
+        std::fs::read(rig.home.path.join(canvas_proto::config::EFFECTS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.effects).unwrap(),
+        "effects.json is the store's effects file"
+    );
+    let patterns = canvas_proto::pattern::PatternsFile {
+        schema_version: canvas_proto::pattern::PATTERNS_SCHEMA,
+        patterns: rig.app.patterns.all(),
+        extra: serde_json::Map::new(),
+    };
+    assert_eq!(
+        std::fs::read(rig.home.path.join(canvas_proto::pattern::PATTERNS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&patterns).unwrap(),
+        "patterns.json is the patterns store's file"
+    );
+}
+
+/// #681 review: a pattern another request deleted between the route's read and the set write is a
+/// 404, as the two-write delete answered, never a 500. The save is driven with the pattern the
+/// route read while the store no longer has it; nothing is written and the favourite is rolled
+/// back in memory.
+#[tokio::test]
+async fn a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing() {
+    let rig = rig().await;
+    let body = serde_json::json!({ "favorite": true });
+    let (status, answer) =
+        send(&rig, "PUT", &route(routes::EFFECT_FAVORITE, &[("id", INTAKE)]), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let effects_path = rig.home.path.join(canvas_proto::config::EFFECTS_FILE);
+    let effects_before = std::fs::read(&effects_path).expect("effects.json is on disk");
+    let read = pattern("Intake");
+    // The other request: the pattern is gone from the store before the set write.
+    rig.app.patterns.delete(INTAKE).expect("the other request deleted it");
+
+    let failure = match canvas_daemon::api::patterns::finish_pattern_delete(
+        rig.app.clone(),
+        INTAKE.to_string(),
+        read,
+        Vec::new(),
+    )
+    .await
+    {
+        Ok(_) => panic!("the pattern is gone, so the delete cannot succeed"),
+        Err(failure) => failure,
+    };
+    assert_eq!(failure.status, StatusCode::NOT_FOUND);
+    assert!(
+        failure.message.contains(INTAKE) && failure.message.contains("no pattern"),
+        "the 404 names it as main did: {}",
+        failure.message
+    );
+    assert_eq!(
+        std::fs::read(&effects_path).expect("effects.json is still there"),
+        effects_before,
+        "effects.json is byte for byte what it was"
+    );
+    assert!(
+        rig.app.store.read().await.effects.favorites.iter().any(|f| f == INTAKE),
+        "the favourite is back in memory"
+    );
+}
+
 #[tokio::test]
 async fn a_forced_delete_of_a_played_pattern_darkens_that_group_only() {
     let rig = rig().await;
@@ -907,6 +1028,7 @@ fn pattern_with(name: &str, leds: u32, lit: Rgb8) -> Pattern {
     let mut colors = vec![Rgb8::BLACK; leds as usize];
     colors[0] = lit;
     Pattern {
+        rev: 0,
         id: format!("pattern:{name}"),
         built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Ring, grid: None },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
@@ -1713,7 +1835,7 @@ async fn a_frames_pattern_saves_and_reads_back_whole() {
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (status, answer) = send(&rig, "GET", &pattern_path("pattern:Fade"), None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(saved(&answer), p, "{answer}");
+    assert_eq!(saved(&answer), Pattern { rev: 1, ..p }, "{answer}");
     assert_eq!(answer["frames"][1]["transition"]["easing"], "ease_in_out", "{answer}");
     assert_eq!(answer["playback"]["loop"], false, "{answer}");
 }
@@ -1747,6 +1869,7 @@ const RUN: &str = "pattern:Run";
 fn run_pattern(motion: Motion) -> Pattern {
     let colors: Vec<Rgb8> = (0..26).map(|i| Rgb8::new(10 * i as u8 + 5, 0, 7)).collect();
     Pattern {
+        rev: 0,
         id: RUN.into(),
         built_on: BuiltOn { led_count: 26, arrangement: Arrangement::Ring, grid: None },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
@@ -2664,4 +2787,70 @@ async fn a_spinning_ring_keeps_its_angle_across_a_colour_only_stroke_and_a_motio
     assert_eq!(status, StatusCode::OK, "{answer}");
     let restarted = first_marker_since(&rig.a, seen, 0, "the motion change").await;
     assert!(matches!(restarted, 0 | 1 | 11), "a motion change starts the spin over; it starts at LED {restarted}");
+}
+
+// ---------------------------------------------------------------- #473: the save carries a rev
+
+/// Two editor windows read the same pattern, then both save. The second is refused with `stale`
+/// and the pattern it missed, and its own change is never written (#473).
+#[tokio::test]
+async fn a_pattern_save_from_an_older_rev_is_stale_and_carries_the_saved_pattern() {
+    let rig = rig().await;
+    let read = rig.app.patterns.get("pattern:Intake").expect("the pattern loaded");
+    assert_eq!(read.rev, 0, "a pattern saved before revisions reads as 0");
+
+    // Both windows read rev 0, then each changes one colour.
+    let mut window_a = read.clone();
+    window_a.frames[0].colors[0] = Rgb8::new(0, 255, 0);
+    let mut window_b = read.clone();
+    window_b.frames[0].colors[0] = Rgb8::new(0, 0, 255);
+    let path = format!("{}?expected_rev=0", route(routes::PATTERN, &[("id", "pattern:Intake")]));
+
+    let (status, answer) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&window_a).unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["rev"], 1, "the save lands at rev 1: {answer}");
+    let saved_a: Pattern = serde_json::from_value(answer).unwrap();
+
+    let (status, answer) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&window_b).unwrap())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"], "stale", "{answer}");
+    let current: Pattern = serde_json::from_value(answer["current"].clone()).unwrap();
+    assert_eq!(current, saved_a, "current is the other window's save");
+    assert_eq!(current.rev, 1);
+
+    let stored = rig.app.patterns.get("pattern:Intake").expect("the pattern is there");
+    assert_eq!(stored.frames[0].colors[0], Rgb8::new(0, 255, 0), "the stale change is not saved");
+}
+
+/// The CLI and any client older than #473 send no `expected_rev`: the write still wins, and the
+/// rev still goes up.
+#[tokio::test]
+async fn a_pattern_save_without_a_rev_still_wins_and_raises_the_rev() {
+    let rig = rig().await;
+    let mut pattern = rig.app.patterns.get("pattern:Intake").expect("the pattern loaded");
+    let path = route(routes::PATTERN, &[("id", "pattern:Intake")]);
+    pattern.frames[0].colors[0] = Rgb8::new(9, 9, 9);
+    let (status, first) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&pattern).unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["rev"], 1);
+    pattern.frames[0].colors[1] = Rgb8::new(8, 8, 8);
+    let (status, second) =
+        send(&rig, "PUT", &path, Some(serde_json::to_value(&pattern).unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "a save with no expected_rev is never refused: {second}");
+    assert_eq!(second["rev"], 2);
+    assert_eq!(second["frames"][0]["colors"][1], "#080808");
+}
+
+/// A pattern read from the file keeps its saved rev, so a daemon restart never forgets it (#473).
+#[tokio::test]
+async fn a_pattern_loaded_from_disk_keeps_its_rev() {
+    let mut saved = pattern("Kept");
+    saved.rev = 7;
+    let rig = rig_with_patterns(vec![saved.clone()], scenes_file()).await;
+    let loaded = rig.app.patterns.get("pattern:Kept").expect("the pattern loads");
+    assert_eq!(loaded.rev, 7, "a load carries the saved rev, never resets it");
+    assert_eq!(loaded, saved);
 }

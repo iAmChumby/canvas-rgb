@@ -1,13 +1,15 @@
 //! The settings routes, the first-run panel and the config export/import (G10).
 
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::Json;
 use canvas_proto::api::OutputState;
 use canvas_proto::config::{ConfigFile, ExportBundle, Settings};
 use canvas_proto::fans::{FanProfile, FansStatus, HotKind, HotLimits};
+use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
 
-use crate::api::{ApiFailure, ApiResult};
+use crate::api::{ApiFailure, ApiResult, WriteFailure};
 use crate::state::App;
 
 /// `GET /api/v1/settings`.
@@ -21,34 +23,45 @@ pub async fn get_settings(State(app): State<Arc<App>>) -> Json<Settings> {
 /// The editor's Settings page. The fps, brightness, warmth and power are applied to the
 /// engine as well as saved. A body without `warmth` (a client older than #50) keeps the
 /// stored warmth: a whole-object write from an old snapshot must never reset it to off.
+///
+/// `?expected_rev=N` names the `rev` the body was made from: a save from an older one is 409 with
+/// `error` `stale` and the settings as they are now in `current`, and neither the store nor the
+/// engine changes (#473). The answer carries the `rev` it was saved at.
 pub async fn put_settings(
     State(app): State<Arc<App>>,
+    Query(query): Query<WriteQuery>,
     Json(body): Json<serde_json::Value>,
-) -> ApiResult<Json<Settings>> {
+) -> Result<Json<Settings>, WriteFailure> {
     let has_warmth = body.get("warmth").is_some();
     let mut settings: Settings = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the settings do not parse: {e}")))?;
+    let stored = app.store.read().await.config.settings.clone();
     if !has_warmth {
-        settings.warmth = app.store.read().await.config.settings.warmth;
+        settings.warmth = stored.warmth;
     }
     crate::storage::validate_settings(&settings).map_err(ApiFailure::validation)?;
 
-    app.engine.set_fps(settings.fps);
-    app.engine.set_brightness(settings.brightness);
-    app.engine.set_warmth(settings.warmth);
-    // The HTML budget a stack's layers are held to follows the frame rate.
-    app.stacks.set_fps(settings.fps);
-    let current_power = app.store.read().await.config.settings.power;
-    if settings.power != current_power {
-        crate::api::output::apply_power(&app, settings.power)?;
-    }
-
-    let persisted = settings.clone();
-    crate::store_io::store_save(
+    // The rev is checked under the store write lock the save holds, so two windows cannot both
+    // start from the same document: the one that read the older rev is `stale` and nothing is
+    // written (#473). A `rev` in the body is ignored.
+    let written = crate::store_io::store_save(
         &app,
-        |store| {
-            store.config.settings = persisted;
-            Ok(())
+        move |store| {
+            let rev = canvas_proto::rev::check_rev(
+                query.expected_rev,
+                Some(store.config.settings.rev),
+            )
+            .map_err(|_| {
+                ApiFailure::new(
+                    StatusCode::CONFLICT,
+                    canvas_proto::api::error_codes::STALE,
+                    "the settings are stale",
+                )
+            })?;
+            let mut next = settings;
+            next.rev = rev;
+            store.config.settings = next.clone();
+            Ok(next)
         },
         |store| {
             store
@@ -56,7 +69,27 @@ pub async fn put_settings(
                 .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
         },
     )
-    .await?;
+    .await;
+    let settings = match written {
+        Ok(settings) => settings,
+        Err(failure) if failure.code == canvas_proto::api::error_codes::STALE => {
+            let current = app.store.read().await.config.settings.clone();
+            return Err(WriteFailure::changed("settings", &current));
+        }
+        Err(failure) => return Err(WriteFailure::Api(failure)),
+    };
+
+    // The engine takes the saved values, so what it shows and what the file holds agree. Safe
+    // start (#577): a value this save leaves as it was keeps what safe start shows.
+    app.owner_chose_output(settings.power != stored.power, settings.brightness != stored.brightness);
+    app.engine.set_fps(settings.fps);
+    app.engine.set_brightness(app.effective_output(&settings).1);
+    app.engine.set_warmth(settings.warmth);
+    // The HTML budget a stack's layers are held to follows the frame rate.
+    app.stacks.set_fps(settings.fps);
+    if settings.power != stored.power {
+        crate::api::output::apply_power(&app, settings.power)?;
+    }
 
     Ok(Json(settings))
 }
@@ -69,6 +102,89 @@ pub async fn dismiss_zone_panel(State(app): State<Arc<App>>) -> ApiResult<Json<s
         &app,
         |store| {
             store.config.zone_panel_dismissed = true;
+            Ok(())
+        },
+        |store| {
+            store
+                .save_config()
+                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+        },
+    )
+    .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// The most dismissal keys the store keeps; the oldest goes when a new one is added (#580 C5).
+pub const MAX_DISMISSED_FAULTS: usize = 32;
+
+/// Only a note the current status actually carries may be dismissed or shown again (C5).
+async fn check_active_fault(app: &Arc<App>, key: &str) -> ApiResult<()> {
+    if key.is_empty() || key.len() > 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ApiFailure::validation("the fault key is not a dismissal key"));
+    }
+    let status = app
+        .status()
+        .await
+        .ok_or_else(|| ApiFailure::service_unavailable("The daemon is not answering yet."))?;
+    if !status.faults.iter().any(|f| f.key == key) {
+        // The spine has no `unknown_fault` code; `not_found` is its 404 code and the message says
+        // exactly what was not found. Adding a new code needs a spine change.
+        return Err(ApiFailure::new(
+            StatusCode::NOT_FOUND,
+            canvas_proto::api::error_codes::NOT_FOUND,
+            "That hardware note is not active, so there is nothing to change.",
+        ));
+    }
+    Ok(())
+}
+
+/// `POST /api/v1/faults/{key}/dismiss` (#580).
+///
+/// The note goes away on this viewer and stays away across restarts. Its key is stored beside
+/// `zone_panel_dismissed` in `config.toml` and comes back when the condition clears and returns.
+pub async fn dismiss_fault(
+    State(app): State<Arc<App>>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    check_active_fault(&app, &key).await?;
+    crate::store_io::store_save(
+        &app,
+        |store| {
+            if !store.config.dismissed_faults.iter().any(|k| k == &key) {
+                store.config.dismissed_faults.push(key.clone());
+            }
+            // Trim in one go, so a config that already holds more than the cap shrinks to it on
+            // the first dismiss instead of losing one key per call (#580 fix pass 2).
+            if store.config.dismissed_faults.len() > MAX_DISMISSED_FAULTS {
+                let drop = store.config.dismissed_faults.len() - MAX_DISMISSED_FAULTS;
+                store.config.dismissed_faults.drain(..drop);
+            }
+            Ok(())
+        },
+        |store| {
+            store
+                .save_config()
+                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+        },
+    )
+    .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// `DELETE /api/v1/faults/{key}/dismiss` (#580 C2): the strip's "Show again" puts the note back
+/// on the page while its condition is still active.
+pub async fn show_fault_again(
+    State(app): State<Arc<App>>,
+    Path(key): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    check_active_fault(&app, &key).await?;
+    if !app.store.read().await.config.dismissed_faults.iter().any(|k| k == &key) {
+        return Ok(Json(serde_json::json!({ "ok": true })));
+    }
+    crate::store_io::store_save(
+        &app,
+        |store| {
+            store.config.dismissed_faults.retain(|k| k != &key);
             Ok(())
         },
         |store| {
@@ -160,7 +276,13 @@ async fn last_fans(app: &Arc<App>) -> canvas_proto::config::FansFile {
         .read()
         .await
         .clone()
-        .or_else(|| crate::storage::load_fans_last(&home))
+        .or_else(|| {
+            crate::storage::load_fans_last(&home)
+                .unwrap_or_else(|e| {
+                    tracing::error!(error = %e, "fans.last.toml could not be read; it is left alone");
+                    None
+                })
+        })
         .unwrap_or_default()
 }
 
@@ -192,7 +314,7 @@ fn fans_file_from_status(status: &FansStatus) -> canvas_proto::config::FansFile 
             .filter(|h| &h.id == name)
             .map(|h| (h.id.clone(), h.mode.clone()))
             .collect();
-        fans.profiles.push(FanProfile { name: name.clone(), headers });
+        fans.profiles.push(FanProfile { rev: 0, name: name.clone(), headers });
     }
     fans
 }
@@ -294,28 +416,46 @@ pub async fn config_import(
         patterns.push(pattern.clone());
     }
 
+    // The import saves over the stacks and patterns that are already there, so each one's `rev`
+    // goes up (#473): a window that read the old document is refused on its next save instead of
+    // putting the old one back over the import. A document new to this machine keeps the bundle's.
+    let old_stacks = app.stacks.all();
+    for stack in &mut stacks {
+        let now = old_stacks.iter().find(|old| old.id == stack.id).map(|old| old.rev);
+        stack.rev = crate::storage::bumped_rev(now, stack.rev);
+    }
+    let old_patterns = app.patterns.all();
+    for pattern in &mut patterns {
+        let now = old_patterns.iter().find(|old| old.id == pattern.id).map(|old| old.rev);
+        pattern.rev = crate::storage::bumped_rev(now, pattern.rev);
+    }
+
     let home = app.store.read().await.home.clone();
-    // The three writes run on a blocking thread, in the order they always had: each syncs to disk,
-    // so on a stalled disk they must not hold a runtime worker (#241).
+    // The whole import runs on a blocking thread, because every write syncs to disk and the set
+    // must not hold a runtime worker (#241).
     let written = {
         let (home, bundle, devices) = (home.clone(), bundle.clone(), devices.clone());
         let (stacks, patterns) = (stacks.clone(), patterns.clone());
         tokio::task::spawn_blocking(move || -> Result<(), ApiFailure> {
-            crate::storage::import_bundle_rated(&home, &bundle, &devices, rated_cpu, rated_gpu)
-                .map_err(|e| match &e {
-                    // A file this machine cannot read refuses the import (nothing was written),
-                    // and a scene that cannot be made valid is the bundle's fault: both are the
-                    // caller's to fix, not an internal failure.
-                    crate::storage::ImportError::Blocked(_) => ApiFailure::conflict(e.to_string()),
-                    crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
-                    _ => ApiFailure::internal(format!("could not import the config: {e}")),
-                })?;
-            crate::stacks::write_file(&home, &stacks)
-                .map_err(|e| ApiFailure::internal(format!("could not save the stacks: {e}")))?;
-            // A bundle from before patterns has none, and importing it replaces the saved
-            // patterns with none, as it does the stacks.
-            crate::patterns::write_file(&home, &patterns)
-                .map_err(|e| ApiFailure::internal(format!("could not save the patterns: {e}")))?;
+            crate::storage::import_bundle_with_saved(
+                &home,
+                &bundle,
+                &devices,
+                rated_cpu,
+                rated_gpu,
+                &stacks,
+                &patterns,
+            )
+            .map_err(|e| match &e {
+                // A file this machine cannot read refuses the import (nothing was written),
+                // and a scene that cannot be made valid is the bundle's fault: both are the
+                // caller's to fix, not an internal failure. A file the import writes that could
+                // not be snapshotted is the same blocked-store state, so it is a conflict too.
+                crate::storage::ImportError::Blocked(_) => ApiFailure::conflict(e.to_string()),
+                crate::storage::ImportError::Snapshot(_) => ApiFailure::conflict(e.to_string()),
+                crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
+                _ => ApiFailure::internal(format!("could not import the config: {e}")),
+            })?;
             Ok(())
         })
         .await
@@ -370,10 +510,15 @@ pub async fn config_import(
         // The display task reads the saved configs on its next pass; wake it so it does not wait.
         app.displays.changed();
         let settings = app.store.read().await.config.settings.clone();
+        let (power, brightness) = if crate::scenes::safe_mode(&app) {
+            app.raise_safe_output(&settings)
+        } else {
+            (settings.power, settings.brightness)
+        };
         app.engine.set_fps(settings.fps);
-        app.engine.set_brightness(settings.brightness);
+        app.engine.set_brightness(brightness);
         app.engine.set_warmth(settings.warmth);
-        app.engine.set_power(settings.power);
+        app.engine.set_power(power);
         let balances = crate::api::devices::white_balance_map(&app.store.read().await.config);
         app.engine.set_white_balance(balances);
         app.stacks.set_fps(settings.fps);

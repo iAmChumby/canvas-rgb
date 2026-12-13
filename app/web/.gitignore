@@ -3,3 +3,6 @@ node_modules/
 out/
 next-env.d.ts
 *.tsbuildinfo
+
+# Generated at build time from CHANGELOG.md (#595); never committed, like the notices.
+src/lib/releaseHistory.generated.json

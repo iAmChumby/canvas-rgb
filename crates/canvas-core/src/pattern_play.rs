@@ -191,6 +191,7 @@ mod tests {
 
     fn pattern(frames: Vec<Frame>, looping: bool) -> Pattern {
         Pattern {
+            rev: 0,
             id: "pattern:Test".into(),
             built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None },
             frames,

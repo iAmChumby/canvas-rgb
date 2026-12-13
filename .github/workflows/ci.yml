@@ -69,11 +69,20 @@ jobs:
               # the nav check's script and the Playwright package the nav check starts with.
               - 'app/web/**'
               - 'crates/canvas-proto/**'
+              # The editor's device-id scrub is tested against the Rust one (#576).
+              - 'crates/canvas-diag/**'
               - 'tools/nav-check.mjs'
+              - 'tools/bar-check.mjs'
+              - 'tools/tests/bar-check.test.mjs'
               - 'tools/poison-compare/js/**'
             rust:
               # Every crate, the Tauri shell, the workspace's manifests and lock file, the
               # advisory and licence policy and the workspace member under tools/.
+              # The privacy drift test scans the editor and installer too, so a change to
+              # either or to its allow-list must reach the job that runs that test.
+              - 'app/web/**'
+              - 'installer/**'
+              - 'docs/privacy-allowlist.txt'
               - 'crates/**'
               - 'app/src-tauri/**'
               - 'Cargo.toml'
@@ -82,10 +91,17 @@ jobs:
               - 'deny.toml'
               - 'tools/poison-compare/**'
               # The agent skills quote the command line (#377). This job builds the CLI and runs
-              # the doc-lint, so a change to the text or to the lint has to reach it.
+              # the doc-lint, so a change to the text or to the lint has to reach it. The
+              # doc-reference checks (#623) read every doc in scope too.
               - '.claude/skills/**'
               - 'AGENTS.md'
+              - 'README.md'
+              - 'CONTRIBUTING.md'
+              - 'docs/**'
               - 'tools/tests/SkillDoc.Tests.ps1'
+              - 'tools/tests/DocRefs.Tests.ps1'
+              - 'tools/tests/doc-refs-allow.txt'
+              - 'tools/tests/fixtures/doc-refs/**'
               # The in-router example test reads the published reference; the generator writes it.
               - 'site/content/docs/api-reference.json'
               - 'site/scripts/gen-api-reference.mjs'
@@ -100,6 +116,9 @@ jobs:
               - '.cargo/**'
             installer:
               - 'installer/**'
+              # installer/tests/Detect.Tests.ps1 reads these to check the installer and the
+              # service name the same PawnIO files (#689).
+              - 'crates/canvas-svc/src/pawnio*.rs'
               - 'tools/*.ps1'
               - '.github/workflows/release.yml'
               - '.github/workflows/test-build.yml'
@@ -174,11 +193,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22 # no "engines" field in app/web/package.json; 22 matches pages.yml
           cache: npm
           cache-dependency-path: app/web/package-lock.json
+
+      # The notices are build outputs: generated here, copied from app/web/public
+      # into app/web/out by next build, and never hand-edited (#578).
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+        with:
+          tool: cargo-about@0.9.3
+
+      - name: Generate third-party notices
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .build/notices | Out-Null
+          cargo about generate --locked --fail --workspace -c about.toml --format json -o .build/notices/rust-notices.json
+          cargo about generate --locked --fail --workspace -c about.toml about.hbs -o .build/notices/rust-notices.txt
+          npm ci --prefix app/web
+          node app/web/scripts/generate-npm-notices.mjs
+          node tools/fix-rust-notice-holders.mjs
+          node tools/generate-credits.mjs
 
       # next.config.ts sets output: "export", so `next build` writes app/web/out.
       - name: Build the editor
@@ -203,6 +239,12 @@ jobs:
         timeout-minutes: 5
         run: node tools/rail-check.mjs
 
+      # The page bar, the status strip and the rail are measured in the same real browser (#586):
+      # nothing in them may draw a title, a primary action, a value or a sentence short.
+      - name: Check the bar
+        timeout-minutes: 10
+        run: node tools/bar-check.mjs
+
   editor-tests:
     # The editor's own tests (vitest, jsdom), split into three shards that run side by side: one
     # job ran them in about eight minutes, which made it the second longest job of the run. Every
@@ -220,7 +262,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22 # the same as the editor job
           cache: npm
@@ -394,7 +436,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
       # cargo-deny, pinned to the version deny.toml is written for.
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
         with:
           tool: cargo-deny@0.20.2
 
@@ -405,11 +447,34 @@ jobs:
       - name: cargo deny check
         run: cargo deny --locked check
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # cargo-about, pinned to the version approved for #578. It generates the
+      # Rust notices; --fail exits non-zero on a licence outside about.toml's
+      # accepted list (a copy of deny.toml's), so this job is the notice gate.
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+        with:
+          tool: cargo-about@0.9.3
+
+      - name: Generate Rust notices
+        run: |
+          mkdir -p .build/notices
+          cargo about generate --locked --fail --workspace -c about.toml --format json -o .build/notices/rust-notices.json
+          cargo about generate --locked --fail --workspace -c about.toml about.hbs -o .build/notices/rust-notices.txt
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
+      - name: Install editor dependencies for notices
+        working-directory: app/web
+        run: npm ci
+
       # The npm half: the audit floor, the packages with an install script and the licences.
+      - name: npm notices
+        run: |
+          node app/web/scripts/generate-npm-notices.mjs
+          node tools/fix-rust-notice-holders.mjs
+          node tools/generate-credits.mjs
+
       - name: npm dependencies
         shell: pwsh
         run: pwsh -NoProfile -File tools/check-npm-deps.ps1

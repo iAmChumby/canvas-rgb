@@ -137,6 +137,8 @@ struct State {
     scribble_on_commit: Option<usize>,
     /// On the next commit the pad drops the write: the image goes back to what it was.
     drop_next_commit: bool,
+    /// Fail the next report the vendor side sends.
+    fail_next_report: bool,
     /// The image as it was before the writes since the last commit.
     before_write: Option<Vec<u8>>,
 }
@@ -204,6 +206,11 @@ impl FakePad {
     /// The pad applies the next `n` write chunks and does not acknowledge them.
     pub fn silence_next_write_acks(&self, n: usize) {
         self.lock().silent_write_acks = n;
+    }
+
+    /// The next report the pad is sent fails, as a vendor write that the pad refused (#572).
+    pub fn refuse_next_report(&self) {
+        self.lock().fail_next_report = true;
     }
 
     /// The pad acknowledges every write chunk and every commit and keeps none of the bytes.
@@ -288,6 +295,10 @@ impl VendorTransport for FakePadVendor {
     fn send_report(&mut self, data: &[u8]) -> Result<(), String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.sent.push(data.to_vec());
+        if s.fail_next_report {
+            s.fail_next_report = false;
+            return Err("the pad refused the report".to_string());
+        }
         let Some(word) = config_word(data) else {
             return Ok(());
         };
@@ -387,13 +398,53 @@ impl Opener for FakePad {
 
     fn open_gamepad(
         &self,
-        _personality: Personality,
+        personality: Personality,
     ) -> Result<Option<Box<dyn InputTransport>>, String> {
-        Ok(None)
+        // A silent gamepad collection where the real pad has one: over Bluetooth it is the one
+        // collection there is, so the adapter connects through it.
+        Ok(personality
+            .reads_gamepad_collection()
+            .then(|| Box::new(self.vendor()) as Box<dyn InputTransport>))
     }
 
     fn open_collections(&self) -> Result<OpenedCollections, String> {
         Ok(Vec::new())
+    }
+}
+
+/// Gamepad reports of the real pad over Bluetooth LE (#566): 34 bytes each, report id `0x01`,
+/// read from its HID-over-GATT collection on 2026-11-26 while Luke pressed each button in turn.
+/// Bytes 15..26 are the motion sensors and move in every report; byte 14 is the battery (90 %,
+/// then 83 %, not charging).
+pub mod ble_capture {
+    /// Hands off: the hat centred (`0x0f`), the sticks at `0x7f`, nothing pressed, 90 %.
+    pub const REST: [u8; 34] = hex34("010f7f7f7f7f00000000000012605a6308dffece0d0f00faff180000000000000000");
+    /// A pressed (byte 8, `0x01`), 83 %.
+    pub const A: [u8; 34] = hex34("010f7f7f7f7f000001000000126053d8094e000b0d62003300220000000000000000");
+    /// The left back paddle, PL (byte 8, `0x20`).
+    pub const LEFT_PADDLE: [u8; 34] = hex34("010f7f7f7f7f000020000000126053b8096ffff50c2e00b8012e0000000000000000");
+    /// The fast bumper L4 (byte 10, `0x01`).
+    pub const L4: [u8; 34] = hex34("010f7f7f7f7f0000000001001260532c100b015402780046ff940000000000000000");
+    /// LT fully pulled: the left trigger axis (byte 7) at `0xff` and the LT bit (byte 9, `0x01`).
+    pub const LT: [u8; 34] = hex34("010f7f7f7f7f00ff00010000126053ac0a2a001c0d3601e4ffe2ff00000000000000");
+
+    const fn hex34(text: &str) -> [u8; 34] {
+        const fn nibble(c: u8) -> u8 {
+            match c {
+                b'0'..=b'9' => c - b'0',
+                b'a'..=b'f' => c - b'a' + 10,
+                _ => panic!("not a hex digit"),
+            }
+        }
+        let b = text.as_bytes();
+        assert!(b.len() == 68, "a capture row is 34 bytes");
+        let mut out = [0u8; 34];
+        let mut i = 0;
+        while i < 34 {
+            out[i] = nibble(b[2 * i]) << 4 | nibble(b[2 * i + 1]);
+            i += 1;
+        }
+        out
     }
 }
 

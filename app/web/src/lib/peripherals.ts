@@ -6,9 +6,9 @@ import type { ReadProgress } from "@/proto/ReadProgress";
 import type { LoadStage } from "@/components/Loading";
 
 /**
- * A peripheral as the list shows it. The battery is an extra the daemon may add when the
- * device reports one; a daemon that does not send it leaves the field empty and the editor
- * shows no battery.
+ * A peripheral as the list shows it. The battery comes from the daemon's `PeripheralInfo`
+ * (#566) when an open device's input reports carry one; without it the editor shows no
+ * battery. The two fields are repeated here so the shape reads in one place.
  */
 export interface PeripheralRow extends PeripheralInfo {
   battery?: number | null;
@@ -104,10 +104,10 @@ export function readStage(progress: ReadProgress | null, noun: string): LoadStag
 }
 
 /** The daemon's words (`problem`) when reads are on and nothing has been read yet. */
-export const NOT_READ_YET_PROBLEM = "the device's settings have not been read yet";
+export const NOT_READ_YET_PROBLEM = "The device's settings have not been read yet.";
 
 /** The daemon's words (`problem`) while reads are off for a device (crates/canvas-daemon/src/peripherals.rs). */
-export const READS_OFF_PROBLEM = "reads are off for this device";
+export const READS_OFF_PROBLEM = "Reads are off for this device.";
 
 /** Values read longer ago than this are shown as stale (the daemon refreshes them when idle). */
 export const STALE_AFTER_MS = 30 * 60 * 1000;

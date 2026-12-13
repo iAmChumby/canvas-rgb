@@ -1,0 +1,8 @@
+# References a doc names that are paths in another project, not in this repository.
+# One `reference | reason` per line (#623). Keep this short; an entry that starts resolving
+# fails tools/tests/DocRefs.Tests.ps1 so it can be removed.
+
+docs/FIRMWARE_PATCH.md | a file in the monsgeek-akko-linux repository, quoted as a source in docs/adapters.md, not this repo
+docs/HARDWARE.md | a file in the monsgeek-akko-linux repository, quoted as a source in docs/adapters.md, not this repo
+app/src-tauri/src/protocol/mod.rs | a file in the sharkfin repository (dniminenn/sharkfin), quoted as a source in docs/adapters.md, not this repo
+app/src-tauri/examples/paint_probe.rs | a file in the sharkfin repository (dniminenn/sharkfin), quoted as a source in docs/adapters.md, not this repo

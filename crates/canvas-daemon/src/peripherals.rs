@@ -29,6 +29,8 @@
 //! - through `?fresh=true`, the person's own **Read again** (the one stall they ask for);
 //! - in the background, and only after Windows reports no keyboard or mouse input for
 //!   [`PERIPHERAL_IDLE_READ_S`], when the kept values are missing or older than [`KEPT_STALE`].
+//!   An adapter can opt out with [`Peripheral::background_reads`]: the Attack Shark X6 does, so
+//!   it is read only by **Read again** (#567).
 //!
 //! A background read that fails waits (1 minute, doubling to 30) before the next try, so a
 //! mouse that is off or held by its vendor app is not polled every second. The wait ends when a
@@ -80,10 +82,10 @@ pub const BACKOFF_BASE: Duration = Duration::from_secs(60);
 pub const BACKOFF_CAP_FACTOR: u32 = 30;
 
 /// The message the detail carries when the values are missing because reads are off.
-pub const READS_OFF: &str = "reads are off for this device";
+pub const READS_OFF: &str = "Reads are off for this device.";
 /// The message the detail carries when reads are on but the device has not been read yet: no
 /// read happens on a view open (#127).
-pub const NOT_READ_YET: &str = "the device's settings have not been read yet";
+pub const NOT_READ_YET: &str = "The device's settings have not been read yet.";
 
 /// What Windows says about the person's keyboard and mouse.
 ///
@@ -214,9 +216,18 @@ impl PeripheralsFile {
         self.peripherals.get(&id.0).copied().unwrap_or_default()
     }
 
-    /// Saves the access for one device.
+    /// Saves the access for one device. Both off is what a device that is not saved already is
+    /// ([`PeripheralsFile::access`] answers both off for a missing id), so an access of both off
+    /// removes the entry instead of storing one that means nothing. Nothing reads the difference:
+    /// every reader takes a missing id as both off, and a both-off apply at start reaches no
+    /// device. A person who turns a device back off therefore leaves no trace in the file, and a
+    /// script cannot grow the file with entries that do nothing.
     pub fn set(&mut self, id: &DeviceId, access: PeripheralAccess) {
-        self.peripherals.insert(id.0.clone(), access);
+        if access.reads || access.writes {
+            self.peripherals.insert(id.0.clone(), access);
+        } else {
+            self.peripherals.remove(&id.0);
+        }
     }
 }
 
@@ -238,10 +249,32 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
     /// Turns config writes on or off. Nothing is written to the hardware while they are off.
     fn set_config_writes(&mut self, on: bool);
 
+    /// Why the device's settings cannot be read or changed over its current connection, in words
+    /// for the person; `None` when they can. Metadata only: it comes from the last enumeration.
+    /// An adapter that answers here also describes a schema with no sections.
+    fn settings_unavailable(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Where this adapter reports the stage of a read, for the adapters whose read takes long
     /// enough to be worth reporting. An adapter that reports nothing keeps this default, and its
     /// read shows as one stage.
     fn set_read_sink(&mut self, _sink: Option<ReadSink>) {}
+
+    /// May the hub read this adapter's devices in the background, while the person is away
+    /// (#127)? An adapter whose device can be harmed by a read it did not ask for says no, and
+    /// its devices are read only when the person presses **Read again**.
+    fn background_reads(&self) -> bool {
+        true
+    }
+
+    /// The battery and whether it charges, from the device's own input reports, when the
+    /// device is open (#566). Passive: nothing is sent to the device. The default is `None`:
+    /// an adapter whose battery does not travel in its input reports (the X6 asks for it with a
+    /// feature request) keeps it, so listing the devices never sends anything.
+    async fn battery(&mut self) -> Option<(u8, bool)> {
+        None
+    }
 
     /// Writes the settings and returns the values the device holds for them afterwards. An
     /// adapter whose device changes keys it was not asked to (a mode that forces a brightness,
@@ -278,13 +311,51 @@ impl Peripheral for canvas_adapters::attack_shark_x6::AttackSharkX6 {
     fn set_read_sink(&mut self, sink: Option<ReadSink>) {
         AttackSharkX6::set_read_sink(self, sink);
     }
+
+    /// No (#567). The background read lands on an idle mouse, and the person coming back can
+    /// wake it in the middle of the burst of feature requests. On 2026-11-26 such a read got the
+    /// previous report's frame back for each request, and the receiver was replugged 81 s later
+    /// (whether every drop has this cause is UNKNOWN). The person's own **Read again** is the
+    /// only read: they are at the mouse, so it is awake.
+    fn background_reads(&self) -> bool {
+        false
+    }
 }
 
+#[async_trait::async_trait]
 impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
     fn set_config_writes(&mut self, on: bool) {
         self.set_writes_enabled(on);
     }
+
+    /// Bluetooth, and DInput with no vendor channel, carry no settings.
+    fn settings_unavailable(&self) -> Option<&'static str> {
+        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::settings_unavailable(self)
+    }
+
+    /// The battery byte of the gamepad report (DInput on a cable, and Bluetooth, #566). Over
+    /// Bluetooth the pad sends that report on its own, about 120 times a second (the unfiltered
+    /// 2026-11-25 run on #566: 3610 reports in 30 s), so one short read of an open collection
+    /// finds it. Whether the cable sends it
+    /// unprompted too is UNKNOWN: if it sends only on change, a list may show no battery. In the
+    /// XInput personality there is no percent.
+    async fn battery(&mut self) -> Option<(u8, bool)> {
+        if !self.is_connected() {
+            return None;
+        }
+        let events = self.read_events(BATTERY_READ_MS).await.ok()?;
+        events.into_iter().rev().find_map(|event| match event {
+            canvas_proto::peripheral::PeripheralEvent::Battery { level: Some(level), charging } => {
+                Some((level, charging))
+            }
+            _ => None,
+        })
+    }
 }
+
+/// How long the list waits for one gamepad report when it asks an open pad for its battery.
+/// At 120 reports a second (Bluetooth) one arrives within about 8 ms.
+pub const BATTERY_READ_MS: i32 = 30;
 
 /// The adapters the daemon has, and the last enumeration.
 pub struct PeripheralHub {
@@ -322,6 +393,9 @@ pub struct PeripheralHub {
     kept_writer: Arc<tokio::sync::Mutex<()>>,
     /// What Windows (or a test's fake) says about the person's keyboard and mouse.
     idle: Arc<dyn InputIdle>,
+    /// The last battery each open device reported (#566), served while a device read holds the
+    /// adapters so the list never waits.
+    batteries: std::sync::Mutex<BTreeMap<DeviceId, (u8, bool)>>,
 }
 
 /// The values kept for one device, and the adapter that read them.
@@ -534,11 +608,23 @@ impl PeripheralHub {
         idle: Arc<dyn InputIdle>,
     ) -> Self {
         // A file that does not parse, or has another format number, is copied aside to
-        // `peripheral-values.json.corrupt`, logged and ignored. Never fatal (#127).
-        let reads = kept_path
-            .as_deref()
-            .map(load_kept_values)
-            .unwrap_or_default();
+        // `peripheral-values.json.corrupt`, logged and ignored. Never fatal (#127). A file that
+        // exists but cannot be read is left alone and never written over (#626): the hub keeps
+        // its values in memory and has no path to save to.
+        let (reads, kept_path) = match kept_path {
+            Some(path) => match load_kept_values(&path) {
+                Ok(reads) => (reads, Some(path)),
+                Err(error) => {
+                    tracing::error!(
+                        path = %path.display(),
+                        error = %error,
+                        "peripheral-values.json exists but could not be read; it is left alone and nothing is written over it"
+                    );
+                    (BTreeMap::new(), None)
+                }
+            },
+            None => (BTreeMap::new(), None),
+        };
         Self {
             adapters: tokio::sync::Mutex::new(adapters),
             discovery: tokio::sync::Mutex::new(None),
@@ -551,6 +637,7 @@ impl PeripheralHub {
             kept_path,
             kept_writer: Arc::new(tokio::sync::Mutex::new(())),
             idle,
+            batteries: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -650,6 +737,48 @@ impl PeripheralHub {
         found
     }
 
+    /// The listed devices with their battery, for the ones that are open and whose adapter reads
+    /// it from the device's own input reports ([`Peripheral::battery`], #566). Nothing is sent
+    /// and nothing is opened: a device that is not open keeps no battery.
+    ///
+    /// The list never waits for a device: while a read or a write holds the adapters, the list
+    /// is answered at once with each device's last battery reading.
+    pub async fn with_batteries(&self, mut found: Vec<PeripheralInfo>) -> Vec<PeripheralInfo> {
+        let Ok(mut adapters) = self.adapters.try_lock() else {
+            let last = self.batteries.lock().unwrap_or_else(|e| e.into_inner());
+            for info in found.iter_mut() {
+                if let Some(&(level, charging)) = last.get(&info.id) {
+                    info.battery = Some(level);
+                    info.charging = Some(charging);
+                }
+            }
+            return found;
+        };
+        for info in found.iter_mut() {
+            if let Ok((index, _)) = owner_of(&mut adapters, &info.id).await {
+                // The adapter's own state, not the cached list's: the list is up to
+                // `DISCOVERY_CACHE` old.
+                if !adapters[index].is_connected() {
+                    self.batteries.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
+                    continue;
+                }
+                let reading = adapters[index].battery().await;
+                let mut last = self.batteries.lock().unwrap_or_else(|e| e.into_inner());
+                match reading {
+                    Some((level, charging)) => {
+                        info.battery = Some(level);
+                        info.charging = Some(charging);
+                        last.insert(info.id.clone(), (level, charging));
+                    }
+                    None => {
+                        last.remove(&info.id);
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// What the device has: its sections, its properties and their ranges.
     ///
     /// `describe` is metadata only, so no device is opened here.
@@ -657,6 +786,18 @@ impl PeripheralHub {
         let mut adapters = self.adapters.lock().await;
         let (_, schema) = owner_of(&mut adapters, device).await?;
         Ok(schema)
+    }
+
+    /// What the device has, as [`PeripheralHub::describe`] answers, and why its settings cannot
+    /// be reached over its connection when they cannot ([`Peripheral::settings_unavailable`]).
+    /// Both come from one hold of the adapters, so they agree. No device is opened.
+    pub async fn describe_reach(
+        &self,
+        device: &DeviceId,
+    ) -> Result<(PeripheralSchema, Option<&'static str>), AdapterError> {
+        let mut adapters = self.adapters.lock().await;
+        let (index, schema) = owner_of(&mut adapters, device).await?;
+        Ok((schema, adapters[index].settings_unavailable()))
     }
 
     /// The device's settings, read from the device now. This is the only path that touches a
@@ -838,11 +979,12 @@ impl PeripheralHub {
     /// It returns how many devices were read. A read is abandoned before it starts when input
     /// arrived while an earlier device was being read. Nothing on the view-open path calls this.
     pub async fn refresh_idle(&self, devices: &[DeviceId]) -> usize {
-        let needed: Vec<DeviceId> = devices
+        let due: Vec<DeviceId> = devices
             .iter()
             .filter(|device| self.due_for_background_read(device))
             .cloned()
             .collect();
+        let needed = self.background_readable(due).await;
         if needed.is_empty() {
             return 0;
         }
@@ -868,6 +1010,25 @@ impl PeripheralHub {
             }
         }
         read
+    }
+
+    /// The devices among these whose adapter allows background reads
+    /// ([`Peripheral::background_reads`]). A device no adapter owns is dropped too. Metadata
+    /// only: `describe` opens nothing.
+    pub async fn background_readable(&self, devices: Vec<DeviceId>) -> Vec<DeviceId> {
+        if devices.is_empty() {
+            return devices;
+        }
+        let mut adapters = self.adapters.lock().await;
+        let mut readable = Vec::with_capacity(devices.len());
+        for device in devices {
+            if let Ok((index, _)) = owner_of(&mut adapters, &device).await {
+                if adapters[index].background_reads() {
+                    readable.push(device);
+                }
+            }
+        }
+        readable
     }
 
     /// Writes the kept values to their file, when the hub has one. A failed save is a warning:
@@ -967,6 +1128,18 @@ impl PeripheralHub {
         result.map(|_| ())
     }
 
+    /// Closes every device an access was applied to in this run, without touching the saved
+    /// access. A run that applied none reaches no adapter: safe start at boot (#577).
+    pub async fn close_applied(&self) {
+        let applied: Vec<DeviceId> =
+            self.reads_applied.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        for device in applied {
+            if let Err(error) = self.apply(&device, PeripheralAccess::default()).await {
+                tracing::debug!(device = %device, error = %error, "safe start could not close a peripheral");
+            }
+        }
+    }
+
     /// Applies the access to a device: opens it when reads are on, closes it when they are
     /// off, and follows the access with the adapter's write gate.
     ///
@@ -1021,6 +1194,61 @@ async fn owner_of(
     Err(AdapterError::UnknownDevice(device.clone()))
 }
 
+/// One sentence for a device the adapters no longer see, on the read path as on the write
+/// path. The caller that knows the display name passes it in; otherwise the generic name is
+/// used, so the two paths cannot disagree (#572).
+pub fn no_longer_there(name: &str) -> String {
+    format!("{name} is no longer there. Connect it again, then pick it from the list.")
+}
+
+/// What a person is told when a device fails them: what happened and what they can do. An
+/// adapter's refusal is already written for them; the technical text of a link failure goes to
+/// the log, where the caller puts it.
+pub fn user_words(error: &AdapterError) -> String {
+    user_words_with(error, &canvas_diag::scrub::Scrubber::from_env())
+}
+
+/// The same words, with the scrubber supplied: a test can pass a fake profile (F4).
+pub fn user_words_with(error: &AdapterError, scrubber: &canvas_diag::scrub::Scrubber) -> String {
+    match error {
+        // A `Protocol` error used to be printed verbatim. An adapter's refusal may be written
+        // for a person, but a link failure carries raw technical text (#572). Keep the sentence
+        // only when it is already plain; otherwise give the same next step as the other arms.
+        AdapterError::Protocol(message) => {
+            if plain_sentence(message) {
+                // A device sentence can still name a profile path or a serial (F4).
+                crate::api::scrub_errors::scrub_error_text(scrubber, message)
+            } else {
+                "The device did not answer as expected. Check that it is connected and press Read again."
+                    .to_string()
+            }
+        }
+        AdapterError::Unsupported(message) => (*message).to_string(),
+        AdapterError::NotConnected => "The device is not connected. Check that it is switched on and \
+            plugged in or paired, then press Read again."
+            .to_string(),
+        AdapterError::UnknownDevice(_) => no_longer_there("The device"),
+        // A write carries its own sentence through the `Io` wrapper (see `write_failure`).
+        // Other link and zone failures get the same plain words on a read as on a write.
+        AdapterError::Io(_) | AdapterError::Zone { .. } => {
+            canvas_adapters::write_failure::write_words(error).map(str::to_string).unwrap_or_else(|| {
+                "The device stopped answering. Check that it is switched on and connected, then press Read again."
+                    .to_string()
+            })
+        }
+    }
+}
+
+/// True when a `Protocol` message is already a sentence a person can act on. A technical line
+/// (`protocol:`, hex bytes, ids) goes only to the log; the caller gets the plain next step.
+fn plain_sentence(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    if lower.starts_with("protocol:") || lower.starts_with("io:") {
+        return false;
+    }
+    message.contains(' ') && message.ends_with(['.', '?', '!'])
+}
+
 /// True when the error means the device is gone or the link failed, not that the request was
 /// wrong.
 fn device_failure(error: &AdapterError) -> bool {
@@ -1047,9 +1275,9 @@ fn keep_unusable_copy(path: &Path) {
 /// Reads the kept values file. A missing file has nothing kept. One that does not parse, or has
 /// another [`KEPT_FORMAT`], is copied aside, logged and ignored, never fatal (#127). The adapter
 /// version is not part of the check: an app update keeps the values.
-fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
-    let Some(bytes) = crate::paths::read_optional(path) else {
-        return BTreeMap::new();
+fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
+    let Some(bytes) = crate::paths::read_checked(path)? else {
+        return Ok(BTreeMap::new());
     };
     let file: KeptValuesFile = match serde_json::from_slice(&bytes) {
         Ok(file) => file,
@@ -1060,7 +1288,7 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
                 "peripheral-values.json did not parse; the kept peripheral values are ignored"
             );
             keep_unusable_copy(path);
-            return BTreeMap::new();
+            return Ok(BTreeMap::new());
         }
     };
     if file.format != KEPT_FORMAT {
@@ -1071,9 +1299,10 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
             "peripheral-values.json has another format; its values are ignored"
         );
         keep_unusable_copy(path);
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
-    file.devices
+    Ok(file
+        .devices
         .into_iter()
         .map(|(id, values)| {
             (
@@ -1086,7 +1315,7 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
                 },
             )
         })
-        .collect()
+        .collect())
 }
 
 /// Starts the background refresh (#127): every second, it reads a device whose kept values are
@@ -1101,6 +1330,10 @@ pub fn start_idle_refresh(app: Arc<App>) {
             if app.shutting_down.load(std::sync::atomic::Ordering::SeqCst) != 0 {
                 return;
             }
+            // A run that turned safe late reads nothing more (#577).
+            if crate::scenes::safe_mode(&app) {
+                continue;
+            }
             let saved: Vec<DeviceId> = {
                 let store = app.store.read().await;
                 store
@@ -1111,8 +1344,11 @@ pub fn start_idle_refresh(app: Arc<App>) {
                     .map(|(id, _)| DeviceId(id.clone()))
                     .collect()
             };
-            let wanted: Vec<DeviceId> =
+            let due: Vec<DeviceId> =
                 saved.into_iter().filter(|id| app.peripherals.due_for_background_read(id)).collect();
+            // A device whose adapter opts out (the X6, #567) is never due: it is dropped here, so
+            // the loop does not enumerate every pass for a device it will not read.
+            let wanted = app.peripherals.background_readable(due).await;
             if wanted.is_empty() {
                 continue;
             }
@@ -1158,6 +1394,24 @@ mod tests {
     use super::*;
     use canvas_proto::peripheral::{PeripheralInfo, PeripheralKind, PeripheralSchema};
 
+    #[test]
+    fn a_plain_device_sentence_is_fully_scrubbed() {
+        let scrubber = canvas_diag::scrub::Scrubber::new(
+            Some(concat!("C:\\", "Use", "rs\\Alice").into()),
+            Some("Alice".into()),
+            None,
+        );
+        let error = AdapterError::Protocol(concat!(
+            "could not read openrgb:SERIAL-42 from C:\\",
+            "Use",
+            "rs\\Alice\\device.json."
+        ).to_string());
+        let words = user_words_with(&error, &scrubber);
+        assert!(!words.to_ascii_lowercase().contains("alice"), "{words}");
+        assert!(!words.contains("SERIAL-42"), "{words}");
+        assert_eq!(words.matches("the device").count(), 1, "{words}");
+    }
+
     /// A peripheral that is never opened for real: it takes the sink the daemon gives it, calls
     /// it on a thread of its own and then keeps the read open, so the test can cancel the read
     /// while the sink is still at the hook.
@@ -1195,6 +1449,8 @@ mod tests {
 
         async fn discover(&mut self) -> Result<Vec<PeripheralInfo>, AdapterError> {
             Ok(vec![PeripheralInfo {
+                battery: None,
+                charging: None,
                 id: self.id.clone(),
                 name: "Held Mouse".into(),
                 vendor: "fake".into(),
@@ -1250,12 +1506,34 @@ mod tests {
         }
     }
 
+    #[async_trait::async_trait]
     impl Peripheral for HeldPeripheral {
         fn set_config_writes(&mut self, _on: bool) {}
 
         fn set_read_sink(&mut self, sink: Option<ReadSink>) {
             *self.sink.lock().unwrap() = sink;
         }
+
+        async fn battery(&mut self) -> Option<(u8, bool)> {
+            Some((77, false))
+        }
+    }
+
+    /// #566: a list made while a device read holds the adapters does not wait for it, and it
+    /// still shows the battery the device last reported.
+    #[tokio::test]
+    async fn a_list_during_a_device_read_answers_at_once_with_the_last_battery_566() {
+        let id = DeviceId("held:battery".into());
+        let hub = PeripheralHub::new(vec![Box::new(HeldPeripheral::new(id.clone()))]);
+        hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+        let found = hub.discover().await;
+        assert_eq!(hub.with_batteries(found.clone()).await[0].battery, Some(77));
+
+        let _read = hub.adapters.lock().await; // what a device read holds
+        let during = tokio::time::timeout(Duration::from_secs(1), hub.with_batteries(found))
+            .await
+            .expect("the list does not wait for the device read");
+        assert_eq!(during[0].battery, Some(77), "the last reading is served");
     }
 
     /// The check of the flag and the write of the stage are one step: a report that arrives after
@@ -1444,6 +1722,19 @@ mod tests {
         assert_eq!(file.access(&DeviceId("fake:two".into())), PeripheralAccess::default());
     }
 
+    /// A both-off access is what a device that is not in the file already has, so it stores no
+    /// entry (#684).
+    #[test]
+    fn a_both_off_access_removes_the_entry_instead_of_storing_it() {
+        let mut file = PeripheralsFile::default();
+        let device = DeviceId("fake:one".into());
+        file.set(&device, PeripheralAccess { reads: true, writes: false });
+        assert!(file.peripherals.contains_key(&device.0));
+        file.set(&device, PeripheralAccess { reads: false, writes: false });
+        assert!(!file.peripherals.contains_key(&device.0), "a both-off set leaves no entry");
+        assert_eq!(file.access(&device), PeripheralAccess::default());
+    }
+
     #[test]
     fn the_file_round_trips_through_json() {
         let mut file = PeripheralsFile::default();
@@ -1549,5 +1840,23 @@ mod tests {
             "the file holds the newer values"
         );
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// #572: the one user-facing helper gives a whole sentence for a zone or link failure. The
+    /// device id, the zone number and the adapter's reason stay in the log, where `adapter_failure`
+    /// puts them.
+    #[test]
+    fn a_zone_failure_is_told_in_plain_words_by_the_shared_helper() {
+        let words = user_words(&AdapterError::Zone {
+            device: DeviceId("8bitdo-ultimate2:2dc8".into()),
+            zone: 3,
+            reason: "reply 0x81 failed crc".into(),
+        });
+        assert_eq!(
+            words,
+            "The device stopped answering. Check that it is switched on and connected, then press Read again."
+        );
+        assert!(!words.contains("2dc8") && !words.contains("0x81"), "{words}");
+        assert!(words.starts_with(char::is_uppercase), "{words}");
     }
 }

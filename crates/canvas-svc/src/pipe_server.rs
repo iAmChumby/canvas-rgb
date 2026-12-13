@@ -13,6 +13,12 @@
 //!    connection closes.
 //! 3. Every rejection is logged with the client's PID and session.
 //!
+//! At most [`MAX_CLIENTS`] connections are served at once; one over the cap is refused with
+//! `service_unavailable` and closed. Every read is bounded (#629): the first frame must finish
+//! within [`FIRST_FRAME_TIMEOUT`] of connect, each later frame within [`FRAME_TIMEOUT`] of its
+//! first byte, and a later frame may wait at most [`IDLE_TIMEOUT`] for that first byte. A
+//! connection that misses its bound is closed and logged with its PID and session.
+//!
 //! Two requests are stricter than the rest: `InstallUpdate` and `DaemonQuitting` are accepted
 //! only from the daemon this service launched, and are refused while no daemon runs (see
 //! [`admit_daemon`]). `DaemonQuitting` says the daemon is leaving on purpose, so the service
@@ -34,7 +40,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use windows_sys::Win32::Foundation::{LocalFree, FALSE, HANDLE};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
@@ -46,6 +52,22 @@ pub const PIPE_NAME_ENV: &str = "CANVAS_RGB_PIPE_NAME";
 /// SYSTEM: full control. Interactive user (S-1-5-4): read and write only.
 pub const PIPE_SDDL: &str = "D:(A;;GA;;;SY)(A;;GRGW;;;S-1-5-4)";
 const SDDL_REVISION_1: u32 = 1;
+
+/// The most clients served at once (#629). The daemon keeps one heartbeat connection open
+/// and opens one per fan poll or API request, so a handful are in use at any time; the rest
+/// is headroom. A client over the cap is refused, never queued, so its pipe instance is
+/// closed at once instead of piling up to the OS instance limit.
+pub const MAX_CLIENTS: usize = 32;
+/// From connect to the last byte of the first frame, which must be `Hello` (#629). A client
+/// that sends nothing, or half a frame, is closed after this.
+pub const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// From a frame's first byte to its last, after the first frame (#629). A local pipe moves a
+/// whole `MAX_FRAME` well inside this.
+pub const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+/// Between frames, after the first (#629). The daemon's heartbeat connection sends one every
+/// `HEARTBEAT_INTERVAL_MS` (1 s) and every other client opens a connection per request, so
+/// this is sixty times the shortest real gap. A connection quiet for longer is closed.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn pipe_name() -> String {
     std::env::var(PIPE_NAME_ENV).unwrap_or_else(|_| PIPE_NAME.to_string())
@@ -241,11 +263,16 @@ pub fn create_instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
 }
 
 /// Serves requests forever on `first` and on new instances created after each connect.
-/// `peers` builds the OS probe for each connection.
+/// `peers` builds the OS probe for each connection. At most [`MAX_CLIENTS`] connections are
+/// served at once; each frame read is bounded (see [`FIRST_FRAME_TIMEOUT`], [`FRAME_TIMEOUT`]
+/// and [`IDLE_TIMEOUT`]) so a client that goes quiet cannot hold an instance forever (#629).
 pub async fn serve(core: Arc<Mutex<Core>>, name: String, first: NamedPipeServer, peers: PeerFactory) -> io::Result<()> {
     // Heartbeats are stamped on arrival, off the core lock, so a slow fan write (which holds
     // the lock) cannot age a heartbeat (#129). Grabbed once before anything can block.
     let heartbeats = core.lock().await.daemon.shared_heartbeats();
+    // One permit per served connection, shared by every connection; a permit is held for
+    // the connection's whole life and given back when `handle_client` returns (#629).
+    let permits = Arc::new(Semaphore::new(MAX_CLIENTS));
     let mut server = first;
     loop {
         server.connect().await?;
@@ -260,7 +287,13 @@ pub async fn serve(core: Arc<Mutex<Core>>, name: String, first: NamedPipeServer,
         };
         let connected = std::mem::replace(&mut server, next);
         let peer = peers(&connected);
-        tokio::spawn(handle_client(connected, Arc::clone(&core), peer, Arc::clone(&heartbeats)));
+        tokio::spawn(handle_client(
+            connected,
+            Arc::clone(&core),
+            peer,
+            Arc::clone(&heartbeats),
+            Arc::clone(&permits),
+        ));
     }
 }
 
@@ -308,14 +341,40 @@ async fn install_update(
     }
 }
 
+/// Reads exactly `buf` from `pipe` before `deadline`. A read that would finish later is a
+/// `TimedOut` error; the caller closes the connection.
+async fn read_before(pipe: &mut NamedPipeServer, buf: &mut [u8], deadline: tokio::time::Instant) -> io::Result<()> {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    match tokio::time::timeout(left, pipe.read_exact(buf)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(io::Error::new(io::ErrorKind::TimedOut, "the pipe frame did not finish within its bound")),
+    }
+}
+
+/// Logs a frame read that ended before the frame did. A timeout is a rejection and names the
+/// client; a broken pipe is the client leaving, which the read loop already handles.
+fn log_frame_read(who: &Admitted, e: &io::Error) {
+    if e.kind() == io::ErrorKind::TimedOut {
+        tracing::warn!(
+            pid = who.pid,
+            session = who.session,
+            "closing a pipe client: its frame did not finish in time"
+        );
+    }
+}
+
 /// Admits one client, then reads requests from it until it disconnects. The first message must
 /// be `Hello`. `heartbeats` is the shared clock a heartbeat stamps on arrival, off the core
-/// lock.
+/// lock. `permits` caps the connections served at once (#629); the permit is held until this
+/// returns, and a client that cannot get one is refused after it is admitted, so the log line
+/// carries its pid and session like every other rejection.
 pub async fn handle_client(
     mut pipe: NamedPipeServer,
     core: Arc<Mutex<Core>>,
     peer: Box<dyn PeerProbe>,
     heartbeats: Arc<std::sync::Mutex<HeartbeatClock>>,
+    permits: Arc<Semaphore>,
 ) {
     let launched = core.lock().await.daemon.daemon_pid();
     let who = match admit(peer.as_ref(), launched) {
@@ -331,12 +390,62 @@ pub async fn handle_client(
             return;
         }
     };
+    // The cap is checked after admission so the refusal names the client, and the permit is
+    // held for the whole connection: the OS instance count stays at most MAX_CLIENTS (#629).
+    let _permit = match permits.try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => {
+            tracing::warn!(
+                pid = who.pid,
+                session = who.session,
+                limit = MAX_CLIENTS,
+                "refused a pipe client: the pipe server is at its client limit"
+            );
+            let _ = write_response(
+                &mut pipe,
+                &error(
+                    error_codes::SERVICE_UNAVAILABLE,
+                    format!("the pipe server is at its client limit ({MAX_CLIENTS})"),
+                ),
+            )
+            .await;
+            return;
+        }
+    };
     tracing::debug!(pid = who.pid, session = who.session, "admitted a pipe client");
+    let connected = tokio::time::Instant::now();
     let mut greeted = false;
     let mut logged_foreign_beat = false;
     loop {
+        // Wait for a frame to start. The first frame has one bound from connect to its
+        // last byte; later frames may wait up to IDLE_TIMEOUT for their first byte.
+        let wait = if greeted {
+            IDLE_TIMEOUT
+        } else {
+            FIRST_FRAME_TIMEOUT.saturating_sub(connected.elapsed())
+        };
         let mut prefix = [0u8; 4];
-        if pipe.read_exact(&mut prefix).await.is_err() {
+        match tokio::time::timeout(wait, pipe.read_exact(&mut prefix[..1])).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => return,
+            Err(_) => {
+                tracing::warn!(
+                    pid = who.pid,
+                    session = who.session,
+                    waited_ms = wait.as_millis() as u64,
+                    "closing a pipe client: no frame came in time"
+                );
+                return;
+            }
+        }
+        // The rest of this frame: from its first byte to its last.
+        let deadline = if greeted {
+            tokio::time::Instant::now() + FRAME_TIMEOUT
+        } else {
+            connected + FIRST_FRAME_TIMEOUT
+        };
+        if let Err(e) = read_before(&mut pipe, &mut prefix[1..], deadline).await {
+            log_frame_read(&who, &e);
             return;
         }
         let len = match decode_len(prefix) {
@@ -348,8 +457,11 @@ pub async fn handle_client(
             }
         };
         let mut body = vec![0u8; len];
-        if len > 0 && pipe.read_exact(&mut body).await.is_err() {
-            return;
+        if len > 0 {
+            if let Err(e) = read_before(&mut pipe, &mut body, deadline).await {
+                log_frame_read(&who, &e);
+                return;
+            }
         }
         let request = decode_body::<PipeRequest>(&body);
         if !greeted {
@@ -402,6 +514,33 @@ pub async fn handle_client(
                             session = ?rejected.session,
                             reason = %rejected.reason,
                             "refused DaemonQuitting: the client is not the launched daemon in the console session"
+                        );
+                        error(error_codes::UNAUTHORIZED, rejected.reason)
+                    }
+                }
+            }
+            Ok(PipeRequest::EnterSafeStart) | Ok(PipeRequest::LeaveSafeStart) => {
+                // #577: only the daemon this service launched may change its own start mode.
+                // The same pid check as `DaemonQuitting` (a daemon from another install, or a
+                // console client while no daemon runs, must not be able to do it).
+                let what = if matches!(request, Ok(PipeRequest::EnterSafeStart)) {
+                    "EnterSafeStart"
+                } else {
+                    "LeaveSafeStart"
+                };
+                // One lock for the check and the change: the daemon the check admitted is
+                // the one the change kills, with no tick in between.
+                let mut guard = core.lock().await;
+                let launched = guard.daemon.daemon_pid();
+                let readmit = admit_daemon(peer.as_ref(), launched, what);
+                match readmit {
+                    Ok(_) => guard.handle(request.unwrap(), Instant::now()),
+                    Err(rejected) => {
+                        tracing::warn!(
+                            pid = ?rejected.pid,
+                            session = ?rejected.session,
+                            reason = %rejected.reason,
+                            "refused a safe-start mode change: the client is not the launched daemon"
                         );
                         error(error_codes::UNAUTHORIZED, rejected.reason)
                     }
@@ -532,6 +671,18 @@ pub(crate) mod tests {
         }
     }
 
+    /// True when the server closes `client` before `guard`. The guard is a hang guard, far above
+    /// every production bound: the verdict is "the server closed it", never "it took this long".
+    /// The clock is real because tokio's paused clock is process-wide, and a paused test beside
+    /// any other test in this binary freezes theirs too.
+    async fn closed_within(client: &mut NamedPipeClient, guard: Duration) -> bool {
+        let mut byte = [0u8; 1];
+        match tokio::time::timeout(guard, client.read(&mut byte)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => true,
+            Ok(Ok(_)) | Err(_) => false,
+        }
+    }
+
     /// Opens a client on the pipe, retrying while the server is still coming up.
     async fn connect(name: &str) -> NamedPipeClient {
         let end = Instant::now() + Duration::from_secs(10);
@@ -633,7 +784,7 @@ pub(crate) mod tests {
             PipeRequest::SetHeaderMode { header: "sys_fan1".into(), mode: FanMode::Fixed { percent: 45 } },
             PipeRequest::SetHeaderMode { header: "sys_fan1".into(), mode: curve.clone() },
             PipeRequest::PutProfile {
-                profile: FanProfile { name: "Quiet".into(), headers: BTreeMap::from([("sys_fan2".into(), curve)]) },
+                profile: FanProfile { rev: 0, name: "Quiet".into(), headers: BTreeMap::from([("sys_fan2".into(), curve)]) },
             },
             PipeRequest::SetProfile { name: "Quiet".into() },
             PipeRequest::PutFanConfig { config: FansFile::default() },
@@ -823,6 +974,76 @@ pub(crate) mod tests {
         assert!(closed(&mut client).await, "the pipe closes when the first message is not Hello");
     }
 
+    // ---- #629: a client that never finishes a frame, or too many clients ----
+
+    /// The test's own hang guard, far above every production bound, so the verdict is "the
+    /// server closed it" and never "the machine was slow".
+    const GUARD: Duration = Duration::from_secs(60);
+
+    /// #629: a client that connects and sends nothing must be closed, or it holds a pipe
+    /// instance forever and the daemon, CLI and tray get "pipe busy".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_sends_nothing_is_closed_at_the_first_frame_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("idle-first");
+        let first = create_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let mut client = connect(&name).await;
+        assert!(
+            closed_within(&mut client, GUARD).await,
+            "a client that sent nothing stayed connected past the first-frame bound"
+        );
+    }
+
+    /// #629: a client that sends half a frame must be closed too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_half_frame_is_closed_at_the_frame_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("half-frame");
+        let first = create_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let mut client = connect(&name).await;
+        // Two of the four length bytes: the frame has started and will never finish.
+        client.write_all(&[0x40, 0x00]).await.unwrap();
+        client.flush().await.unwrap();
+        assert!(
+            closed_within(&mut client, GUARD).await,
+            "a half frame stayed connected past the frame bound"
+        );
+    }
+
+    /// #629: with every client slot held, one more client is refused (not queued), and a
+    /// client that holds a slot is still served.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_over_the_cap_is_refused_and_a_served_client_keeps_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("client-cap");
+        let first = create_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+
+        // Fill every slot with a greeted connection that then sits idle.
+        let mut holders = Vec::new();
+        for _ in 0..MAX_CLIENTS {
+            let mut client = connect(&name).await;
+            greet(&mut client).await;
+            holders.push(client);
+        }
+
+        // One over the cap is refused before it sends anything.
+        let mut refused = connect(&name).await;
+        let response = read_response(&mut refused).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, message } if code == error_codes::SERVICE_UNAVAILABLE && message.contains("client limit")),
+            "{response:?}"
+        );
+
+        // A client that holds a slot is still served.
+        assert_eq!(round_trip(&mut holders[0], &PipeRequest::Heartbeat).await, PipeResponse::Ok);
+    }
+
     // ---- InstallUpdate over a real pipe, on the update fakes (#43) ----
 
     /// A probe whose console session the test can move after the client has connected, and whose
@@ -1008,6 +1229,106 @@ pub(crate) mod tests {
             1,
             "the daemon that quit was started again"
         );
+    }
+
+    // ---- safe-start mode changes over a real pipe (#577 section 6) ----
+
+    /// While no daemon runs, any console client is admitted for ordinary requests. It must not
+    /// be able to change the start mode: that would flip the fans of a daemon that is starting.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_safe_start_mode_change_from_another_client_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, processes) = test_core_with_processes(dir.path().to_path_buf());
+        core.daemon.start(Instant::now());
+        processes.exit_last_with(SESSION_END_CODE);
+        core.daemon.tick(Instant::now());
+        assert_eq!(core.daemon.daemon_pid(), None, "the relaunch is held after the session end");
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("safe-refused");
+        let first = create_instance(&name, true).unwrap();
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        let response = round_trip(&mut client, &PipeRequest::LeaveSafeStart).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        assert_eq!(core.lock().await.daemon.start_decision().0, canvas_proto::api::SafeStartMode::Normal);
+    }
+
+    /// The launched daemon may leave safe start. The service kills it on purpose and relaunches
+    /// it; no `DaemonQuitting` is sent, so the relaunch cannot be blocked by the quitting flag.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_launched_daemon_may_leave_safe_start_and_is_relaunched() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let (mut core, processes) = test_core_with_processes(home.clone());
+        let state = crate::safe_start::Persisted {
+            unclean_streak: 2,
+            mode: canvas_proto::api::SafeStartMode::Safe,
+            reason: Some(canvas_proto::api::SafeStartReason::CrashLoop),
+            since: Some("t0".into()),
+            ..Default::default()
+        };
+        crate::safe_start::save(&home, &state).unwrap();
+        core.daemon.set_book(crate::safe_start::Book::open(&home, crate::safe_start::load(&home, |_| true), |_| true));
+        core.daemon.start(Instant::now());
+        let daemon = core.daemon.daemon_pid().unwrap();
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("safe-leave");
+        let first = create_instance(&name, true).unwrap();
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        assert_eq!(round_trip(&mut client, &PipeRequest::LeaveSafeStart).await, PipeResponse::Ok);
+
+        let guard = core.lock().await;
+        assert_eq!(processes.spawns().len(), 2, "the daemon was relaunched once");
+        assert_eq!(guard.daemon.start_decision().0, canvas_proto::api::SafeStartMode::Normal);
+        let saved = crate::safe_start::load(&home, |_| true).persisted;
+        assert_eq!(saved.unclean_streak, 0, "a leave resets the streak");
+        assert_eq!(saved.mode, canvas_proto::api::SafeStartMode::Normal);
+        drop(guard);
+
+        // The new daemon is supervised normally: a crash relaunches it (no quitting block).
+        processes.exit_last();
+        core.lock().await.daemon.tick(Instant::now() + Duration::from_secs(1));
+        assert_eq!(processes.spawns().len(), 3, "the relaunch was blocked by DaemonQuitting");
+    }
+
+    /// "Start in safe start" from Help & About arrives as `EnterSafeStart`: the same planned
+    /// relaunch, but the persisted choice is `UserChose` and the streak is kept.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_launched_daemon_may_enter_safe_start_and_is_relaunched() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        let (mut core, processes) = test_core_with_processes(home.clone());
+        let state = crate::safe_start::Persisted {
+            unclean_streak: 2,
+            mode: canvas_proto::api::SafeStartMode::Normal,
+            reason: None,
+            since: None,
+            ..Default::default()
+        };
+        crate::safe_start::save(&home, &state).unwrap();
+        core.daemon.set_book(crate::safe_start::Book::open(&home, crate::safe_start::load(&home, |_| true), |_| true));
+        core.daemon.start(Instant::now());
+        let daemon = core.daemon.daemon_pid().unwrap();
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("safe-enter");
+        let first = create_instance(&name, true).unwrap();
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        assert_eq!(round_trip(&mut client, &PipeRequest::EnterSafeStart).await, PipeResponse::Ok);
+
+        let guard = core.lock().await;
+        assert_eq!(processes.spawns().len(), 2, "the daemon was relaunched once");
+        assert_eq!(guard.daemon.start_decision().0, canvas_proto::api::SafeStartMode::Safe);
+        let saved = crate::safe_start::load(&home, |_| true).persisted;
+        assert_eq!(saved.unclean_streak, 2, "an enter keeps the streak");
+        assert_eq!(saved.reason, Some(canvas_proto::api::SafeStartReason::UserChose));
     }
 
     #[test]

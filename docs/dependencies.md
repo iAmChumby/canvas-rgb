@@ -93,6 +93,18 @@ started, `approved (YYYY-MM-DD)` for a dependency Luke approved later, and
 `pending approval` for one that has not been approved yet. Only a status that starts with
 `approved` is an approval: `pending approval` is a request, and the checks fail on it.
 
+## Build-only tools
+
+These tools are installed in CI and by developers, never linked into the app. They have no row in
+the generated tables below: `tools/generate-dependency-ledger.ps1` rebuilds those tables from the
+manifests, so a tool installed with `cargo install` is recorded here instead.
+
+| Tool | Kind | Version | Licence | Status |
+| --- | --- | --- | --- | --- |
+| cargo-about | cargo install, CI/build only | 0.9.3 | MIT OR Apache-2.0 | approved (2026-11-26) |
+
+cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, approved 2026-11-05).
+
 <!-- ledger:begin -->
 
 ### Rust: direct dependencies
@@ -106,6 +118,7 @@ started, `approved (YYYY-MM-DD)` for a dependency Luke approved later, and
 | bytes | rust, prod | 1.12.1 | MIT | approved (baseline 2026-11-05) |
 | canvas-adapters | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
 | canvas-client | rust, prod | 0.17.0 | Apache-2.0 | approved (2026-11-06) |
+| canvas-diag | rust, prod | 0.20.0 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
 | canvas-core | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
 | canvas-effects | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
 | canvas-html | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
@@ -162,7 +175,7 @@ started, `approved (YYYY-MM-DD)` for a dependency Luke approved later, and
 | @fontsource-variable/schibsted-grotesk | npm, prod | 5.3.0 | OFL-1.1 | approved (baseline 2026-11-05) |
 | @lezer/highlight | npm, prod | 1.2.5 | MIT | approved (baseline 2026-11-05) |
 | @phosphor-icons/react | npm, prod | 2.1.10 | MIT | approved (baseline 2026-11-05) |
-| @tauri-apps/cli | npm, prod | 2.12.4 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
+| @tauri-apps/cli | npm, prod | 2.12.6 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | @testing-library/dom | npm, dev | 10.4.2 | MIT | approved (baseline 2026-11-05) |
 | @testing-library/react | npm, dev | 16.3.3 | MIT | approved (baseline 2026-11-05) |
 | @types/node | npm, dev | 26.6.6 | MIT | approved (baseline 2026-11-05) |
@@ -176,7 +189,7 @@ started, `approved (YYYY-MM-DD)` for a dependency Luke approved later, and
 | react | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | react-dom | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | sonner | npm, prod | 2.0.8 | MIT | approved (2026-11-05) |
-| typescript | npm, dev | 7.0.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| typescript | npm, dev | 5.9.3 | Apache-2.0 | approved (baseline 2026-11-05) |
 | vitest | npm, dev | 5.1.0 | MIT | approved (baseline 2026-11-05) |
 
 ### npm: packages with an install script

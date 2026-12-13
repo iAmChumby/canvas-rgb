@@ -291,12 +291,15 @@ pub fn no_record(run: &str) -> String {
 /// Reads the record's file, with no check of the run id: `Ok(None)` when it is not there.
 fn read_file(run: &str) -> Result<Option<RunRecord>, String> {
     let path = record_path(run);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    // The record is a file under the user's home, so it goes through the daemon's one read
+    // path: a file over the cap is refused before it is read, and a read error is never
+    // treated as a missing record (#626, #635, #656).
+    let bytes = match crate::paths::read_checked(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
         Err(e) => return Err(format!("the run record at {} cannot be read: {e}", path.display())),
     };
-    serde_json::from_str::<RunRecord>(&text)
+    serde_json::from_slice::<RunRecord>(&bytes)
         .map(Some)
         .map_err(|e| format!("the run record at {} cannot be read: {e}", path.display()))
 }
@@ -323,16 +326,9 @@ pub fn save_scene_copy(run: &str, scene: &serde_json::Value) -> Result<PathBuf, 
     Ok(path)
 }
 
-/// A 64-bit FNV-1a hash of some text: a stable name for a copy, so two copies of different
-/// content never share a file and a copy is never written over.
-fn fnv1a(text: &str) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in text.bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
+/// The FNV-1a lives in [`crate::faults::fnv1a`] now (#580 R7): the same stable hash names a run's
+/// copies and a hardware note's dismissal key.
+use crate::faults::fnv1a;
 
 /// `text` as a piece of a file name: at most 40 of `A-Z a-z 0-9 - _`, anything else an `_`.
 /// A copy's name starts with its hash, so no piece can make a Windows device name.

@@ -146,6 +146,7 @@ fn the_counter_counts_an_allocation() {
 fn a_frame_of_the_compositor_allocates_nothing() {
     let devices = vec![device()];
     let stack = Stack {
+        rev: 0,
         id: "stack:Budget".into(),
         layers: vec![layer("l1"), layer("l2")],
     };
@@ -180,6 +181,7 @@ fn a_frame_of_the_compositor_allocates_nothing() {
 fn a_per_led_read_of_a_mixed_stack_allocates_nothing() {
     let devices = vec![device()];
     let stack = Stack {
+        rev: 0,
         id: "stack:Budget".into(),
         layers: vec![layer("l1"), layer("l2")],
     };
@@ -238,7 +240,7 @@ fn cost_of_a_240_led_strip_with_eight_layers() {
         layer.effect = if i % 2 == 0 { "gradient".into() } else { "cell".into() };
         layers.push(layer);
     }
-    let stack = Stack { id: "stack:Cost".into(), layers };
+    let stack = Stack { rev: 0, id: "stack:Cost".into(), layers };
     let leaves: LeafBuilder = Arc::new(|id: &str| {
         let column = id == "gradient";
         Ok(Box::new(Gradient { column }) as Box<dyn Effect>)
@@ -305,7 +307,7 @@ fn cost_of_six_240_led_strips_with_eight_layers() {
         layer.effect = if i % 2 == 0 { "gradient".into() } else { "cell".into() };
         layers.push(layer);
     }
-    let stack = Stack { id: "stack:Cost6".into(), layers };
+    let stack = Stack { rev: 0, id: "stack:Cost6".into(), layers };
     let leaves: LeafBuilder = Arc::new(|id: &str| {
         let column = id == "gradient";
         Ok(Box::new(Gradient { column }) as Box<dyn Effect>)

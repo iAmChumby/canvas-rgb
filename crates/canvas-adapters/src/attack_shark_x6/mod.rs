@@ -99,7 +99,7 @@
 //! The test mouse sleeps after half a minute (its own setting) and a sleeping mouse cannot be
 //! reached over the dongle: every read comes back with the grant refused (`0x00`), and the
 //! vendor app shows "Device Sleep!" and retries (research 3.3). That is not a protocol failure,
-//! so it gets its own error: [`ASLEEP`], "the mouse is asleep: move it and try again".
+//! so it gets its own error: [`ASLEEP`], "The mouse is asleep. Move it, then try again."
 //!
 //! Before it gives up, the adapter waits for the mouse to wake: it watches COL03 for the
 //! mouse's own events for up to five seconds (the vendor app's own retry budget per command)
@@ -132,6 +132,7 @@ use canvas_proto::traits::AdapterError;
 pub mod codec;
 pub(crate) mod hid_cache;
 
+use crate::link::io_failure;
 use self::codec::{Event, Kind, LightChange};
 
 // The peripheral types and the `PeripheralAdapter` trait live in the spine
@@ -153,6 +154,10 @@ pub const PRODUCT_NAME: &str = "2.4G Wireless Device";
 pub const MANUFACTURER: &str = "Beken";
 /// The name of the product canvas-rgb shows.
 pub const DISPLAY_NAME: &str = "Attack Shark X6";
+
+/// The device this adapter drives itself, for the Help checklist (#580 R10). The name is the one
+/// its device info reports.
+pub const SUPPORTED: &[(&str, u16, u16)] = &[(DISPLAY_NAME, VENDOR_ID, PRODUCT_ID)];
 
 /// The usage page of the configuration collection (COL04): vendor defined.
 pub const CONFIG_USAGE_PAGE: u16 = 0x000B;
@@ -179,7 +184,17 @@ const GRANT_ATTEMPTS: u32 = 2;
 /// it over the dongle (research 3.3: "A sleeping mouse cannot receive config over the dongle;
 /// the vendor UI shows `sleep_device_text` ("Device Sleep!") and retries"). The daemon shows a
 /// protocol message as it is, so this reaches the user word for word.
-pub const ASLEEP: &str = "the mouse is asleep: move it and try again";
+pub const ASLEEP: &str = "The mouse is asleep. Move it, then try again.";
+
+/// A read the mouse answered no part of.
+const NOTHING_READ: &str =
+    "The mouse did not answer, so its settings were not read. Move it to wake it, then press Read again.";
+
+/// Windows would not open the receiver: why goes to the log.
+fn not_opened(why: String) -> AdapterError {
+    tracing::warn!("the mouse could not be opened: {why}");
+    refuse("Windows could not open the mouse. Close other programs that use it, then press Read again.")
+}
 
 // ---------------------------------------------------------------------------------- property keys
 
@@ -311,20 +326,20 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn join_error(e: tokio::task::JoinError) -> AdapterError {
-    refuse(format!("the X6 blocking task failed: {e}"))
+    tracing::error!("the X6 blocking task failed: {e}");
+    refuse("Something went wrong inside canvas-rgb while it talked to the mouse. Try again.")
 }
 
 /// Why a property cannot be written yet.
 fn read_only_reason(key: &str) -> &'static str {
     if key.starts_with("button-") {
-        "which physical button each firmware slot belongs to is not known yet (research U12)"
+        "Which physical button it is has not been mapped."
     } else if key == KEY_ACTIVE_STAGE {
-        "the mouse changes the active stage with its own DPI button, and the vendor app's device \
-         model lists it as a runtime readout with no write report (research 2)"
+        "The mouse changes it with its own DPI button."
     } else if key == KEY_PROFILE {
-        "the mouse holds one profile and the profile list lives on the host (research 2)"
+        "The mouse holds one profile."
     } else {
-        "this adapter cannot write it yet"
+        "Changing it is not supported yet."
     }
 }
 
@@ -363,10 +378,10 @@ fn check_value(def: &PropertyDef, value: &PropValue) -> Result<(), AdapterError>
     match (&def.kind, value) {
         (PropKind::Number { min, max, step, .. }, PropValue::Number(n)) => {
             if *n < *min || *n > *max {
-                return Err(refuse(format!("{} is {n}; it takes {min} to {max}", def.key)));
+                return Err(refuse(format!("{} is {n}; it takes {min} to {max}.", def.label)));
             }
             if *step > 0.0 && ((*n - *min) / *step).fract() != 0.0 {
-                return Err(refuse(format!("{} is {n}; it takes steps of {step}", def.key)));
+                return Err(refuse(format!("{} is {n}; it takes steps of {step}.", def.label)));
             }
             Ok(())
         }
@@ -374,15 +389,20 @@ fn check_value(def: &PropertyDef, value: &PropValue) -> Result<(), AdapterError>
             if options.iter().any(|o| o == c) {
                 Ok(())
             } else {
-                Err(refuse(format!("{} has no option {c:?}", def.key)))
+                Err(refuse(format!("{} does not offer that option. Pick one the page offers.", def.label)))
             }
         }
         (PropKind::Color { .. }, PropValue::Color(_)) => Ok(()),
         (PropKind::Bool { .. }, PropValue::Bool(_)) => Ok(()),
         (PropKind::Hue { .. }, PropValue::Hue(_)) => Ok(()),
         (PropKind::Angle { .. }, PropValue::Angle(_)) => Ok(()),
-        _ => Err(refuse(format!("{} does not take that kind of value", def.key))),
+        _ => Err(wrong_kind(&def.label)),
     }
+}
+
+/// A value of the wrong shape: name the setting by its label, never by its internal key (#572).
+fn wrong_kind(label: &str) -> AdapterError {
+    refuse(format!("{label} does not take that kind of value. Pick another value."))
 }
 
 // ------------------------------------------------------------------------------------ transport
@@ -658,6 +678,10 @@ enum ReadFailure {
     /// The receiver refused the read: it answered the grant with `0x00`. Every report refused
     /// this way means the mouse is asleep (research 3.3).
     Refused,
+    /// The HID call itself failed: the handle is dead (a replugged receiver gives os error
+    /// 1167, "the device is not connected"). The read is an [`AdapterError::Io`], so the hub
+    /// closes the device and the next read opens the receiver again (#568).
+    Transport(String),
     /// Anything else: the grant never came, the answer was malformed, the checksum failed.
     Other(String),
 }
@@ -669,7 +693,7 @@ impl ReadFailure {
             ReadFailure::Refused => {
                 "the receiver did not grant the read (answered 0x00): the mouse is asleep".into()
             }
-            ReadFailure::Other(why) => why.clone(),
+            ReadFailure::Transport(why) | ReadFailure::Other(why) => why.clone(),
         }
     }
 }
@@ -700,14 +724,14 @@ fn read_report(
         config
             .send_feature(&codec::read_request(kind))
             .map_err(|e| {
-                ReadFailure::Other(format!("the {} read request failed: {e}", kind.reply_id()))
+                ReadFailure::Transport(format!("the {} read request failed: {e}", kind.reply_id()))
             })?;
         std::thread::sleep(pace.grant_wait);
         let mut grant = [0u8; FEATURE_BUFFER_LEN];
         grant[0] = codec::GRANT_REPORT_ID;
         let n = config
             .get_feature(&mut grant)
-            .map_err(|e| ReadFailure::Other(format!("the {} grant read failed: {e}", kind.reply_id())))?;
+            .map_err(|e| ReadFailure::Transport(format!("the {} grant read failed: {e}", kind.reply_id())))?;
         if n < 2 || grant[0] != codec::GRANT_REPORT_ID {
             last = ReadFailure::Other(format!(
                 "the grant answer for {} is {n} bytes and does not start with the grant report id",
@@ -734,7 +758,7 @@ fn read_report(
         frame[0] = kind.rid();
         let n = config
             .get_feature(&mut frame)
-            .map_err(|e| ReadFailure::Other(format!("the {} read failed: {e}", kind.reply_id())))?;
+            .map_err(|e| ReadFailure::Transport(format!("the {} read failed: {e}", kind.reply_id())))?;
         match codec::check_reply(kind, &frame[..n.max(kind.reply_len())]) {
             Ok(()) => return Ok(frame.to_vec()),
             Err(why) => last = ReadFailure::Other(why),
@@ -748,7 +772,8 @@ fn read_report(
 ///
 /// Blocking: call it from `spawn_blocking`. A report that could not be read leaves its own
 /// properties unread; the other reports are still read. The first failure is kept, for the case
-/// where nothing at all could be read.
+/// where nothing at all could be read. The exception is a failed HID call: the handle is dead,
+/// so the pass stops there and sends nothing more on it (#568).
 fn read_all(config: &mut dyn FeatureTransport, pace: Pace, report: &dyn Fn(ReadProgress)) -> ReadPass {
     let mut out = ReadPass::default();
     let order = codec::READ_ORDER;
@@ -763,8 +788,13 @@ fn read_all(config: &mut dyn FeatureTransport, pace: Pace, report: &dyn Fn(ReadP
                 if matches!(failure, ReadFailure::Refused) {
                     refused += 1;
                 }
-                if out.failure.is_none() {
+                let dead = matches!(failure, ReadFailure::Transport(_));
+                if out.failure.is_none() || dead {
                     out.failure = Some(failure);
+                }
+                // A dead handle answers nothing more: no further request is sent on it (#568).
+                if dead {
+                    break;
                 }
             }
         }
@@ -779,14 +809,26 @@ fn read_all(config: &mut dyn FeatureTransport, pace: Pace, report: &dyn Fn(ReadP
     out
 }
 
+/// What the wait for a sleeping mouse found.
+#[derive(Debug, PartialEq, Eq)]
+enum Wake {
+    /// A status event arrived: the mouse is awake.
+    Woke,
+    /// Nothing arrived before the wait ran out.
+    StayedAsleep,
+    /// The status read itself failed: the handle is dead (#568).
+    LinkFailed(String),
+}
+
 /// Waits for the mouse to wake, watching the status collection for its events.
 ///
 /// A mouse that is asleep sends nothing at all. While it is awake the battery event arrives
 /// about every two seconds (research 3.4, the live capture's `03 10 40 01 0a` every two
-/// seconds), so the first event after it wakes says it is back. Returns true when one arrived.
+/// seconds), so the first event after it wakes says it is back. A failed status read is
+/// [`Wake::LinkFailed`]: the handle is dead, which is not the same as a sleeping mouse.
 ///
 /// Blocking: call it from `spawn_blocking`.
-fn wait_for_wake(events: &mut dyn EventTransport, wait: Duration) -> bool {
+fn wait_for_wake(events: &mut dyn EventTransport, wait: Duration) -> Wake {
     let deadline = std::time::Instant::now() + wait;
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -796,19 +838,19 @@ fn wait_for_wake(events: &mut dyn EventTransport, wait: Duration) -> bool {
         match events.read_input(&mut buf, timeout_ms) {
             Ok(0) => {
                 if std::time::Instant::now() >= deadline {
-                    return false;
+                    return Wake::StayedAsleep;
                 }
             }
             Ok(n) => match codec::decode_event(&buf[..n]) {
                 // Any report the mouse sends proves it is awake: it only sends while it is.
-                Ok(_) => return true,
+                Ok(_) => return Wake::Woke,
                 Err(why) => {
                     tracing::warn!("the X6 sent a malformed status report while waiting: {why}")
                 }
             },
             Err(e) => {
                 tracing::warn!("the X6 status read failed while waiting for it to wake: {e}");
-                return false;
+                return Wake::LinkFailed(format!("the status read failed while waiting for the mouse to wake: {e}"));
             }
         }
     }
@@ -955,6 +997,8 @@ impl AttackSharkX6 {
     /// fakes mode can report the same shape without opening anything (#243).
     pub fn info(&self) -> PeripheralInfo {
         PeripheralInfo {
+            battery: None,
+            charging: None,
             id: self.device_id(),
             name: DISPLAY_NAME.into(),
             vendor: MANUFACTURER.into(),
@@ -1218,11 +1262,13 @@ impl AttackSharkX6 {
     fn plan_dpi(&self, props: &Props) -> Result<Vec<u8>, AdapterError> {
         if self.cache.dpi_stale {
             return Err(refuse(
-                "the DPI button was pressed since the DPI settings were read; press Read again to read the device first",
+                "The mouse's DPI changed on the device since it was last read. Press Read again, then make your change.",
             ));
         }
         let Some(frame) = self.cache.dpi.clone() else {
-            return Err(refuse("the DPI settings have not been read yet; read the device first"));
+            return Err(refuse(
+                "The mouse's DPI settings have not been read yet. Press Read again, then make your change.",
+            ));
         };
         let mut frame = frame;
         let mut stages = codec::stages_of(&frame);
@@ -1238,7 +1284,8 @@ impl AttackSharkX6 {
             let key = stage_key(i);
             if props.contains_key(&key) && i >= count {
                 return Err(refuse(format!(
-                    "{key} is beyond the {count} stages in use; write {KEY_STAGE_COUNT} first"
+                    "DPI stage {} is beyond the {count} stages in use. Raise the stage count first.",
+                    i + 1
                 )));
             }
         }
@@ -1261,7 +1308,9 @@ impl AttackSharkX6 {
     /// The lighting frame a batch of changes needs.
     fn plan_light(&self, props: &Props) -> Result<Vec<u8>, AdapterError> {
         let Some(frame) = self.cache.light.clone() else {
-            return Err(refuse("the lighting settings have not been read yet; read the device first"));
+            return Err(refuse(
+                "The mouse's lighting settings have not been read yet. Press Read again, then make your change.",
+            ));
         };
         let mut frame = frame;
         // The brightness only exists in the modes that take it: the static mode (index 1) and the
@@ -1272,17 +1321,16 @@ impl AttackSharkX6 {
             Some(PropValue::Choice(id)) => codec::LED_MODES
                 .iter()
                 .position(|m| *m == id)
-                .ok_or_else(|| refuse(format!("no LED mode {id:?}")))? as u8,
+                .ok_or_else(|| {
+                    tracing::warn!(mode = %id, "the mouse was asked for an LED mode it does not have");
+                    refuse("canvas-rgb does not know that LED mode. Pick a mode the page offers.")
+                })? as u8,
             _ => frame[3] >> 4,
         };
         if props.contains_key(KEY_LED_BRIGHTNESS) && !codec::mode_takes_brightness(mode) {
-            let named = match codec::LED_MODES.get(usize::from(mode)).copied() {
-                Some(name) => format!("{name:?}"),
-                None => format!("{mode}"),
-            };
-            return Err(refuse(format!(
-                "the LED mode {named} does not take a brightness; only the static mode does"
-            )));
+            return Err(refuse(
+                "This lighting mode does not take a brightness. Only Static does; pick Static or clear the brightness.",
+            ));
         }
         if props.contains_key(KEY_LED_MODE) && !codec::mode_takes_brightness(mode) {
             // The vendor app sends the constant 8 with every mode change, so the brightness byte
@@ -1294,7 +1342,10 @@ impl AttackSharkX6 {
             let index = codec::LED_MODES
                 .iter()
                 .position(|m| *m == id)
-                .ok_or_else(|| refuse(format!("no LED mode {id:?}")))?;
+                .ok_or_else(|| {
+                    tracing::warn!(mode = %id, "the mouse was asked for an LED mode it does not have");
+                    refuse("canvas-rgb does not know that LED mode. Pick a mode the page offers.")
+                })?;
             change.mode = Some(index as u8);
         }
         if let Some(PropValue::Color(colour)) = props.get(KEY_LED_COLOUR) {
@@ -1371,10 +1422,10 @@ impl PeripheralAdapter for AttackSharkX6 {
         let (config, events) = tokio::task::spawn_blocking(move || {
             let config = opener
                 .open_config()
-                .map_err(AdapterError::Protocol)?
+                .map_err(not_opened)?
                 .ok_or(AdapterError::NotConnected)?;
             // The status collection is a bonus: a mouse that only answers the read-back still works.
-            let events = opener.open_events().map_err(AdapterError::Protocol)?;
+            let events = opener.open_events().map_err(not_opened)?;
             Ok::<_, AdapterError>((config, events))
         })
         .await
@@ -1424,41 +1475,65 @@ impl PeripheralAdapter for AttackSharkX6 {
         let mut events = self.events.take();
         let pace = self.pace;
         let sink = self.progress.clone();
-        let (config, events, pass) = tokio::task::spawn_blocking(move || {
+        let (config, events, pass, link_failed) = tokio::task::spawn_blocking(move || {
             let report = move |p: ReadProgress| {
                 if let Some(sink) = sink.as_ref() {
                     sink(p);
                 }
             };
             let mut pass = read_all(&mut *config, pace, &report);
+            let mut link_failed = None;
             if pass.all_refused {
                 // Every read was refused: the mouse is asleep. Wait for it to wake (any movement
                 // wakes it) and read once more before giving up.
                 if let Some(events) = events.as_mut() {
                     report(ReadProgress::at(ReadStage::Waking));
-                    if wait_for_wake(&mut **events, pace.wake_wait) {
-                        tracing::info!("the mouse sent a status event: it is awake. Reading again.");
-                        pass = read_all(&mut *config, pace, &report);
-                    } else {
-                        tracing::info!("the mouse stayed asleep");
+                    match wait_for_wake(&mut **events, pace.wake_wait) {
+                        Wake::Woke => {
+                            tracing::info!("the mouse sent a status event: it is awake. Reading again.");
+                            pass = read_all(&mut *config, pace, &report);
+                        }
+                        Wake::StayedAsleep => tracing::info!("the mouse stayed asleep"),
+                        Wake::LinkFailed(why) => link_failed = Some(why),
                     }
                 }
             }
-            (config, events, pass)
+            (config, events, pass, link_failed)
         })
         .await
         .map_err(join_error)?;
         self.config = Some(config);
         self.events = events;
+        // A dead handle with nothing read is a link failure: the hub closes the device on `Io`
+        // and the next read opens the receiver again (#568). Reports read before the handle
+        // died are kept, as any partial read is; the next read then meets the dead handle first.
+        if !pass.reports.is_empty() {
+            if let Some(ReadFailure::Transport(why)) = &pass.failure {
+                tracing::warn!(
+                    read = pass.reports.len(),
+                    "the receiver's handle died during the read: {why}; the reports read before it are kept, and the next read opens the receiver again"
+                );
+            }
+        }
+        if pass.reports.is_empty() {
+            if let Some(why) = link_failed {
+                return Err(io_failure(why));
+            }
+            if let Some(ReadFailure::Transport(why)) = &pass.failure {
+                return Err(io_failure(why.clone()));
+            }
+        }
         if pass.reports.is_empty() {
             return Err(match pass.failure {
                 // Every report was refused: the mouse is asleep. That is its own error, not a
                 // protocol failure, and the message is the instruction the user needs.
                 Some(ReadFailure::Refused) => refuse(ASLEEP),
-                Some(ReadFailure::Other(why)) => {
-                    refuse(format!("the mouse answered none of the five read requests: {why}"))
+                // A transport failure returned `Io` above; the arm only keeps the match whole.
+                Some(ReadFailure::Transport(why) | ReadFailure::Other(why)) => {
+                    tracing::warn!("the mouse answered none of the five read requests: {why}");
+                    refuse(NOTHING_READ)
                 }
-                None => refuse("the mouse answered none of the five read requests: no answer"),
+                None => refuse(NOTHING_READ),
             });
         }
 
@@ -1500,7 +1575,10 @@ impl AttackSharkX6 {
         .await
         .map_err(join_error)?;
         self.config = Some(config);
-        let frame = frame.map_err(|f| refuse(format!("the DPI settings could not be read before the write: {}", f.message())))?;
+        let frame = frame.map_err(|f| {
+            tracing::warn!("the DPI settings could not be read before the write: {}", f.message());
+            refuse("The mouse's DPI settings could not be read, so nothing was changed. Move the mouse to wake it, then try again.")
+        })?;
         self.store(Kind::Dpi, &frame);
         Ok(())
     }
@@ -1515,7 +1593,7 @@ impl AttackSharkX6 {
         self.check_id(device)?;
         if !self.writes_enabled {
             return Err(AdapterError::Unsupported(
-                "config writes are off: turn them on with set_writes_enabled(true) first",
+                "Changes are turned off for this mouse. Turn Change on, then try again.",
             ));
         }
         if props.is_empty() {
@@ -1524,10 +1602,16 @@ impl AttackSharkX6 {
         let schema = self.schema();
         for (key, value) in props {
             let Some(def) = schema.property(key) else {
-                return Err(refuse(format!("the mouse has no setting called {key}")));
+                return Err(refuse(
+                    "This mouse has no setting with that name. Pick one the page offers.",
+                ));
             };
             if !schema.is_writable(key) {
-                return Err(refuse(format!("{key} is read-only: {}", read_only_reason(key))));
+                return Err(refuse(format!(
+                    "{} cannot be changed. {}",
+                    def.label,
+                    read_only_reason(key)
+                )));
             }
             check_value(def, value)?;
         }
@@ -1563,11 +1647,13 @@ impl AttackSharkX6 {
                 }
                 tracing::info!(bytes = packet.len(), raw = %hex(packet), "the X6 write goes out");
                 if let Err(e) = config.send_feature(packet) {
-                    // An I/O failure with bytes possibly sent: the caller treats the device as
-                    // changed by an unknown amount (it keeps nothing it held before).
-                    result = Err(AdapterError::Io(std::io::Error::other(format!(
-                        "the X6 write failed: {e}"
-                    ))));
+                    // Bytes may have reached the mouse: the hub drops what it kept. The words
+                    // go to the API answer whole; the technical failure goes only to the log
+                    // (#572).
+                    tracing::warn!(error = %e, "the X6 write stopped before it was confirmed");
+                    result = Err(crate::write_failure::write_failure(
+                        "The mouse stopped answering during the change. The change may be only partly on the mouse. Press Read again to see what it holds.",
+                    ));
                     break;
                 }
             }
@@ -1639,6 +1725,16 @@ mod tests {
         break_report: Option<u8>,
         /// Refuse every answer, the way a sleeping mouse does.
         silent: bool,
+        /// The receiver was replugged: every HID call on the old handle fails with os error 1167.
+        unplugged: bool,
+        /// Unplug the receiver once this many requests have gone through.
+        unplug_after: Option<usize>,
+        /// The status collection's handle is dead: every status read fails.
+        events_dead: bool,
+        /// Every request the adapter tried to send, the failed ones too.
+        attempts: usize,
+        /// Requests still go out, but every get_feature fails (the answer side of a dead handle).
+        get_dead: bool,
         opens: u32,
         /// The status reports the fake hands over, in order.
         events: VecDeque<Vec<u8>>,
@@ -1651,12 +1747,22 @@ mod tests {
     impl FeatureTransport for FakeFeature {
         fn send_feature(&mut self, data: &[u8]) -> Result<(), String> {
             let mut s = self.0.lock().unwrap();
+            s.attempts += 1;
+            if s.unplug_after == Some(s.sent.len()) {
+                s.unplugged = true;
+            }
+            if s.unplugged {
+                return Err("HidD_SetFeature failed: The device is not connected. (os error 1167)".into());
+            }
             s.sent.push(data.to_vec());
             Ok(())
         }
 
         fn get_feature(&mut self, buf: &mut [u8]) -> Result<usize, String> {
             let s = self.0.lock().unwrap();
+            if s.unplugged || s.get_dead {
+                return Err("HidD_GetFeature failed: The device is not connected. (os error 1167)".into());
+            }
             let rid = buf[0];
             if rid == codec::GRANT_REPORT_ID {
                 let grant = match s.grant_when_awake {
@@ -1687,6 +1793,9 @@ mod tests {
     impl EventTransport for FakeEvents {
         fn read_input(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
             let mut s = self.0.lock().unwrap();
+            if s.events_dead {
+                return Err("ReadFile failed: The device is not connected. (os error 1167)".into());
+            }
             match s.events.pop_front() {
                 None => Ok(0),
                 Some(report) => {
@@ -2264,7 +2373,7 @@ mod tests {
         a.connect().await.unwrap();
         let err = a.read_settings(&a.device_id()).await.unwrap_err();
         assert!(
-            matches!(&err, AdapterError::Protocol(m) if m.contains("none of the five read requests")),
+            matches!(&err, AdapterError::Protocol(m) if m.contains("settings were not read")),
             "{err:?}"
         );
     }
@@ -2279,6 +2388,71 @@ mod tests {
         assert!(matches!(&err, AdapterError::Protocol(m) if m == ASLEEP), "{err:?}");
         // Two attempts per report.
         assert_eq!(s.lock().unwrap().sent.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn a_dead_handle_is_an_io_error_and_the_pass_stops_568() {
+        // 2026-11-25: after a replug every request failed with os error 1167 for 17 hours,
+        // because the failure came back as a protocol refusal and the hub never reopened.
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        s.lock().unwrap().unplugged = true;
+        let err = a.read_settings(&a.device_id()).await.unwrap_err();
+        assert!(
+            matches!(&err, AdapterError::Io(e) if e.to_string().contains("os error 1167")),
+            "{err:?}: a dead handle must be Io so the hub closes and reopens the device"
+        );
+        assert_eq!(s.lock().unwrap().attempts, 1, "the pass stops at the first failed HID call");
+
+        // The hub's answer to Io: close, then open again. The new handle reads.
+        s.lock().unwrap().unplugged = false;
+        let opens = s.lock().unwrap().opens;
+        a.disconnect().await.unwrap();
+        a.connect().await.unwrap();
+        assert_eq!(s.lock().unwrap().opens, opens + 1, "the receiver is opened again");
+        a.read_settings(&a.device_id()).await.expect("the reopened handle reads");
+    }
+
+    #[tokio::test]
+    async fn a_failed_answer_read_is_io_too_568() {
+        // The request goes out, but reading the grant back fails: the same dead handle.
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        s.lock().unwrap().get_dead = true;
+        let err = a.read_settings(&a.device_id()).await.unwrap_err();
+        assert!(matches!(&err, AdapterError::Io(e) if e.to_string().contains("grant read failed")), "{err:?}");
+        assert_eq!(s.lock().unwrap().attempts, 1, "the pass stops at the first failed HID call");
+    }
+
+    #[tokio::test]
+    async fn a_handle_that_dies_mid_pass_keeps_what_was_read_568() {
+        // Two reports go through, then the receiver is replugged: what was read is kept, and
+        // the pass sends nothing more on the dead handle.
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        s.lock().unwrap().unplug_after = Some(2);
+        let props = a.read_settings(&a.device_id()).await.expect("a partial read is kept");
+        assert!(!props.is_empty(), "the two reports read before the replug are kept");
+        assert_eq!(s.lock().unwrap().attempts, 3, "the third request failed and the pass stopped");
+        // The next read meets the dead handle first: Io, so the hub reopens.
+        let err = a.read_settings(&a.device_id()).await.unwrap_err();
+        assert!(matches!(err, AdapterError::Io(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_replug_while_waiting_for_the_mouse_to_wake_is_io_not_asleep_568() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        {
+            let mut s = s.lock().unwrap();
+            s.grant = 0; // asleep: every report is refused
+            s.events_dead = true; // and the status handle died while waiting
+        }
+        let err = a.read_settings(&a.device_id()).await.unwrap_err();
+        assert!(
+            matches!(&err, AdapterError::Io(e) if e.to_string().contains("os error 1167")),
+            "{err:?}: a dead status handle is a link failure, not a sleeping mouse"
+        );
     }
 
     // -------------------------------------------------------------------------- the sleeping mouse
@@ -2296,7 +2470,7 @@ mod tests {
             "{err:?}: the asleep error is its own message"
         );
         // The message is the instruction, and nothing else.
-        assert_eq!(ASLEEP, "the mouse is asleep: move it and try again");
+        assert_eq!(ASLEEP, "The mouse is asleep. Move it, then try again.");
     }
 
     #[tokio::test]
@@ -2620,7 +2794,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("read the device first")), "{err:?}");
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("Press Read again")), "{err:?}");
         assert_eq!(s.lock().unwrap().sent.len(), before);
     }
 
@@ -2636,7 +2810,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, AdapterError::Protocol(m) if m.contains("no setting called dpi-stage-99")),
+            matches!(&err, AdapterError::Protocol(m) if m.contains("no setting with that name") && !m.contains("dpi-stage-99")),
             "{err:?}"
         );
         // The lift-off distance is not a property of this mouse: the firmware never carries it.
@@ -2645,10 +2819,78 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, AdapterError::Protocol(m) if m.contains("no setting called lift-off")),
+            matches!(&err, AdapterError::Protocol(m) if m.contains("no setting with that name") && !m.contains("lift-off")),
             "{err:?}"
         );
         assert_eq!(s.lock().unwrap().sent.len(), before);
+    }
+
+    /// #572: the write-plan refusals say what happened and what to do, without debug-quoted ids.
+    #[tokio::test]
+    async fn a_refused_write_is_in_plain_words_on_the_fake_mouse() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        a.set_writes_enabled(true);
+
+        // DPI has not been read at all.
+        let err = a
+            .write_settings(&a.device_id(), &number(&[("dpi-stage-1", 1600.0)]))
+            .await
+            .unwrap_err();
+        let AdapterError::Protocol(message) = &err else { panic!("a refusal: {err:?}") };
+        assert_eq!(message, "The mouse's DPI settings have not been read yet. Press Read again, then make your change.");
+
+        a.read_settings(&a.device_id()).await.unwrap();
+        // The DPI button moved the active stage behind the daemon's back, and no frame was read
+        // back yet: the stale flag is the first thing the write plan sees.
+        a.cache.dpi = None;
+        a.cache.dpi_stale = true;
+        let err = a
+            .write_settings(&a.device_id(), &number(&[("dpi-stage-1", 1600.0)]))
+            .await
+            .unwrap_err();
+        let AdapterError::Protocol(message) = &err else { panic!("a refusal: {err:?}") };
+        assert_eq!(message, "The mouse's DPI changed on the device since it was last read. Press Read again, then make your change.");
+
+        // Lighting has not been read; this fake answers both reports on one read, so clear it.
+        a.cache.light = None;
+        let err = a
+            .write_settings(&a.device_id(), &choice(&[("led-mode", "off")]))
+            .await
+            .unwrap_err();
+        let AdapterError::Protocol(message) = &err else { panic!("a refusal: {err:?}") };
+        assert_eq!(message, "The mouse's lighting settings have not been read yet. Press Read again, then make your change.");
+
+        // An LED mode id is a technical detail: the log has it, the person gets a choice to make.
+        a.read_settings(&a.device_id()).await.unwrap();
+        let err = a
+            .write_settings(&a.device_id(), &choice(&[("led-mode", "sparkle")]))
+            .await
+            .unwrap_err();
+        let AdapterError::Protocol(message) = &err else { panic!("a refusal: {err:?}") };
+        assert!(!message.contains("sparkle"), "{message}");
+        assert!(message.contains("Pick one the page offers"), "{message}");
+        // The plan's own arm carries the same plain words if it is reached directly.
+        let Err(err) = a.plan(&choice(&[("led-mode", "sparkle")])) else { panic!("a refusal was expected") };
+        let AdapterError::Protocol(message) = err else { panic!("a refusal: {err:?}") };
+        assert!(!message.contains("sparkle"), "{message}");
+        assert!(message.contains("Pick a mode the page offers"), "{message}");
+
+        // A brightness in a mode that ignores it: no debug-quoted mode name.
+        let before = s.lock().unwrap().sent.len();
+        let err = a
+            .write_settings(
+                &a.device_id(),
+                &props_of(&[
+                    ("led-mode", PropValue::Choice("breathing".into())),
+                    ("led-brightness", PropValue::Number(5.0)),
+                ]),
+            )
+            .await
+            .unwrap_err();
+        let AdapterError::Protocol(message) = &err else { panic!("a refusal: {err:?}") };
+        assert_eq!(message, "This lighting mode does not take a brightness. Only Static does; pick Static or clear the brightness.");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "no refused change reached the mouse");
     }
 
     #[tokio::test]
@@ -2658,7 +2900,7 @@ mod tests {
         a.read_settings(&a.device_id()).await.unwrap();
         a.set_writes_enabled(true);
         let before = s.lock().unwrap().sent.len();
-        for (key, why) in [("button-1", "read-only"), ("dpi-active-stage", "read-only"), ("profile", "read-only")] {
+        for (key, why) in [("button-1", "cannot be changed"), ("dpi-active-stage", "cannot be changed"), ("profile", "cannot be changed")] {
             let err = a
                 .write_settings(&a.device_id(), &choice(&[(key, "off")]))
                 .await
@@ -2681,8 +2923,8 @@ mod tests {
             (number(&[("debounce-ms", 5.0)]), "steps of 2"),
             (number(&[("dpi-stage-1", 75.0)]), "steps of 50"),
             (number(&[("sleep-after-min", 31.0)]), "takes 0.5 to 30"),
-            (choice(&[("polling", "4000")]), "no option"),
-            (choice(&[("led-mode", "rainbow")]), "no option"),
+            (choice(&[("polling", "4000")]), "does not offer that option"),
+            (choice(&[("led-mode", "rainbow")]), "does not offer that option"),
         ] {
             let err = a.write_settings(&a.device_id(), &props).await.unwrap_err();
             assert!(matches!(&err, AdapterError::Protocol(m) if m.contains(why)), "{err:?} (wanted {why})");
@@ -2751,7 +2993,7 @@ mod tests {
             .write_settings(&a.device_id(), &choice(&[("dpi-active-stage", "3")]))
             .await
             .unwrap_err();
-        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("read-only")), "{err:?}");
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("cannot be changed")), "{err:?}");
         assert_eq!(s.lock().unwrap().sent.len(), before);
     }
 

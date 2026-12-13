@@ -16,6 +16,7 @@ pub mod pattern;
 pub mod peripheral;
 pub mod pipe;
 pub mod props;
+pub mod rev;
 pub mod scene;
 pub mod stack;
 pub mod tauri;

@@ -9,6 +9,8 @@
 
 import { ApiFailure } from "@/lib/errors";
 import { driven } from "@/lib/drive";
+import { previewActive } from "@/lib/previewMode";
+import { storeLocal } from "@/lib/storage";
 import { baseFloor } from "@/lib/fan-rules";
 import { demoThumbnail, thumbnailBytes } from "@/lib/thumb-demo";
 import {
@@ -136,7 +138,7 @@ import { wholeLightsCanvas } from "@/lib/groupCanvas";
 
 const BASE = "/api/v1";
 const DEMO_ONBOARDED_KEY = "canvas-rgb.demo-onboarded";
-const APP_VERSION = "0.18.1";
+const APP_VERSION = "0.21.2";
 const SCHEMA_VERSION = 1;
 /** `pattern:` + the name, as the spine writes it. */
 const PATTERN_ID_PREFIX = "pattern:";
@@ -354,6 +356,16 @@ function seededPatterns(scenario: Set<string>): Record<string, Pattern> {
   return { [intake.id]: intake, [underglow.id]: underglow };
 }
 
+/** A seeded document's first revision (#473): a demo file that was saved once. */
+const SEEDED_REV = 1;
+
+/** Gives every seeded document a `rev`, as the daemon's files carry one. */
+function revved<T extends { rev?: number }>(docs: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(docs).map(([id, doc]) => [id, { ...doc, rev: doc.rev ?? SEEDED_REV }]),
+  );
+}
+
 function initialState(): DemoState {
   const s = scenario();
   const effects: Record<string, DemoEffect> = {};
@@ -377,8 +389,9 @@ function initialState(): DemoState {
   const fanModes: Record<string, FanMode> = {};
   for (const h of FAN_HEADERS) fanModes[h.id] = profile?.headers[h.id] ?? { mode: "bios" };
   const favorites = new Set(EFFECTS.filter((e) => e.summary.favorite).map((e) => e.schema.id));
-  let onboarded = onboardingDone();
-  if (s.has("persist")) {
+  // A preview (#579) shows the checklist at work, and remembers nothing.
+  let onboarded = !previewActive() && onboardingDone();
+  if (s.has("persist") && !previewActive()) {
     try {
       if (window.localStorage.getItem(DEMO_ONBOARDED_KEY) === "1") onboarded = true;
     } catch {
@@ -401,8 +414,8 @@ function initialState(): DemoState {
     }
   }
   const everyDevice = DEVICES.map((d) => ({ ...d, zones: d.zones.map((z) => ({ ...z })) }));
-  const stacks = seededStacks(s, effects);
-  const patterns = seededPatterns(s);
+  const stacks = revved(seededStacks(s, effects));
+  const patterns = revved(seededPatterns(s));
   const chainScenarios = applyChainScenarios(
     DEMO_CHAINS.map((chain) => structuredClone(chain)),
     sceneScenarios.lights,
@@ -424,7 +437,7 @@ function initialState(): DemoState {
     chainScenarios.lights,
   );
   return {
-    settings: { ...INITIAL_SETTINGS },
+    settings: { ...INITIAL_SETTINGS, rev: SEEDED_REV },
     onboardingComplete: onboarded,
     held: foundOnRescan() ? everyDevice : [],
     devices: chainZoneLengths(
@@ -447,7 +460,7 @@ function initialState(): DemoState {
     fanModes,
     fanFloor: 20,
     fanHotLimits: { cpu_c: null, gpu_c: null, board_c: null },
-    fanProfiles: FAN_PROFILES.map((p) => ({ ...p, headers: { ...p.headers } })),
+    fanProfiles: FAN_PROFILES.map((p) => ({ ...p, rev: p.rev ?? SEEDED_REV, headers: { ...p.headers } })),
     activeProfile: profile?.name ?? "Default",
     fanOverrides: {},
     zonePanel: s.has("first-run"),
@@ -846,11 +859,14 @@ function fansStatus(): FansStatus {
   });
   return {
     chip: "NCT6687D-R @ 0xA20",
+    chip_checked: true,
+    chip_problem: null,
     hardware_watchdog: null,
     headers,
     temps: temperatures,
     active_profile: s.activeProfile,
     profiles: s.fanProfiles.map((p) => p.name),
+    profile_revs: Object.fromEntries(s.fanProfiles.map((p) => [p.name, p.rev ?? 0])),
     floor_percent: s.fanFloor,
     hot: [
       hotRow("cpu", 74, 89, 84, s.fanHotLimits.cpu_c),
@@ -898,6 +914,7 @@ function statusNow(): Status {
     conflicts: conflictClearsMs() > 0 && elapsed * 1000 > conflictClearsMs() ? [] : s.conflicts,
     show_zone_panel: s.zonePanel,
     onboarding_complete: s.onboardingComplete,
+    faults: [],
   });
 }
 
@@ -1726,9 +1743,9 @@ function validateDisplay(pathId: string, config: DisplayConfig): void {
 // ---- peripherals ----
 
 /** The daemon's own words when a peripheral's access is asked for. */
-const READS_OFF = "reads are off for this device";
+const READS_OFF = "Reads are off for this device.";
 /** The daemon's words when reads are on and nothing has been read yet. */
-const NOT_READ_YET = "the device's settings have not been read yet";
+const NOT_READ_YET = "The device's settings have not been read yet.";
 
 /**
  * Checks one value against the property's kind, the way the adapter does: the key must be
@@ -1736,23 +1753,23 @@ const NOT_READ_YET = "the device's settings have not been read yet";
  */
 export function checkPeripheralValue(device: DemoPeripheral, key: string, value: PropValue): void {
   const def = device.schema.sections.flatMap((s) => s.properties).find((p) => p.key === key);
-  if (!def) fail(422, "validation", `the device has no setting called ${key}`);
+  if (!def) fail(422, "validation", "This device has no setting with that name. Pick one the page offers.");
   if (device.schema.read_only.includes(key)) {
-    fail(422, "validation", `${key} is read-only: this adapter cannot write it yet`);
+    fail(422, "validation", `${def.label} cannot be changed.`);
   }
   const kind = def.kind;
   if (kind.type === "number" && value.type === "number") {
     if (value.value < kind.min || value.value > kind.max) {
-      fail(422, "validation", `${key} is ${value.value}; it takes ${kind.min} to ${kind.max}`);
+      fail(422, "validation", `${def.label} is ${value.value}; it takes ${kind.min} to ${kind.max}.`);
     }
     if (kind.step > 0 && ((value.value - kind.min) / kind.step) % 1 !== 0) {
-      fail(422, "validation", `${key} is ${value.value}; it takes steps of ${kind.step}`);
+      fail(422, "validation", `${def.label} is ${value.value}; it takes steps of ${kind.step}.`);
     }
     return;
   }
   if (kind.type === "choice" && value.type === "choice") {
     if (!kind.options.includes(value.value)) {
-      fail(422, "validation", `${key} has no option ${value.value}`);
+      fail(422, "validation", `${def.label} does not offer that option. Pick one the page offers.`);
     }
     return;
   }
@@ -1767,7 +1784,7 @@ export function checkPeripheralValue(device: DemoPeripheral, key: string, value:
   // A saved number for an angle reads as the same degrees (clamped to 0..360, as the old
   // number reader did).
   if (kind.type === "angle" && value.type === "number" && Number.isFinite(value.value)) return;
-  fail(422, "validation", `${key} does not take that kind of value`);
+  fail(422, "validation", `${def.label} does not take that kind of value. Pick another value.`);
 }
 
 // ---- effect import ----
@@ -1960,6 +1977,8 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (b.power) s.settings.power = b.power;
       if (typeof b.brightness === "number") s.settings.brightness = Math.max(0, Math.min(100, b.brightness));
       if (typeof b.warmth === "number") s.settings.warmth = b.warmth;
+      // The daemon saves an output change in the settings, so their revision moves with it (#473).
+      s.settings.rev = (s.settings.rev ?? 0) + 1;
       return out();
     }
     return bad();
@@ -2371,7 +2390,9 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     }
     const id = seg[1] ?? "";
     const device = s.peripherals.find((p) => p.info.id === id);
-    if (!device) fail(404, "not_found", `no peripheral with the id ${id}`);
+    if (!device) {
+      fail(404, "not_found", "The device is no longer there. Connect it again, then pick it from the list.");
+    }
     const access = s.peripheralAccess[id] ?? { reads: false, writes: false };
     // The stage of the read that is open: answers at once, like the daemon's route.
     if (seg.length === 3 && seg[2] === "read" && method === "GET") return readProgressNow(id);
@@ -2397,7 +2418,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         if (readsDevice) {
           // A mouse that is asleep answers nothing: the adapter says so.
           if (scenario().has("asleep") && device.info.kind === "mouse") {
-            detail.problem = "the mouse is asleep: move it and try again";
+            detail.problem = "The mouse is asleep. Move it, then try again.";
           } else {
             detail.values = reportedValues(device.values);
             keptReads.set(id, Date.now());
@@ -2419,10 +2440,10 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     }
     if (seg.length === 2 && method === "PATCH") {
       if (!access.writes) {
-        fail(422, "validation", `config writes are off for ${id}: turn them on before writing`);
+        fail(422, "validation", `Changes are off for ${device.info.name}. Turn on Change first.`);
       }
       if (!access.reads) {
-        fail(422, "validation", `config writes need reads for ${id}: turn reads on before writing`);
+        fail(422, "validation", `Changes need reads for ${device.info.name}. Turn on Read first.`);
       }
       const props = body as Props;
       for (const [key, value] of Object.entries(props)) {
@@ -2434,7 +2455,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     if (seg.length === 3 && seg[2] === "access" && method === "PUT") {
       const next = body as PeripheralAccess;
       if (next.writes && !next.reads) {
-        fail(422, "validation", "config writes need reads: turn reads on too");
+        fail(422, "validation", "Changes need reads as well. Turn on Read first.");
       }
       // Only a change of `reads` forgets the kept values; the first access after a start is not a
       // change, and a change of `writes` keeps them (as the daemon's `apply` does).
@@ -2480,7 +2501,13 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (clash) fail(409, "conflict", `${name} is already another pattern's name, ignoring case`);
       // The whole document is kept: a second frame, a motion other than none and any later field
       // go back out as they came in, as the daemon's file keeps them.
-      s.patterns[next.id] = structuredClone(next);
+      // The demo's documents carry a revision, as the daemon's do (#473). The query is not
+      // checked here: the demo answers like a daemon older than #473, so preview mode never
+      // refuses a save, and a page that names a revision still gets the next one back.
+      s.patterns[next.id] = structuredClone({
+        ...next,
+        rev: (s.patterns[next.id]?.rev ?? 0) + 1,
+      });
       return structuredClone(s.patterns[next.id]);
     }
     if (seg.length === 2 && method === "DELETE") {
@@ -2609,7 +2636,11 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         (stack) => stack.id !== next.id && stack.id.slice("stack:".length).toLowerCase() === name.toLowerCase(),
       );
       if (clash) fail(409, "conflict", `${name} is already another stack's name, ignoring case`);
-      s.stacks[next.id] = { id: next.id, layers: next.layers.map((layer) => ({ ...layer, props: { ...layer.props } })) };
+      s.stacks[next.id] = {
+        id: next.id,
+        rev: (s.stacks[next.id]?.rev ?? 0) + 1,
+        layers: next.layers.map((layer) => ({ ...layer, props: { ...layer.props } })),
+      };
       (globalThis as { __stackSaves?: unknown[] }).__stackSaves?.push({ at: Date.now(), id: next.id, layers: next.layers.length, areas: next.layers.map((layer) => layer.area) });
       return s.stacks[next.id];
     }
@@ -2716,9 +2747,10 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       }
       for (const [header, mode] of Object.entries(profile.headers)) validateMode(header, mode, s.fanFloor);
       const idx = s.fanProfiles.findIndex((p) => p.name === name);
-      if (idx < 0) s.fanProfiles.push(profile);
-      else s.fanProfiles[idx] = profile;
-      return profile;
+      const saved: FanProfile = { ...profile, rev: (idx < 0 ? 0 : (s.fanProfiles[idx]?.rev ?? 0)) + 1 };
+      if (idx < 0) s.fanProfiles.push(saved);
+      else s.fanProfiles[idx] = saved;
+      return saved;
     }
     return bad();
   }
@@ -2758,7 +2790,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (next.warmth < 1800 || next.warmth > 6500) {
         fail(422, "validation", `warmth must be 1800..=6500 K, got ${next.warmth}`);
       }
-      s.settings = next;
+      s.settings = { ...next, rev: (s.settings.rev ?? 0) + 1 };
       return { ...s.settings };
     }
     return bad();
@@ -2773,7 +2805,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
   if (head === "onboarding" && seg[1] === "complete" && method === "POST") {
     s.onboardingComplete = true;
     try {
-      window.localStorage.setItem(DEMO_ONBOARDED_KEY, "1");
+      storeLocal(DEMO_ONBOARDED_KEY, "1");
     } catch {
       // Not remembered across a reload.
     }
@@ -2854,7 +2886,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (bundle.schema_version !== SCHEMA_VERSION) {
         fail(422, "validation", `unsupported config version ${bundle.schema_version}; this build reads version ${SCHEMA_VERSION}`);
       }
-      s.settings = { ...bundle.settings };
+      s.settings = { ...bundle.settings, rev: (s.settings.rev ?? 0) + 1 };
       return { ok: true };
     }
     return bad();

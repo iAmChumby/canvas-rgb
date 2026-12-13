@@ -141,6 +141,32 @@ html[data-motion="reduced"] *::after {
   min-height: 0;
 }
 
+/* The window is an app, not a page (#641): its chrome — the nav rail, the bars, buttons, chips,
+   segmented controls, labels and menus — is not text to select. Page prose, error messages and
+   readouts keep the browser's own selection, and a field always does (below), so a path, a
+   version or a message can still be copied. */
+.rail,
+.strip,
+.popover,
+button,
+label,
+.chip,
+.seg {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* A field keeps its text selectable, whatever chrome it sits in. */
+input,
+textarea,
+select,
+[contenteditable=""],
+[contenteditable="true"],
+[contenteditable="plaintext-only"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* The signature: a 2 px spectrum line across the top of the window. The only place, with the
    brand ring, that the full RGB sweep appears. */
 .app::before {
@@ -394,10 +420,22 @@ html[data-motion="reduced"] *::after {
 .strip-inner {
   display: flex;
   align-items: center;
-  gap: var(--s2) var(--s4);
   height: 54px;
   padding: 0 var(--s6);
   white-space: nowrap;
+}
+
+/* The strip's own row is the container for the priority rules (#586). The rail's width is not
+   known to the window, so every step below is measured against this content box, not the viewport.
+   A container cannot style itself, so the row owns the gap and all responsive rules target its
+   children or later descendants. */
+.strip-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  flex: 1 1 auto;
+  min-width: 0;
+  container: strip / inline-size;
 }
 
 /* The mark the phone has instead of the rail's. It is the app's name, not a status, so it
@@ -449,14 +487,14 @@ html[data-motion="reduced"] *::after {
 
 .strip-effect-name {
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
+  white-space: nowrap;
 }
 
 .strip-now-detail {
   color: var(--mute);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
+  white-space: nowrap;
 }
 
 /* How it is going: the mark is quiet when all is well and says the fault when there is one. */
@@ -510,14 +548,24 @@ html[data-motion="reduced"] *::after {
 }
 
 .strip-mark-text {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* The whole sentence or no sentence: the container rule hides it when there is no room. */
+  flex: none;
+  white-space: nowrap;
+}
+
+/* A dismissed note is still active, but its count is muted rather than shouted (#580 C2). */
+.strip-mark-text[data-muted="true"] {
+  color: var(--mute);
 }
 
 /* The controls sit at the end of the row. The mark's text grows into the space beside them and
    they do not move. */
+.strip-page-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
 .strip-controls {
   display: inline-flex;
   align-items: center;
@@ -526,35 +574,111 @@ html[data-motion="reduced"] *::after {
   margin-left: auto;
 }
 
-/* R3: now playing appears once. With the rail deck on screen (1280 px and up) the strip names
-   the page instead; below that the deck is hidden and the strip carries it. */
-@media (min-width: 1280px) {
-  .strip-now {
+/* One priority order, from the strip's own content box (#586). A page's own title is flex:none
+   everywhere and appears in none of these rules: it never gives way.
+   The context (1) and the secondary keys (5) have no fixed width at which they leave: the strip
+   measures what each page needs (shell/barFit.ts) and they stay whenever they fit.
+   Every step below has its own threshold, in rank order, and each number is measured, not chosen
+   (item 3 of the design; the arithmetic is in the pull request). `data-measure` gives every part
+   its natural width, so the number under each rule is the widest row that still fits once the
+   steps above it have been taken:
+     1022 px  the now-playing detail (2)        1023 needed with the context gone
+      928 px  the status words (3)               929 needed with the detail gone
+      900 px  the segmented switch (6)           inside (838, 928]; see the rule
+      838 px  the power words (7)               839 needed with the words gone
+      746 px  the primary key keeps its verb (8) 747 needed with the power words gone
+   The name a person typed (4) is cut in JS, between the secondary keys and the primary. */
+/* B11: one rule. The rail deck owns now playing while it is on screen; the strip owns it while
+   the deck is collapsed. The two are never drawn together. */
+:root[data-now-where="rail"] .strip-now {
+  display: none;
+}
+
+/* A name the row cannot hold on any line leaves its swatch, which carries the name in its title
+   and accessible name; the page body says it. Nothing is drawn over its neighbour. */
+.strip[data-bar-now="gone"] .strip-now-text {
+  display: none;
+}
+
+/* B9: the context leaves only when the strip's own measurement says it does not fit (the JS sets
+   the attribute), and CSS uses the very same attribute, so there is no 1150/1151 gap. */
+:root[data-bar-context="body"] .rd-context {
+  display: none;
+}
+
+/* Rank 2: the now-playing detail. It is in the status popover one click away (R10). */
+@container strip (max-width: 1022px) {
+  .strip-now-detail {
     display: none;
   }
 }
 
-/* Below 1280 the strip also carries now playing and the page's own actions: the state mark
-   keeps its icon (its tooltip and accessible name say the state) and drops its words, so
-   nothing truncates. */
-@media (max-width: 1279px) {
+/* Rank 3: the status words, and the unsent-changes words with them (R2). The mark keeps its icon
+   and the button's own label keeps the sentence. */
+@container strip (max-width: 928px) {
   .strip-mark-text {
     display: none;
   }
+
+  /* #580: the words are gone, so the count sits beside the icon as a short number. The button's
+     own label still carries the full sentence. */
+  .strip-mark-icon[data-count] {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .strip-mark-icon[data-count]::after {
+    content: attr(data-count);
+    font-family: var(--fm);
+    font-size: var(--t14);
+  }
+  /* A hidden note keeps its own quiet edge and a muted badge. */
+  .strip-mark[data-dismissed="true"] {
+    border-color: var(--mute);
+  }
+  .strip-mark[data-dismissed="true"] .strip-mark-icon[data-count]::after {
+    color: var(--mute);
+  }
+
+  /* Rank 3: the pending words become their count beside the warning mark. */
+  .rd-actions .rd-peri-pending-text {
+    display: none;
+  }
+  .rd-actions .rd-peri-pending::after {
+    content: attr(data-count);
+  }
 }
 
-/* A page with its own strip actions (Apply, Save layout, the fan profiles) needs the room
-   below 1280: now playing shrinks to its colour swatch (the effect's name stays its tooltip
-   and the rail's value), and below 1100 the page's context line goes too. */
-@media (max-width: 1279px) {
-  .strip-inner:has(.rd-actions) .strip-now-text {
+@container strip (max-width: 900px) {
+  /* The scene's name stays visible at 768 and on a phone (B11); only the detail steps down. */
+
+  /* Rank 6: the profile switch becomes a dropdown whose visible text is the active value and
+     whose accessible name names the control ("Fan profile: Quiet"). The measured window is
+     (838, 928]: below 838 the power words go first (rank 7), and from 928 up the words are still
+     in the row. Any value inside it holds; 900 is where the switch already changed shape. */
+  .rd-actions .rd-profile-segments {
+    display: none;
+  }
+  .rd-actions .rd-profile-dropdown {
+    display: inline-flex;
+  }
+}
+
+/* Rank 7: the power words. The key keeps its icon and its own label ("Pause lights"). */
+@container strip (max-width: 838px) {
+  .strip-power-text {
     display: none;
   }
 }
 
-@media (max-width: 1099px) {
-  .strip-inner:has(.rd-actions) .rd-context {
-    display: none;
+/* Rank 8: the primary key keeps only its verb ("Save", "New", "Apply"). It is never removed. */
+@container strip (max-width: 746px) {
+  .rd-actions [data-bar-primary] .rd-btn-text {
+    font-size: 0;
+  }
+  .rd-actions [data-bar-primary] .rd-btn-text::after {
+    content: attr(data-short);
+    font-size: var(--t14);
   }
 }
 
@@ -661,6 +785,19 @@ html[data-motion="reduced"] *::after {
   color: var(--work);
 }
 
+/* #580 C2: a hidden fault reads as hidden, and its row offers a way back without changing the
+   fault's tone. */
+.strip-details-problems li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.strip-details-problems li[data-dismissed="true"] > span {
+  color: var(--mute);
+}
+
 /* Each link and what it is doing: the three links the app has, named. */
 .strip-details-links {
   margin: var(--s2) 0 0;
@@ -759,19 +896,31 @@ html[data-motion="reduced"] *::after {
 }
 
 .rd-title h1 {
+  /* #586: a page's own name is identity. It is reserved before anything else is placed. */
+  flex: none;
   margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
   white-space: nowrap;
   font: 600 var(--t20) / 1 var(--fu);
   color: var(--ink);
   letter-spacing: -0.01em;
 }
 
+/* A name a person typed gives way in the middle; the JS keeps twelve characters and the full
+   words in title/aria-label. */
+.rd-title h1[data-bar-user-title] {
+  /* B7: the JS cuts on code points from the bar's room, so the heading itself never ellipsizes. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
 .rd-context {
   font: var(--t14) / 1 var(--fm);
   color: var(--mute);
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -782,6 +931,37 @@ html[data-motion="reduced"] *::after {
   font-weight: 500;
 }
 
+/* The same content, shown at the head of the page body when the strip gives it up (#586 R3). It
+   wraps; it is never ellipsized. */
+.bar-context-mirror {
+  display: none;
+  margin: 0;
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  white-space: normal;
+}
+
+:root[data-bar-context="body"] .bar-context-mirror {
+  display: block;
+}
+
+/* The status words and the now-playing detail, under the strip whenever it gave them up (#586
+   B8). It wraps; it is never ellipsized. */
+.status-body-line {
+  flex: none;
+  margin: 0;
+  padding: var(--s2) var(--s6) 0;
+  color: var(--mute);
+  font: var(--t14) / 1.4 var(--fm);
+}
+
+@media (max-width: 720px) {
+  .status-body-line {
+    padding: var(--s2) var(--s3) 0;
+  }
+}
+
 /* The page's own actions, on the strip's right, before Pause and Search. */
 .rd-actions {
   display: flex;
@@ -790,6 +970,78 @@ html[data-motion="reduced"] *::after {
   padding-right: var(--s3);
   margin-right: var(--s1);
   border-right: 1px solid var(--line);
+}
+
+/* The forms the strip switches between: one is drawn at a time by the container rules above. */
+.rd-profile-dropdown {
+  display: none;
+}
+
+/* B10: one attribute, set by the strip's measurement, moves the secondary keys: they are in the
+   bar, or their overflow key is. Never both. */
+.rd-actions .rd-overflow {
+  display: none;
+}
+
+:root[data-bar-secondary="menu"] .rd-actions .rd-overflow {
+  display: inline-flex;
+}
+
+:root[data-bar-secondary="menu"] .rd-actions .rd-secondary {
+  display: none;
+}
+
+/* Keys that leave together keep the bar's own gap while they are in it. */
+.rd-actions span.rd-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.bar-overflow-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s2);
+}
+
+/* The bar's keys and the menu's keep their words at every width: a key that does not fit moves,
+   it is not reduced to its icon. */
+.rd-actions .rd-btn-text,
+.bar-overflow-menu .rd-btn-text {
+  display: inline;
+}
+
+/* While the strip measures, nothing shrinks or wraps: each part reports what it needs. */
+.strip[data-measure] .strip-row {
+  flex-wrap: nowrap;
+}
+
+.strip[data-measure] .strip-row > *,
+.strip[data-measure] .strip-now-text,
+.strip[data-measure] .rd-title,
+.strip[data-measure] .rd-title > *,
+.strip[data-measure] .rd-actions,
+.strip[data-measure] .rd-actions > * {
+  flex-shrink: 0;
+}
+
+.strip[data-measure] .strip-controls {
+  margin-left: 0;
+}
+
+/* Beside a name a person typed, only the name gives way. */
+.strip-row:has([data-bar-user-title]) > :not(.strip-slot),
+.rd-title:has([data-bar-user-title]) > :not(h1) {
+  flex-shrink: 0;
+}
+
+/* The pending count keeps its warning glyph when its words step down; the words stay in the
+   span's own accessible name. */
+.rd-peri-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
 }
 
 /* The strip's slots: an empty slot takes no room at all. */
@@ -895,6 +1147,43 @@ html[data-motion="reduced"] *::after {
   margin-bottom: var(--s4);
 }
 
+/* A warning's fill is neutral (#577): amber mixed into a panel reads beige in light and olive in
+   dark. The tone stays on the border and the icon. */
+.banner-warn {
+  background: var(--raised);
+}
+
+.safe-lines p {
+  margin: 0;
+}
+
+.safe-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-top: var(--s2);
+}
+
+.safe-help {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.safe-help:hover {
+  color: var(--a1);
+}
+
+.safe-help:focus-visible {
+  outline: 2px solid var(--a1);
+  outline-offset: 2px;
+}
+
+.safe-error {
+  margin: var(--s2) 0 0;
+}
+
 .panel {
   min-width: 0;
   padding: var(--s4);
@@ -978,9 +1267,20 @@ html[data-motion="reduced"] *::after {
   width: 72px;
 }
 
+.err-panel-title {
+  color: var(--ink);
+  font-family: var(--fu);
+  font-size: var(--t16);
+  font-weight: 600;
+  margin-bottom: var(--s2);
+  text-transform: none;
+}
+
 .error-line {
-  color: var(--down);
+  color: var(--error-ink);
   font-size: var(--t14);
+  font-family: var(--fu);
+  text-transform: none;
 }
 
 /* ---------- buttons, icon buttons, segmented, toggle, chips ---------- */
@@ -1093,7 +1393,7 @@ html[data-motion="reduced"] *::after {
 }
 
 /* The success pulse (issue #187, rule 6): one short ring on the control that
-   succeeded — applying to the lights, saving a layout, saving an effect.
+   succeeded â€” applying to the lights, saving a layout, saving an effect.
    One run, no loop; with motion off the ring is already gone. */
 @keyframes success-pulse {
   0% {
@@ -1599,6 +1899,30 @@ button.chip:hover {
 
 .audio-picker .select-trigger {
   width: 100%;
+  height: auto;
+  min-height: var(--control-h);
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* #586 R8: a sentence is never ellipsized. The chosen value wraps inside the trigger wherever
+   the column is narrow, and its accessible name carries the value ("Audio source: ..."). */
+.audio-picker .select-value > * {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+
+@container page (max-width: 640px) {
+  .audio-picker-row {
+    flex-wrap: wrap;
+  }
+
+  .audio-picker {
+    flex: 1 1 100%;
+  }
+
 }
 
 .audio-state {
@@ -1667,7 +1991,7 @@ button.chip:hover {
 }
 
 /* S3/N6: the effect disclosure gets its own line under the compact row and
-   may wrap — it is never part of the ellipsised state line. */
+   may wrap â€” it is never part of the ellipsised state line. */
 .audio-readings {
   margin-top: var(--s3);
   height: var(--audio-readings-h);
@@ -3350,7 +3674,7 @@ button.chip:hover {
   line-height: 1.4;
 }
 
-/* Play on …: the groups of the active scene, and every group as one choice. */.play-on-anchor {
+/* Play on â€¦: the groups of the active scene, and every group as one choice. */.play-on-anchor {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
@@ -3720,7 +4044,9 @@ button.chip:hover {
   grid-template-columns: var(--row-cols);
   align-items: center;
   gap: var(--s3);
-  height: 44px;
+  /* A floor, never a fixed height: a name that wraps (the wide layout, U7) grows its row
+     instead of spilling into the next one (#597). */
+  min-height: 44px;
   padding: 0 var(--s4);
 }
 
@@ -3735,6 +4061,34 @@ button.chip:hover {
 .rd-devices .rd-dev-name {
   min-width: 0;
   font-weight: 600;
+}
+
+/* U7: a long product name wraps instead of being cut off in the wide layout. */
+@media (min-width: 1280px) {
+  .rd-devices .rd-dev-row,
+  .rd-devices .rd-zone {
+    height: auto;
+    min-height: 44px;
+    padding-top: var(--s1);
+    padding-bottom: var(--s1);
+  }
+  /* U7: both the device row and the zone sub-row wrap their names; `.one-line` would clip the
+     long product name and the kind/vendor/sub-line in the narrow name column. */
+  .rd-devices .rd-dev-who .one-line,
+  .rd-devices .rd-light-who .one-line {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  /* The light row's rename button holds that same long name; it must wrap with the row. */
+  .rd-devices .rd-light-name {
+    height: auto;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* The sub-line is the kind, the vendor, the adapter and the address: it gives way to the drawing
@@ -3808,9 +4162,11 @@ button.chip:hover {
   min-width: 0;
   margin: 0;
   font-size: var(--t14);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A sentence is never cut off (#586 item 8, the second non-bar harm): the hint wraps under the
+     heading on a narrow head and wraps beside it on a wide one. It used to end in an ellipsis
+     above 760 px, where the reader had to hover to finish the instruction. */
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Three channels side by side where there is room, one under another where there is not. */
@@ -3855,7 +4211,6 @@ button.chip:hover {
   .rd-devices .rd-wb-hint {
     flex-basis: 100%;
     order: 9;
-    white-space: normal;
   }
 }
 
@@ -4031,11 +4386,13 @@ button.chip:hover {
   }
 }
 
-/* R5: a short window (content height under 700) tightens the rows. */
+/* R5: a short window (content height under 700) tightens the rows. A floor only: a fixed 36 px
+   here overrode the wide layout's `height: auto`, so a wrapped name overlapped the row under it
+   in a wide, short window (#597). */
 @container page (max-height: 700px) {
   .rd-devices .rd-dev-row,
   .rd-devices .rd-zone {
-    height: 36px;
+    min-height: 36px;
   }
 }
 
@@ -4697,7 +5054,7 @@ button.chip:hover {
 }
 
 /* The words, the figure and its unit are one group and never wrap inside it (#268: the figure's
-   own row-wrap let "°C" drop under it when the note was narrow). The state after it (the word
+   own row-wrap let "Â°C" drop under it when the note was narrow). The state after it (the word
    "automatic" or the Reset key) is the only part that moves to its own line, and it is as wide
    in both states (the hidden sizer is the key), so setting a limit never changes the note's
    height. */
@@ -4756,11 +5113,98 @@ button.chip:hover {
   background: color-mix(in srgb, var(--warn) 8%, var(--sunk));
 }
 
+/* #580: one hardware note, with the five parts in the same order on every page. The tint is the
+   existing `--tone` one, so a note on the Fans page and one on Devices share their colours. */
+.fault-note {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4);
+  /* U5: a neutral panel fill in both themes, with the note's colour only on a clear left edge.
+     Tinting the whole fill made the light note read as a disabled input. */
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--tone);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  animation: canvas-enter var(--dur) var(--ease) both;
+}
+
+.fault-note[data-tone="warn"] { --tone: var(--warn); }
+.fault-note[data-tone="down"] { --tone: var(--down); }
+
+.fault-note-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.fault-note-icon {
+  display: inline-flex;
+  flex: none;
+  padding-top: 2px;
+  color: var(--tone);
+}
+
+.fault-note-title {
+  min-width: 0;
+  font-size: var(--t15);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* U3: the dismiss control belongs at the note's right edge, not at the end of the title column.
+   It leaves the grid flow, and the head reserves its width only on notes that carry one. */
+.fault-note-action {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s4);
+}
+
+.fault-note[data-action="true"] .fault-note-head,
+.fault-note[data-action="true"] .fault-note-fields {
+  padding-right: 88px;
+}
+
+.fault-note-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--s3);
+  row-gap: var(--s1);
+  margin: 0;
+  font-size: var(--t14);
+  line-height: 1.4;
+}
+
+.fault-note-fields dt { color: var(--mute); font-size: var(--t14); }
+.fault-note-fields dd { min-width: 0; margin: 0; color: var(--dim); overflow-wrap: anywhere; }
+.fault-note-fields dd .fig { font-family: var(--fm); font-size: var(--t14); }
+/* U4: the Help link starts where the other values start; a button's inset would shift it. */
+.fault-note-fields dd .btn-ghost {
+  height: auto;
+  padding: 0 var(--s2) 0 0;
+  border-color: transparent;
+  background: none;
+  text-decoration: underline;
+}
+
+@media (max-width: 720px) {
+  .fault-note { grid-template-columns: minmax(0, 1fr); }
+  /* U6: the icon keeps the title's row; the dismiss control drops below both. */
+  .fault-note-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .fault-note[data-action="true"] .fault-note-head,
+  .fault-note[data-action="true"] .fault-note-fields { padding-right: 0; }
+  .fault-note-action { position: static; grid-column: 1 / -1; justify-self: start; margin-top: var(--s2); }
+  .fault-note-fields { grid-template-columns: max-content minmax(0, 1fr); }
+}
+
 /* The fan editor's status: the daemon's reason, an error, "Applying". The region is as tall
    empty as full, so none of them moves the points or grows the panel (#109). The reason has
    room for two lines and is cut at two, with a More key that opens the rest over the page (the
    header's row in the list has it in full); the line under it holds the error and "Applying" side by side, one line. */
 .fan-status {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--s1);
@@ -4836,15 +5280,30 @@ button.chip:hover {
 
 .fan-status-error {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+/* A refusal is read whole, next step and all (#576, K2): it lies over the status region, which
+   is reserved room, so nothing moves; longer words grow down over what is below. */
+.fan-status-error:not(:empty) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  min-height: 100%;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--down);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  overflow-wrap: anywhere;
 }
 
 /* Issue #146: the owner's word on a header. The key sits in the panel's own head beside the
    speed, or in the message that says the header is not on this board. The head is narrow on
    a phone, so the keys wrap onto their own line rather than over the speed. */
 .fan-hdr-actions {
+  position: relative;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -4861,14 +5320,37 @@ button.chip:hover {
   min-width: 0;
 }
 
-/* A refusal is said next to the key. It is cut short like the panel's own error line, and
-   the whole of it is in the tooltip. */
-.fan-hdr-availability-error {
-  min-width: 0;
-  max-width: 24ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* A refusal hangs under the keys, over the panel's body, so the head keeps its height and the
+   whole sentence is read (#576, K2). Dismiss takes it off again. */
+.fan-hdr-availability-note {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s1);
+  width: max-content;
+  max-width: min(36ch, 100%);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--down);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  text-align: left;
+}
+
+/* In the panel's body (a header that is not on the board) it hangs from the key's own left. */
+.stack > .fan-hdr-availability {
+  position: relative;
+  align-self: flex-start;
+}
+
+.stack > .fan-hdr-availability > .fan-hdr-availability-note {
+  right: auto;
+  left: 0;
+  max-width: 36ch;
 }
 
 .fan-status-busy {
@@ -5167,6 +5649,7 @@ button.chip:hover {
    browser fills the columns in the order the panels are written, as evenly as it can, so the
    order is chosen for it: at two columns Rendering, Audio source and Appearance (and Lock and
    quit while the window is short) go left, the rest right (#294). */
+.rd-credits .rd-credits-scroll,
 .rd-settings .rd-settings-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -5354,6 +5837,7 @@ button.chip:hover {
 }
 
 @media (max-width: 720px) {
+  .rd-credits .rd-credits-scroll,
   .rd-settings .rd-settings-scroll,
   .rd-updates .rd-updates-grid,
   .rd-peripherals .peripheral-detail,
@@ -5427,6 +5911,9 @@ button.chip:hover {
     justify-content: center;
     width: 40px;
     padding: 0;
+    /* The row is its own size container here: the value it can hold is a fact about this 40 px
+       row, not about the window, and the window is what the viewport rule said (#586 R4). */
+    container: rail-item / inline-size;
   }
 
   .rail-label {
@@ -5560,28 +6047,65 @@ button.chip:hover {
     flex: 0 0 auto;
   }
 
-  /* The phone strip: one row. The brand, the page's title, what is playing, how it is going,
-     the page's own actions and the control. Now playing is the one that gives way: its name
-     shrinks to its colour when the row is full (R3: the strip carries it below 1280). */
-  .rd-context,
-  .strip-mark-text {
-    display: none;
+  /* #586 R8: the strip seeds its own height from the row count the page passes at render, so the
+     notice and the overlays below it do not jump on the first frame or between page states. */
+  :root {
+    --strip-h: 48px;
+  }
+  /* Two rows sit in a band tall enough to hold them whole. The count is set at render, so the
+     page below does not move between pages or states. */
+  :root:has(.strip[data-bar-rows="2"]) {
+    --strip-h: 92px;
   }
 
-  .strip-now {
-    display: inline-flex;
-    overflow: hidden;
+  .strip {
+    /* #591: the page bar holds the page's own keys (Save, Apply, Revert), so at phone width it
+       stays under the top while the page scrolls. Sticky keeps its height in the flow, so the
+       page below does not move when it first sticks. */
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    height: var(--strip-h);
   }
 
-  /* The name shows on every page here, whatever the page's own actions leave room for. */
-  .strip-inner:has(.rd-actions) .strip-now-text {
-    display: inline-flex;
+  .strip-inner {
+    height: 100%;
+    padding: 0 var(--s2);
+    box-sizing: border-box;
   }
 
-  /* The page's title and its actions keep their words; the brand mark makes room when the page
-     brings actions of its own. */
-  .strip-inner:has(.rd-actions) .strip-brand {
-    display: none;
+  .strip-row {
+    gap: var(--s1) var(--s2);
+    min-width: 0;
+  }
+
+  /* Pages with actions own two rows: the title above, the controls below. Both rows are fixed
+     for the page, whatever state it is in, and nothing in either row is ellipsized. */
+  .strip[data-bar-rows="2"] .strip-row {
+    /* The strip's measurement reads this: only here can the keys take a line of their own. */
+    --bar-wraps: 1;
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 2px;
+  }
+  .strip[data-bar-rows="2"] .strip-brand,
+  .strip[data-bar-rows="2"] .rd-title {
+    order: 1;
+  }
+  .strip[data-bar-rows="2"] .strip-now {
+    order: 2;
+  }
+  .strip[data-bar-rows="2"] .strip-mark {
+    order: 3;
+  }
+  .strip[data-bar-rows="2"] .strip-controls {
+    order: 4;
+    margin-left: auto;
+  }
+  .strip[data-bar-rows="2"] .strip-page-actions {
+    order: 5;
+    flex-basis: 100%;
+    margin-left: 0;
   }
 
   .rd-title,
@@ -5589,13 +6113,6 @@ button.chip:hover {
   .strip-controls,
   .strip-mark {
     flex: none;
-  }
-
-  /* The profile picker and the like are tighter in the strip on a phone. */
-  .rd-actions,
-  .strip-controls,
-  .strip-inner:has(.rd-actions) {
-    gap: var(--s1);
   }
 
   .rd-title {
@@ -5611,35 +6128,40 @@ button.chip:hover {
     border-right: 0;
     padding-right: 0;
     margin-right: 0;
+    gap: var(--s1);
   }
 
-  /* The strip publishes its height for the floating notice. Before it does, the phone value is the
-     one it will publish, so the notice is not moved on the first frame. */
-  :root {
-    --strip-h: 48px;
+  .strip-controls {
+    gap: var(--s1);
   }
 
-  /* The phone strip: one row. The brand, what is playing, how it is going, and the control.
-     The row is the same height in every state, and the mark's text grows into the space beside
-     it, so nothing moves when the daemon answers or something breaks. */
-  .strip {
-    height: 48px;
+  /* A first line that cannot hold the title and now playing (a build mode's back keys and a typed
+     name) sends now playing to the keys' line, so Pause and search never move (B12). The empty
+     box is the line break between the two. */
+  .strip[data-bar-rows="2"][data-bar-now="second"] .strip-row::after {
+    content: "";
+    order: 4;
+    flex-basis: 100%;
+  }
+  .strip[data-bar-rows="2"][data-bar-now="second"] .strip-now {
+    order: 5;
+  }
+  .strip[data-bar-rows="2"][data-bar-now="second"] .strip-page-actions {
+    order: 6;
+    flex-basis: auto;
+    margin-left: auto;
   }
 
-  .strip-inner {
-    gap: var(--s2);
-    height: 100%;
-    padding: 0 var(--s2);
-    box-sizing: border-box;
+  /* On the keys' own line the unsent changes are said in words. */
+  .strip[data-bar-rows="2"] .rd-actions .rd-peri-pending-text {
+    display: inline;
+  }
+  .strip[data-bar-rows="2"] .rd-actions .rd-peri-pending::after {
+    content: none;
   }
 
-  /* The phone has no room for the word: the mark stands for the name. */
+  /* The phone has no room for the wordmark: the mark stands for the app's name. */
   .strip-brand .wordmark {
-    display: none;
-  }
-
-  /* All is well is a tick on a phone: the words of a fault still have to fit beside it. */
-  .strip-mark[data-tone="ok"] .strip-mark-text {
     display: none;
   }
 
@@ -5648,20 +6170,8 @@ button.chip:hover {
     flex: none;
   }
 
-  /* The phone has room for the effect's name, not for the device count with it. */
-  .strip-now-detail[data-count="true"] {
-    display: none;
-  }
-
-  /* The power control is an icon on a phone: the row has no room for the words, and the
-     button's own label says what it does. */
-  .strip-power-text {
-    display: none;
-  }
-
   /* The state's icon never gives up width: it is the one status the phone row keeps. */
   .strip-mark {
-    flex: none;
     padding-left: var(--s1);
     padding-right: var(--s1);
   }
@@ -6358,19 +6868,6 @@ button.chip:hover {
   }
 }
 
-/* The strip is outside the content box, so it follows the window, like the shell's own strip
-   rules do: the pending count and the Revert label give way to the title and Apply, which
-   have to fit at 390 px. */
-@media (max-width: 720px) {
-  .rd-peri-pending {
-    display: none;
-  }
-
-  .rd-peri-revert-label {
-    display: none;
-  }
-}
-
 .peripheral-grid {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
@@ -6585,7 +7082,7 @@ button.chip:hover {
 
 /* The mouse's DPI stages: a chip per stage, the active one marked. Equal columns, not a wrapping
    flex row (#387): a chip is as wide as its figure, so with `flex-wrap` a stage could land on a row
-   of its own — at 1440 the wider figures put "26000" alone on the third row, and the panel grew
+   of its own â€” at 1440 the wider figures put "26000" alone on the third row, and the panel grew
    40 px and reshuffled the columns beside it. Six stages are 3 + 3, five are 3 + 2, and two or
    four are 2 + 2, so no row is left with one chip on it. Every cell is wider than the chip's own
    content at every panel width (the narrowest cell is 78.7 px at 1440, and a chip is its 2 px
@@ -7469,6 +7966,8 @@ button.chip:hover {
 
 /* The value at the end of a row: the page's own state, in figures. */
 .rail-value {
+  /* #586 R5: a user-named value is shown whole or not at all. RailValue measures it in JS and
+     hides it when it does not fit; title and the accessible name keep the full value. */
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -7476,8 +7975,21 @@ button.chip:hover {
   font-family: var(--fm);
   font-size: var(--t14);
   text-align: right;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A row too narrow to hold a value beside its name has none: the icon rail is navigation, not a
+   panel, and the page says the rest. The rule reads the row's own width (`container: rail-item`,
+   set where the row has that width), not the window's (#586 R4); the measurement on the value
+   decides whether it is drawn whole (#586 R5). */
+@container rail-item (max-width: 90px) {
+  .rail-value {
+    display: none;
+  }
+}
+
+.rail-value[data-fits="false"] {
+  visibility: hidden;
 }
 
 /* The connected devices are the one figure that is good news, so it is the one in colour. */
@@ -7586,12 +8098,12 @@ button.chip:hover {
   gap: var(--s2);
 }
 
+/* A name a person typed wraps: nothing in the rail is ellipsized (#586). */
 .rail-deck-name {
-  overflow: hidden;
+  min-width: 0;
   font-size: var(--t15);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .rail-deck-count {
@@ -7773,9 +8285,9 @@ button.chip:hover {
 }
 
 /* The icon rail has no room for the values, the deck or the engine's line: it is a strip of
-   icons, and the page says the rest. */
+   icons, and the page says the rest. The value itself is not named here: it is measured in JS
+   (Rail.tsx, RailValue) and drawn whole or not at all (#586 R5). */
 @media (min-width: 721px) and (max-width: 1279px) {
-  .rail-value,
   .rail-version,
   .rail-deck,
   .rail-status,
@@ -7785,7 +8297,9 @@ button.chip:hover {
 }
 
 /* The phone keeps its bottom tab bar. The deck stays on the desktop rail: a second band of
-   controls above the dock would take a fifth of every page. */
+   controls above the dock would take a fifth of every page. The value has no row of its own in
+   the dock — the dock is navigation, and its link is a grid of two rows (icon, name) — so the
+   phone says what is playing in the page. The full rail measures the value instead (#586 R5). */
 @media (max-width: 720px) {
   .rail-value,
   .rail-version,
@@ -7864,30 +8378,6 @@ button.chip:hover {
   white-space: nowrap;
 }
 
-/* A very narrow phone (360 px): the profile picker and the strip's edges give a little more, and
-   now playing (which has no room left) leaves the row. */
-@media (max-width: 430px) {
-  .rd-actions .seg-item {
-    padding-left: 6px;
-    padding-right: 6px;
-  }
-}
-
-@media (max-width: 380px) {
-  .strip-inner:has(.rd-actions) {
-    padding: 0 var(--s1);
-  }
-
-  .strip-inner:has(.rd-actions) .strip-now {
-    display: none;
-  }
-
-  .rd-actions .seg-item {
-    padding-left: 6px;
-    padding-right: 6px;
-  }
-}
-
 /* ---------- the stack builder (issue #95, D95.5) ---------- */
 
 /* The page: the picture and its layers on the left, the picked layer on the right. Both
@@ -7915,15 +8405,9 @@ button.chip:hover {
   }
 }
 
-/* Build mode keeps `Stack · N layers` beside the title at every desktop size: it is the one
+/* Build mode keeps `Stack Â· N layers` beside the title at every desktop size: it is the one
    line that says what is open. The strip's own rule gives the context up below 1100 for the
    pages whose actions need the room; this page's actions are two keys. */
-@media (max-width: 1099px) {
-  .strip-inner:has(.rd-actions) .rd-context:has(.rd-stacks-context) {
-    display: inline;
-  }
-}
-
 .rd-stack-main,
 .rd-stack-side {
   min-width: 0;
@@ -8089,7 +8573,7 @@ button.chip:hover {
   pointer-events: none;
 }
 
-/* The three starter stacks under an empty stage (#257 phase 4, spec §5). */
+/* The three starter stacks under an empty stage (#257 phase 4, spec Â§5). */
 .rd-starters {
   display: flex;
   flex-direction: column;
@@ -8365,7 +8849,7 @@ button.chip:hover {
 .rd-area-frame .edge.w { left: -13px; }
 
 /* The side bars: the corners' knob in a long, thin shape, centred on each side, so a side
-   resize can be found without hunting (spec §4). Off when the side is too short to hold one. */
+   resize can be found without hunting (spec Â§4). Off when the side is too short to hold one. */
 .rd-area-frame .edge::before {
   content: "";
   position: absolute;
@@ -8714,7 +9198,7 @@ button.chip:hover {
 }
 
 /* On a phone the chip is its thumb and the x and nothing more, so the row's subtitle keeps its
-   room: "Add 70% · Rectangle" read "Rectangl…" at 390 (#257 review). */
+   room: "Add 70% Â· Rectangle" read "Rectanglâ€¦" at 390 (#257 review). */
 @media (max-width: 480px) {
   .layer-row .layer-thumbs {
     gap: 2px;
@@ -9485,6 +9969,15 @@ button.chip:hover {
   border-color: var(--a2);
 }
 
+.rd-stack-strip-save[data-dirty="true"]::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
 .rd-unsaved {
   font-size: var(--t14);
   white-space: nowrap;
@@ -9513,6 +10006,55 @@ button.chip:hover {
   gap: var(--s3);
 }
 
+/* ---------- Scenes and Displays on a phone: the page fits the window (#593) ---------- */
+
+/* The same shape as the stack builder below: the shell is as tall as the window and one pane
+   scrolls (the scene's rows; the display cards). A window under 600 px tall has no room for a
+   pane, so it keeps the phone's document scroll. A takeover owns the window by its own rules. */
+@media (max-width: 720px) and (min-height: 600px) {
+  .app[data-takeover="off"]:has(.rd-scenes),
+  .app[data-takeover="off"]:has(.rd-displays) {
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .app[data-takeover="off"]:has(.rd-scenes) .main,
+  .app[data-takeover="off"]:has(.rd-displays) .main {
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .app[data-takeover="off"]:has(.rd-scenes) .content,
+  .app[data-takeover="off"]:has(.rd-displays) .content {
+    /* From nothing, not from its content's height: a tall page would squeeze the title bar. */
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    /* The pane ends just above the dock. */
+    padding-bottom: calc(var(--dock-h) + var(--s2));
+  }
+
+  .app[data-takeover="off"]:has(.rd-scenes) .page-enter,
+  .app[data-takeover="off"]:has(.rd-displays) .page-enter,
+  .app[data-takeover="off"] .rd-scenes,
+  .app[data-takeover="off"] .rd-displays {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .app[data-takeover="off"] .rd-displays .rd-displays-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    /* A card keeps its own height: the pane scrolls, the card is never squeezed. */
+    grid-auto-rows: max-content;
+    /* The pane reaches into the page's side padding, so a card's keys that run a few pixels past
+       its edge on a narrow phone are drawn, not cut or scrolled to sideways. */
+    margin: 0 calc(var(--s3) * -1);
+    padding: 0 var(--s3);
+  }
+}
+
 /* ---------- the stack builder on a phone (issue #95, D95.5.7, PR D) ---------- */
 
 @media (max-width: 720px) {
@@ -9524,20 +10066,9 @@ button.chip:hover {
   }
 
   /* The builder's title yields to its one key: a long stack name ellipsises instead of pushing
-     Save off the strip. The `Stack · N layers` context is a desktop line: the mockup's phone
+     Save off the strip. The `Stack Â· N layers` context is a desktop line: the mockup's phone
      strip is the back key, the name and Save (D95.5.7). */
-  .strip-inner:has(.rd-stack-strip-save) .rd-title {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
-  .strip-inner:has(.rd-stack-strip-save) .rd-title h1 {
-    max-width: 46vw;
-  }
-
-  .strip-inner:has(.rd-actions) .rd-context:has(.rd-stacks-context) {
-    display: none;
-  }
+  /* The builder's user-named title uses the shared middle-truncation rule; Save stays visible. */
 
   .app:has(.rd-stacks-phone) .main {
     height: 100dvh;
@@ -10343,5 +10874,313 @@ button.chip:hover {
   .rd-insert-line {
     transition: none;
     animation: none;
+  }
+}
+
+/* ---------- Help & About (#574) ----------
+   Identity and receipt on the left, keys on the right at 1440; full-width rows and a wrapping
+   receipt at 390. Every colour is a token, so both themes apply without a second style set. */
+
+.rd-help .help-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.help-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 0.6fr);
+  gap: var(--s4);
+  align-items: start;
+}
+
+.help-main,
+.help-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.help-grid > .panel,
+.help-main > .panel,
+.help-side > .panel {
+  border-radius: var(--r-md);
+}
+
+.help-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  color: var(--ink);
+}
+
+.help-brand .brand-mark {
+  color: var(--live);
+}
+
+.help-hero-note {
+  margin-top: var(--s3);
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.5;
+}
+
+.help-facts {
+  margin-top: var(--s4);
+  border-top: 1px solid var(--line);
+}
+
+.help-fact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  min-height: 34px;
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.help-fact-label {
+  color: var(--dim);
+  font-size: var(--t14);
+}
+
+.help-fact-value {
+  color: var(--ink);
+  font-size: var(--t14);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.help-hero-link {
+  margin-top: var(--s3);
+}
+
+/* #580: the fixed device checklist. Each row is one verdict and one next step; the supported
+   list is mono for the ids, and nothing moves when a status poll lands because the rows are a
+   snapshot taken on open and on Try again. */
+.help-check {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-check > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.help-check > li:last-child { border-bottom: 0; }
+
+.help-check-icon {
+  display: inline-flex;
+  flex: none;
+  padding-top: 2px;
+  color: var(--mute);
+}
+
+.help-check > li[data-verdict="OK"] .help-check-icon { color: var(--ok); }
+.help-check > li[data-verdict="Problem"] .help-check-icon { color: var(--warn); }
+.help-check > li[data-verdict="Unknown"] .help-check-icon { color: var(--work); }
+
+.help-check-body { min-width: 0; }
+.help-check-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2); }
+.help-check-head h3 { font-size: var(--t15); }
+.help-check-verdict { color: var(--mute); font-size: var(--t14); }
+.help-check-body p { margin-top: var(--s1); font-size: var(--t14); line-height: 1.45; }
+
+.help-check-devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s1) var(--s3);
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* U7, U8: the name owns the first column and wraps; the id and the state keep their own columns
+   so the state stays on its device's row at 390 px. */
+.help-check-devices li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+  font-size: var(--t14);
+}
+
+.help-check-devices li > span:first-child { overflow-wrap: anywhere; }
+.help-check-devices li[data-connected="true"] { color: var(--ok); }
+.help-check-connected { color: var(--mute); font-size: var(--t14); }
+.help-check-label { color: var(--dim); font-weight: 600; }
+.help-check-actions { margin-top: var(--s3); }
+
+.help-count {
+  color: var(--mute);
+  font-size: var(--t14);
+}
+
+.help-report-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-left: auto;
+}
+
+.help-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  margin-top: var(--s4);
+}
+
+.receipt {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+}
+
+.receipt-text {
+  max-height: 320px;
+  /* The real report is about this tall; hold the room so nothing below moves when it arrives. */
+  min-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--s3);
+  color: var(--dim);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.receipt-text:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.help-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  margin-top: var(--s3);
+}
+
+.help-report-note {
+  font-size: var(--t14);
+  line-height: 1.5;
+}
+
+.help-keys {
+  display: flex;
+  flex-direction: column;
+}
+
+.help-key {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: 64px;
+  justify-content: flex-start;
+  gap: var(--s3);
+  padding: var(--s3) var(--s2);
+  border-radius: var(--r-sm);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: normal;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.help-key:last-child {
+  border-bottom: 0;
+}
+
+.help-key:hover {
+  background: var(--hover);
+}
+
+.help-key:active {
+  background: var(--press);
+}
+
+.help-key-icon {
+  flex: 0 0 auto;
+  color: var(--a3);
+}
+
+.help-key-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.help-key-label {
+  color: var(--ink);
+  font-size: var(--t14);
+  font-weight: 600;
+}
+
+.help-key-address {
+  display: block;
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  line-height: 1.4;
+  /* GO TO addresses are full URLs: wrap them instead of cutting them (U11). The title carries
+     the whole address as well, but a reader should not have to hover to see it. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.help-key-arrow {
+  flex: 0 0 auto;
+  color: var(--mute);
+}
+
+@media (max-width: 900px) {
+  .help-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .rd-help {
+    gap: var(--s3);
+  }
+
+  .help-grid,
+  .help-main,
+  .help-side {
+    gap: var(--s3);
+  }
+
+  .help-grid > .panel,
+  .help-main > .panel,
+  .help-side > .panel {
+    padding: var(--s3);
+  }
+
+  .help-key {
+    align-items: center;
+    padding: var(--s3) var(--s1);
+  }
+  /* The receipt keeps its 320px box here too: the long report scrolls inside it. The header
+     holds its two-row height from the first frame, so neither the count nor the Copy button
+     can push the Go-to panel when the answer lands. */
+  .help-report .panel-head {
+    min-height: 52px;
+    align-content: center;
   }
 }

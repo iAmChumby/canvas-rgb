@@ -27,9 +27,16 @@ const { api } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/endpoints", () => ({ api }));
 
+const { notified } = vi.hoisted(() => ({ notified: vi.fn() }));
+vi.mock("@/components/Notify", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/Notify")>();
+  notified.mockImplementation(actual.notify);
+  return { ...actual, notify: notified };
+});
+
 const scene = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock("@/views/scenes/useScene", () => ({ useScene: () => scene.current }));
-vi.mock("@/views/scenes/useLightFeed", () => ({ useLightFeed: () => () => null }));
+vi.mock("@/views/scenes/useLightFeed", () => ({ useLightFeed: () => () => null, onLightFrame: () => () => {} }));
 
 const { chainSetup } = vi.hoisted(() => ({ chainSetup: { request: vi.fn() } }));
 vi.mock("@/views/chain/request", () => ({
@@ -41,6 +48,7 @@ vi.mock("@/views/chain/request", () => ({
 
 import { patchSnap } from "@/lib/store";
 import { DEMO_LIGHTS, DEMO_SCENES } from "@/lib/fixtures";
+import { writeListeners } from "@/lib/api";
 import { htmlLimitSentence } from "@/lib/htmlLimit";
 import { Rail } from "@/shell/Rail";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
@@ -610,15 +618,15 @@ describe("the Scenes page", () => {
   });
 
   // Plan Step 2 (Task 12): the first run's hello leads to Scenes, and nothing else. The hello is
-  // the whole window until "Continue" finishes the onboarding (Onboarding.finish ->
-  // api.completeOnboarding -> refreshStatus -> onDone), and the page behind it is this one.
+  // the whole window until "Continue", and the page behind it is this one, with the setup
+  // checklist beside it (#579): the checklist's "Done" finishes the onboarding, not the hello.
   it("the first run opens Scenes after the hello step", async () => {
     const firstRun = {
       onboarding_complete: false,
       openrgb: "connected",
       conflicts: [],
     } as unknown as Status;
-    api.status.mockResolvedValue({ ...firstRun, onboarding_complete: true });
+    api.status.mockResolvedValue(firstRun);
     api.completeOnboarding.mockResolvedValue(undefined);
     api.activateEffect.mockResolvedValue(undefined);
     patchSnap({
@@ -652,8 +660,9 @@ describe("the Scenes page", () => {
       fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     });
 
-    expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
-    expect(api.status).toHaveBeenCalled();
+    expect(api.completeOnboarding).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("canvas-rgb.hello-seen")).toBe("1");
+    expect(screen.getByRole("complementary", { name: "Setup checklist" })).toBeTruthy();
     // The greeting is gone and the page behind it is Scenes: its rows are what it leads to.
     expect(screen.queryByRole("region", { name: "Hello" })).toBeNull();
     expect(screen.getByTestId("unassigned-row")).toBeTruthy();
@@ -854,5 +863,103 @@ describe("the order of the groups inside a scene", () => {
     ]);
     // Every group kept its own colour.
     expect(tonesByGroup()).toEqual(before);
+  });
+});
+
+describe("the Scenes page in safe start (#577)", () => {
+  const safe = {
+    active_scene: { id: "safe-start", name: "Safe start" },
+    active_effects: ["breathing"],
+    conflicts: [],
+    onboarding_complete: true,
+    safe_start: { active: true },
+  } as unknown as Status;
+
+  it("marks the saved scene as off, and the rail says Safe", () => {
+    patchSnap({ status: safe });
+    mount(fake());
+    // In the page, not the status strip: a phone's strip drops its context.
+    expect(screen.getByText("Off in safe start").closest(".rd-title")).toBeNull();
+    expect(Array.from(document.querySelectorAll(".rail-value"), (n) => n.textContent)).toContain("Safe");
+  });
+
+  it("says a saved edit applies at the next normal start, and says nothing for another write", () => {
+    patchSnap({ status: safe });
+    mount(fake());
+    notified.mockClear();
+    act(() => writeListeners.forEach((heard) => heard("PUT", "/api/v1/output")));
+    expect(notified).not.toHaveBeenCalled();
+    act(() => writeListeners.forEach((heard) => heard("PUT", "/api/v1/scenes/gaming")));
+    expect(notified).toHaveBeenCalledWith("Saved. Applies when you start normally.", "ok");
+  });
+
+  it("says none of this in normal mode", () => {
+    mount(fake());
+    expect(screen.queryByText("Off in safe start")).toBeNull();
+    expect(writeListeners.size).toBe(0);
+  });
+});
+
+describe("the Scenes page beside the strip (#586 B11)", () => {
+  const playing = (name: string) =>
+    patchSnap({
+      status: {
+        active_scene: { id: "gaming", name },
+        active_effects: [],
+        devices_connected: 5,
+        devices_total: 5,
+        power: "running",
+        parked: false,
+        openrgb: "connected",
+        faults: [],
+        conflicts: [],
+        onboarding_complete: true,
+      } as unknown as Status,
+    });
+  const mirror = () => document.querySelector(".scene-context-mirror")?.textContent ?? "";
+  const flag = async (key: "nowWhere" | "barSecondary", value: string) => {
+    await act(async () => {
+      document.documentElement.dataset[key] = value;
+    });
+  };
+
+  afterEach(() => {
+    delete document.documentElement.dataset.nowWhere;
+    delete document.documentElement.dataset.barSecondary;
+  });
+
+  it("leaves the name to the strip or the body line while one of them says it", async () => {
+    const use = fake();
+    playing((use.scene as Scene).name);
+    mount(use);
+    const name = (use.scene as Scene).name;
+    await flag("nowWhere", "rail");
+    expect(mirror()).toContain(name);
+    await flag("nowWhere", "strip");
+    expect(mirror()).not.toContain(name);
+    expect(mirror()).toMatch(/groups/);
+    await flag("nowWhere", "body");
+    expect(mirror()).not.toContain(name);
+  });
+
+  it("keeps the name of a scene that is not the one playing", async () => {
+    const use = fake();
+    playing("Another scene");
+    mount(use);
+    await flag("nowWhere", "strip");
+    expect(mirror()).toContain((use.scene as Scene).name);
+  });
+
+  it("keeps Undo and Redo in the scene's menu when the bar cannot hold them", async () => {
+    const use = fake({ canUndo: true, canRedo: true });
+    mount(use);
+    await flag("barSecondary", "menu");
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    const menu = screen.getByRole("dialog", { name: "More about this scene" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Undo" }));
+    expect(use.calls.undo).toEqual([[]]);
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "More about this scene" })).getByRole("button", { name: "Redo" }));
+    expect(use.calls.redo).toEqual([[]]);
   });
 });

@@ -104,6 +104,31 @@ fn status(cli: &Cli) -> Result<(), CliError> {
 fn render_status(status: &serde_json::Value) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
+    // #577: the safe-start state is the first line, so a person who runs `status` after a crash
+    // sees why the lights are doing something different before any other number.
+    let safe = status.get("safe_start").and_then(|v| v.as_object());
+    let active = safe.and_then(|s| s.get("active")).and_then(|v| v.as_bool()).unwrap_or(false);
+    if active {
+        let reason = safe
+            .and_then(|s| s.get("reason"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown");
+        let streak = safe
+            .and_then(|s| s.get("unclean_streak"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let fans = match safe
+            .and_then(|s| s.get("fans_on_bios"))
+            .and_then(|v| v.as_bool())
+        {
+            Some(true) => "fans on BIOS control",
+            Some(false) => "fans not confirmed on BIOS",
+            None => "fan state unknown",
+        };
+        let _ = writeln!(out, "  safe start ACTIVE ({reason}; {streak} unclean run(s); {fans})");
+    } else {
+        let _ = writeln!(out, "  safe start off");
+    }
     let _ = writeln!(out, "canvas-rgb {}", status.get("version").and_then(|v| v.as_str()).unwrap_or("?"));
     let _ = writeln!(out,
         "  power        {}",
@@ -864,8 +889,13 @@ fn config_export(cli: &Cli, file: &str) -> Result<(), CliError> {
 /// `canvas-rgb config import <file>`.
 fn config_import(cli: &Cli, file: &str) -> Result<(), CliError> {
     let client = client(cli)?;
-    let text = std::fs::read_to_string(file)
-        .map_err(|e| CliError::Other(format!("could not read {file}: {e}")))?;
+    // The bundle is a daemon config file: read through the daemon's one read path, so a file
+    // over the size cap is refused instead of read whole (#635).
+    let bytes = canvas_daemon::paths::read_checked(std::path::Path::new(file))
+        .map_err(|e| CliError::Other(format!("could not read {file}: {e}")))?
+        .ok_or_else(|| CliError::Other(format!("could not read {file}: it does not exist")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| CliError::Other(format!("{file} is not text (UTF-8)")))?;
     // Check it parses before sending it, so the error is clear.
     serde_json::from_str::<serde_json::Value>(&text)
         .map_err(|e| CliError::Other(format!("{file} is not valid JSON: {e}")))?;

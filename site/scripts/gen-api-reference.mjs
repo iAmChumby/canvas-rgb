@@ -36,6 +36,9 @@ const LISTENER_NOTE = "# Check who owns port 9430 first; see the Verify the list
  */
 const DESCRIPTIONS = {
   "STATUS:GET": "Reports the daemon's version, power state, brightness, frame rate, connected devices, active scene and the links to OpenRGB and to the fan and update service.",
+  "ABOUT:GET": "Reports the app version, build, Windows edition, service version and how the previous run ended.",
+  "ABOUT_REPORT:GET": "Returns the scrubbed support report the editor shows and copies, with the fields the bug report template fills.",
+  "SAFE_START:PUT": "Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing.",
   "OUTPUT:GET": "Reports the current power state, brightness and warmth of the lighting output.",
   "OUTPUT:PATCH": "Changes the power state, brightness or warmth of the lighting output.",
   "QUIT:POST": "Stops the daemon after applying its exit lighting setting and telling the fan and update service the stop was deliberate.",
@@ -106,7 +109,7 @@ const DESCRIPTIONS = {
   "PERIPHERALS:GET": "Lists the peripherals the adapters see.",
   "PERIPHERAL:GET": "Reports one peripheral's schema and last-read values; ?fresh=true reads the device now.",
   "PERIPHERAL:PATCH": "Changes one peripheral's settings.",
-  "PERIPHERAL_ACCESS:PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.",
+  "PERIPHERAL_ACCESS:PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.",
   "PERIPHERAL_READ:GET": "Reports the progress of the read running on one peripheral.",
   "AUDIO_SOURCES:GET": "Lists the audio endpoints available as sources and the resolved current choice.",
   "AUDIO_SOURCE:PUT": "Chooses the audio source.",
@@ -123,7 +126,11 @@ const DESCRIPTIONS = {
   "CONFIG_IMPORT:POST": "Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.",
   "ONBOARDING_COMPLETE:POST": "Records that first-run onboarding has finished.",
   "DISMISS_ZONE_PANEL:POST": "Dismisses the first-run prompt to size the ARGB headers.",
+  "FAULT_DISMISS:POST": "Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.",
+  "FAULT_DISMISS:DELETE": "Shows a hidden hardware note again while its condition is still active.",
   "DIAG_READBACK:GET": "Reads the colours the hardware reports back from the devices.",
+  "DIAG_BUNDLE:GET": "Lists the files and sizes a diagnostics zip would hold, before anything is written. Every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. Nothing is saved by this request.",
+  "DIAG_BUNDLE:POST": "Writes the diagnostics zip to the app's one diagnostics folder and answers with its path, the file list, how many names and device ids were replaced and why the service logs were included or not. A destination cannot be chosen in the body: an existing zip is never overwritten. The API token is never in the zip, and the machine-wide log folder is only read: never written, deleted or adopted.",
   "DIAG_FAIL_SENSOR:POST": "Makes a temperature source report a failure, for a safety test. The source is `cpu`, `gpu` or `board:<name>`; any other value answers 422.",
 };
 
@@ -134,6 +141,9 @@ const DESCRIPTIONS = {
  */
 const TITLES = {
   "/api/v1/status": "Status",
+  "/api/v1/about": "About",
+  "/api/v1/about/report": "About report",
+  "/api/v1/safe-start": "Safe start",
   "/api/v1/output": "Output",
   "/api/v1/quit": "Quit",
   "/api/v1/devices": "Devices",
@@ -197,7 +207,9 @@ const TITLES = {
   "/api/v1/config/import": "Config import",
   "/api/v1/onboarding/complete": "Complete onboarding",
   "/api/v1/first-run/dismiss-zone-panel": "Dismiss zone panel",
+  "/api/v1/faults/{key}/dismiss": "Dismiss fault",
   "/api/v1/diag/readback": "Readback",
+  "/api/v1/diag/bundle": "Diagnostics bundle",
   "/api/v1/diag/fail-sensor": "Fail sensor",
 };
 
@@ -264,6 +276,16 @@ const HAND_SHAPES = {
     note: "The fields the daemon sends: the panel was dismissed.",
     fields: [{ name: "ok", type: "boolean", meaning: "True when the panel was dismissed." }],
   },
+  "FAULT_DISMISS:POST:response": {
+    label: "JSON object",
+    note: "The fields the daemon sends: the hardware note was hidden.",
+    fields: [{ name: "ok", type: "boolean", meaning: "True when the note was hidden." }],
+  },
+  "FAULT_DISMISS:DELETE:response": {
+    label: "JSON object",
+    note: "The fields the daemon sends: the hardware note was shown again.",
+    fields: [{ name: "ok", type: "boolean", meaning: "True when the note was shown again." }],
+  },
   "DISPLAY:DELETE:response": {
     label: "JSON object",
     note: "The fields the daemon sends: the display whose config was removed.",
@@ -326,8 +348,11 @@ const HAND_SHAPES = {
       { name: "temps", type: "array of JSON objects", meaning: "The temperature readings the service reports." },
       { name: "active_profile", type: "string", meaning: "The profile in force." },
       { name: "profiles", type: "array of strings", meaning: "The profiles the service knows." },
+      { name: "profile_revs", type: "JSON object", meaning: "Each saved profile's revision, by name, for the `expected_rev` of its next save." },
       { name: "floor_percent", type: "number", meaning: "The lowest duty the service allows." },
       { name: "hot", type: "array of JSON objects", meaning: "The hot line in force for each source kind." },
+      { name: "chip_problem", type: "string or null", meaning: "Why the fan chip could not be reached, when it could not." },
+      { name: "chip_checked", type: "boolean", meaning: "True once the fan service tried to open the chip. An older service leaves it false." },
     ],
   },
   "FAN_PROFILES:DELETE:response": {
@@ -373,10 +398,12 @@ const HAND_SHAPES = {
   },
 };
 
-// Two handlers answer with bytes or a small object instead of a named type.
+// Three handlers answer with bytes, a small object or a streamed body instead of a named type.
 const RESPONSE_OVERRIDES = {
   "EFFECT_THUMBNAIL:GET": "Binary thumbnail",
   "QUIT:POST": "JSON object",
+  // Safe start streams its body so the restart waits for the reply to be written (#577).
+  "SAFE_START:PUT": "SafeStartAnswer",
 };
 
 // Two handlers read a plain value and validate it into a type the spine publishes. Show that type
@@ -529,6 +556,7 @@ const EXAMPLE_BODIES = {
   "GROUP_MOVE:POST": { to: "scene:other", copy: true, expected_rev_from: 4, expected_rev_to: 1 },
   "GROUP_PROPS:PATCH": { speed: NUMBER_PROP },
   "SCENE_ACTIVE:PUT": { id: "everything" },
+  "SAFE_START:PUT": { mode: "normal" },
   "SETTINGS:PUT": {
     fps: 30,
     black_on_lock: false,
@@ -567,6 +595,7 @@ const QUERY_PARAM_INFO = {
   token: { value: "$TOKEN", type: "string", meaning: "The API token, in the query string because a browser cannot set a header on a WebSocket handshake." },
   stack: { value: "true", type: "boolean", meaning: "True streams the stack preview engine." },
   group: { value: "everything", type: "string", meaning: "The id of a group in the active scene. The default scene's only group has the id everything." },
+  "WriteQuery.expected_rev": { value: "1", example: false, type: "number", meaning: "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does." },
 };
 
 /**
@@ -608,6 +637,7 @@ const PATH_PARAM_INFO = {
   "GROUP_PROPS.group": { type: "string", meaning: "The id of a group in the scene named by the `id` path parameter. Any scene, active or not." },
   "STACK.id": { type: "string", meaning: "The id of the stack the route names." },
   "FAN_PROFILES.name": { type: "string", meaning: "The name of the fan profile to change." },
+  "FAULT_DISMISS.key": { type: "string", meaning: "The dismissal key of the note to hide, read from the status response." },
 };
 
 function pathParam(routeName, name) {
@@ -699,6 +729,7 @@ const FIELD_MEANINGS = {
   "DeviceInfo.vendor": "The device's manufacturer.",
   "DeviceInfo.zones": "The zones the device has.",
   "DevicesResponse.devices": "The devices the daemon knows, with their zones.",
+  "DiagBundle.files": "The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything.",
   "DisplayConfig.blink_above": "The value at or above which the display blinks; null leaves it steady.",
   "DisplayConfig.decimals": "How many digits follow the decimal point.",
   "DisplayConfig.device": "The display the config belongs to.",
@@ -813,11 +844,22 @@ const FIELD_MEANINGS = {
   "FansFile.schema_version": "The format version of the saved file.",
   "FansStatus.active_profile": "The fan profile in force.",
   "FansStatus.chip": "The name of the fan chip, once the fan service has detected it.",
+  "FansStatus.chip_problem": "Why the fan chip could not be reached, when it could not.",
+  "FansStatus.chip_checked": "True once the fan service tried to open the chip. An older service leaves it false.",
+  "Fault.affected": "What does not work.",
+  "Fault.cause": "Why it does not work, when the cause is known.",
+  "Fault.device": "The device the note names, when it names one.",
+  "Fault.dismissed": "True when this note was hidden by the person using the app.",
+  "Fault.fix": "What to do about it.",
+  "Fault.ignore_if": "When the note can be ignored.",
+  "Fault.key": "The stable key used to dismiss the note.",
+  "Fault.kind": "What the note is about: the fan chip or OpenRGB.",
   "FansStatus.floor_percent": "The lowest duty the fan service allows, in percent.",
   "FansStatus.hardware_watchdog": "Whether the chip has a hardware fan watchdog reachable via PawnIO; null while that is still being settled.",
   "FansStatus.headers": "One entry per fan header, with its mode and state.",
   "FansStatus.hot": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty.",
   "FansStatus.profiles": "The names of the profiles the fan service knows.",
+  "FansStatus.profile_revs": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
   "FansStatus.temps": "The temperature readings the fan service reports.",
   "FlashRequest.lights": "The ids of the lights to flash.",
   "FlashRequest.stop": "True stops the flash.",
@@ -1055,6 +1097,9 @@ const FIELD_MEANINGS = {
   "Scene.name": "The name of the scene.",
   "Scene.rev": "The revision of the scene; it moves with every saved change.",
   "SceneActivePut.id": "The id of the scene to use.",
+  "SafeStartPut.mode": "The mode to restart in: normal or safe.",
+  "SafeStart.active": "True while this run is in safe start.",
+  "SafeStart.reason": "Why safe start is on; empty when the service gave no reason.",
   "SceneCreate.copy_of": "The id of a scene to copy the groups from.",
   "SceneCreate.dry_run": "True runs every check and saves nothing; the answer says saved false.",
   "SceneCreate.groups": "The groups the new scene holds, in order. The daemon mints each group's id and runs the scene rules before it saves.",
@@ -1144,6 +1189,7 @@ const FIELD_MEANINGS = {
   "Status.conflicts": "The conflicts that need attention: SignalRGB is running and will fight canvas-rgb for the devices. The list is empty when SignalRGB is not running.",
   "Status.devices_connected": "How many devices are connected.",
   "Status.devices_total": "How many devices the daemon knows about, connected or not. The editor draws one card per device while the list is on its way, so it needs the total and the connected count.",
+  "Status.faults": "Hardware notes, dismissed ones included. Empty from an older daemon.",
   "Status.fps_measured": "The frame rate measured over the last second.",
   "Status.fps_target": "The frame rate the daemon aims for.",
   "Status.frame_time_ms": "The time the last frame took, in milliseconds.",
@@ -1194,6 +1240,7 @@ const FIELD_MEANINGS = {
   "array of DisplayStatus.config": "How the display is set.",
   "array of DisplayStatus.info": "What the display is.",
   "array of DisplayStatus.shown": "The value shown on the display, when one has been written.",
+  "WriteQuery.expected_rev": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
 };
 
 /**
@@ -1201,6 +1248,20 @@ const FIELD_MEANINGS = {
  * not the values, so each value carries its own plain sentence here.
  */
 const ENUM_VALUE_MEANINGS = {
+  "ChipProblem.pawn_io_unavailable": "PawnIO, the driver used to reach the fan chip, is unavailable.",
+  "ChipProblem.chip_not_found": "No supported fan chip was found on the board.",
+  "FaultKind.fan_chip": "The note is about the fan chip.",
+  "FaultKind.open_rgb_down": "The note is about lights reached through OpenRGB.",
+  "LastExit.clean": "The previous run ended on purpose.",
+  "LastExit.unclean": "The previous run ended without a clean stop.",
+  "LastExit.unknown": "There is no record of the previous run yet.",
+  "LastExit.planned": "The previous run was stopped by a reboot, a logoff, an update or a service stop.",
+  "LastExit.startup_failure": "The previous run failed while starting, before it was ready.",
+  "SafeStartMode.normal": "The saved scene, effects, fan profile and readings run as usual.",
+  "SafeStartMode.safe": "Safe start: the saved scene, effects and readings are off, the lights breathe and the fans stay on BIOS control.",
+  "SafeStartReason.unclean_once": "The previous run did not end cleanly.",
+  "SafeStartReason.crash_loop": "Several runs in a row did not end cleanly.",
+  "SafeStartReason.user_chose": "The user asked for safe start; it stays on until they start normally.",
   "AudioFlow.render": "An output, captured as the sound it plays.",
   "AudioFlow.capture": "An input such as a microphone or line-in, captured directly.",
   "AudioTestStatus.off": "No lease is held and no effect needs audio.",
@@ -1407,6 +1468,7 @@ function titled(routePath) {
 
 /** Areas named in issue #540. Each router module maps to one. */
 const AREAS = {
+  about: "Status and output",
   status: "Status and output",
   output: "Status and output",
   devices: "Devices and lights",
@@ -1750,7 +1812,9 @@ function rustStruct(name) {
 /** Reads `pub struct Name { pub field: Type }` from the spine and the api handler files. */
 function parseStructFields() {
   const fields = new Map();
-  const sources = [API_RS];
+  // The query structs live beside their routes (`DeleteStackQuery` and the others) or in the spine
+  // (`WriteQuery`, in `rev.rs`, is the query of the four whole-document PUTs, #473).
+  const sources = [API_RS, path.join(PROTO_SRC, "rev.rs")];
   for (const file of fs.readdirSync(API_DIR).filter((f) => f.endsWith(".rs"))) {
     sources.push(path.join(API_DIR, file));
   }
@@ -2345,7 +2409,13 @@ const EXAMPLE_NOTES = {
 /** One copy-pasteable curl example for a route and method. */
 function curlExample(entry, method) {
   const path = entry.path.replace(/\{(\w+)\}/g, "<$1>");
-  const params = entry.queryParams[method] || [];
+  // A parameter marked `example: false` is published with its meaning but left out of the URL:
+  // `expected_rev` names the rev of one saved document, so no one value fits a copy-paste example.
+  const queryType = entry.queryType[method] || "";
+  const params = (entry.queryParams[method] || []).filter((p) => {
+    const info = QUERY_PARAM_INFO[`${queryType}.${p.name}`] || QUERY_PARAM_INFO[p.name] || {};
+    return info.example !== false;
+  });
   const websocket = entry.responseType[method] === "WebSocket (binary frames)";
   const query = params.length ? `?${params.map((p) => `${p.name}=${p.value}`).join("&")}` : "";
   const scheme = websocket ? "ws" : "http";

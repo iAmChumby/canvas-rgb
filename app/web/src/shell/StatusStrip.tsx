@@ -1,22 +1,23 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { CheckCircle, CircleDashed, MagnifyingGlass, Pause, Play, Warning, WarningOctagon } from "@phosphor-icons/react";
 import { Button, IconButton, Swap } from "@/components/Button";
 import { IconSwap } from "@/components/IconSwap";
 import { Crossfade } from "@/components/Crossfade";
-import { useMediaQuery } from "@/components/MediaQuery";
-import { PHONE_QUERY } from "@/lib/MediaQuery";
 import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { Popover } from "@/components/Popover";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
 import { links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
-import { patchSnap, refreshStatus, useSnap } from "@/lib/store";
+import { patchSnap, refreshAfterOutput, refreshStatus, useSnap } from "@/lib/store";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetName";
 import { StripSlot } from "@/shell/PageHeader";
+import { fitBar } from "@/shell/barFit";
+import { pageHasBarActions } from "@/shell/pagePaths";
 
 /** What the strip says when nothing is wrong. */
 const ALL_GOOD = "All connected";
@@ -64,23 +65,79 @@ export function StatusStrip({
   const scenesError = useSnap((s) => s.scenesError);
   const [busy, setBusy] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLButtonElement>(null);
+  // R8: the row count is seeded at render, from whether this page draws keys of its own, so a
+  // phone's bar is its final height before the first measurement runs and nothing below it jumps
+  // between navigation and the effect. `fitBar` publishes the measured count beside it.
+  const pathname = usePathname();
+  const seedRows = pageHasBarActions(pathname) ? "2" : "1";
+  const [measured, setMeasured] = useState<{ path: string; rows: "1" | "2" } | null>(null);
+  const rows = measured && measured.path === pathname ? measured.rows : seedRows;
 
-  // The height of the strip, published for the overlays that sit under it.
+  // One rule, measured from the strip's own content box (#586 fix pass 1 B9, B10, B12, B13):
+  //  - the context and the secondary keys stay in the bar while they fit; otherwise the page draws
+  //    the context at the head of its body and the keys in the overflow (CSS shows one copy);
+  //  - a page with keys of its own holds two rows on a phone in every state (R7); a page without
+  //    them never takes a second row;
+  //  - now playing lives in the strip only while the rail's deck is collapsed, never twice; a name
+  //    the row cannot hold is said at the head of the page body instead.
+  // All of it is decided from the strip's box, never from a viewport guess.
   useEffect(() => {
-    const el = stripRef.current;
-    if (!el) return;
-    const publish = () => {
-      document.documentElement.style.setProperty("--strip-h", `${el.offsetHeight}px`);
+    const strip = stripRef.current;
+    const row = rowRef.current;
+    if (!strip || !row) return;
+    const publishHeight = () => {
+      document.documentElement.style.removeProperty("--strip-h");
+      document.documentElement.style.setProperty("--strip-h", `${strip.offsetHeight}px`);
     };
-    publish();
-    const ro = new ResizeObserver(publish);
-    ro.observe(el);
+    const update = () => {
+      const root = document.documentElement;
+      const deck = document.querySelector<HTMLElement>(".rail-deck");
+      root.dataset.nowWhere = deck && getComputedStyle(deck).display !== "none" ? "rail" : "strip";
+      // `data-measure` stops everything shrinking, so what is measured is what each part needs.
+      strip.dataset.measure = "";
+      const fit = fitBar(strip, row, pageHasBarActions(pathname));
+      delete strip.dataset.measure;
+      root.dataset.barContext = fit.context;
+      root.dataset.barSecondary = fit.secondary;
+      // Same answer, same object: a new one on every measurement would re-render the strip forever.
+      setMeasured((prev) => (prev && prev.path === pathname && prev.rows === fit.rows ? prev : { path: pathname, rows: fit.rows }));
+      strip.dataset.barNow = fit.now;
+      // B11: one place says the name. The page's copies read this and leave it out.
+      if (root.dataset.nowWhere === "strip" && fit.now === "gone") root.dataset.nowWhere = "body";
+      // B8: the status words and the now-playing detail step down by the strip's own container
+      // rules. Whenever one of them is not drawn, the page body gets its home.
+      const gone = (selector: string) => {
+        const el = row.querySelector(selector);
+        return el !== null && getComputedStyle(el).display === "none";
+      };
+      const detailGone = root.dataset.nowWhere === "strip" && gone(".strip-now-detail");
+      const nameGone = root.dataset.nowWhere === "body";
+      root.dataset.barStatus = gone(".strip-mark-text") || detailGone || nameGone ? "body" : "bar";
+      publishHeight();
+      row.dispatchEvent(new Event("barfit"));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(row);
+    ro.observe(strip);
+    const mo = new MutationObserver(update);
+    mo.observe(strip, { childList: true, subtree: true, characterData: true });
+    // The faces arrive after the first measurement and change every width.
+    let gone = false;
+    void document.fonts?.ready.then(() => {
+      if (!gone) update();
+    });
     return () => {
+      gone = true;
       ro.disconnect();
+      mo.disconnect();
+      // A window with no strip (the onboarding) has nothing that moved out of it.
+      for (const key of ["barContext", "barSecondary", "barStatus", "nowWhere"]) delete document.documentElement.dataset[key];
       document.documentElement.style.removeProperty("--strip-h");
     };
-  }, []);
+  }, [pathname]);
 
   const known = status !== null;
   const offline = known === false && statusError !== null;
@@ -102,11 +159,19 @@ export function StatusStrip({
   );
   const list = problems(status, statusFault, faults);
   const tone: Tone = list[0]?.tone ?? "ok";
-  // On a phone the row has room for the link's name, not for the whole sentence. The full
-  // words are the button's own label, so nothing is lost.
-  const phone = useMediaQuery(PHONE_QUERY);
-  const fullText = list[0]?.text ?? ALL_GOOD;
-  const markText = list[0] ? (phone ? (list[0].short ?? list[0].text) : list[0].text) : ALL_GOOD;
+  // #580 R2, R14, C1, C2: the mark counts every note, dismissed or not, and says so when the
+  // counted notes are all hidden. The count does not swallow the first problem: the popover shows
+  // the whole list whenever the mark shows a count.
+  const faultEntries = list.filter((p) => p.fault);
+  const warnings = faultEntries.length;
+  const allDismissed = warnings > 0 && faultEntries.every((p) => p.dismissed);
+  const countText = `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`;
+  // The words are always the full sentence; the container rules drop them when the strip is too
+  // narrow, and the button's own label still carries them (#586 R4).
+  const markText = warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD);
+  // The accessible name is always the full sentence, including ", dismissed" (fix pass 2): the
+  // phone's visible number is short, but the button must still say what the count means.
+  const fullText = warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD);
   // The swatch's own name, for the widths where the effect's name is dropped from the row.
   // Before the daemon has answered there is nothing to name: the row says why, never a bare dash.
   // The daemon that is up with its engine not answering (#241) is not offline: its engine is.
@@ -120,6 +185,18 @@ export function StatusStrip({
   const swatchLabel = nowName === "—" ? "Nothing is running" : nowName;
   // Each link and what it is doing: the panel shows them all, one after another.
   const linkList = links(status, statusFault);
+  // With a count the mark is a summary, so the panel has to carry every problem including the
+  // first; without one the mark already says the first problem and the panel adds the rest.
+  const shownProblems = warnings > 0 ? list : list.slice(1);
+
+  const showAgain = async (key: string) => {
+    try {
+      await api.showFaultAgain(key);
+      await refreshStatus();
+    } catch (e) {
+      notify(messageOf(e), "warn");
+    }
+  };
 
   const togglePower = async () => {
     if (!status) return;
@@ -127,7 +204,8 @@ export function StatusStrip({
     try {
       await api.patchOutput({ power: paused ? "running" : "paused", brightness: null, warmth: null });
       patchSnap({ status: { ...status, power: paused ? "running" : "paused" } });
-      await refreshStatus();
+      // The pause is saved in the settings too: this window must hold their new `rev` (#473).
+      await refreshAfterOutput();
     } catch (e) {
       notify(messageOf(e), "down");
     } finally {
@@ -136,8 +214,9 @@ export function StatusStrip({
   };
 
   return (
-    <div className="strip" role="status" aria-label="Status" ref={stripRef}>
+    <div className="strip" role="status" aria-label="Status" ref={stripRef} data-bar-rows={rows}>
       <div className="strip-inner">
+        <div className="strip-row" ref={rowRef}>
         <span className="strip-brand">
           <BrandMark size={16} />
           <Wordmark />
@@ -177,22 +256,28 @@ export function StatusStrip({
           type="button"
           className="strip-mark"
           data-tone={tone}
+          data-dismissed={allDismissed ? "true" : undefined}
           aria-label={fullText}
           title={fullText}
           aria-expanded={detailsOpen}
           onClick={() => onDetailsOpen(!detailsOpen)}
         >
           <Crossfade swapKey={`${tone}:${fullText}`}>
-            <span className="strip-mark-icon" aria-hidden="true">
+            <span className="strip-mark-icon" data-count={warnings > 0 ? String(warnings) : undefined} aria-hidden="true">
               {markIcon(tone)}
             </span>
-            <span className="strip-mark-text">{markText}</span>
+            <span className="strip-mark-text" data-muted={allDismissed ? "true" : undefined}>{markText}</span>
           </Crossfade>
         </button>
 
-        <span className="strip-controls">
-          {/* The page's own actions, before Pause and Search (R2, R4). */}
+        {/* The page's keys own their slot: on a phone only a primary action that cannot fit in
+            the first row moves to the second. Pause and search stay in the same place on every
+            page (B12). */}
+        <span className="strip-page-actions">
           <StripSlot kind="actions" />
+        </span>
+
+        <span className="strip-controls">
           {known ? (
             <Button
               size="sm"
@@ -227,6 +312,7 @@ export function StatusStrip({
             />
           )}
         </span>
+        </div>
       </div>
 
       <Popover
@@ -238,6 +324,9 @@ export function StatusStrip({
       >
         <div className="strip-details-head">Details</div>
         <dl className="strip-details-list">
+          {/* R10: the now-playing detail leaves the row before its name does, so the popover
+              keeps the whole sentence one click from the mark. */}
+          <Detail label="Now playing" value={now.detail ? `${nowName} ${now.detail}` : nowName} />
           <Detail label="Frame rate" value={status ? <><AnimatedNumber value={status.fps_measured} decimals={1} /> / <AnimatedNumber value={status.fps_target} /> fps</> : "—"} />
           <Detail label="Frame time" value={status ? <><AnimatedNumber value={status.frame_time_ms} decimals={1} /> ms</> : "—"} />
           <Detail label="Lights" value={status ? (paused ? "paused" : status.parked ? "idle" : "running") : "—"} />
@@ -252,11 +341,16 @@ export function StatusStrip({
             </li>
           ))}
         </ul>
-        {list.length > 1 && (
+        {shownProblems.length > 0 && (
           <ul className="strip-details-problems">
-            {list.slice(1).map((p) => (
-              <li key={p.text} data-tone={p.tone}>
-                {p.text}
+            {shownProblems.map((p) => (
+              <li key={`${p.text}:${p.key ?? ""}`} data-tone={p.tone} data-dismissed={p.dismissed ? "true" : undefined}>
+                <span>{p.text}</span>
+                {p.dismissed && p.key && (
+                  <Button size="sm" variant="ghost" onClick={() => void showAgain(p.key as string)}>
+                    Show again
+                  </Button>
+                )}
               </li>
             ))}
           </ul>

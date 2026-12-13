@@ -26,6 +26,7 @@ use serde_json::json;
 fn base() -> Pattern {
     let colors = |r: u8, g: u8, b: u8| vec![Rgb8::new(r, g, b), Rgb8::new(b, r, g)];
     Pattern {
+        rev: 0,
         id: "pattern:Base".into(),
         built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Ring, grid: None },
         frames: vec![

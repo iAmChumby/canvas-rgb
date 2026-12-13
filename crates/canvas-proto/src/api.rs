@@ -17,6 +17,14 @@ use ts_rs::TS;
 pub mod routes {
     pub const PREFIX: &str = "/api/v1";
     pub const STATUS: &str = "/api/v1/status";
+    /// The build and the PC it runs on, for Help & About (#574). Static while the daemon runs.
+    pub const ABOUT: &str = "/api/v1/about";
+    /// The shareable report Help & About shows, copies and pre-fills (#574, #575). The daemon builds
+    /// and scrubs it, because only the daemon can read the user, machine and profile names to remove.
+    pub const ABOUT_REPORT: &str = "/api/v1/about/report";
+    /// Enter or leave safe start (#577): `PUT` with [`SafeStartPut`]. The daemon answers first, then
+    /// the service restarts it in the asked mode.
+    pub const SAFE_START: &str = "/api/v1/safe-start";
     pub const OUTPUT: &str = "/api/v1/output";
     pub const DEVICES: &str = "/api/v1/devices";
     /// `PATCH` with [`super::PatchZone`].
@@ -144,6 +152,9 @@ pub mod routes {
     pub const AUDIO_TEST: &str = "/api/v1/audio/test";
     /// `POST`, no body: dismisses G7's "size your ARGB headers" panel.
     pub const DISMISS_ZONE_PANEL: &str = "/api/v1/first-run/dismiss-zone-panel";
+    /// Hide a hardware note (#580): `POST` with the fault's `key`, token. The note comes back when
+    /// its cause changes, or after the condition was seen healthy and goes bad again.
+    pub const FAULT_DISMISS: &str = "/api/v1/faults/{key}/dismiss";
     /// `POST`, no body: the owner reached the end of the onboarding. Sets
     /// `Status.onboarding_complete`, which stays true.
     pub const ONBOARDING_COMPLETE: &str = "/api/v1/onboarding/complete";
@@ -160,6 +171,9 @@ pub mod routes {
     pub const UPDATE_INSTALL: &str = "/api/v1/update/install";
     /// Diagnostics: current colors as the adapter reads them back from the hardware.
     pub const DIAG_READBACK: &str = "/api/v1/diag/readback";
+    /// Diagnostics zip (#575): `GET` lists the files it would hold, `POST` writes the scrubbed zip
+    /// and answers [`DiagBundle`]. Token.
+    pub const DIAG_BUNDLE: &str = "/api/v1/diag/bundle";
     /// WebSocket. Binary messages: `u16 LE width, u16 LE height, width*height*3 RGB bytes`,
     /// at most [`crate::consts::PREVIEW_MAX_FPS`]. Without a query it streams the running
     /// effect; `?stack=1` streams the preview engine ([`STACK_PREVIEW`]) instead.
@@ -261,6 +275,42 @@ pub struct ApiError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub column: Option<u32>,
+    /// The next step, in plain words (#576): what the person can do about it. `message` says what
+    /// happened. Both are scrubbed before they leave the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hint: Option<String>,
+}
+
+/// One file the diagnostics zip holds, or would hold (#575).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiagFile {
+    /// The path inside the zip, e.g. `logs/canvas-rgbd.2026-11-27.log` or `config/zones.json`.
+    pub name: String,
+    /// Its size on disk before scrubbing.
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
+/// `GET` and `POST /api/v1/diag/bundle` (#575). `GET` lists what the zip would hold, before the
+/// person saves it; `POST` writes the scrubbed zip and answers with where it went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiagBundle {
+    /// Where the zip was written. `None` for the `GET` preview.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub path: Option<String>,
+    pub files: Vec<DiagFile>,
+    /// How many names, paths and device ids the scrub replaced. 0 for the `GET` preview.
+    #[serde(default)]
+    pub replaced: u32,
+    /// Why the service logs are not included, when they are not (a refused folder, a reparse
+    /// point, a read error). `None` when they are included.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub service_logs: Option<String>,
 }
 
 pub mod error_codes {
@@ -278,6 +328,9 @@ pub mod error_codes {
     pub const SERVICE_UNAVAILABLE: &str = "service_unavailable";
     /// 409, e.g. deleting the active fan profile
     pub const CONFLICT: &str = "conflict";
+    /// 409: a write named an `expected_rev` that is no longer the saved one, or the document was
+    /// removed (#473; [`crate::rev`]). The body is a [`crate::rev::StaleWrite`].
+    pub const STALE: &str = "stale";
     /// 410, e.g. an audio test lease that is unknown or expired
     pub const GONE: &str = "gone";
     /// 500
@@ -292,6 +345,48 @@ pub enum Power {
     Running,
     /// Writes black once, then stops the render loop.
     Paused,
+}
+
+/// What a hardware note is about (#580). SignalRGB stays a [`Conflict`]; a controller in a mode
+/// with no settings stays on the Peripherals page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultKind {
+    /// The fan chip cannot be reached: PawnIO is unavailable or no supported chip was found.
+    FanChip,
+    /// OpenRGB is down, so the lights reached through it are not available.
+    OpenRgbDown,
+}
+
+/// One hardware note in plain words (#580): what is affected, the cause, the fix and when to
+/// ignore it. The daemon builds the words; the editor only shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Fault {
+    pub kind: FaultKind,
+    /// The dismissal key: hex FNV-1a of (kind, device id, cause code). Stable across builds; a
+    /// new cause gives a new key, so a dismissed note comes back when its text changes.
+    pub key: String,
+    /// The device the note is about, by its display name, when it is about one device.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub device: Option<String>,
+    /// What does not work, e.g. "Fan headers can't be driven".
+    pub affected: String,
+    /// Why, when it is known.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub cause: Option<String>,
+    /// What to do about it.
+    pub fix: String,
+    /// When the note can be ignored.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub ignore_if: Option<String>,
+    /// The owner hid this note. It still counts in the strip's mark; only the page notes hide.
+    #[serde(default)]
+    pub dismissed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -309,6 +404,139 @@ pub enum LinkState {
     Connected,
     Connecting,
     Down,
+}
+
+/// The text Help & About shows before it is copied, and the bug template fields Report issue fills
+/// (#574, #575). The daemon builds it from an allow-list and scrubs it last (profile path, user name,
+/// machine name, in every spelling), before any length cap. The editor shows and copies `markdown` as
+/// it is and never rebuilds it.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AboutReport {
+    /// The whole report as GitHub Markdown: what the preview shows and Copy puts on the clipboard.
+    pub markdown: String,
+    /// The bug template's `version` field.
+    pub version: String,
+    /// The bug template's `windows` field.
+    pub windows: String,
+    /// The bug template's `hardware` field: one line per device, model-level only.
+    pub hardware: String,
+    /// The bug template's `other-rgb-apps` field.
+    pub other_rgb_apps: String,
+}
+
+/// How the daemon's previous run ended, as the service saw it (#577). Only `Unclean` counts
+/// toward safe start: a provable crash (a missed heartbeat after the first beat, or a crash exit
+/// code). Anything the service cannot prove is `Unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum LastExit {
+    /// The daemon said it was quitting, or exited 0.
+    Clean,
+    /// The service or Windows ended it on purpose: a service stop, shutdown, logoff, user switch.
+    Planned,
+    /// A provable crash.
+    Unclean,
+    /// It never got going: the first heartbeat never came, or it exited 1 before it.
+    StartupFailure,
+    #[default]
+    Unknown,
+}
+
+/// The mode the service starts the daemon in (#577).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SafeStartMode {
+    #[default]
+    Normal,
+    Safe,
+}
+
+/// Why safe start is on (#577).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SafeStartReason {
+    /// The last run crashed; this start only.
+    UncleanOnce,
+    /// Two or more runs in a row crashed; until the owner chooses Start normally.
+    CrashLoop,
+    /// The owner chose it; until they choose Start normally.
+    UserChose,
+}
+
+/// Safe start as every surface shows it (#577): the editor banner, the strip, the tray, the CLI
+/// and Help & About read this one value.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SafeStart {
+    pub active: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<SafeStartReason>,
+    /// Crashes in a row, as the service counts them.
+    #[serde(default)]
+    pub unclean_streak: u32,
+    /// When safe start began, RFC 3339.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub since: Option<String>,
+    /// `Some(true)` once the service confirms every fan header is on BIOS control, `Some(false)`
+    /// when a header could not be released, `None` while unknown.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub fans_on_bios: Option<bool>,
+    /// What the lights run, in words: "Breathing", or the fallback such as "One steady colour,
+    /// blue". The daemon fills it; `None` from the service and before the lights start.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lights: Option<String>,
+}
+
+/// `PUT /api/v1/safe-start`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SafeStartPut {
+    pub mode: SafeStartMode,
+}
+
+/// The answer to `PUT /api/v1/safe-start`, sent before the service restarts the daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SafeStartAnswer {
+    /// The mode that was asked for.
+    pub mode: SafeStartMode,
+    /// True when the daemon is about to restart in that mode; false when it was already in force.
+    pub restarting: bool,
+}
+
+/// The facts Help & About shows and copies (#574). Every field is safe to share as it is: no
+/// paths, user or machine names, serials or device ids.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct About {
+    /// The daemon's version (`CARGO_PKG_VERSION`), the same as `Status::version`.
+    pub version: String,
+    /// The short commit the daemon was built from, when the build knew it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub commit: Option<String>,
+    /// The build date, `YYYY-MM-DD`, when the build knew it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub build_date: Option<String>,
+    /// Windows edition and build, e.g. `Windows 11 Home 10.0.26300`, when it could be read.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub os: Option<String>,
+    /// The service's version from its pipe `Hello`, when the service is connected.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub service_version: Option<String>,
+    /// How the previous run ended (#577).
+    pub last_exit: LastExit,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -352,6 +580,14 @@ pub struct Status {
     /// the tray opens the window by itself (a few times) onto the onboarding.
     #[serde(default)]
     pub onboarding_complete: bool,
+    /// Safe start (#577). `None` (and a daemon from before it, which sends none) reads as not
+    /// active.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub safe_start: Option<SafeStart>,
+    /// Hardware notes (#580), dismissed ones included. Empty from an older daemon.
+    #[serde(default)]
+    pub faults: Vec<Fault>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

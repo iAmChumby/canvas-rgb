@@ -10,7 +10,7 @@ use crate::paths;
 use crate::store;
 use crate::temps::TempReader;
 use canvas_proto::config::FansFile;
-use canvas_proto::fans::{CurvePoint, FanMode, FanProfile, TempSource};
+use canvas_proto::fans::{ChipProblem, CurvePoint, FanMode, FanProfile, TempSource};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant, SystemTime};
 use tempfile::TempDir;
@@ -347,6 +347,7 @@ fn a_profile_below_the_floor_is_refused_and_nothing_is_saved() {
     let t0 = Instant::now();
     let mut r = rig(FansFile::default(), t0);
     let bad = FanProfile {
+        rev: 0,
         name: "Loud".into(),
         headers: BTreeMap::from([("sys_fan1".into(), FanMode::Fixed { percent: 10 })]),
     };
@@ -378,6 +379,7 @@ fn switching_profiles_changes_the_modes_and_the_status_shows_it() {
     let t0 = Instant::now();
     let mut r = rig(FansFile::default(), t0);
     let quiet = FanProfile {
+        rev: 0,
         name: "Quiet".into(),
         headers: BTreeMap::from([("sys_fan1".into(), FanMode::Fixed { percent: 30 })]),
     };
@@ -429,6 +431,26 @@ fn a_chip_that_is_absent_reports_no_headers_and_refuses_modes() {
     assert_eq!(fans.chip_error(), Some("no chip"));
     let err = fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).err().unwrap();
     assert!(matches!(err, FanError::Unavailable(_)), "{err}");
+}
+
+#[test]
+fn status_reports_the_chip_problem_from_the_open_and_stays_unchecked_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default(), None);
+    // No open was tried: an old service, so no note and no healthy observation.
+    assert!(!fans.status().chip_checked);
+    assert_eq!(fans.status().chip_problem, None);
+    fans.set_chip_open(Some(ChipProblem::PawnIoUnavailable), true);
+    let status = fans.status();
+    assert!(status.chip_checked);
+    assert_eq!(status.chip_problem, Some(ChipProblem::PawnIoUnavailable));
+    fans.set_chip_open(Some(ChipProblem::ChipNotFound), true);
+    assert_eq!(fans.status().chip_problem, Some(ChipProblem::ChipNotFound));
+    // A healthy open reports checked and no problem.
+    fans.set_chip_open(None, true);
+    let status = fans.status();
+    assert!(status.chip_checked);
+    assert_eq!(status.chip_problem, None);
 }
 
 #[test]
@@ -1314,6 +1336,30 @@ fn issue146_a_failed_save_on_set_false_changes_nothing() {
 }
 
 #[test]
+fn issue627_a_refused_fans_write_keeps_the_file_and_reports_a_store_error() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    let why = "fans.toml is unreadable and could not be copied aside".to_string();
+    r.fans.refuse_fans_writes(why.clone());
+    let err = r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap_err();
+    assert!(matches!(err, FanError::Store(_)), "the refused save is the error: {err}");
+    assert!(err.to_string().contains("fans.toml"), "the error names the file: {err}");
+    assert!(!paths::fans_path(r.dir.path()).exists(), "a refused write creates nothing");
+}
+
+#[test]
+fn issue627_a_refused_chip_write_keeps_chip_toml_and_changes_nothing() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.refuse_chip_writes("chip.toml is unreadable and could not be copied aside".into());
+    let err = r.fans.set_header_override("sys_fan1", false).unwrap_err();
+    assert!(matches!(err, FanError::Store(_)), "the refused save is the error: {err}");
+    assert!(err.to_string().contains("chip.toml"), "the error names the file: {err}");
+    assert!(!paths::chip_path(r.dir.path()).exists(), "a refused write creates nothing");
+    assert!(r.fans.header_available("sys_fan1"), "the in-memory word is unchanged");
+}
+
+#[test]
 fn issue146_a_failed_save_on_clear_changes_nothing() {
     let t0 = Instant::now();
     let dir = tempfile::tempdir().unwrap();
@@ -1802,6 +1848,7 @@ fn issue255_a_hot_limit_change_resets_the_boost() {
     let file = FansFile {
         hot_limits: HotLimits { cpu_c: Some(60.0), gpu_c: None, board_c: None },
         profiles: vec![FanProfile {
+            rev: 0,
             name: "Default".into(),
             headers: BTreeMap::from([("cpu_fan".to_string(), flat_fifty_curve())]),
         }],
@@ -2176,7 +2223,7 @@ fn issue297_config() -> FansFile {
         .collect();
     FansFile {
         hot_limits: HotLimits { cpu_c: Some(50.0), gpu_c: None, board_c: None },
-        profiles: vec![FanProfile { name: "Default".into(), headers }],
+        profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
         ..Default::default()
     }
 }
@@ -2350,6 +2397,7 @@ fn issue297_low_config() -> FansFile {
     FansFile {
         hot_limits: HotLimits { cpu_c: Some(50.0), gpu_c: None, board_c: None },
         profiles: vec![FanProfile {
+            rev: 0,
             name: "Default".into(),
             headers: BTreeMap::from([("cpu_fan".to_string(), issue297_low_curve())]),
         }],
@@ -2840,4 +2888,190 @@ fn issue225_valid_hot_limits_are_left_alone_and_nothing_is_logged() {
     let cpu_row = status.hot.iter().find(|s| s.kind == HotKind::Cpu).unwrap();
     assert!(cpu_row.user_set && cpu_row.limit_c == 70.0, "{cpu_row:?}");
     assert!(!log.contains("hot limit"), "no line for a valid file: {log}");
+}
+
+// ---- safe start's fan hold (#577 section 4) ----
+
+/// How many duty-register writes the chip has taken so far. A held header writes none more.
+fn duty_write_count(chip: &FakeChip) -> usize {
+    let duty_regs: Vec<u16> = MSI_ALT1_MAP.channels.iter().filter_map(|c| c.pwm_write_reg).collect();
+    chip.written_regs().iter().filter(|r| duty_regs.contains(r)).count()
+}
+
+#[test]
+fn the_hold_saves_edits_but_writes_nothing_manual() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1));
+
+    r.fans.enter_hold(t0);
+    assert!(r.fans.hold_active());
+    assert_eq!(r.fans.fans_on_bios(), Some(true));
+    assert!(!r.chip.manual(SYS_FAN1), "the hold returned every header to BIOS");
+
+    // An edit made while held is saved, not applied, and a tick writes no duty either.
+    let before = duty_write_count(&r.chip);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 70 }, t0).unwrap();
+    r.fans.tick(t0 + Duration::from_secs(1));
+    assert_eq!(duty_write_count(&r.chip), before, "no duty register was touched while held");
+    let saved = store::load_fans(&paths::fans_path(r.dir.path())).unwrap().unwrap();
+    assert_eq!(
+        saved.profiles[0].headers.get("sys_fan1"),
+        Some(&FanMode::Fixed { percent: 70 }),
+        "the edit was saved for when the hold ends"
+    );
+}
+
+#[test]
+fn a_failed_bios_restore_is_retried_and_reports_not_confirmed() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    // The chip refuses fan-mode writes, so the restore to BIOS cannot be read back.
+    r.chip.set_drop_mode_writes(true);
+
+    r.fans.enter_hold(t0);
+    assert_eq!(r.fans.fans_on_bios(), Some(false));
+    assert!(
+        !header(&r.fans.status(), "sys_fan1").on_bios,
+        "a failed header keeps manual_since so tick still drives it"
+    );
+    assert!(
+        r.fans.status().headers.iter().any(|h| !h.on_bios),
+        "at least the failed header is still not on BIOS"
+    );
+
+    // The retry is not early: a tick inside the 1 s window does not try again.
+    r.fans.tick(t0 + Duration::from_millis(500));
+    assert_eq!(r.fans.fans_on_bios(), Some(false));
+    // Once the chip accepts mode writes, the next retry releases everything.
+    r.chip.set_drop_mode_writes(false);
+    r.fans.tick(t0 + Duration::from_secs(1));
+    assert_eq!(r.fans.fans_on_bios(), Some(true));
+    assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+}
+
+#[test]
+fn leaving_the_hold_applies_the_profile_saved_during_it() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    r.fans.enter_hold(t0);
+    let before = duty_write_count(&r.chip);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 70 }, t0).unwrap();
+    assert_eq!(duty_write_count(&r.chip), before, "still held");
+
+    r.fans.leave_hold(t0 + Duration::from_secs(2));
+    assert!(!r.fans.hold_active());
+    assert_eq!(r.fans.fans_on_bios(), None);
+    assert!(r.chip.manual(SYS_FAN1));
+    assert_eq!(r.chip.duty_raw(SYS_FAN1), ((70u32 * 255 + 50) / 100) as u8, "the saved profile is applied");
+}
+
+#[test]
+fn startup_in_safe_mode_restores_bios_and_does_not_apply_the_profile() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let cpu = FakeTemp::new(40.0);
+    let mut config = FansFile::default();
+    config.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 70 });
+    let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
+    let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
+        BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config, confirmed());
+    fans.startup_in_mode(t0, true);
+    assert!(fans.hold_active());
+    assert_eq!(fans.fans_on_bios(), Some(true));
+    assert!(!chip.manual(SYS_FAN1));
+    assert_eq!(duty_write_count(&chip), 0, "no profile duty was applied at a safe start");
+}
+
+#[test]
+fn b2_a_safe_startup_whose_bios_restore_fails_still_sets_the_hold() {
+    let t0 = Instant::now();
+    // A header an earlier run left manual, and a chip that then refuses the restore.
+    let mut earlier = rig(FansFile::default(), t0);
+    earlier.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let chip = earlier.chip.clone();
+    chip.set_drop_mode_writes(true);
+    let dir = tempfile::tempdir().unwrap();
+    let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, BTreeMap::new(), FansFile::default(), confirmed());
+    fans.startup_in_mode(t0, true);
+    assert!(fans.hold_active(), "the hold is on although the restore failed");
+    assert_eq!(fans.fans_on_bios(), Some(false));
+    assert!(!header(&fans.status(), "sys_fan1").on_bios, "the status does not claim BIOS");
+}
+
+#[test]
+fn b2_a_bios_edit_during_the_hold_releases_the_stuck_header() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    r.chip.set_drop_mode_writes(true);
+    r.fans.enter_hold(t0);
+    assert!(r.chip.manual(SYS_FAN1), "the restore failed");
+    r.chip.set_drop_mode_writes(false);
+    r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0).unwrap();
+    assert!(!r.chip.manual(SYS_FAN1), "the header is not left at its last duty");
+}
+
+/// R6: the BIOS restore is retried for as long as the hold lasts, every 30 s after the three
+/// quick tries, and the status turns true once the header is released.
+#[test]
+fn r6_a_stuck_header_keeps_retrying_until_it_is_released() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    r.chip.set_drop_mode_writes(true);
+    r.fans.enter_hold(t0);
+    // Seconds 1..=40: the first try, three more a second apart, and a fifth at 33 s all fail.
+    for s in 1..=40 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert_eq!(r.fans.fans_on_bios(), Some(false));
+    assert!(!header(&r.fans.status(), "sys_fan1").on_bios);
+    r.chip.set_drop_mode_writes(false);
+    // The next try is 30 s after the last one, not sooner.
+    r.fans.tick(t0 + Duration::from_secs(50));
+    assert_eq!(r.fans.fans_on_bios(), Some(false));
+    r.fans.tick(t0 + Duration::from_secs(63));
+    assert_eq!(r.fans.fans_on_bios(), Some(true));
+    assert!(!r.chip.manual(SYS_FAN1));
+    assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+}
+
+#[test]
+fn a_header_mode_change_raises_the_active_profiles_rev_473() {
+    // #473 review: the header PATCH writes the active profile, so a profile PUT made from the rev
+    // before it must see a newer rev (and be refused as stale), not silently put the old header back.
+    let t0 = Instant::now();
+    let r = rig(FansFile::default(), t0);
+    let mut fans = r.fans;
+    let active = fans.status().active_profile;
+    let before = store::load_fans(&paths::fans_path(r.dir.path())).unwrap().map_or(0, |f| {
+        f.profiles.iter().find(|p| p.name == active).map_or(0, |p| p.rev)
+    });
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let saved = store::load_fans(&paths::fans_path(r.dir.path())).unwrap().unwrap();
+    let after = saved.profiles.iter().find(|p| p.name == active).unwrap();
+    assert_eq!(after.headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 50 }));
+    assert_eq!(after.rev, before + 1, "the header write raised the profile's rev");
+}
+
+#[test]
+fn the_status_carries_each_profiles_rev_473() {
+    // #473: the editor's Save names the revision of the headers it shows, so the status the
+    // headers come from carries every profile's rev, and a header write raises the active one's.
+    let t0 = Instant::now();
+    let r = rig(FansFile::default(), t0);
+    let mut fans = r.fans;
+    let status = fans.status();
+    assert_eq!(status.profile_revs.len(), status.profiles.len(), "{status:?}");
+    let before = status.profile_revs[&status.active_profile];
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let after = fans.status();
+    assert_eq!(after.profile_revs[&after.active_profile], before + 1);
 }

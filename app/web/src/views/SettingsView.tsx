@@ -1,8 +1,10 @@
 "use client";
+import { ErrorState } from "@/components/ErrorState";
+import { StaleNotice } from "@/components/StaleNotice";
 
 import { useState } from "react";
-import { DownloadSimple, FolderOpen, UploadSimple } from "@phosphor-icons/react";
-import { Button, FileButton } from "@/components/Button";
+import { DownloadSimple, FolderOpen, Info, Lifebuoy, UploadSimple } from "@phosphor-icons/react";
+import { Button, ButtonLink, FileButton } from "@/components/Button";
 import { ColorField } from "@/components/ColorField";
 import { Field, Panel, StateDot } from "@/components/Panel";
 import { Segmented } from "@/components/Segmented";
@@ -10,14 +12,16 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { Toggle } from "@/components/Toggle";
 import { NumberField } from "@/components/NumberField";
 import { Slider } from "@/components/Slider";
+import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
-import { messageOf } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
+import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { exportConfig, importConfigFile } from "@/lib/config-transfer";
 import { BLACK_HEX } from "@/lib/color";
 import { openLogsFolder, tauriHost } from "@/lib/host";
-import { getSnap, patchSnap, refreshAll, refreshSettings, retrySettings, useSnap } from "@/lib/store";
+import { SLOW_POLL_MS, getSnap, patchSnap, refreshAll, refreshSettings, retrySettings, useSnap } from "@/lib/store";
 import { fmt1 } from "@/lib/format";
-import { ErrorPanel, Details, LoadFrame } from "@/components/Loading";
+import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { SettingsShape } from "@/components/LoadShapes";
 import {
   applyMotion,
@@ -41,8 +45,8 @@ export function SettingsView() {
   const [fps, setFps] = useState<number | null>(null);
   const [brightness, setBrightness] = useState<number | null>(null);
   const [warmth, setWarmth] = useState<number | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [renderErr, setRenderErr] = useState<string | null>(null);
+  const [err, setErr] = useState<Failure | null>(null);
+  const [renderErr, setRenderErr] = useState<Failure | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => readTheme());
   const [motion, setMotion] = useState<MotionPref>(() => readMotion());
@@ -61,7 +65,7 @@ export function SettingsView() {
             <ErrorPanel
               title="The settings could not be read"
               summary="canvas-rgb could not read the settings. Nothing was changed."
-              message={settingsError}
+              error={settingsError}
               onRetry={() => void retrySettings()}
             />
           }
@@ -77,13 +81,37 @@ export function SettingsView() {
   const save = async (patch: Partial<Settings>) => {
     setErr(null);
     setNote(null);
-    const next: Settings = { ...settings, ...patch };
+    // The document as the store holds it, with its `rev` (#473): the save names the revision the
+    // page is showing, so another window's save is refused instead of overwritten.
+    const base = getSnap().settings;
+    if (!base) return;
+    const next: Settings = { ...base, ...patch };
     patchSnap({ settings: next });
     try {
-      await api.putSettings(next);
+      const saved = await api.putSettings(next, base.rev);
+      patchSnap({ settings: saved });
       await refreshSettings();
     } catch (e) {
-      setErr(messageOf(e));
+      const stale = staleWriteOf<Settings>(e);
+      if (stale) {
+        // Another window saved the settings first. The daemon's document is taken as they are
+        // now, and the change just made is put on top of it once, the way the scenes page puts
+        // its unsent changes on the scene that won: both windows' changes survive.
+        notify(stale.current ? CONFLICT_MESSAGE : removedMessage("settings document"), "down");
+        if (stale.current) {
+          patchSnap({ settings: stale.current });
+          try {
+            const retried = await api.putSettings({ ...stale.current, ...patch }, stale.current.rev);
+            patchSnap({ settings: retried });
+          } catch {
+            // The second save is refused too: the page keeps the daemon's document, and the
+            // control sits on the value that is stored.
+          }
+        }
+        await refreshSettings();
+        return;
+      }
+      setErr(caught(e));
       await refreshSettings();
     }
   };
@@ -106,7 +134,7 @@ export function SettingsView() {
       await refreshSettings();
     } catch (e) {
       setBrightness(null);
-      setRenderErr(messageOf(e));
+      setRenderErr(caught(e));
     }
   };
 
@@ -120,7 +148,7 @@ export function SettingsView() {
       await refreshSettings();
     } catch (e) {
       setWarmth(null);
-      setRenderErr(messageOf(e));
+      setRenderErr(caught(e));
     }
   };
 
@@ -131,7 +159,7 @@ export function SettingsView() {
       const name = await exportConfig();
       setNote(`Downloaded ${name}`);
     } catch (e) {
-      setErr(messageOf(e));
+      setErr(caught(e));
     }
   };
 
@@ -143,7 +171,7 @@ export function SettingsView() {
       setNote(`Imported ${file.name}`);
       await refreshAll();
     } catch (e) {
-      setErr(messageOf(e));
+      setErr(caught(e));
     }
   };
 
@@ -151,15 +179,14 @@ export function SettingsView() {
     <div className="rd-page rd-settings">
       <PageTitle title="Settings" />
 
-      {settingsError && (
-        // A refresh that failed after the settings were read does not take the page away: the
-        // settings stay and the page says they may be old. The raw words are behind the
-        // disclosure.
-        <div className="rule rule-warn" role="status">
-          The settings may be out of date.
-          <Details>{settingsError}</Details>
-        </div>
-      )}
+      {/* A refresh that failed after the settings were read does not take the page away: the
+          settings stay and the page says they may be old. */}
+      <StaleNotice
+        message="The settings may be out of date."
+        error={settingsError}
+        everyMs={SLOW_POLL_MS}
+        onRetry={() => void retrySettings()}
+      />
 
       {/* The pane the panels scroll in when the window is too short for them (R1). */}
       <div className="rd-settings-scroll">
@@ -209,7 +236,7 @@ export function SettingsView() {
                 {shownWarmth === 6500 && <span className="unit">Off</span>}
               </span>
             </Field>
-            {renderErr && <p className="error-line" style={{ marginTop: 8 }}>{renderErr}</p>}
+            {renderErr && <ErrorState compact error={renderErr} style={{ marginTop: 8 }} />}
           </Panel>
 
           {/* Audio source sits under Rendering: both are what the effects draw from, and the
@@ -298,18 +325,24 @@ export function SettingsView() {
               </FileButton>
             </Field>
             {note && <StateDot tone="ok">{note}</StateDot>}
-            {err && <p className="error-line" style={{ marginTop: 8 }}>{err}</p>}
+            {err && <ErrorState compact error={err} style={{ marginTop: 8 }} />}
           </Panel>
 
           <Panel title="Version" actions={<span className="fig rd-version" aria-busy={!status || undefined}>{status ? status.version : <InlineSkeleton width="8ch" />}</span>}>
             <UpdatesPanel />
             <div className="row-wrap" style={{ marginTop: 12 }}>
+              <ButtonLink href="/credits/" icon={<Info size={16} />}>
+                Credits
+              </ButtonLink>
+              <ButtonLink href="/help/" icon={<Lifebuoy size={16} />}>
+                {"Help & About"}
+              </ButtonLink>
               <Button
                 icon={<FolderOpen size={16} />}
                 disabled={!inTray}
                 onClick={() => {
                   setErr(null);
-                  openLogsFolder().catch((e: unknown) => setErr(messageOf(e)));
+                  openLogsFolder().catch((e: unknown) => setErr(caught(e)));
                 }}
               >
                 Open logs folder
