@@ -264,7 +264,18 @@ impl WriteGate {
 }
 
 /// Writes `bytes` to `path` atomically (temp file in the same dir, then rename).
+///
+/// Takes [`SET_WRITER`], so a single-file save cannot land between two renames of a set and be
+/// overwritten by that set's rollback. The lock is held for the disk work only, never for a store
+/// guard: a caller that holds `app.store` and waits here still waits with the store lock held, so
+/// routes keep the #241 order (change under the lock, drop it, write on the blocking pool).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let _writer = SET_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    write_atomic_locked(path, bytes)
+}
+
+/// [`write_atomic`] for the one caller that already holds [`SET_WRITER`]: a set write's rollback.
+fn write_atomic_locked(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // The gates exist only once a test has asked for one (`write_gate()`, `write_gate_in()`): a
     // daemon never creates them, so this is two atomic loads that find nothing.
     pass_gates(path)?;
@@ -386,9 +397,11 @@ fn cleanup_temps(temps: &[PathBuf]) {
 
 /// Puts one file of a set back to its bytes from before the set was written. A file that did not
 /// exist before is removed, so a set that fails leaves an absent file absent.
+///
+/// Uses [`write_atomic_locked`] because [`write_set`] already holds [`SET_WRITER`].
 fn restore_file(path: &Path, before: &Option<Vec<u8>>) -> std::io::Result<()> {
     match before {
-        Some(bytes) => write_atomic(path, bytes),
+        Some(bytes) => write_atomic_locked(path, bytes),
         None => match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -397,34 +410,45 @@ fn restore_file(path: &Path, before: &Option<Vec<u8>>) -> std::io::Result<()> {
     }
 }
 
-/// The error of phase two: the rename that failed, and every file that could not be put back.
+/// A file the rollback left alone, and why: another save changed it after this set renamed it,
+/// or it could not be read to check.
+struct LeftAlone {
+    path: PathBuf,
+    reason: String,
+}
+
+/// The error of phase two: the rename that failed, every file left alone because another save
+/// changed it, and every file that could not be put back.
 fn rename_error(
     failed: &Path,
     cause: &std::io::Error,
+    left_alone: &[LeftAlone],
     not_put_back: &[(PathBuf, std::io::Error)],
 ) -> std::io::Error {
-    if not_put_back.is_empty() {
-        return std::io::Error::new(
-            cause.kind(),
-            format!(
-                "could not move {} into place: {cause}; every file of the set is as it was",
-                file_name(failed)
-            ),
-        );
+    let mut details: Vec<String> = Vec::new();
+    for left in left_alone {
+        details.push(format!("{} {}, left as is", file_name(&left.path), left.reason));
     }
-    let names: Vec<String> = not_put_back.iter().map(|(path, _)| file_name(path)).collect();
-    let reasons: Vec<String> = not_put_back
-        .iter()
-        .map(|(path, error)| format!("{}: {error}", file_name(path)))
-        .collect();
-    std::io::Error::new(
-        cause.kind(),
-        format!(
-            "could not move {} into place: {cause}; {} hold the new bytes and could not be put back ({}); every other file of the set is as it was",
-            file_name(failed),
+    if !not_put_back.is_empty() {
+        let reasons: Vec<String> = not_put_back
+            .iter()
+            .map(|(path, error)| format!("{}: {error}", file_name(path)))
+            .collect();
+        let names: Vec<String> = not_put_back.iter().map(|(path, _)| file_name(path)).collect();
+        details.push(format!(
+            "{} hold the new bytes and could not be put back ({})",
             names.join(", "),
             reasons.join("; ")
-        ),
+        ));
+    }
+    let tail = if details.is_empty() {
+        "every file of the set is as it was".to_string()
+    } else {
+        format!("{}; every other file of the set is as it was", details.join("; "))
+    };
+    std::io::Error::new(
+        cause.kind(),
+        format!("could not move {} into place: {cause}; {tail}", file_name(failed)),
     )
 }
 
@@ -437,7 +461,9 @@ fn rename_error(
 ///    failure deletes the temps written so far and returns the error; no target is touched.
 /// 2. The temps are renamed over their targets in the order given. A rename that fails puts back
 ///    every file already renamed, from the bytes read before phase one, and returns an error that
-///    names the file that failed and any file that could not be put back.
+///    names the file that failed and any file that could not be put back. A file another save
+///    changed after this set renamed it is left as it is and named, never overwritten with the old
+///    bytes.
 ///
 /// The old bytes are held in memory, not in `.old-<n>` siblings: these are small config files,
 /// and renaming a temp over the target never leaves the target missing, while the two renames a
@@ -445,6 +471,16 @@ fn rename_error(
 /// leaves a mixed set: this is failure-atomic, not crash-atomic, and there is no journal. A
 /// leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
 pub fn write_set(files: &[(PathBuf, Vec<u8>)]) -> std::io::Result<()> {
+    write_set_with(files, &mut |_| {})
+}
+
+/// [`write_set`] with an observer that runs after each temp is renamed into place, so a unit test
+/// can stand in for another program writing a file between phase two's renames. Production passes
+/// a no-op.
+fn write_set_with(
+    files: &[(PathBuf, Vec<u8>)],
+    after_rename: &mut dyn FnMut(usize),
+) -> std::io::Result<()> {
     let _writer = SET_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     if files.is_empty() {
         return Ok(());
@@ -476,14 +512,34 @@ pub fn write_set(files: &[(PathBuf, Vec<u8>)]) -> std::io::Result<()> {
         let renamed = pass_rename_gates(path).and_then(|()| std::fs::rename(temp, path));
         if let Err(e) = renamed {
             cleanup_temps(&temps[index..]);
+            let mut left_alone: Vec<LeftAlone> = Vec::new();
             let mut not_put_back: Vec<(PathBuf, std::io::Error)> = Vec::new();
-            for ((file, _), before) in files[..index].iter().zip(&old[..index]).rev() {
-                if let Err(error) = restore_file(file, before) {
-                    not_put_back.push((file.clone(), error));
+            for ((file, new_bytes), before) in
+                files[..index].iter().zip(&old[..index]).rev()
+            {
+                match std::fs::read(file) {
+                    // Another program wrote newer bytes after this set renamed the file. Putting
+                    // the old bytes back would silently erase that save, so it is left alone.
+                    Ok(current) if &current != new_bytes => left_alone.push(LeftAlone {
+                        path: file.clone(),
+                        reason: "changed by another save".to_string(),
+                    }),
+                    Ok(_) => {
+                        if let Err(error) = restore_file(file, before) {
+                            not_put_back.push((file.clone(), error));
+                        }
+                    }
+                    // The file was removed or cannot be read. A restore could only guess, so it is
+                    // left alone and named.
+                    Err(error) => left_alone.push(LeftAlone {
+                        path: file.clone(),
+                        reason: format!("could not be read to check ({error})"),
+                    }),
                 }
             }
-            return Err(rename_error(path, &e, &not_put_back));
+            return Err(rename_error(path, &e, &left_alone, &not_put_back));
         }
+        after_rename(index);
     }
     Ok(())
 }
@@ -1491,18 +1547,22 @@ impl Store {
         write_json(&self.home.join(EFFECTS_FILE), &self.effects)
     }
 
-    pub fn save_all(&self) -> std::io::Result<()> {
+    /// The five files `save_all` writes, with the bytes of this store's current values.
+    fn all_files(&self) -> std::io::Result<Vec<(PathBuf, Vec<u8>)>> {
         for name in [CONFIG_FILE, ZONES_FILE, EFFECTS_FILE, DISPLAYS_FILE, PERIPHERALS_FILE] {
             self.ensure_writable(name)?;
         }
-        let files = vec![
+        Ok(vec![
             (self.home.join(CONFIG_FILE), toml_bytes(CONFIG_FILE, &self.config)?),
             (self.home.join(ZONES_FILE), json_bytes(ZONES_FILE, &self.zones)?),
             (self.home.join(EFFECTS_FILE), json_bytes(EFFECTS_FILE, &self.effects)?),
             (self.home.join(DISPLAYS_FILE), json_bytes(DISPLAYS_FILE, &self.displays)?),
             (self.home.join(PERIPHERALS_FILE), json_bytes(PERIPHERALS_FILE, &self.peripherals)?),
-        ];
-        write_set(&files)
+        ])
+    }
+
+    pub fn save_all(&self) -> std::io::Result<()> {
+        write_set(&self.all_files()?)
     }
 }
 
@@ -3623,6 +3683,44 @@ power = "running"
             "config.toml holds the new bytes, as the error says"
         );
         assert_all_old(&dir, &before[1..], "the files after the failed rename are old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632, review: a single-file save can land after a set renamed one file and before the set
+    /// rolls back. The rollback must not put the old bytes over the newer save; it leaves the file
+    /// alone and names it.
+    #[test]
+    fn a_rollback_leaves_a_file_another_save_changed_alone() {
+        let (dir, mut store) = store_with_all_files_saved("set-changed-by-another-save");
+        let before = bytes_of(&dir, &SAVE_ALL_SET);
+        make_every_saved_file_new(&mut store);
+        let newer = b"a newer save from another writer".to_vec();
+        let config = dir.join(CONFIG_FILE);
+        let newer_for_hook = newer.clone();
+        let files = store.all_files().expect("the save's files");
+
+        let gate = write_gate_in(&dir);
+        gate.fail_rename_of(dir.join(EFFECTS_FILE));
+        let error = write_set_with(&files, &mut |index| {
+            // Stands in for another program writing `config.toml` after this set renamed it.
+            if index == 0 {
+                std::fs::write(&config, &newer_for_hook).expect("the newer save is written");
+            }
+        })
+        .expect_err("the third rename fails");
+
+        assert_eq!(
+            std::fs::read(&config).expect("config.toml is still there"),
+            newer,
+            "the newer save is not overwritten by the rollback"
+        );
+        let text = error.to_string();
+        assert!(text.contains(CONFIG_FILE), "the error names the file it left alone: {text}");
+        assert!(
+            text.contains("changed by another save, left as is"),
+            "the error says why the file was left alone: {text}"
+        );
+        assert_all_old(&dir, &before[1..], "the other files are old");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -596,7 +596,11 @@ or acts as if a step worked without checking that it did.
   `storage::write_set` writes a set in two phases - every file to its `.<name>.set.tmp` and
   synced to disk, then the temps renamed into place in order - and a reported error leaves every
   file as it was. A rename that fails puts back the files already renamed; the error names the
-  file that failed and any file that could not be put back. The old bytes are held in memory,
+  file that failed and any file that could not be put back. Before putting a file back, the
+  rollback reads it and leaves it alone, naming it as "changed by another save, left as is", when
+  a single-file save or another program wrote newer bytes there; `write_atomic` takes the same
+  set-writer lock, so an in-process single-file save cannot land between the set's renames. The
+  old bytes are held in memory,
   because a rename over the target never leaves it missing, while a `.old` sibling leaves it
   absent between its two renames. `Store::save_all`, the first-run scenes migration, a chain
   commit and the leftover-light cleanup go through it. A crash between two renames of phase two
