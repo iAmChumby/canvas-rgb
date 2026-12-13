@@ -691,17 +691,17 @@ or acts as if a step worked without checking that it did.
   `a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing` and
   `a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing`; red on the sequential writes
   and the 500, green after. The chain records and the effect import are covered in the same issue:
-  `the_commit_records_are_one_set`, `a_restore_that_cannot_be_deleted_keeps_its_intent`,
-  `a_commit_that_cannot_write_its_records_changes_nothing`,
-  `a_commit_writes_what_the_stores_hold_and_settles_both_records` and
+  `the_commit_records_are_one_set`, `a_commit_that_cannot_write_its_records_changes_nothing`,
+  `a_commit_writes_what_the_stores_hold_and_leaves_no_records`,
+  `a_restore_record_that_cannot_be_deleted_after_a_commit_leaves_the_files_alone` and
   `an_import_writes_only_the_effect_file_and_never_effects_json`.
   **Sibling search:** the first run's zone sizes and scenes are still written one after the other:
   that is the follow-up #681 lists. The chain records are one pair now: a commit writes the
-  setup's restore record with its intent as one set, and settles them restore-record first, so a
-  restore record is never left without its intent after a commit. The effect import writes one
-  file and never `effects.json`, so there is no file-then-favourite pair on that path; a test pins
-  it. The service's settings and token are one file each and stay out. **The rule:** files that
-  must agree are written as one set through `storage::write_set`, never one after another.
+  setup's restore record with its intent as one set, so a failed write leaves the record the setup
+  wrote and no intent. The effect import writes one file and never `effects.json`, so there is no
+  file-then-favourite pair on that path; a test pins it. The service's settings and token are one
+  file each and stay out. **The rule:** files that must agree are written as one set through
+  `storage::write_set`, never one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 

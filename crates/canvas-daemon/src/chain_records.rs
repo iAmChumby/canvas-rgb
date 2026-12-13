@@ -5,10 +5,8 @@
 //! Both are written before the change they describe, and deleted once the change is settled (the
 //! length is back, or the commit is done), so a start that finds one is looking at a crash. A
 //! commit publishes the setup's restore record and its own intent as one set ([`write_records`]),
-//! and settles them restore-record first ([`delete_records`]), so a cleanup that cannot remove the
-//! restore record keeps the intent for the next start to roll the commit back. An unreadable one
-//! is logged with its path and left exactly where it is: it is the only copy of what the crash
-//! interrupted.
+//! so a failed write leaves the record the setup wrote and no intent. An unreadable one is logged
+//! with its path and left exactly where it is: it is the only copy of what the crash interrupted.
 
 use std::io;
 use std::path::Path;
@@ -81,18 +79,6 @@ pub fn write_records(home: &Path, r: &RestoreRecord, i: &IntentRecord) -> io::Re
         (home.join(CHAIN_INTENT_FILE), storage::json_bytes(CHAIN_INTENT_FILE, i)?),
     ];
     storage::write_set(&files)
-}
-
-/// Deletes both records once a commit has settled (#681).
-///
-/// The restore record goes first, and the intent only when it is gone. A start that finds an
-/// intent alone rolls the interrupted commit back as one unit, while a restore record left alone
-/// would put the header back under the files the commit saved. A restore record that will not go
-/// therefore keeps the intent for the next start. Either file being already gone is not an error.
-pub fn delete_records(home: &Path) {
-    if delete_file(home, CHAIN_RESTORE_FILE) {
-        delete_file(home, CHAIN_INTENT_FILE);
-    }
 }
 
 /// The record of an unfinished commit, if there is one. `None` when the file is absent or could
@@ -273,12 +259,6 @@ pub async fn delete_intent_async(home: &Path) {
     on_a_blocking_thread(move || delete_intent(&home)).await;
 }
 
-/// [`delete_records`] on a blocking thread.
-pub async fn delete_records_async(home: &Path) {
-    let home = home.to_path_buf();
-    on_a_blocking_thread(move || delete_records(&home)).await;
-}
-
 /// [`rollback_files`] on a blocking thread.
 pub async fn rollback_files_async(home: &Path, intent: &IntentRecord) -> io::Result<()> {
     let (home, intent) = (home.to_path_buf(), intent.clone());
@@ -314,20 +294,17 @@ fn read_record<T: DeserializeOwned>(home: &Path, name: &str) -> Option<T> {
     }
 }
 
-/// Deletes one of the two records, and says whether it is gone. A file that is already gone is
-/// not an error; one that will not go is logged, because the next start replays it.
-fn delete_file(home: &Path, name: &str) -> bool {
+/// Deletes one of the two records. A file that is already gone is not an error; one that will
+/// not go is logged, because the next start replays it.
+fn delete_file(home: &Path, name: &str) {
     let path = home.join(name);
     match std::fs::remove_file(&path) {
-        Ok(()) => true,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
-        Err(e) => {
-            tracing::warn!(
-                path = %path.display(), error = %e,
-                "{name} could not be deleted; the next start replays it"
-            );
-            false
-        }
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!(
+            path = %path.display(), error = %e,
+            "{name} could not be deleted; the next start replays it"
+        ),
     }
 }
 
@@ -436,46 +413,10 @@ mod tests {
         write_records(&home, &restore, &intent).unwrap();
         assert_eq!(read_restore(&home), Some(restore.clone()));
         assert_eq!(read_intent(&home), Some(intent.clone()));
-        delete_records(&home);
+        delete_intent(&home);
+        delete_restore(&home);
         assert!(!home.join(CHAIN_RESTORE_FILE).exists());
         assert!(!home.join(CHAIN_INTENT_FILE).exists());
-    }
-
-    /// #681: a commit's cleanup removes the restore record first and keeps the intent while it
-    /// cannot go, so a start that finds the pair rolls the commit back as one unit. Once the
-    /// restore goes, the intent goes with it.
-    #[cfg(windows)]
-    #[test]
-    fn a_restore_that_cannot_be_deleted_keeps_its_intent() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let home = temp_home("records-cleanup-held");
-        let restore =
-            RestoreRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 0, leds: 48 };
-        let intent = IntentRecord {
-            device_id: DeviceId("openrgb:mb".into()),
-            zone_index: 0,
-            restore_leds: 48,
-            final_leds: 16,
-            snapshot: "20260101-120000-before-chain-commit".into(),
-        };
-        write_records(&home, &restore, &intent).unwrap();
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(home.join(CHAIN_RESTORE_FILE))
-            .expect("the restore record is held");
-
-        delete_records(&home);
-        assert!(home.join(CHAIN_RESTORE_FILE).exists(), "the held record stays");
-        assert!(
-            home.join(CHAIN_INTENT_FILE).exists(),
-            "the intent is kept for the next start to roll the commit back"
-        );
-
-        drop(held);
-        delete_records(&home);
-        assert!(!home.join(CHAIN_RESTORE_FILE).exists(), "the restore goes once it can");
-        assert!(!home.join(CHAIN_INTENT_FILE).exists(), "and the intent with it");
     }
 
     /// #681: the rollback writes `lights.json`, `scenes.json` and `zones.json` as one set. A
