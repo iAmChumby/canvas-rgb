@@ -108,17 +108,61 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
+/// The most bytes any of the daemon's own files may hold and still be read whole: `config.toml`,
+/// the zones, effects, displays, peripherals, stacks and patterns files, the lights and scenes,
+/// `fans.last.toml`, the chain records and the API token.
+///
+/// 8 MiB is about 570 times the largest config the repository's fixtures and tests carry (a
+/// 14 KiB stock effect) and far more than a real user's file holds (a few hundred lights, scenes
+/// and presets). A file over it is refused before it is read, so one grown by a bug or a script
+/// cannot stall the daemon or fill memory before the parse refuses it (#635).
+pub const MAX_CONFIG_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Reads a file and tells "absent" from "could not read": `Ok(None)` when it does not exist,
 /// `Err` for any other failure (a sharing violation, a permission denial, a disk error).
 ///
 /// This is the only read path for the daemon's own files: a read error must never look like a
 /// missing file, or the next save would write a default over data that is still there (#626).
+/// A file over [`MAX_CONFIG_BYTES`] is the same unreadable case: its length is taken from the
+/// directory entry before the file is opened, so it is never read whole (#635).
 pub fn read_checked(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+    // The length comes before any read: a file grown by a bug or a script is refused without its
+    // bytes ever reaching memory, and a read that would fail (a sharing violation) cannot hide
+    // why the file was refused.
+    let length = match std::fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if length > MAX_CONFIG_BYTES {
+        return Err(over_the_cap(path, length));
     }
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // The file can grow between the check above and this read (a script appending in a loop), so
+    // the read stops one byte over the cap and a file that grew is refused instead of read whole.
+    use std::io::Read as _;
+    let mut bytes = Vec::with_capacity(length as usize);
+    file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(over_the_cap(path, bytes.len() as u64));
+    }
+    Ok(Some(bytes))
+}
+
+/// The refusal for a file over [`MAX_CONFIG_BYTES`]: a read error, so every caller treats it as
+/// unreadable (left where it is, its saves refused) rather than as a file to replace.
+fn over_the_cap(path: &Path, length: u64) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!(
+            "{} is {length} bytes, over the {MAX_CONFIG_BYTES} byte cap for a file the daemon reads; it is left as it is",
+            path.display()
+        ),
+    )
 }
 
 /// Where snapshots live and how many are kept (G10).
