@@ -708,6 +708,10 @@ pub fn timestamp() -> String {
 }
 
 /// The daemon's whole user directory, as a snapshot folder under `backups\`.
+///
+/// The snapshot is all of the files or none: a copy that fails removes the folder it was making
+/// and returns the error, so a caller that needs the snapshot (a config import) refuses before it
+/// changes anything. The copies go through [`write_atomic`], so the writer gate sees them too.
 pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
     let dir = paths::backups_dir_in(home).join(format!("{}-{}", timestamp(), label));
     std::fs::create_dir_all(&dir)?;
@@ -728,11 +732,20 @@ pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
         PERIPHERALS_FILE,
         FANS_LAST_FILE,
     ];
-    for name in keep {
-        let src = home.join(name);
-        if src.exists() {
-            std::fs::copy(&src, dir.join(name))?;
+    let copied = (|| -> std::io::Result<()> {
+        for name in keep {
+            let src = home.join(name);
+            let Some(bytes) = paths::read_checked(&src)? else {
+                continue;
+            };
+            write_atomic(&dir.join(name), &bytes)?;
         }
+        Ok(())
+    })();
+    if let Err(e) = copied {
+        // A partial folder is not a snapshot: the import that needed it must not see one.
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e);
     }
     prune_snapshots_in(&paths::backups_dir_in(home));
     Ok(dir)
@@ -1597,6 +1610,8 @@ pub enum ImportError {
     Scenes(String),
     #[error("a file the import would replace could not be read: {0}")]
     Blocked(String),
+    #[error("the pre-import snapshot could not be written, so nothing was imported: {0}")]
+    Snapshot(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -1814,14 +1829,38 @@ pub fn import_bundle_rated(
     rated_cpu_max_c: Option<f32>,
     rated_gpu_max_c: Option<f32>,
 ) -> Result<(), ImportError> {
+    import_bundle_with_saved(
+        home,
+        bundle,
+        devices,
+        rated_cpu_max_c,
+        rated_gpu_max_c,
+        &bundle.stacks,
+        &bundle.patterns,
+    )
+}
+
+/// The whole import: the store files and the stacks and patterns the caller validated, written
+/// as one set. The route passes its canonicalised stacks and rev-bumped patterns here; a direct
+/// caller passes the bundle's own.
+pub fn import_bundle_with_saved(
+    home: &Path,
+    bundle: &ExportBundle,
+    devices: &[DeviceInfo],
+    rated_cpu_max_c: Option<f32>,
+    rated_gpu_max_c: Option<f32>,
+    stacks: &[canvas_proto::stack::Stack],
+    patterns: &[canvas_proto::pattern::Pattern],
+) -> Result<(), ImportError> {
     // The store never writes over a scenes file it could not read at load (`lights_blocked`,
     // `scenes_blocked`); an import must not either. It refuses here, before the snapshot and
     // before the first write, so a machine with a locked or unreadable file is left as it was
     // instead of half imported (§ review 323 B1).
     refuse_unreadable_files(home)?;
     validate_bundle_rated(bundle, devices, rated_cpu_max_c, rated_gpu_max_c)?;
-    // A snapshot before the import so a bad import is recoverable (G10).
-    crate::logging::warn_if_err("the pre-import snapshot could not be taken; the import goes on without one", snapshot(home, "pre-import"));
+    // The snapshot is required: without a complete copy of what is there now, an import that goes
+    // wrong could not be recovered, so it refuses before writing anything (G10, #632).
+    snapshot(home, "pre-import").map_err(|e| ImportError::Snapshot(e.to_string()))?;
 
     // Endpoint ids are machine-specific: an import keeps this machine's
     // current audio_source, whatever the bundle came from (#166).
@@ -1902,19 +1941,27 @@ pub fn import_bundle_rated(
     // reads as an empty one, so it clears the saved display configs, as it clears the rest.
     let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone() };
 
-    write_toml(&home.join(CONFIG_FILE), &config)?;
-    write_json(&home.join(ZONES_FILE), &zones)?;
-    write_json(&home.join(EFFECTS_FILE), &effects)?;
-    write_json(&home.join(DISPLAYS_FILE), &displays)?;
-    // The bundle's own hardware map, when it has one, or the lights the migration made from its
-    // layouts: what the next start loads is what this import wrote.
-    write_json(&home.join(LIGHTS_FILE), &lights)?;
-    write_json(&home.join(SCENES_FILE), &scenes)?;
-    // The stacks replace the saved ones like the other files; a bundle from before stacks has
-    // none and leaves none behind. The route validates them before it gets here.
-    crate::stacks::write_file(home, &bundle.stacks)?;
-    // The daemon keeps its own copy so an export while the service is down still works.
-    write_toml(&home.join(FANS_LAST_FILE), &fans)?;
+    // The whole import is one set (#632): the store files, the stacks and the patterns all land,
+    // or a reported error leaves every one of them as it was.
+    let files = vec![
+        (home.join(CONFIG_FILE), toml_bytes(CONFIG_FILE, &config)?),
+        (home.join(ZONES_FILE), json_bytes(ZONES_FILE, &zones)?),
+        (home.join(EFFECTS_FILE), json_bytes(EFFECTS_FILE, &effects)?),
+        (home.join(DISPLAYS_FILE), json_bytes(DISPLAYS_FILE, &displays)?),
+        // The bundle's own hardware map, when it has one, or the lights the migration made from its
+        // layouts: what the next start loads is what this import wrote.
+        (home.join(LIGHTS_FILE), json_bytes(LIGHTS_FILE, &lights)?),
+        (home.join(SCENES_FILE), json_bytes(SCENES_FILE, &scenes)?),
+        // The stacks replace the saved ones like the other files; a bundle from before stacks has
+        // none and leaves none behind. The route validates them before it gets here.
+        (home.join(canvas_proto::stack::STACKS_FILE), crate::stacks::file_bytes(stacks)?),
+        // The patterns too: a bundle from before patterns has none and replaces the saved ones
+        // with none, as it does the stacks.
+        (home.join(canvas_proto::pattern::PATTERNS_FILE), crate::patterns::file_bytes(patterns)?),
+        // The daemon keeps its own copy so an export while the service is down still works.
+        (home.join(FANS_LAST_FILE), toml_bytes(FANS_LAST_FILE, &fans)?),
+    ];
+    write_set(&files)?;
     Ok(())
 }
 
@@ -3680,6 +3727,208 @@ power = "running"
         assert_all_old(&dir, &before, "the chain plan's set failed");
         let text = error.to_string();
         assert!(text.contains(ZONES_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every file the config import writes, in the order the set writer takes them.
+    const IMPORT_SET: [&str; 9] = [
+        CONFIG_FILE,
+        ZONES_FILE,
+        EFFECTS_FILE,
+        DISPLAYS_FILE,
+        LIGHTS_FILE,
+        SCENES_FILE,
+        canvas_proto::stack::STACKS_FILE,
+        canvas_proto::pattern::PATTERNS_FILE,
+        FANS_LAST_FILE,
+    ];
+
+    /// A home with every file an import writes, and the store loaded from it.
+    fn import_home(tag: &str) -> (PathBuf, Store) {
+        let dir = temp_home(tag);
+        let mut store = Store::load_from(&dir);
+        assert!(store.finish_scenes(&[bundle_board()]), "the home starts with lights and scenes");
+        store.save_all().unwrap();
+        store.save_zones().unwrap();
+        crate::stacks::write_file(
+            &dir,
+            &[canvas_proto::stack::Stack {
+                id: "stack:Old".into(),
+                rev: 0,
+                layers: Vec::new(),
+            }],
+        )
+        .unwrap();
+        // A valid patterns file with an extra field, so the empty file an import with no patterns
+        // writes is visibly different.
+        let old_patterns = canvas_proto::pattern::PatternsFile {
+            schema_version: canvas_proto::pattern::PATTERNS_SCHEMA,
+            patterns: Vec::new(),
+            extra: serde_json::Map::from_iter([("note".to_string(), serde_json::json!("old"))]),
+        };
+        write_json(&dir.join(canvas_proto::pattern::PATTERNS_FILE), &old_patterns).unwrap();
+        save_fans_last(&dir, &canvas_proto::config::FansFile::default(), false).unwrap();
+        let store = Store::load_from(&dir);
+        (dir, store)
+    }
+
+    /// A bundle whose every file differs from [`import_home`]'s, so a file that landed before a
+    /// failure is visibly new.
+    fn import_bundle_for_test() -> ExportBundle {
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board(), bundle_kb()]);
+        let scenes = crate::scenes::default_scenes(&lights);
+        let mut bundle = bundle_of(default_layouts(), Some(lights), Some(scenes));
+        bundle.settings.fps = 45;
+        bundle
+            .zones
+            .sizes
+            .insert("openrgb:board".into(), BTreeMap::from([(0u32, 12u32)]));
+        bundle.effects.favorites.push("aurora".into());
+        bundle.displays.push(crate::displays::default_config(
+            canvas_proto::DeviceId("openrgb:board".into()),
+        ));
+        bundle.stacks = vec![canvas_proto::stack::Stack {
+            id: "stack:Imported".into(),
+            rev: 0,
+            layers: Vec::new(),
+        }];
+        bundle
+    }
+
+    fn import_into(
+        home: &Path,
+        bundle: &ExportBundle,
+    ) -> Result<(), ImportError> {
+        import_bundle_with_saved(
+            home,
+            bundle,
+            &[bundle_board(), bundle_kb()],
+            None,
+            None,
+            &bundle.stacks,
+            &bundle.patterns,
+        )
+    }
+
+    /// The store's own files still equal a fresh load from disk: a failed import left memory and
+    /// disk agreeing.
+    fn assert_store_matches_disk(home: &Path, before: &Store) {
+        let after = Store::load_from(home);
+        assert_eq!(after.config, before.config, "config.toml and the store disagree");
+        assert_eq!(after.lights, before.lights, "lights.json and the store disagree");
+        assert_eq!(after.scenes, before.scenes, "scenes.json and the store disagree");
+        assert_eq!(after.zones, before.zones, "zones.json and the store disagree");
+        assert_eq!(after.effects, before.effects, "effects.json and the store disagree");
+        assert_eq!(after.displays, before.displays, "displays.json and the store disagree");
+        assert_eq!(after.peripherals, before.peripherals, "peripherals.json and the store disagree");
+    }
+
+    /// #632: the config import is one set of nine files. A failure on the third leaves every one
+    /// of them as it was, the error names the file, and a reload from disk equals the store.
+    #[test]
+    fn an_import_that_fails_on_its_third_file_leaves_every_file_as_it_was() {
+        let (dir, before_store) = import_home("import-third");
+        let before = bytes_of(&dir, &IMPORT_SET);
+        let bundle = import_bundle_for_test();
+
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(EFFECTS_FILE));
+        let error = import_into(&dir, &bundle).expect_err("the third import file fails");
+
+        assert_all_old(&dir, &before, "the third import file failed");
+        let text = error.to_string();
+        assert!(text.contains(EFFECTS_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        assert_store_matches_disk(&dir, &before_store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632: the same import with the failure on its first file.
+    #[test]
+    fn an_import_that_fails_on_its_first_file_changes_nothing() {
+        let (dir, _) = import_home("import-first");
+        let before = bytes_of(&dir, &IMPORT_SET);
+        let bundle = import_bundle_for_test();
+
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(CONFIG_FILE));
+        let error = import_into(&dir, &bundle).expect_err("the first import file fails");
+
+        assert_all_old(&dir, &before, "the first import file failed");
+        let text = error.to_string();
+        assert!(text.contains(CONFIG_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632: a failure on the last file leaves the stacks and patterns old too: they are part of
+    /// the same set, not writes after it.
+    #[test]
+    fn an_import_that_fails_on_its_last_file_leaves_the_stacks_and_patterns_old() {
+        let (dir, _) = import_home("import-last");
+        let before = bytes_of(&dir, &IMPORT_SET);
+        let bundle = import_bundle_for_test();
+
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(FANS_LAST_FILE));
+        let error = import_into(&dir, &bundle).expect_err("the last import file fails");
+
+        assert_all_old(&dir, &before, "the last import file failed");
+        let text = error.to_string();
+        assert!(text.contains(FANS_LAST_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632, phase two: a rename fails in the middle of the import, and the files already renamed
+    /// go back to their old bytes.
+    #[test]
+    fn an_import_puts_every_file_back_when_a_rename_fails() {
+        let (dir, _) = import_home("import-rename");
+        let before = bytes_of(&dir, &IMPORT_SET);
+        let bundle = import_bundle_for_test();
+
+        let gate = write_gate_in(&dir);
+        gate.fail_rename_of(dir.join(SCENES_FILE));
+        let error = import_into(&dir, &bundle).expect_err("the import's second rename fails");
+
+        assert_all_old(&dir, &before, "an import rename failed");
+        let text = error.to_string();
+        assert!(text.contains(SCENES_FILE), "the error names the rename that failed: {text}");
+        assert!(
+            text.contains("as it was") || text.contains("put back"),
+            "the error says the files were put back: {text}"
+        );
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632: the pre-import snapshot is required. A snapshot that cannot be written refuses the
+    /// import before any file changes, removes its partial folder, and says so.
+    #[test]
+    fn an_import_refuses_before_writing_when_the_snapshot_cannot_be_written() {
+        let (dir, _) = import_home("import-snapshot");
+        let before = bytes_of(&dir, &IMPORT_SET);
+        let snapshots_before = snapshot_folders(&dir);
+        let bundle = import_bundle_for_test();
+
+        let gate = write_gate_in(&dir);
+        gate.fail_next();
+        let error = import_into(&dir, &bundle).expect_err("the snapshot write fails");
+
+        assert_all_old(&dir, &before, "the snapshot failed");
+        let text = error.to_string();
+        assert!(
+            text.contains("snapshot") && text.contains("nothing was imported"),
+            "the error says the snapshot refused the import: {text}"
+        );
+        assert_eq!(
+            snapshot_folders(&dir).len(),
+            snapshots_before.len(),
+            "the partial snapshot folder is removed"
+        );
         assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
         let _ = std::fs::remove_dir_all(&dir);
     }

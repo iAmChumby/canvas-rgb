@@ -225,6 +225,8 @@ pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()
 
 Decision, because the spec says "in one store write" and the store has no multi-file write: `Store::save_lights`, `save_scenes` and `save_zones` are three separate files (`storage.rs:802`, `:809`, `:828`). Scenes added both scenes files to `storage::snapshot`'s keep list (`storage.rs:270-285`, `LIGHTS_FILE`, `SCENES_FILE`, `zones.json`), so a snapshot taken right before commit holds the prior values of all three. The intent record names that snapshot. Start-up replay copies the three files back (Task 7b). The snapshot call and the `SNAPSHOTS_KEPT` prune (`paths.rs:127`) keep it as the newest folder.
 
+Updated in #632: the store now has a multi-file write, `storage::write_set`, and `apply_chain_plan` writes the three files as one failure-atomic set. The snapshot and the intent record still cover a crash between two renames of that set.
+
 `sync_lights` change: a zone whose `ChainRecord` says `Empty` gets no whole-zone light (otherwise the next device list re-adds the light the owner said is empty).
 
 - [ ] **Step 1: Write the failing tests:**

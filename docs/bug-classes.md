@@ -565,22 +565,29 @@ or acts as if a step worked without checking that it did.
   file that failed and any file that could not be put back. The old bytes are held in memory,
   because a rename over the target never leaves it missing, while a `.old` sibling leaves it
   absent between its two renames. `Store::save_all`, the first-run scenes migration, a chain
-  commit and the leftover-light cleanup go through it. A crash between two renames of phase two
+  commit and the leftover-light cleanup go through it, and so does the config import: its nine
+  files (the store files, `stacks.json`, `patterns.json` and `fans.last.toml`) land together or
+  not at all. The pre-import snapshot is required, not best effort: an import whose snapshot
+  cannot be written refuses before changing anything and removes the partial snapshot folder.
+  A crash between two renames of phase two
   still leaves a mixed set: this is failure-atomic, not crash-atomic, and no journal is added;
   a leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
   Tests: `a_save_that_fails_on_its_third_file_leaves_every_file_as_it_was` and the first/last
   variants, `a_save_puts_every_file_back_when_a_rename_fails`,
   `a_save_names_the_files_that_stay_new_when_putting_them_back_fails`,
-  `the_first_device_list_writes_lights_and_scenes_as_a_set` and
-  `a_chain_plan_writes_scenes_lights_and_zones_as_a_set`; red on the sequential writes, green
-  after. **Sibling search:** the remaining multi-file actions outside `storage.rs` are listed on
-  #632 for follow-up: the light delete (`api/lights.rs`: `lights.json` then `scenes.json`, with a
-  best-effort rollback), the pattern and stack delete (`patterns.json`/`stacks.json` then the
-  favourite in `effects.json`), the chain records (`write_restore` then `write_intent`), the
-  chain rollback's snapshot restore (three files), the first run's zone sizes and scenes, the
-  effect import's file and the favourite, and the service's settings and token. Each has its own
-  snapshot or record, or one file. **The rule:** files that must agree are written as one set
-  through `storage::write_set`, never one after another.
+  `the_first_device_list_writes_lights_and_scenes_as_a_set`,
+  `a_chain_plan_writes_scenes_lights_and_zones_as_a_set`,
+  `an_import_that_fails_on_its_third_file_leaves_every_file_as_it_was` and its first/last
+  variants, `an_import_puts_every_file_back_when_a_rename_fails` and
+  `an_import_refuses_before_writing_when_the_snapshot_cannot_be_written`; red on the sequential
+  writes, green after. **Sibling search:** the remaining multi-file actions outside `storage.rs`
+  are listed on #632 for follow-up: the light delete (`api/lights.rs`: `lights.json` then
+  `scenes.json`, with a best-effort rollback), the pattern and stack delete
+  (`patterns.json`/`stacks.json` then the favourite in `effects.json`), the chain records
+  (`write_restore` then `write_intent`), the chain rollback's snapshot restore (three files), the
+  first run's zone sizes and scenes, the effect import's file and the favourite, and the service's
+  settings and token. Each has its own snapshot or record, or one file. **The rule:** files that
+  must agree are written as one set through `storage::write_set`, never one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
@@ -1797,7 +1804,7 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   other readers take only the store lock. The same class holds for every other write an async
   handler makes, and each runs on `spawn_blocking`, never under a store guard: the snapshots and
   the chain records (`chain_records::*_async`, used by every `api/chains.rs` call), the pattern
-  and stack `put`s and deletes, the config import's three writes and its read-back, the first
+  and stack `put`s and deletes, the config import's set write and its read-back, the first
   run's zone sizes, the peripheral hub's kept values (`save_kept`, serialised by the hub's `kept_writer`: it takes
   the mutex first, builds the snapshot of the values after that, and writes in a spawned task that
   owns the guard, so a dropped caller cannot free the mutex mid-write, two writes never overlap and

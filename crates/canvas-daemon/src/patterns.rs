@@ -383,15 +383,22 @@ fn other_fields(file: &serde_json::Value) -> serde_json::Map<String, serde_json:
         .collect()
 }
 
-/// Writes a patterns file into `home`, replacing the one there: what a config import does with
-/// the bundle's patterns.
-pub fn write_file(home: &Path, patterns: &[Pattern]) -> std::io::Result<()> {
+/// The bytes a `patterns.json` carrying these patterns has, for a set write that lands several
+/// files together.
+pub fn file_bytes(patterns: &[Pattern]) -> std::io::Result<Vec<u8>> {
     let file = PatternsFile {
         schema_version: PATTERNS_SCHEMA,
         patterns: patterns.to_vec(),
         extra: serde_json::Map::new(),
     };
-    crate::storage::write_json(&home.join(PATTERNS_FILE), &file)
+    serde_json::to_vec_pretty(&file)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+/// Writes a patterns file into `home`, replacing the one there: what a config import does with
+/// the bundle's patterns.
+pub fn write_file(home: &Path, patterns: &[Pattern]) -> std::io::Result<()> {
+    crate::storage::write_atomic(&home.join(PATTERNS_FILE), &file_bytes(patterns)?)
 }
 
 #[cfg(test)]
