@@ -537,7 +537,9 @@ or acts as if a step worked without checking that it did.
   `an_effect_file_over_the_read_cap_can_still_be_deleted` (`tests/effects_import.rs`), and
   `a_broken_effect_file_over_the_cap_is_refused` (`tests/effects_editor.rs`). **The rule:**
   every read of a file the user can place in a folder goes through one length check, and the
-  folder's cap is not the import's cap.
+  folder's cap is not the import's cap. The first run's read of SignalRGB's newest log goes
+  through `paths::read_checked` too (#676): a log over the cap is skipped, its size is in the
+  log line, and the JARGB header counts stay unknown.
 - A file that cannot be used is replaced by defaults, and the defaults are saved over it.
   [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
   `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
