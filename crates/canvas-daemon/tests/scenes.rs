@@ -1041,7 +1041,8 @@ async fn the_sized_jargb_headers_join_the_first_run_scene() {
         counts: vec![12],
     };
     let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &counts).await;
-    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized");
+    assert!(sized.saved, "the sizing was not saved");
+    assert_eq!(sized.devices[0].zones[0].led_count, 12, "the header was sized");
 
     let store = app.store.read().await;
     assert_eq!(
@@ -1177,8 +1178,11 @@ async fn a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were()
     // The second write of the action, `scenes.json`, fails.
     let gate = canvas_daemon::storage::write_gate_in(&home.path);
     gate.fail_write_of(scenes_path.clone());
-    let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
-    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+    let sizing = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
+    // The set failed, so nothing was applied: the sizing reports that, and the list it returns
+    // is the unsized one it read.
+    assert!(!sizing.saved, "a failed set reported the sizing as saved");
+    assert_eq!(sizing.devices[0].zones[0].led_count, 0, "a failed set reports the sizing as applied");
 
     assert_eq!(
         std::fs::read(home.path.join(canvas_proto::config::ZONES_FILE)).expect("zones.json is still there"),
@@ -1215,8 +1219,10 @@ async fn a_failed_first_run_save_leaves_lights_and_scenes_as_they_were() {
 
     let gate = canvas_daemon::storage::write_gate_in(&home.path);
     gate.fail_write_of(scenes_path.clone());
-    let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
-    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+    let sizing = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
+    // The failed set reports the unsized list it read, as it leaves the store.
+    assert!(!sizing.saved, "a failed set reported the sizing as saved");
+    assert_eq!(sizing.devices[0].zones[0].led_count, 0, "a failed set reports the sizing as applied");
 
     for (path, old) in [(&zones_path, &files_before[0]), (&lights_path, &files_before[1]), (&scenes_path, &files_before[2])] {
         assert_eq!(
@@ -1254,7 +1260,8 @@ async fn the_first_run_leaves_an_unreadable_scenes_file_alone() {
     let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
 
     let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
-    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+    assert!(sized.saved, "the sizing was not saved");
+    assert_eq!(sized.devices[0].zones[0].led_count, 12, "the header was sized in memory");
 
     assert_eq!(
         std::fs::read(&scenes_path).expect("scenes.json is still there"),
@@ -1307,7 +1314,8 @@ async fn the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_sce
     let app = app_with_store(store, &header).await;
 
     let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
-    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+    assert!(sized.saved, "the sizing was not saved");
+    assert_eq!(sized.devices[0].zones[0].led_count, 12, "the header was sized in memory");
 
     assert_eq!(
         std::fs::read(&lights_path).expect("lights.json is still there"),
@@ -1325,6 +1333,10 @@ async fn the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_sce
         serde_json::to_vec_pretty(&store.scenes).unwrap(),
         "scenes.json is written as main wrote it"
     );
+    assert!(
+        store.lights_save_warned,
+        "the refused lights save still warns once, as main's save_lights did"
+    );
 }
 
 /// #681: a first run that succeeds writes exactly what the stores hold, the way main's
@@ -1341,7 +1353,8 @@ async fn the_first_run_writes_what_the_stores_hold() {
     );
 
     let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
-    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+    assert!(sized.saved, "the sizing was not saved");
+    assert_eq!(sized.devices[0].zones[0].led_count, 12, "the header was sized in memory");
 
     let store = app.store.read().await;
     assert!(store.scenes_pending.is_none(), "the set landed: the migration is done");
@@ -1374,6 +1387,101 @@ async fn the_first_run_writes_what_the_stores_hold() {
         vec![store.lights.lights[0].id.clone()],
         "the sized header is in the first-run scene"
     );
+}
+
+/// #692: a first run whose sizing could not be saved is not marked done. The set write fails,
+/// so the store, the shared zone map and the files stay unsized, the fake header is never
+/// resized, and `first_run_done` stays false in memory and on disk. The same start does not try
+/// again (a later device list must not spin), and the next start sizes the header and writes all
+/// three files.
+#[tokio::test(start_paused = true)]
+async fn a_first_run_whose_sizing_cannot_be_saved_runs_again_on_the_next_start() {
+    canvas_daemon::first_run::set_counts_for_test(twelve_leds());
+    let home = TempHome::new();
+    let header = jargb_header();
+    let old_zones = write_empty_zones(&home);
+    let app = first_run_app(&home, &header).await;
+    let before = app.store.read().await.clone();
+    let zones_path = home.path.join(canvas_proto::config::ZONES_FILE);
+    let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
+    let scenes_path = home.path.join(canvas_proto::scene::SCENES_FILE);
+
+    // The set write of the sizing fails on the scenes file, as a full disk or a held file does.
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    gate.fail_write_of(scenes_path.clone());
+    canvas_daemon::first_run::maybe_run(&app).await;
+
+    assert!(
+        !app.store.read().await.config.first_run_done,
+        "first_run_done is true in memory after a sizing that was not saved"
+    );
+    assert!(
+        !canvas_daemon::storage::Store::load_from(&home.path).config.first_run_done,
+        "first_run_done is true on disk after a sizing that was not saved"
+    );
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 0, "the fake header was resized by a failed first run");
+    assert!(
+        app.zones.read().await.is_empty(),
+        "the shared zone map holds a size after a failed first run"
+    );
+    assert_memory_as_before(&app, &before, "the failed first run").await;
+    for path in [&lights_path, &scenes_path] {
+        assert!(
+            !path.exists(),
+            "{} was written by a failed first run",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+    }
+    assert_eq!(
+        std::fs::read(&zones_path).expect("zones.json is still there"),
+        old_zones,
+        "zones.json holds its old bytes"
+    );
+
+    // A later device list in the same start asks again: the first run does not spin.
+    canvas_daemon::first_run::maybe_run(&app).await;
+    assert!(!lights_path.exists(), "the same start ran the first run again after its save failed");
+
+    // The next start: a new daemon on the same home, and the write lands this time.
+    let app = first_run_app(&home, &header).await;
+    canvas_daemon::first_run::maybe_run(&app).await;
+    assert!(app.store.read().await.config.first_run_done, "the next start did not finish the first run");
+    assert!(
+        canvas_daemon::storage::Store::load_from(&home.path).config.first_run_done,
+        "first_run_done was not saved by the next start"
+    );
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 12, "the next start did not size the header on the fake device");
+    assert_eq!(
+        app.devices.read().await[0].zones[0].led_count,
+        12,
+        "the next start did not publish the sized header"
+    );
+    let store = app.store.read().await;
+    for (path, bytes, name) in [
+        (
+            home.path.join(canvas_proto::config::ZONES_FILE),
+            serde_json::to_vec_pretty(&store.zones).unwrap(),
+            "zones.json",
+        ),
+        (
+            home.path.join(canvas_proto::scene::LIGHTS_FILE),
+            serde_json::to_vec_pretty(&store.lights).unwrap(),
+            "lights.json",
+        ),
+        (
+            home.path.join(canvas_proto::scene::SCENES_FILE),
+            serde_json::to_vec_pretty(&store.scenes).unwrap(),
+            "scenes.json",
+        ),
+    ] {
+        assert_eq!(
+            std::fs::read(&path).unwrap_or_else(|_| panic!("{name} is on disk")),
+            bytes,
+            "{name} is the store's file"
+        );
+    }
 }
 
 /// #626: a `zones.json` that exists but could not be read at start is not written over by the
@@ -1432,13 +1540,15 @@ async fn the_first_run_leaves_an_unreadable_zones_file_alone() {
     let app = Arc::new(app);
     *app.devices.write().await = vec![header.clone()];
 
-    // The first run sizes the header. The sizing holds in memory, and nothing is written.
+    // The first run sizes the header. `zones.json` is blocked, so it alone is not written: the
+    // sizing holds in memory and on the device, and the first run is not done (#692).
     let counts = canvas_daemon::first_run::JargbCounts {
         source: canvas_daemon::first_run::CountSource::Unknown,
         counts: vec![12],
     };
-    let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &counts).await;
-    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+    let sizing = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &counts).await;
+    assert!(!sizing.saved, "a sizing whose zones.json is blocked reported saved");
+    assert_eq!(sizing.devices[0].zones[0].led_count, 12, "the header was sized in memory");
 
     assert_eq!(
         std::fs::read(&zones_path).expect("the file is read"),

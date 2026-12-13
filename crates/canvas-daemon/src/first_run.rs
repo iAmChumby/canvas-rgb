@@ -84,6 +84,21 @@ pub fn find_signalrgb_jargb_counts() -> JargbCounts {
     JargbCounts { source: CountSource::Unknown, counts: Vec::new() }
 }
 
+/// The JARGB counts a test gives the first run, so it can drive [`maybe_run`] on a temp home
+/// without reading SignalRGB's registry or log.
+///
+/// Production never sets it, and [`run`] reads SignalRGB when it is empty. It is a type on its
+/// own, not `#[cfg(test)]`, so a test in `tests/` reaches it the way it reaches the daemon's
+/// other seams (such as [`crate::storage::write_gate`]).
+static COUNTS_FOR_TEST: std::sync::OnceLock<JargbCounts> = std::sync::OnceLock::new();
+
+/// Gives the first run these counts instead of reading SignalRGB's registry and log.
+///
+/// Only a test calls it, and the first call wins for the process: the first run runs once.
+pub fn set_counts_for_test(counts: JargbCounts) {
+    let _ = COUNTS_FOR_TEST.set(counts);
+}
+
 /// Reads the counts from `HKCU\Software\WhirlwindFX\SignalRgb\devices`.
 ///
 /// SignalRGB stores a value per device; the MSI board's value names the ARGB headers and
@@ -373,17 +388,49 @@ fn is_jargb_zone(device_name: &str, zone_name: &str) -> bool {
     zone.contains("jargb") || zone.contains("argb")
 }
 
+/// What the first run's sizing did.
+pub struct Sizing {
+    /// The devices as they stand after the sizing: the resized list when the set landed, the
+    /// list the first run read when it did not.
+    pub devices: Vec<DeviceInfo>,
+    /// Whether the sizes and the files that record them were saved. False means the first run
+    /// is not done: the next start runs it again.
+    pub saved: bool,
+}
+
+/// The device list the sizing leaves: every zone in `sizes` takes its new LED count.
+///
+/// The set is built from this, not from a re-read of the adapter, so the files that record the
+/// sizes are written before the device is moved. A set that fails therefore never leaves a
+/// header sized beside a disk that says it is unsized (#692).
+fn devices_with_sizes(
+    devices: &[DeviceInfo],
+    sizes: &BTreeMap<String, BTreeMap<u32, u32>>,
+) -> Vec<DeviceInfo> {
+    let mut after = devices.to_vec();
+    for device in &mut after {
+        let Some(zones) = sizes.get(&device.id.0) else { continue };
+        for zone in &mut device.zones {
+            if let Some(leds) = zones.get(&zone.index) {
+                zone.led_count = *leds;
+            }
+        }
+    }
+    after
+}
+
 /// Sizes the JARGB headers, saves the sizes, and makes the lights that come of it join the
 /// first-run scene.
 ///
 /// The zones the sizing gives LEDs are lights now: they join the hardware map, and the first-run
 /// scene (one group holding every light) takes them, so the owner's headers are lit and not
-/// dark. The devices are read again after the sizing, so the counts are the new ones.
+/// dark. The device is resized only after the set landed (#692), so a save that fails leaves the
+/// device as it was instead of sized beside a store that says it is unsized.
 pub async fn size_headers(
     app: &std::sync::Arc<crate::state::App>,
     devices: &[DeviceInfo],
     counts: &JargbCounts,
-) -> Vec<DeviceInfo> {
+) -> Sizing {
     let mut sizes = jargb_zone_sizes(devices, counts);
     // A header a chain setup holds is the setup's until it ends (#338): it is left alone here.
     let _step = app.chain_setup.lock().await;
@@ -395,18 +442,7 @@ pub async fn size_headers(
         sizes.retain(|_, zones| !zones.is_empty());
     }
     if sizes.is_empty() {
-        return devices.to_vec();
-    }
-    for (device, zones) in &sizes {
-        for (zone, leds) in zones {
-            let mut adapter = app.adapter.lock().await;
-            if let Err(e) = adapter
-                .set_zone_size(&canvas_proto::device::DeviceId(device.clone()), *zone, *leds)
-                .await
-            {
-                tracing::warn!(device, zone, leds, error = %e, "could not size the header");
-            }
-        }
+        return Sizing { devices: devices.to_vec(), saved: true };
     }
     let (home, zones_writable) = {
         let store = app.store.read().await;
@@ -417,31 +453,20 @@ pub async fn size_headers(
     };
     if !zones_writable {
         // A `zones.json` that exists but could not be read at start is left alone (#626). The
-        // sizing still applies in memory, so the headers light up; the file is not written.
+        // sizing still applies in memory, so the headers light up; the file is not written, so
+        // the first run is not done and the next start tries again.
         tracing::warn!("the first run's zone sizes are not saved");
     }
-    // The sizes the supervisor re-applies on every refresh, and the store's copy, are set now, as
-    // they were before #681; a set that fails puts them back, so memory is as it was.
-    let (zones_before, zones) = {
-        let mut guard = app.zones.write().await;
-        let before = guard.clone();
+    // The sizes the supervisor re-applies on every refresh and the store's copy, built without
+    // publishing them: the shared map moves only when the set has landed, so a refresh between
+    // here and the write cannot resize the device for sizes that are then rolled back.
+    let zones = {
+        let guard = app.zones.read().await;
+        let mut after = guard.clone();
         for (device, zones) in &sizes {
-            guard.entry(device.clone()).or_default().extend(zones.clone());
+            after.entry(device.clone()).or_default().extend(zones.clone());
         }
-        (before, guard.clone())
-    };
-
-    // Read the devices again, so the scene and the engine see the new LED counts (the list
-    // read above still has the headers at 0 LEDs).
-    let devices = match app.adapter.lock().await.discover().await {
-        Ok(list) => {
-            *app.devices.write().await = list.clone();
-            list
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "could not re-discover after sizing the headers");
-            devices.to_vec()
-        }
+        after
     };
 
     // The sized zone sizes, the lights that come of them and the first-run scene that takes them
@@ -449,15 +474,16 @@ pub async fn size_headers(
     // as they were, so sizes from the first run never sit beside scenes from before them. The
     // build and the write run on the snapshot; `store_save_rolled` publishes the store only when
     // the set landed, so a failed set leaves the zone sizes, lights, scenes and held migration as
-    // they were, and the shared zone map is put back too. A file the store could not read at load
-    // is never written over (#626): `may_write_scenes_files`, the guard the single-file saves use,
-    // keeps `lights.json` and `scenes.json` out of the set, exactly when main refused them.
-    let for_store = devices.to_vec();
+    // they were. A file the store could not read at load is never written over (#626):
+    // `may_write_scenes_files`, the guard the single-file saves use, keeps `lights.json` and
+    // `scenes.json` out of the set, exactly when main refused them.
+    let for_store = devices_with_sizes(devices, &sizes);
+    let zones_for_store = zones.clone();
     let saved = crate::store_io::store_save_rolled(
         app,
         |_store| Ok(((), ())),
         move |store| {
-            store.zones.sizes = zones.clone();
+            store.zones.sizes = zones_for_store;
             // The lights that come of the sizing join the hardware map, and the first-run scene
             // takes them: they were skipped when the scene was made, because the headers had no
             // LEDs then. `sync_lights_from` would write `lights.json` outside the set.
@@ -510,9 +536,11 @@ pub async fn size_headers(
             }
             crate::storage::write_set(&files)?;
             if added > 0 {
-                // `sync_lights_from` cleared this once its `lights.json` save worked; the lights
-                // are saved by the set above, so the once-only warning starts over.
-                store.lights_save_warned = false;
+                // `sync_lights_from` cleared this once its `lights.json` save worked and set it
+                // when the save was refused; the set above is that save (#692). A file left out
+                // of the set because the store holds it as blocked keeps the warning, as main's
+                // refused `save_lights` did.
+                store.lights_save_warned = !lights_writable;
             }
             Ok(())
         },
@@ -523,11 +551,47 @@ pub async fn size_headers(
         },
     )
     .await;
-    if let Err(e) = &saved {
-        *app.zones.write().await = zones_before;
-        tracing::warn!(error = %e.message, "the first run could not write its lights and scenes to the store");
+    let saved = match saved {
+        Ok(()) => true,
+        Err(e) => {
+            // Nothing was published, and the device has not been touched: memory, the files and
+            // the device are as they were, and the first run is not done (#692).
+            tracing::warn!(error = %e.message, "the first run could not write its lights and scenes to the store");
+            false
+        }
+    };
+    if !saved {
+        return Sizing { devices: devices.to_vec(), saved };
     }
-    devices
+    // The set landed: the shared map the supervisor refreshes from, and the device, follow it.
+    *app.zones.write().await = zones;
+    for (device, zones) in &sizes {
+        for (zone, leds) in zones {
+            let mut adapter = app.adapter.lock().await;
+            if let Err(e) = adapter
+                .set_zone_size(&canvas_proto::device::DeviceId(device.clone()), *zone, *leds)
+                .await
+            {
+                // The saved size is in `zones.json`, so the supervisor applies it on its next
+                // refresh; this size is not lost.
+                tracing::warn!(device, zone, leds, error = %e, "could not size the header");
+            }
+        }
+    }
+    // Read the devices again, so the scene and the engine see the new LED counts.
+    let devices = match app.adapter.lock().await.discover().await {
+        Ok(list) => {
+            *app.devices.write().await = list.clone();
+            list
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "could not re-discover after sizing the headers");
+            devices.to_vec()
+        }
+    };
+    // A `zones.json` the store could not read at load kept the sizing off disk: the headers are
+    // lit for this run, and the next start tries again.
+    Sizing { devices, saved: zones_writable }
 }
 
 /// The colour the devices get before the first run's layout is applied.
@@ -563,6 +627,12 @@ pub async fn maybe_run(app: &std::sync::Arc<crate::state::App>) {
     if !should_run(app).await {
         return;
     }
+    // A first run whose sizing could not be saved leaves `first_run_done` false, so the next
+    // start runs it again (#692). This start has had its attempt, and the device lists keep
+    // coming: without this every later list would resize and resave in a loop.
+    if app.first_run_attempted.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -582,8 +652,8 @@ async fn run(app: &std::sync::Arc<crate::state::App>) {
         return;
     };
 
-    // The JARGB counts come from SignalRGB, read-only.
-    let counts = find_signalrgb_jargb_counts();
+    // The JARGB counts come from SignalRGB, read-only, unless a test gave them.
+    let counts = COUNTS_FOR_TEST.get().cloned().unwrap_or_else(find_signalrgb_jargb_counts);
     match &counts.source {
         CountSource::Registry => {
             tracing::info!(counts = ?counts.counts, "the JARGB LED counts came from SignalRGB's registry");
@@ -600,7 +670,7 @@ async fn run(app: &std::sync::Arc<crate::state::App>) {
 
     // Size the JARGB headers, save the sizes, and make the lights that come of it join the
     // first-run scene.
-    let _devices = size_headers(app, &devices, &counts).await;
+    let sizing = size_headers(app, &devices, &counts).await;
 
     // The scene: the store made it from the first device list (on a first run the migration
     // through `migrate(None, devices)`), and it is already on disk. Nothing is written here:
@@ -616,6 +686,15 @@ async fn run(app: &std::sync::Arc<crate::state::App>) {
         let store = app.store.read().await;
         let scene = crate::scenes::active_scene(&store.scenes);
         tracing::info!(scene = %scene.name, groups = scene.groups.len(), effect = FIRST_RUN_EFFECT, "the first run applied the default scene");
+    }
+
+    if !sizing.saved {
+        // The sizing, the lights and the scene it made are not on disk: the first run is not
+        // done, so the next start runs it again (#692). The scene is on the lights for this
+        // start; one attempt per start, never a retry loop here.
+        app.first_run_attempted.store(true, std::sync::atomic::Ordering::SeqCst);
+        tracing::warn!("the first run's sizing is not saved; it will run again on the next start");
+        return;
     }
 
     // The zone panel stays open until the user dismisses it. The save goes through the store

@@ -525,6 +525,10 @@ pub struct App {
     /// restore record, and the commit rollback that reads an intent record. One replay, however
     /// many lists follow.
     pub leftovers_replayed: AtomicBool,
+    /// Set when a first run's sizing could not be saved (#692). Its `first_run_done` stays false,
+    /// so the next start runs the first run again; this keeps the device lists of this start from
+    /// repeating it, one attempt per start.
+    pub first_run_attempted: AtomicBool,
     /// The running effect's preview subscribers (`GET /preview`), so the main engine only runs
     /// while the editor watches.
     pub preview_subs: PreviewRegistry,
@@ -764,6 +768,7 @@ impl App {
             zone_holds: Arc::new(tokio::sync::RwLock::new(ZoneHolds::new())),
             chain_setup: tokio::sync::Mutex::new(()),
             leftovers_replayed: AtomicBool::new(false),
+            first_run_attempted: AtomicBool::new(false),
             preview_subs: PreviewRegistry::default(),
             group_preview: GroupPreviewSlot::default(),
             stack_subs: PreviewRegistry::default(),

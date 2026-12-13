@@ -706,6 +706,15 @@ or acts as if a step worked without checking that it did.
   `the_first_run_writes_what_the_stores_hold`, `the_first_run_leaves_an_unreadable_scenes_file_alone`
   and `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes`
   (`crates/canvas-daemon/tests/scenes.rs`).
+  The first run is marked done only when that set landed (#692): a failed set leaves
+  `first_run_done` false so the next start runs the first run again, and the header is resized
+  only after the set landed, so a failed save never leaves a sized header beside a store that
+  says it is unsized. A `zones.json` the store holds as blocked keeps the sizing in memory and on
+  the device only, and the first run is not done then either. `lights_save_warned` stays set when
+  `lights.json` is left out of the set, as main's refused `save_lights` left it. Tests:
+  `a_first_run_whose_sizing_cannot_be_saved_runs_again_on_the_next_start`, and
+  `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes` asserts the
+  warning.
   **Sibling search:** every multi-file action #681 listed is one set now. The chain records are
   one pair: a commit writes the setup's restore record with its intent as one set, so a failed
   write leaves the record the setup wrote and no intent. The effect import writes one file and
