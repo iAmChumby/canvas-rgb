@@ -33,6 +33,30 @@ function New-ThrowawayRepo {
     return $d
 }
 
+function Write-NpmProject {
+    <#
+    .SYNOPSIS
+      One npm project: a package.json declaring one dependency and the lock file pinning it.
+    #>
+    param(
+        [string]$Root,
+        [string]$Project,
+        [string]$Kind,
+        [string]$Name,
+        [string]$Version,
+        [string]$Licence = 'MIT'
+    )
+    Write-File -Root $Root -Name "$Project/package.json" -Text (@(
+        '{', "  `"name`": `"$Project`",", "  `"$Kind`": {", "    `"$Name`": `"$Version`"", '  }', '}', ''
+    ) -join "`n")
+    Write-File -Root $Root -Name "$Project/package-lock.json" -Text (@(
+        '{', '  "name": "fixture",', '  "version": "0.1.0",', '  "lockfileVersion": 3,', '  "packages": {',
+        '    "": { "name": "fixture", "version": "0.1.0" },',
+        "    `"node_modules/$Name`": { `"version`": `"$Version`", `"license`": `"$Licence`" }",
+        '  }', '}', ''
+    ) -join "`n")
+}
+
 function Assert-ValidCargoToml {
     <#
     .SYNOPSIS
@@ -282,6 +306,35 @@ try {
         Assert-ValidCargoToml -Root $r -Manifest 'crates/thing/Cargo.toml'
         $names = @((Get-CargoManifestDependencies -Repo $r) | ForEach-Object { $_.Name })
         Assert-True ($names -contains 'serde') "finds the dependency under the spaced header (found: $($names -join ', '))"
+    }
+
+    Test-Case 'an npm name two projects depend on carries both lock-file versions' {
+        $r = New-ThrowawayRepo; [void]$repos.Add($r)
+        Write-NpmProject -Root $r -Project 'one' -Kind 'dependencies' -Name 'pkg-a' -Version '1.0.0' -Licence 'MIT'
+        Write-NpmProject -Root $r -Project 'two' -Kind 'dependencies' -Name 'pkg-a' -Version '2.0.0' -Licence 'Apache-2.0'
+        $rows = @(Get-NpmLedgerRows -Repo $r -Known @{} -Status 'pending approval')
+        $row = @($rows | Where-Object { $_.Name -eq 'pkg-a' })[0]
+        Assert-Equal $row.Version '1.0.0 / 2.0.0' 'the versions of both projects are joined and sorted'
+        Assert-Equal $row.Licence 'Apache-2.0 / MIT' 'the licences are joined and sorted'
+        Assert-Equal $row.Status 'pending approval' 'a name not in the ledger gets the given status'
+    }
+
+    Test-Case 'an npm name one project has as dev and another as prod is prod' {
+        $r = New-ThrowawayRepo; [void]$repos.Add($r)
+        Write-NpmProject -Root $r -Project 'one' -Kind 'devDependencies' -Name 'pkg-a' -Version '1.0.0'
+        Write-NpmProject -Root $r -Project 'two' -Kind 'dependencies' -Name 'pkg-a' -Version '2.0.0'
+        $rows = @(Get-NpmLedgerRows -Repo $r -Known @{} -Status 'pending approval')
+        $row = @($rows | Where-Object { $_.Name -eq 'pkg-a' })[0]
+        Assert-Equal $row.Kind 'npm, prod' 'prod wins over dev'
+    }
+
+    Test-Case 'the same npm version in two projects appears once' {
+        $r = New-ThrowawayRepo; [void]$repos.Add($r)
+        Write-NpmProject -Root $r -Project 'one' -Kind 'dependencies' -Name 'pkg-a' -Version '1.0.0'
+        Write-NpmProject -Root $r -Project 'two' -Kind 'dependencies' -Name 'pkg-a' -Version '1.0.0'
+        $rows = @(Get-NpmLedgerRows -Repo $r -Known @{} -Status 'pending approval')
+        $row = @($rows | Where-Object { $_.Name -eq 'pkg-a' })[0]
+        Assert-Equal $row.Version '1.0.0' 'the version is not repeated'
     }
 
     Test-Case 'the ledger reader reads the rows of both tables' {
