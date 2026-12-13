@@ -10,7 +10,7 @@
 //!   and `read_bundle`.
 //!
 //! The property through the loaders: the load returns, never panics, and a file it could not use
-//! is never written over â€” its bytes are still there, or a `.corrupt` copy exists. A file that
+//! is never written over — its bytes are still there, or a `.corrupt` copy exists. A file that
 //! *did* parse may be repaired in place (scenes, lights); that is the only rewrite allowed.
 
 use canvas_daemon::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};

@@ -1806,8 +1806,8 @@ fn the_result_file_is_read_with_a_bom_and_with_non_ascii_or_bad_bytes() {
     let r = read_result(&path).expect("a BOM does not hide the report");
     assert_eq!((r.version.as_str(), r.ok), ("0.1.1", false));
 
-    std::fs::write(&path, r#"{"version":"0.1.1","ok":false,"message":"ZoÃ« â€” fini"}"#.as_bytes()).unwrap();
-    assert_eq!(read_result(&path).unwrap().message, "ZoÃ« â€” fini", "UTF-8 round-trips");
+    std::fs::write(&path, r#"{"version":"0.1.1","ok":false,"message":"Zoë — fini"}"#.as_bytes()).unwrap();
+    assert_eq!(read_result(&path).unwrap().message, "Zoë — fini", "UTF-8 round-trips");
 
     // An ANSI byte (0xE9) in the message: lossy, but still parsed.
     let mut ansi = br#"{"version":"0.1.1","ok":false,"message":"Caf"#.to_vec();
