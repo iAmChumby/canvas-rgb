@@ -155,6 +155,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | ts-rs | rust, prod | 12.0.1 | MIT | approved (baseline 2026-11-05) |
 | ureq | rust, prod | 3.5.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | url | rust, prod | 2.5.8 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| webview2-com | rust, prod | 0.39.1 | MIT | approved (2026-12-13, pinned to the version wry resolves; move the pin and wry together on every tauri/wry bump) |
 | windows | rust, prod | 0.62.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-core | rust, prod | 0.62.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-service | rust, prod | 0.8.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
