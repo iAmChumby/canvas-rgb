@@ -5,7 +5,7 @@
 //! `fixtures/README.md` for the list), and `generic.html` is a small effect with a
 //! gradient, a rectangle and an arc.
 
-use canvas_html::HtmlEffect;
+use canvas_html::{HtmlEffect, HtmlError};
 use canvas_proto::{Canvas, Effect, Inputs, PropKind, PropValue, Props};
 
 const LUMEN: &str = include_str!("fixtures/lumen.html");
@@ -330,6 +330,194 @@ fn a_runaway_frame_callback_is_stopped_and_the_effect_keeps_running() {
     );
     // The good frame from before the loop is still on the canvas.
     assert_eq!(pixels_near(&canvas, [0, 255, 0], 2), 320 * 200, "the good frame was lost");
+}
+
+// ---------------------------------------------------------------- the memory limit
+
+/// The memory tests each fill their runtime's heap to `JS_MEMORY_LIMIT`. Cargo runs the tests
+/// in one binary on several threads, so they take this lock: the binary's peak is one limit
+/// plus its baseline (under about 400 MB) instead of one limit per thread.
+static MEMORY_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_memory_test_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    MEMORY_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Asserts the script was stopped by the memory limit: a `Script` error that names memory,
+/// never the `Timeout` the deadline produces. The runtime only makes a `Timeout` when its
+/// deadline fired, so this is the check that the limit, and not the clock, did the stopping.
+fn assert_out_of_memory(result: Result<HtmlEffect, HtmlError>) {
+    match result {
+        Err(HtmlError::Script(message)) => {
+            assert!(message.contains("out of memory"), "the error must name memory: {message}");
+        }
+        Err(HtmlError::Timeout(message)) => {
+            panic!("the time budget stopped it, not the memory limit: {message}")
+        }
+        Err(other) => panic!("expected an out-of-memory script error, got {other}"),
+        Ok(_) => panic!("a script that allocates past the memory limit must not load"),
+    }
+}
+
+/// After a memory stop the engine still works: a second effect loads and draws a frame.
+fn assert_the_engine_still_works() {
+    let html = r##"<head><title>Fine</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  ctx.fillStyle = "#00ff00";
+  function draw() { ctx.fillRect(0, 0, 16, 16); window.requestAnimationFrame(draw); }
+  window.requestAnimationFrame(draw);
+</script>"##;
+    let mut effect = HtmlEffect::from_source("fine", html, &Props::new()).expect("the next effect loads");
+    let canvas = run(&mut effect, 1);
+    assert!(effect.errors().is_empty(), "the next effect reported: {:?}", effect.errors());
+    assert_eq!(pixels_near(&canvas, [0, 255, 0], 2), 320 * 200, "the next effect drew nothing");
+}
+
+/// An effect whose top-level script fills most of the heap in bulk, then grows plain arrays
+/// without end.
+///
+/// The buffers take 192 MB in no measurable time (their bytes are not scanned). The plain-array
+/// loop that follows reaches the 256 MB limit in about 0.2 s; started from an empty heap it
+/// spends about 1.1 s in the collector first, which leaves too little of the 2 s load budget to
+/// show that memory, not the clock, is what stops it.
+const RUNAWAY_MEMORY_LOAD: &str = r##"<head><title>Hog</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  const held = [];
+  for (let i = 0; i < 6; i++) held.push(new ArrayBuffer(32 << 20));
+  const a = [];
+  for (;;) a.push(new Array(1e5).fill(1));
+</script>"##;
+
+/// An effect that draws one good frame, re-registers, and then allocates past the limit in
+/// every frame. The 8 MB typed chunks reach the limit in a few milliseconds; plain arrays in a
+/// frame would spend about a second in the collector and the 100 ms frame budget would fire
+/// first (measured for #709).
+const RUNAWAY_MEMORY_FRAME: &str = r##"<head><title>Hog</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  ctx.fillStyle = "#00ff00";
+  var frame = 0;
+  function draw() {
+    frame++;
+    if (frame === 1) { ctx.fillRect(0, 0, 16, 16); }
+    window.requestAnimationFrame(draw);
+    const a = [];
+    for (;;) a.push(new Float64Array(1e6));
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+/// An effect that doubles one string for ever. `replace` materialises each doubled string, so
+/// the heap grows to the limit. A bare `s = s + s` loop builds a rope in this engine: it holds
+/// no bytes and stops at the 1 GB string-length cap with `string too long`, before the memory
+/// limit matters (#709).
+const RUNAWAY_MEMORY_STRINGS: &str = r##"<head><title>Hog</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  let s = 'x';
+  for (;;) s = (s + s).replace('x', 'y');
+</script>"##;
+
+#[test]
+fn a_runaway_script_at_the_top_level_is_stopped_at_the_memory_limit() {
+    let _one_at_a_time = one_memory_test_at_a_time();
+    let started = std::time::Instant::now();
+    let result = HtmlEffect::from_source("hog", RUNAWAY_MEMORY_LOAD, &Props::new());
+    let elapsed = started.elapsed();
+
+    assert_out_of_memory(result);
+    // It was the memory limit and not the load deadline: the error is a `Script`, and the stop
+    // landed well inside the budget.
+    assert!(
+        elapsed.as_millis() < canvas_html::LOAD_BUDGET_MS as u128,
+        "the memory stop took {elapsed:?}, past the {} ms load budget",
+        canvas_html::LOAD_BUDGET_MS
+    );
+    assert_the_engine_still_works();
+}
+
+#[test]
+fn a_runaway_frame_callback_is_stopped_at_the_memory_limit_and_the_effect_keeps_running() {
+    let _one_at_a_time = one_memory_test_at_a_time();
+    let mut effect = HtmlEffect::from_source("hog", RUNAWAY_MEMORY_FRAME, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(320, 200);
+
+    let started = std::time::Instant::now();
+    effect.update(DT, &mut canvas, &Inputs::default());
+    let elapsed = started.elapsed();
+
+    // The frame was stopped by the memory limit inside its 100 ms budget; a `Timeout` would
+    // have been the deadline's doing.
+    assert!(
+        elapsed.as_millis() < canvas_html::FRAME_BUDGET_MS as u128,
+        "the memory stop took {elapsed:?}, past the {} ms frame budget",
+        canvas_html::FRAME_BUDGET_MS
+    );
+    assert_eq!(effect.errors().len(), 1, "one distinct error: {:?}", effect.errors());
+    assert!(
+        effect.errors()[0].contains("out of memory"),
+        "the error must name memory: {:?}",
+        effect.errors()
+    );
+
+    // The engine's loop is not stuck: the next frame runs, fails cleanly with the same message
+    // and keeps the last good picture. This is what the time-runaway frame test asserts too.
+    effect.update(DT, &mut canvas, &Inputs::default());
+    assert_eq!(
+        effect.errors().len(),
+        1,
+        "the same error, not a new one every frame: {:?}",
+        effect.errors()
+    );
+    assert_eq!(pixels_near(&canvas, [0, 255, 0], 2), 320 * 200, "the good frame was lost");
+}
+
+#[test]
+fn single_allocations_past_the_memory_limit_are_refused() {
+    let _one_at_a_time = one_memory_test_at_a_time();
+    for (what, body) in [
+        ("an ArrayBuffer", "const b = new ArrayBuffer(1 << 30);"),
+        ("a flat string", "const s = 'x'.repeat(1 << 29);"),
+        ("a typed array", "const f = new Float64Array(1e8); f[0] = 1;"),
+    ] {
+        let html = format!(
+            r##"<head><title>Hog</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  {body}
+</script>"##
+        );
+        let started = std::time::Instant::now();
+        let result = HtmlEffect::from_source("hog", &html, &Props::new());
+        let elapsed = started.elapsed();
+        assert_out_of_memory(result);
+        assert!(
+            elapsed.as_millis() < canvas_html::LOAD_BUDGET_MS as u128,
+            "{what} was stopped after {elapsed:?}, past the {} ms load budget",
+            canvas_html::LOAD_BUDGET_MS
+        );
+    }
+    assert_the_engine_still_works();
+}
+
+#[test]
+fn a_runaway_string_build_is_stopped_at_the_memory_limit() {
+    let _one_at_a_time = one_memory_test_at_a_time();
+    let started = std::time::Instant::now();
+    let result = HtmlEffect::from_source("hog", RUNAWAY_MEMORY_STRINGS, &Props::new());
+    let elapsed = started.elapsed();
+
+    assert_out_of_memory(result);
+    assert!(
+        elapsed.as_millis() < canvas_html::LOAD_BUDGET_MS as u128,
+        "the memory stop took {elapsed:?}, past the {} ms load budget",
+        canvas_html::LOAD_BUDGET_MS
+    );
+    assert_the_engine_still_works();
 }
 
 #[test]
@@ -999,20 +1187,6 @@ fn the_budget_left_for_a_script_is_the_whole_budget_less_the_scripts_before_it()
     // A limit shorter than a second is a limit, not nothing.
     assert_eq!(canvas_html::remaining_budget(40, 39), Some(1));
     assert_eq!(canvas_html::remaining_budget(40, 40), None);
-}
-
-#[test]
-fn a_script_that_allocates_without_limit_fails_cleanly() {
-    // About 640 MB of arrays: far over the 256 MB heap cap, small enough to run safely if
-    // there is no cap.
-    let html = r##"<head><title>T</title></head>
-<body><canvas id="c" width="4" height="4"></canvas></body>
-<script>
-  var keep = [];
-  for (var i = 0; i < 400; i++) { keep.push(new Array(100000).fill(0)); }
-</script>"##;
-    let result = HtmlEffect::from_source("t", html, &Props::new());
-    assert!(matches!(result, Err(canvas_html::HtmlError::Script(_))), "the heap cap should raise an error");
 }
 
 #[test]
