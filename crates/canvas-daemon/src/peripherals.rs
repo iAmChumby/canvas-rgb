@@ -216,9 +216,18 @@ impl PeripheralsFile {
         self.peripherals.get(&id.0).copied().unwrap_or_default()
     }
 
-    /// Saves the access for one device.
+    /// Saves the access for one device. Both off is what a device that is not saved already is
+    /// ([`PeripheralsFile::access`] answers both off for a missing id), so an access of both off
+    /// removes the entry instead of storing one that means nothing. Nothing reads the difference:
+    /// every reader takes a missing id as both off, and a both-off apply at start reaches no
+    /// device. A person who turns a device back off therefore leaves no trace in the file, and a
+    /// script cannot grow the file with entries that do nothing.
     pub fn set(&mut self, id: &DeviceId, access: PeripheralAccess) {
-        self.peripherals.insert(id.0.clone(), access);
+        if access.reads || access.writes {
+            self.peripherals.insert(id.0.clone(), access);
+        } else {
+            self.peripherals.remove(&id.0);
+        }
     }
 }
 
@@ -599,11 +608,23 @@ impl PeripheralHub {
         idle: Arc<dyn InputIdle>,
     ) -> Self {
         // A file that does not parse, or has another format number, is copied aside to
-        // `peripheral-values.json.corrupt`, logged and ignored. Never fatal (#127).
-        let reads = kept_path
-            .as_deref()
-            .map(load_kept_values)
-            .unwrap_or_default();
+        // `peripheral-values.json.corrupt`, logged and ignored. Never fatal (#127). A file that
+        // exists but cannot be read is left alone and never written over (#626): the hub keeps
+        // its values in memory and has no path to save to.
+        let (reads, kept_path) = match kept_path {
+            Some(path) => match load_kept_values(&path) {
+                Ok(reads) => (reads, Some(path)),
+                Err(error) => {
+                    tracing::error!(
+                        path = %path.display(),
+                        error = %error,
+                        "peripheral-values.json exists but could not be read; it is left alone and nothing is written over it"
+                    );
+                    (BTreeMap::new(), None)
+                }
+            },
+            None => (BTreeMap::new(), None),
+        };
         Self {
             adapters: tokio::sync::Mutex::new(adapters),
             discovery: tokio::sync::Mutex::new(None),
@@ -1254,9 +1275,9 @@ fn keep_unusable_copy(path: &Path) {
 /// Reads the kept values file. A missing file has nothing kept. One that does not parse, or has
 /// another [`KEPT_FORMAT`], is copied aside, logged and ignored, never fatal (#127). The adapter
 /// version is not part of the check: an app update keeps the values.
-fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
-    let Some(bytes) = crate::paths::read_optional(path) else {
-        return BTreeMap::new();
+fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
+    let Some(bytes) = crate::paths::read_checked(path)? else {
+        return Ok(BTreeMap::new());
     };
     let file: KeptValuesFile = match serde_json::from_slice(&bytes) {
         Ok(file) => file,
@@ -1267,7 +1288,7 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
                 "peripheral-values.json did not parse; the kept peripheral values are ignored"
             );
             keep_unusable_copy(path);
-            return BTreeMap::new();
+            return Ok(BTreeMap::new());
         }
     };
     if file.format != KEPT_FORMAT {
@@ -1278,9 +1299,10 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
             "peripheral-values.json has another format; its values are ignored"
         );
         keep_unusable_copy(path);
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     }
-    file.devices
+    Ok(file
+        .devices
         .into_iter()
         .map(|(id, values)| {
             (
@@ -1293,7 +1315,7 @@ fn load_kept_values(path: &Path) -> BTreeMap<DeviceId, Kept> {
                 },
             )
         })
-        .collect()
+        .collect())
 }
 
 /// Starts the background refresh (#127): every second, it reads a device whose kept values are
@@ -1698,6 +1720,19 @@ mod tests {
         assert_eq!(file.access(&device), PeripheralAccess { reads: true, writes: true });
         // Another device is untouched.
         assert_eq!(file.access(&DeviceId("fake:two".into())), PeripheralAccess::default());
+    }
+
+    /// A both-off access is what a device that is not in the file already has, so it stores no
+    /// entry (#684).
+    #[test]
+    fn a_both_off_access_removes_the_entry_instead_of_storing_it() {
+        let mut file = PeripheralsFile::default();
+        let device = DeviceId("fake:one".into());
+        file.set(&device, PeripheralAccess { reads: true, writes: false });
+        assert!(file.peripherals.contains_key(&device.0));
+        file.set(&device, PeripheralAccess { reads: false, writes: false });
+        assert!(!file.peripherals.contains_key(&device.0), "a both-off set leaves no entry");
+        assert_eq!(file.access(&device), PeripheralAccess::default());
     }
 
     #[test]

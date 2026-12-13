@@ -353,7 +353,7 @@ fn harness_full(
     if channel != UpdateChannel::Stable {
         crate::prefs::save(
             &settings.prefs_path,
-            &TrayPrefs { editor: EditorChoice::React, channel },
+            &crate::prefs::Loaded::new(TrayPrefs { editor: EditorChoice::React, channel }),
         )
         .unwrap();
     }
@@ -386,7 +386,7 @@ fn harness_full(
     }
     let launcher: Launcher = Arc::new(move |path: &Path| {
         // What the editor and the next start can rely on at the moment the installer starts.
-        let pending = state::load(&state_path).pending.map(|p| p.version);
+        let pending = state::load(&state_path).value.pending.map(|p| p.version);
         let write_blocked = std::fs::OpenOptions::new().write(true).open(path).is_err();
         let delete_blocked = std::fs::remove_file(path).is_err();
         seen2.calls.lock().unwrap().push(Seen { pending_in_state_file: pending, write_blocked, delete_blocked });
@@ -425,7 +425,7 @@ impl Harness {
         tauri::async_runtime::block_on(self.ctl.install())
     }
     fn stored(&self) -> Stored {
-        state::load(&self.dir.path().join("update.json"))
+        state::load(&self.dir.path().join("update.json")).value
     }
     /// The prefs file the tray reads and writes.
     fn prefs_path(&self) -> PathBuf {
@@ -524,8 +524,8 @@ fn state_file_round_trips() {
         updated_to: Some(info("0.1.0")),
         last_settled: Some("0.1.0".into()),
     };
-    state::save(&path, &stored).unwrap();
-    assert_eq!(state::load(&path), stored);
+    state::save(&path, &state::Loaded::new(stored.clone())).unwrap();
+    assert_eq!(state::load(&path).value, stored);
     assert!(!path.with_extension("json.tmp").exists(), "no temp file left behind");
 }
 
@@ -533,14 +533,31 @@ fn state_file_round_trips() {
 fn missing_corrupt_and_partial_state_files_are_defaults() {
     let dir = TempDir::new();
     let path = dir.path().join("update.json");
-    assert_eq!(state::load(&path), Stored::default());
+    assert_eq!(state::load(&path).value, Stored::default());
     assert!(Stored::default().auto_check, "automatic check is on by default");
     std::fs::write(&path, "{ not json").unwrap();
-    assert_eq!(state::load(&path), Stored::default());
+    assert_eq!(state::load(&path).value, Stored::default());
     std::fs::write(&path, r#"{"skipped_version":"0.3.0","future_field":1}"#).unwrap();
     let loaded = state::load(&path);
     assert_eq!(loaded.skipped_version.as_deref(), Some("0.3.0"));
     assert!(loaded.auto_check, "fields missing from the file take their defaults");
+}
+
+/// #638: a state file that exists but cannot be read is not a missing one. The load keeps the
+/// defaults in memory and the save refuses, so the file keeps its bytes.
+#[cfg(windows)]
+#[test]
+fn an_unreadable_state_file_is_left_alone_by_a_save_638() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TempDir::new();
+    let path = dir.path().join("update.json");
+    let original = r#"{"pending":{"version":"9.9.9","notes":""}}"#;
+    std::fs::write(&path, original).unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let loaded = state::load(&path);
+    drop(held);
+    assert!(state::save(&path, &loaded).is_err(), "a save refuses a file it could not read");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "the file keeps its bytes");
 }
 
 // ---- the schedule ----
@@ -925,7 +942,7 @@ fn fake_service(answer: ServiceAnswer) -> (ServiceAsker, Arc<Mutex<Vec<Asked>>>)
         log.lock().unwrap().push(Asked {
             signature: signature.to_string(),
             file_held: std::fs::OpenOptions::new().write(true).open(path).is_err(),
-            pending_in_state_file: state::load(&state_file).pending.map(|p| p.version),
+            pending_in_state_file: state::load(&state_file).value.pending.map(|p| p.version),
         });
         answer.clone()
     });
@@ -1030,7 +1047,7 @@ fn a_stale_pending_does_not_hide_a_newer_install_from_the_command_line() {
     let h = harness("0.1.5", "test.key.pub", Launch::Starts);
     state::save(
         &h.dir.path().join("update.json"),
-        &Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() },
+        &state::Loaded::new(Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
     std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.5","ok":true}"#).unwrap();
@@ -1048,7 +1065,7 @@ fn a_pending_older_than_the_running_version_is_dropped_without_a_failure() {
     let h = harness("0.1.5", "test.key.pub", Launch::Starts);
     state::save(
         &h.dir.path().join("update.json"),
-        &Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() },
+        &state::Loaded::new(Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
     let ctl = after_update_controller(&h, "0.1.5");
@@ -1062,7 +1079,7 @@ fn a_pending_for_the_running_version_still_settles_with_its_notes() {
     let h = harness("0.1.5", "test.key.pub", Launch::Starts);
     state::save(
         &h.dir.path().join("update.json"),
-        &Stored { pending: Some(info("0.1.5")), pending_since_ms: Some(now_ms()), ..Stored::default() },
+        &state::Loaded::new(Stored { pending: Some(info("0.1.5")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
     std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.5","ok":true}"#).unwrap();
@@ -1194,7 +1211,7 @@ fn settle_decides_from_the_running_version_and_the_installers_report() {
 #[test]
 fn start_after_update_turns_pending_into_updated_to() {
     let h = harness("0.1.1", "test.key.pub", Launch::Starts);
-    state::save(&h.dir.path().join("update.json"), &Stored { pending: Some(info("0.1.1")), ..Stored::default() }).unwrap();
+    state::save(&h.dir.path().join("update.json"), &state::Loaded::new(Stored { pending: Some(info("0.1.1")), ..Stored::default() })).unwrap();
     std::fs::create_dir_all(h.dir.path().join("updates")).unwrap();
     std::fs::write(h.installer(), b"left over").unwrap();
     let ctl = Controller::new(
@@ -1219,7 +1236,7 @@ fn start_after_update_turns_pending_into_updated_to() {
 #[test]
 fn start_with_a_failed_install_reports_the_installers_message() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
-    state::save(&h.dir.path().join("update.json"), &Stored { pending: Some(info("0.1.1")), ..Stored::default() }).unwrap();
+    state::save(&h.dir.path().join("update.json"), &state::Loaded::new(Stored { pending: Some(info("0.1.1")), ..Stored::default() })).unwrap();
     std::fs::write(
         h.dir.path().join("update-result.json"),
         r#"{"version":"0.1.1","ok":false,"code":10,"message":"Setup could not finish."}"#,
@@ -1638,15 +1655,19 @@ fn a_timeout_after_connecting_is_not_offline() {
 }
 
 #[test]
-fn a_corrupt_state_file_is_kept_aside_not_overwritten() {
+fn a_corrupt_state_file_is_copied_aside_and_the_tray_carries_on_638() {
     let dir = TempDir::new();
     let path = dir.path().join("update.json");
-    std::fs::write(&path, r#"{"pending": {"version": "0.1.1", "notes": "n""#).unwrap(); // cut off
-    let loaded = state::load(&path);
-    assert_eq!(loaded, Stored::default());
-    let bad = dir.path().join("update.json.bad");
-    assert_eq!(std::fs::read_to_string(&bad).unwrap(), r#"{"pending": {"version": "0.1.1", "notes": "n""#);
-    assert!(!path.exists(), "the damaged file is not left in place to be overwritten unseen");
+    let original = r#"{"pending": {"version": "0.1.1", "notes": "n""#;
+    std::fs::write(&path, original).unwrap(); // cut off
+    let mut loaded = state::load(&path);
+    assert_eq!(loaded.skipped_version, None, "the defaults");
+    assert_eq!(std::fs::read_to_string(dir.path().join("update.json.corrupt")).unwrap(), original);
+    assert!(path.exists(), "the damaged file is not moved: its copy keeps the bytes");
+    // Skipping a version is saved and read back from the same folder.
+    loaded.skipped_version = Some("0.3.0".into());
+    state::save(&path, &loaded).unwrap();
+    assert_eq!(state::load(&path).skipped_version.as_deref(), Some("0.3.0"));
 }
 
 // ---- review fixes: restart after a failed install, off-thread start, probe, result file ----
@@ -1654,7 +1675,7 @@ fn a_corrupt_state_file_is_kept_aside_not_overwritten() {
 /// A tray that restarted after a failed `/UPDATE` run: `pending` is stored, the installer's report is
 /// on disk, and no plugin `Update` object exists. Returns the controller and a launch counter.
 fn restarted(h: &Harness, current: &str, pending: &str) -> (Arc<Controller>, Arc<AtomicU32>) {
-    state::save(&h.dir.path().join("update.json"), &Stored { pending: Some(info(pending)), ..Stored::default() }).unwrap();
+    state::save(&h.dir.path().join("update.json"), &state::Loaded::new(Stored { pending: Some(info(pending)), ..Stored::default() })).unwrap();
     std::fs::write(
         h.dir.path().join("update-result.json"),
         format!(r#"{{"version":"{pending}","ok":false,"code":10,"message":"Setup could not finish."}}"#),
@@ -2265,7 +2286,8 @@ fn a_damaged_prefs_file_reads_as_the_defaults_and_never_crashes() {
     let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
     assert_eq!(ctl.channel(), UpdateChannel::Stable, "the defaults");
     assert_eq!(ctl.prefs().editor, EditorChoice::React);
-    assert!(h.prefs_path().with_extension("json.bad").exists(), "the damaged file is kept aside");
+    assert!(h.prefs_path().exists(), "the damaged file is left in place");
+    assert_eq!(std::fs::read_to_string(h.prefs_path().with_extension("json.corrupt")).unwrap(), "{ not json", "its bytes are kept beside it");
 }
 
 #[test]
@@ -2283,3 +2305,205 @@ fn setting_the_channel_keeps_it_for_the_next_start() {
     assert_eq!(ctl.channel(), UpdateChannel::Experimental);
     assert_eq!(ctl.prefs().editor, EditorChoice::React);
 }
+
+// ---- the manifest parse and the version rule, fuzzed (#669) ----
+//
+// `latest.json` is parsed by `restore_update`, the same parse a check runs, with the tray's own
+// comparator (`rules.rs:31-42`); the address rule is `update/mod.rs:629`/`:825`, the signature
+// check `:885`. No server is involved.
+
+/// The updater the tray builds, on tauri's mock runtime: no window, no network, no installer.
+fn manifest_updater(current: &Version) -> tauri_plugin_updater::Updater {
+    let mut ctx = mock_context(noop_assets());
+    ctx.package_info_mut().version = current.clone();
+    ctx.config_mut().plugins.0.insert(
+        "updater".to_string(),
+        serde_json::json!({
+            "pubkey": rules::PUBKEY,
+            "endpoints": [],
+            "dangerousInsecureTransportProtocol": false,
+            "requireSignedVersion": true,
+        }),
+    );
+    let app = mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(ctx)
+        .unwrap();
+    app.updater_builder()
+        .pubkey(rules::PUBKEY.to_string())
+        .target(rules::TARGET)
+        .version_comparator(|current: Version, release: tauri_plugin_updater::RemoteRelease| {
+            rules::is_update(&current, &release.version)
+        })
+        .endpoints(vec![rules::ENDPOINT.parse().unwrap()])
+        .unwrap()
+        .build()
+        .unwrap()
+}
+
+/// A valid `latest.json` body for `version`, as `tools/make-update-manifest.ps1` writes it.
+fn manifest(version: &str, url: &str, signature: &str) -> serde_json::Value {
+    serde_json::json!({
+        "version": version,
+        "notes": "notes",
+        "pub_date": "2026-01-02T03:04:05Z",
+        "platforms": { rules::TARGET: { "url": url, "signature": signature } }
+    })
+}
+
+/// SplitMix64 for the version shapes; fixed seeds, so a failure replays.
+struct FuzzRng(u64);
+
+impl FuzzRng {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next_u64() % n
+    }
+}
+
+/// One seeded version: small cores, and optionally a pre-release.
+fn version_of(rng: &mut FuzzRng) -> Version {
+    let mut text = format!("{}.{}.{}", rng.below(6), rng.below(6), rng.below(6));
+    if rng.below(4) == 0 {
+        text.push_str("-dev.");
+        text.push_str(&rng.below(5).to_string());
+    }
+    text.parse().expect("the generated version is valid")
+}
+
+#[test]
+fn the_version_rule_offers_only_a_strictly_newer_release() {
+    let current = v("0.21.2");
+    let updater = manifest_updater(&current);
+    let allowed = "https://github.com/iAmChumby/canvas-rgb/releases/download/v0.0.1/setup.exe";
+    let signature = "unused-signature".to_string();
+
+    // Equal is never offered, and build metadata does not make it newer (`rules.rs:31-35`).
+    for equal in [current.to_string(), format!("{}+build.7", current)] {
+        let parsed = updater.restore_update(manifest(&equal, allowed, &signature)).unwrap();
+        assert!(parsed.is_none(), "an equal version ({equal}) is never offered");
+        assert!(!rules::is_update(&current, &equal.parse::<Version>().unwrap()));
+    }
+    // Lower: never offered.
+    if (current.major, current.minor, current.patch) != (0, 0, 0) {
+        let lower: Version = "0.0.0".parse().unwrap();
+        let parsed = updater.restore_update(manifest("0.0.0", allowed, &signature)).unwrap();
+        assert!(parsed.is_none(), "a lower version is never offered");
+        assert!(!rules::is_update(&current, &lower));
+    }
+    // A pre-release on the stable feed is never offered; the experimental feed accepts it
+    // (`rules.rs:37-42`), and 0.8.4 outranks 0.8.4-dev.12 there.
+    let pre = format!("{}.{}.{}-dev.1", current.major, current.minor, current.patch + 1);
+    assert!(!rules::is_update(&current, &pre.parse().unwrap()));
+    assert!(updater.restore_update(manifest(&pre, allowed, &signature)).unwrap().is_none());
+    assert!(rules::is_update_experimental(&current, &pre.parse().unwrap()));
+    let base: Version = "0.8.3".parse().unwrap();
+    assert!(rules::is_update_experimental(&base, &"0.8.4-dev.12".parse().unwrap()));
+    assert!(!rules::is_update_experimental(&"0.8.4".parse().unwrap(), &"0.8.4-dev.12".parse().unwrap()));
+    assert!(rules::is_update(&base, &"0.8.4".parse().unwrap()));
+
+    // Newer: offered. `999999999999.0.0` parses (semver's major is a u64) and is newer.
+    let parsed = updater
+        .restore_update(manifest("999999999999.0.0", allowed, &signature))
+        .unwrap()
+        .expect("a newer version is offered");
+    assert_eq!(parsed.version, "999999999999.0.0");
+    assert!(rules::is_update(&current, &"999999999999.0.0".parse().unwrap()));
+
+    // Mutated versions that are not semver: refused by the parse, never a crash.
+    for bad in ["0.0.0-", "not-a-version", "0.1.0-\u{e9}", "1.2.3.4", "", " 1.2.3"] {
+        let parsed = updater.restore_update(manifest(bad, allowed, &signature));
+        assert!(parsed.is_err(), "version {bad:?} must be refused");
+    }
+    // Missing parts: the manifest must name a version and its platform's url and signature.
+    for broken in [
+        serde_json::json!({}),
+        serde_json::json!({ "version": "9.9.9" }),
+        serde_json::json!({ "version": "9.9.9", "platforms": {} }),
+        serde_json::json!({ "platforms": { rules::TARGET: { "url": allowed, "signature": "x" } } }),
+        serde_json::json!({ "version": "9.9.9", "url": allowed }),
+    ] {
+        assert!(updater.restore_update(broken.clone()).is_err(), "{broken} must be refused");
+    }
+    // Seeded version pairs: the stable rule is the experimental rule plus "no pre-release"; an
+    // equal version is never offered; a lower core is never offered.
+    let mut rng = FuzzRng(0x0669_9001);
+    for _ in 0..2000 {
+        let (a, b) = (version_of(&mut rng), version_of(&mut rng));
+        let stable = rules::is_update(&a, &b);
+        let experimental = rules::is_update_experimental(&a, &b);
+        assert_eq!(stable, b.pre.is_empty() && experimental, "{a} -> {b}");
+        if (a.major, a.minor, a.patch) == (b.major, b.minor, b.patch) && a.pre == b.pre {
+            assert!(!stable && !experimental, "an equal version is never offered: {a} -> {b}");
+        }
+        if (b.major, b.minor, b.patch) < (a.major, a.minor, a.patch) {
+            assert!(!experimental, "a lower core is never offered: {a} -> {b}");
+        }
+        if stable {
+            assert!(rules::is_newer(&b, &a), "{a} -> {b} is newer");
+        }
+    }
+}
+
+#[test]
+fn a_manifest_url_or_signature_the_rules_refuse_is_refused() {
+    let current = v("0.21.2");
+    let newer = format!("{}.{}.{}", current.major, current.minor, current.patch + 1);
+    let updater = manifest_updater(&current);
+    let policy = DownloadPolicy::production();
+
+    // The address rule is the tray's own check (`update/mod.rs:629` and `:825`): every host
+    // outside the release list, a non-https scheme, a port and a login are refused; the three
+    // release hosts pass.
+    for (url, allowed) in [
+        ("https://evil.example/setup.exe", false),
+        ("https://github.com.evil.example/setup.exe", false),
+        ("https://github.com@evil.example/setup.exe", false),
+        ("http://github.com/iAmChumby/canvas-rgb/setup.exe", false),
+        ("https://github.com:8443/iAmChumby/canvas-rgb/setup.exe", false),
+        ("https://raw.githubusercontent.com/iAmChumby/canvas-rgb/main/setup.exe", false),
+        ("https://github.com/iAmChumby/canvas-rgb/releases/download/v0.0.2/setup.exe", true),
+        ("https://objects.githubusercontent.com/x/setup.exe", true),
+        ("https://release-assets.githubusercontent.com/x/setup.exe", true),
+    ] {
+        let parsed = updater
+            .restore_update(manifest(&newer, url, &fixture_text("payload.bin.sig")))
+            .unwrap()
+            .expect("the manifest parses");
+        assert_eq!(policy.check(&parsed.download_url).is_ok(), allowed, "{url}");
+    }
+
+    // An empty or garbled signature parses into an offer and is refused by `Update::verify`
+    // (`update/mod.rs:885`) before anything is launched.
+    for signature in ["", "   ", "not a minisign signature", "AAAA"] {
+        let parsed = updater
+            .restore_update(manifest(
+                &newer,
+                "https://github.com/iAmChumby/canvas-rgb/releases/download/v0.0.2/setup.exe",
+                signature,
+            ))
+            .unwrap()
+            .expect("the manifest parses");
+        assert!(
+            parsed.verify(b"the installer bytes").is_err(),
+            "signature {signature:?} must be refused"
+        );
+    }
+
+    // The installer file name is built from the three numbers only (`rules.rs:94-98`), so a
+    // version string cannot reach the path.
+    for version in ["999999999999.0.0", "1.2.3-dev.4+build.5", "0.0.0"] {
+        let name = rules::installer_file_name(&version.parse().unwrap());
+        assert!(name.starts_with("canvas-rgb-setup-") && name.ends_with(".exe"), "{name}");
+        assert!(!name.contains(['/', '\\', ':']), "{name} carries no path");
+        assert!(name.is_ascii(), "{name} is ASCII");
+    }
+}
+

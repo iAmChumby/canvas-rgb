@@ -2105,6 +2105,155 @@ async fn the_config_is_exported_and_imported() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+/// The bundle this test app exports, as the request body an import takes.
+async fn exported_bundle(router: &axum::Router) -> String {
+    let response = router
+        .clone()
+        .oneshot(request("GET", routes::CONFIG_EXPORT))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await.to_string()
+}
+
+/// The snapshot folder an import left, with its skip record. Panics when there is none.
+fn snapshot_with_skips(home: &std::path::Path) -> std::path::PathBuf {
+    let backups = canvas_daemon::paths::backups_dir_in(home);
+    std::fs::read_dir(&backups)
+        .expect("the backups folder is there")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.is_dir()
+                && path.join(canvas_daemon::storage::SNAPSHOT_SKIPS_FILE).is_file()
+        })
+        .expect("a snapshot with a skip record")
+}
+
+/// #632 review: an oversized `peripherals.json` is the #635 left-alone state. The import never
+/// writes it, so its snapshot skips it, records the skip, and the import succeeds.
+#[tokio::test]
+async fn an_oversized_peripherals_file_does_not_refuse_the_import() {
+    use std::io::Write as _;
+    let (router, _app, home) = build();
+    let bundle = exported_bundle(&router).await;
+    // One file the import writes, so the snapshot has something to hold beside the skip record.
+    canvas_daemon::storage::write_toml(
+        &home.path.join("config.toml"),
+        &canvas_proto::config::ConfigFile::default(),
+    )
+    .expect("the config is written");
+
+    let path = home.path.join("peripherals.json");
+    let mut file = std::fs::File::create(&path).expect("the oversized file is made");
+    file.write_all(b"LOCKED").expect("the marker is written");
+    file.set_len(canvas_daemon::paths::MAX_CONFIG_BYTES + 1)
+        .expect("the file is grown past the cap");
+    drop(file);
+    let before = std::fs::read(&path).expect("the oversized file is readable in the test");
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the import goes on");
+    assert_eq!(
+        std::fs::read(&path).expect("the file is still there"),
+        before,
+        "peripherals.json is byte for byte what it was"
+    );
+
+    let snapshot = snapshot_with_skips(&home.path);
+    assert!(snapshot.join("config.toml").is_file(), "the files it writes are in the snapshot");
+    let skips: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(snapshot.join(canvas_daemon::storage::SNAPSHOT_SKIPS_FILE)).expect("the skip record")).unwrap();
+    assert!(
+        skips.get("peripherals.json").is_some(),
+        "the snapshot records that peripherals.json was not captured: {skips}"
+    );
+
+    // The import applied: the route saved over the settings, so their rev went up.
+    let settings = json(
+        router
+            .oneshot(request("GET", routes::SETTINGS))
+            .await
+            .expect("the router answers"),
+    )
+    .await;
+    assert_eq!(settings["rev"], 1, "the import wrote the settings: {settings}");
+}
+
+/// #632 review: a `layouts.json` another program holds is not a file the import writes. The
+/// snapshot skips it, records the skip, and the import succeeds with the file untouched.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_locked_layouts_file_does_not_refuse_the_import() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (router, _app, home) = build();
+    let bundle = exported_bundle(&router).await;
+
+    let path = home.path.join("layouts.json");
+    let before = br#"{"schema_version":1,"active":"mine","layouts":[]}"#;
+    std::fs::write(&path, before).expect("the layouts file is written");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("the file is held");
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the import goes on");
+    drop(held);
+    assert_eq!(
+        std::fs::read(&path).expect("the file is still there"),
+        before,
+        "layouts.json is byte for byte what it was"
+    );
+
+    let snapshot = snapshot_with_skips(&home.path);
+    let skips: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(snapshot.join(canvas_daemon::storage::SNAPSHOT_SKIPS_FILE)).expect("the skip record")).unwrap();
+    assert!(
+        skips.get("layouts.json").is_some(),
+        "the snapshot records that layouts.json was not captured: {skips}"
+    );
+}
+
+/// #632 review: a file the import WILL write that cannot be snapshotted refuses the import before
+/// anything changes. It is a conflict, and the message names the file and the snapshot.
+#[tokio::test]
+async fn an_import_conflicts_when_a_file_it_writes_cannot_be_snapshotted() {
+    let (router, _app, home) = build();
+    let bundle = exported_bundle(&router).await;
+    let config = home.path.join("config.toml");
+    canvas_daemon::storage::write_toml(&config, &canvas_proto::config::ConfigFile::default())
+        .expect("the config is written");
+    let before = std::fs::read(&config).expect("the config is readable");
+
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    gate.fail_next();
+    let response = router
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT, "a blocked store is a conflict");
+    let body = json(response).await;
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("config.toml"), "the message names the file: {message}");
+    assert!(message.contains("snapshot"), "the message names the snapshot: {message}");
+    assert_eq!(
+        std::fs::read(&config).expect("the config is still there"),
+        before,
+        "config.toml is byte for byte what it was"
+    );
+    assert!(!home.path.join("effects.json").exists(), "nothing after the snapshot was written");
+}
+
 #[tokio::test]
 async fn an_import_with_a_fan_value_below_the_floor_is_refused() {    let (router, _app, _home) = build();
     let bad = serde_json::json!({
@@ -4642,6 +4791,16 @@ fn curve_mode() -> canvas_proto::fans::FanMode {
 fn build_with_model_service(answer: ConfigAnswer) -> (axum::Router, Arc<App>, TempHome, Arc<ModelService>) {
     let home = TempHome::new();
     let store = canvas_daemon::storage::Store::at(&home.path);
+    build_with_model_service_in(home, store, answer)
+}
+
+/// [`build_with_model_service`] on a home and store the test set up first, so a test can load the
+/// store from files it made before the daemon starts.
+fn build_with_model_service_in(
+    home: TempHome,
+    store: canvas_daemon::storage::Store,
+    answer: ConfigAnswer,
+) -> (axum::Router, Arc<App>, TempHome, Arc<ModelService>) {
     let engine = Arc::new(FakeEngine::default());
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(store, engine, Box::new(FakeAdapter::default()), TOKEN.to_string(), "0.1.0-test".to_string(), tx);
@@ -4653,6 +4812,47 @@ fn build_with_model_service(answer: ConfigAnswer) -> (axum::Router, Arc<App>, Te
     let status = fans_with_hot();
     app.fans.try_write().expect("nothing holds the status").replace(status);
     (api::router(app.clone()), app, home, service)
+}
+
+/// #626: a `fans.last.toml` that could not be read at start is left alone. The profile still
+/// reaches the service, because that file is only the daemon's copy. The block is set at load, so
+/// it stands even once the file can be read again, until the daemon restarts.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_unreadable_fans_last_file_is_not_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TempHome::new();
+    let path = home.path.join(canvas_daemon::storage::FANS_LAST_FILE);
+    let before = b"the daemon's copy of the fans".to_vec();
+    std::fs::write(&path, &before).expect("the file is written");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("the file is held");
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(
+        store.blocked.contains(canvas_daemon::storage::FANS_LAST_FILE),
+        "the file that could not be read is held as blocked"
+    );
+    // The file can be read again, but the block stands until the daemon restarts.
+    drop(held);
+
+    let (router, _app, home, service) = build_with_model_service_in(home, store, ConfigAnswer::Config);
+    let response = router
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/quiet", QUIET_BODY))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the fan change still succeeds");
+    assert!(
+        service.config.lock().unwrap().profiles.iter().any(|p| p.name == "quiet"),
+        "the profile reached the service"
+    );
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_daemon::storage::FANS_LAST_FILE)).expect("the file is read"),
+        before,
+        "fans.last.toml is byte for byte what it was"
+    );
 }
 
 const HOT_BODY: &str = r#"{"cpu_c":70.0,"gpu_c":null,"board_c":null}"#;

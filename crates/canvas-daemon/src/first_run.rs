@@ -175,8 +175,17 @@ fn find_in_registry() -> JargbCounts {
 /// The log names the MSI board's ARGB headers and their LED counts on one line, e.g.
 /// `JARGB1: 120 LEDs`.
 fn find_in_logs() -> JargbCounts {
-    let dir = signalrgb_log_dir();
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    find_in_logs_in(&signalrgb_log_dir())
+}
+
+/// [`find_in_logs`] with the folder passed in, so a test can use a temp folder.
+///
+/// The scan takes the counts from any line, so the whole file matters. The newest `.log` is
+/// read through the daemon's length-checked read ([`crate::paths::read_checked`]) rather than
+/// whole: a log over the cap is skipped with a line naming its size, and the counts stay
+/// unknown, so a gigabyte log can no longer stall the first run or fill its memory (#676).
+fn find_in_logs_in(dir: &std::path::Path) -> JargbCounts {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
     };
     // The newest log file wins.
@@ -196,7 +205,19 @@ fn find_in_logs() -> JargbCounts {
     let Some((_, path)) = newest else {
         return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let bytes = match crate::paths::read_checked(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return JargbCounts { source: CountSource::Unknown, counts: Vec::new() },
+        Err(error) => {
+            tracing::warn!(
+                log = %path.display(),
+                %error,
+                "the newest SignalRGB log is skipped; the JARGB LED counts stay unknown"
+            );
+            return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
+        }
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
         return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
     };
 
@@ -387,26 +408,28 @@ pub async fn size_headers(
             }
         }
     }
-    {
-        let home = app.store.read().await.home.clone();
+    let (home, zones_writable) = {
+        let store = app.store.read().await;
+        (
+            store.home.clone(),
+            store.ensure_writable(canvas_proto::config::ZONES_FILE).is_ok(),
+        )
+    };
+    if !zones_writable {
+        // A `zones.json` that exists but could not be read at start is left alone (#626). The
+        // sizing still applies in memory, so the headers light up; the file is not written.
+        tracing::warn!("the first run's zone sizes are not saved");
+    }
+    // The sizes the supervisor re-applies on every refresh, and the store's copy, are set now, as
+    // they were before #681; a set that fails puts them back, so memory is as it was.
+    let (zones_before, zones) = {
         let mut guard = app.zones.write().await;
+        let before = guard.clone();
         for (device, zones) in &sizes {
             guard.entry(device.clone()).or_default().extend(zones.clone());
         }
-        let file = canvas_proto::config::ZonesFile {
-            schema_version: canvas_proto::config::ZONES_SCHEMA,
-            sizes: guard.clone(),
-        };
-        // On a blocking thread: the write syncs to disk (#241).
-        let (path, to_write) = (home.join(canvas_proto::config::ZONES_FILE), file.clone());
-        let written = tokio::task::spawn_blocking(move || crate::storage::write_json(&path, &to_write))
-            .await
-            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
-        crate::logging::warn_if_err("the first run could not save the zone sizes", written);
-        drop(guard);
-        // The store's copy is what a chain commit and an export write back: keep it in step.
-        crate::store_io::store_edit(app, |store| store.zones.sizes = file.sizes).await;
-    }
+        (before, guard.clone())
+    };
 
     // Read the devices again, so the scene and the engine see the new LED counts (the list
     // read above still has the headers at 0 LEDs).
@@ -421,32 +444,87 @@ pub async fn size_headers(
         }
     };
 
-    // The lights that come of the sizing join the hardware map, and the first-run scene takes
-    // them: they were skipped when the scene was made, because the headers had no LEDs then.
+    // The sized zone sizes, the lights that come of them and the first-run scene that takes them
+    // are one set (#681): a failure leaves `zones.json`, `lights.json` and `scenes.json` exactly
+    // as they were, so sizes from the first run never sit beside scenes from before them. The
+    // build and the write run on the snapshot; `store_save_rolled` publishes the store only when
+    // the set landed, so a failed set leaves the zone sizes, lights, scenes and held migration as
+    // they were, and the shared zone map is put back too. A file the store could not read at load
+    // is never written over (#626): `may_write_scenes_files`, the guard the single-file saves use,
+    // keeps `lights.json` and `scenes.json` out of the set, exactly when main refused them.
     let for_store = devices.to_vec();
-    let saved = crate::store_io::store_save(
+    let saved = crate::store_io::store_save_rolled(
         app,
-        |_store| Ok(()),
+        |_store| Ok(((), ())),
         move |store| {
-            let added = store.sync_lights_from(&for_store);
+            store.zones.sizes = zones.clone();
+            // The lights that come of the sizing join the hardware map, and the first-run scene
+            // takes them: they were skipped when the scene was made, because the headers had no
+            // LEDs then. `sync_lights_from` would write `lights.json` outside the set.
+            let added = crate::scenes::sync_lights(&mut store.lights, &for_store).len();
             if added > 0 {
                 tracing::info!(added, "the sized headers are lights now");
             }
             // A migration that is still held (the layouts place a device that has not arrived)
-            // runs now, with the devices the sizing left.
-            store.finish_scenes(&for_store);
-            if store.refresh_first_run_scene() {
+            // runs now, with the devices the sizing left. It is built here and written below.
+            let migrated = store.prepare_finish_scenes(&for_store);
+            if migrated.is_some() {
+                // On the snapshot only: `store_save_rolled` publishes this store only when the
+                // set landed, so a failed set leaves the migration pending, as it was.
+                store.scenes_pending = None;
+            }
+            let refreshed = store.refresh_first_run_scene();
+            if refreshed {
                 tracing::info!("the first run's scene holds every light");
-                crate::logging::warn_if_err(
-                    "the first run could not save the scenes",
-                    store.save_scenes(),
-                );
+            }
+            // The same guards `save_lights` and `save_scenes` apply (#626), so the first run
+            // writes each file exactly when main did: a file that could not be read at load is
+            // left alone, and neither is written while the migration waits for the device list.
+            let lights_writable = store
+                .may_write_scenes_files(
+                    canvas_proto::scene::LIGHTS_FILE,
+                    store.lights_blocked || store.scenes_blocked,
+                )
+                .is_ok();
+            let scenes_writable = store
+                .may_write_scenes_files(canvas_proto::scene::SCENES_FILE, store.scenes_blocked)
+                .is_ok();
+            let mut files = Vec::new();
+            if zones_writable {
+                files.push((
+                    home.join(canvas_proto::config::ZONES_FILE),
+                    crate::storage::json_bytes(canvas_proto::config::ZONES_FILE, &store.zones)?,
+                ));
+            }
+            if scenes_writable && (migrated.is_some() || refreshed) {
+                files.push((
+                    home.join(canvas_proto::scene::SCENES_FILE),
+                    crate::storage::json_bytes(canvas_proto::scene::SCENES_FILE, &store.scenes)?,
+                ));
+            }
+            if lights_writable && (migrated.is_some() || added > 0) {
+                files.push((
+                    home.join(canvas_proto::scene::LIGHTS_FILE),
+                    crate::storage::json_bytes(canvas_proto::scene::LIGHTS_FILE, &store.lights)?,
+                ));
+            }
+            crate::storage::write_set(&files)?;
+            if added > 0 {
+                // `sync_lights_from` cleared this once its `lights.json` save worked; the lights
+                // are saved by the set above, so the once-only warning starts over.
+                store.lights_save_warned = false;
             }
             Ok(())
         },
+        |_value: (), _store, error, _context: &()| {
+            crate::api::ApiFailure::internal(format!(
+                "the first run's files could not be written as one set: {error}"
+            ))
+        },
     )
     .await;
-    if let Err(e) = saved {
+    if let Err(e) = &saved {
+        *app.zones.write().await = zones_before;
         tracing::warn!(error = %e.message, "the first run could not write its lights and scenes to the store");
     }
     devices
@@ -566,12 +644,112 @@ async fn run(app: &std::sync::Arc<crate::state::App>) {
 mod tests {
     use super::*;
 
+    /// A fresh folder for one test, removed when the test ends.
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("canvas-rgb-first-run-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("the temp folder is created");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A sample of the lines SignalRGB writes around device detection, under one file.
+    const SAMPLE_LOG: &str = "\
+2026-12-12 09:00:00.000 [1234-] SignalRGB.root.INFO - Device - Adding zone [JARGB1], Id: 88
+2026-12-12 09:00:00.001 [1234-] SignalRGB.root.INFO - Device - Adding zone [JARGB2], Id: 89
+2026-12-12 09:00:00.002 [1234-] SignalRGB.root.INFO - Device has 0 Onboard LEDs, 1 RGB Headers, 1 ARGB Headers, and 0 JPipe LEDs.
+2026-12-12 09:00:00.010 [1234-] SignalRGB.root.INFO - MSI ARGB header JARGB1: 120 LEDs
+2026-12-12 09:00:00.011 [1234-] SignalRGB.root.INFO - MSI ARGB header JARGB2: 60 LEDs
+2026-12-12 09:00:01.000 [1234-] SignalRGB.root.INFO - Effect - Loading Aurora
+";
+
+    /// The scan as it was on main: the log read whole and every line scanned. The tests compare
+    /// it with the bounded read, so a log under the cap gives exactly the answer main gave.
+    fn main_scan_log(path: &std::path::Path) -> JargbCounts {
+        let text = std::fs::read_to_string(path).expect("the sample log is readable");
+        let mut counts = Vec::new();
+        for line in text.lines() {
+            if !line.to_ascii_lowercase().contains("jargb") {
+                continue;
+            }
+            if let Some(found) = counts_in_text(line) {
+                counts.extend(found);
+            }
+        }
+        if counts.is_empty() {
+            JargbCounts { source: CountSource::Unknown, counts: Vec::new() }
+        } else {
+            JargbCounts { source: CountSource::Log, counts }
+        }
+    }
+
     #[test]
     fn counts_are_pulled_out_of_a_log_line() {
         let found = counts_in_text("MSI ARGB header JARGB1: 120 LEDs").unwrap();
         assert_eq!(found, vec![120]);
         let none = counts_in_text("nothing to see here");
         assert!(none.is_none());
+    }
+
+    /// #676: a log under the cap scans exactly as it did before the cap: same source, same
+    /// counts, on a sample of SignalRGB's device-detection lines.
+    #[test]
+    fn a_log_under_the_cap_scans_as_main_did() {
+        let dir = TempDir::new("log-under-cap");
+        let path = dir.0.join("SignalRgb.log");
+        std::fs::write(&path, SAMPLE_LOG).expect("the sample log is written");
+
+        let found = find_in_logs_in(&dir.0);
+
+        assert_eq!(found, main_scan_log(&path), "a log under the cap gives the answer main gave");
+        assert_eq!(found.source, CountSource::Log);
+        assert_eq!(found.counts, vec![120, 60]);
+    }
+
+    /// #676: the first-run scan takes the newest log's length from its metadata and skips an
+    /// over-cap file without opening it. The file is sparse (its length is set without writing
+    /// the bytes) and held with every share mode off, so an open would fail with a sharing
+    /// violation: the line names the size and the cap instead, and the scan still completes.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_over_the_cap_is_skipped_for_its_size_and_never_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = TempDir::new("log-over-cap");
+        let path = dir.0.join("SignalRgb.log");
+        let file = std::fs::File::create(&path).expect("the sparse log is created");
+        file.set_len(1024 * 1024 * 1024).expect("the log is one GiB without the bytes");
+        drop(file);
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the log is held with every share mode off");
+
+        let (counts, text) = crate::test_logs::captured(|| find_in_logs_in(&dir.0));
+        drop(held);
+
+        assert_eq!(counts.source, CountSource::Unknown, "{text}");
+        assert!(!counts.is_known(), "{text}");
+        let cap = crate::paths::MAX_CONFIG_BYTES;
+        assert!(
+            text.contains("1073741824 bytes") && text.contains(&format!("{cap} byte cap")),
+            "the line names the log's size and the cap: {text}"
+        );
+        assert!(
+            !text.contains("sharing violation") && !text.contains("os error 32"),
+            "the log was opened: {text}"
+        );
     }
 
     #[test]

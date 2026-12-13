@@ -45,13 +45,13 @@ Each property is one `<meta>` tag with a `property` key, a `label` and a `type`.
 | Type | What it is |
 | --- | --- |
 | `color` | A colour. The default is a hex string. |
-| `number` | A number. `min`, `max` and `step` default to 0, 100 and 1. |
+| `number` | A number. `min`, `max` and `step` default to 0, 100 and 1. A step of zero or below is replaced by 1 with a warning. |
 | `boolean` | A switch. The default is `true` or `1`. |
 | `combobox` | A list of choices in `values`, separated by commas. |
-| `hue` | A hue in degrees, shown from 0 to 360. |
+| `hue` | A hue in degrees, shown from 0 to 360. The default must be a finite number. |
 | `textfield` | A free-form string. |
 
-`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the runtime does not know is read as a text field. A colour default may be `#rgb` or `#rrggbb`. A property the file describes badly is ignored with a warning: the effect still loads, and the editor shows one property less.
+`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the runtime does not know is read as a text field. A colour default may be `#rgb` or `#rrggbb`. Every numeric attribute of a property (a number's `min`, `max`, `step` and default, and a hue's default) must be a finite number, and a non-finite one makes the property be ignored with a warning: the effect still loads, and the editor shows one property less. A `step` of zero or below is kept: the step becomes 1 and the warning names the property.
 
 The file's type names and the names the API uses for the same values differ. The API sends each value as an object with a `type` and a `value`; the table gives the API name for each file type:
 

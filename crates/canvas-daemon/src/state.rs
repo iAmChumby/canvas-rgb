@@ -556,8 +556,9 @@ pub struct App {
     /// The last fan config the daemon pushed to the service (G10 export while down).
     pub fans_last: tokio::sync::RwLock<Option<FansFile>>,
     /// How long a pipe exchange made while holding `fans_last` may take before the route answers
-    /// 503 (issue #225). The pipe client has no timeout of its own, so a hung service would
-    /// otherwise hold the lock, and with it config export and every other fans writer.
+    /// 503 (issue #225). Every exchange is already bounded by the pipe client (issue #628); this
+    /// tighter bound releases the lock sooner, so config export and every other fans writer wait
+    /// at most this long for a hung service.
     pub fans_pipe_limit: std::time::Duration,
     /// The mode from the first service `Hello` (#577), latched for this run. `None` until it
     /// arrives (or for ever when the pipe cannot be reached in time).
@@ -632,6 +633,9 @@ pub struct App {
     /// The preview render slots. A preview renders up to 30 s of a blocking thread, so at most
     /// [`crate::api::editor::PREVIEW_CONCURRENT`] run at once and the rest answer 503.
     pub preview_slots: Arc<tokio::sync::Semaphore>,
+    /// The request bounds' slots (#636): at most [`crate::api::bounds::MAX_CONCURRENT_REQUESTS`]
+    /// requests run at once and the rest are answered `daemon_busy` at once, never queued.
+    pub request_slots: Arc<tokio::sync::Semaphore>,
     /// The draft builds' own render slots (HTML and stack drafts), apart from the previews', so a
     /// stack builder's preview and draft of one structure change never take every slot and refuse
     /// the next change (#102 review). The two pools bound the daemon at four builds at once.
@@ -745,6 +749,9 @@ impl App {
             input_source: Mutex::new(None),
             preview_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
             draft_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
+            request_slots: Arc::new(tokio::sync::Semaphore::new(
+                crate::api::bounds::MAX_CONCURRENT_REQUESTS,
+            )),
             fakes: false,
             scene: Default::default(),
             store: tokio::sync::RwLock::new(store),

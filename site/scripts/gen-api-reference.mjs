@@ -109,7 +109,7 @@ const DESCRIPTIONS = {
   "PERIPHERALS:GET": "Lists the peripherals the adapters see.",
   "PERIPHERAL:GET": "Reports one peripheral's schema and last-read values; ?fresh=true reads the device now.",
   "PERIPHERAL:PATCH": "Changes one peripheral's settings.",
-  "PERIPHERAL_ACCESS:PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.",
+  "PERIPHERAL_ACCESS:PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.",
   "PERIPHERAL_READ:GET": "Reports the progress of the read running on one peripheral.",
   "AUDIO_SOURCES:GET": "Lists the audio endpoints available as sources and the resolved current choice.",
   "AUDIO_SOURCE:PUT": "Chooses the audio source.",

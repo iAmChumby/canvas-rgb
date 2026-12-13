@@ -5,6 +5,7 @@
 
 pub mod about;
 pub mod audio;
+pub mod bounds;
 pub mod chains;
 pub mod diag;
 pub mod devices;
@@ -168,9 +169,17 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::PREVIEW_LIGHTS, get(preview::preview_lights))
         .route(routes::PREVIEW_GROUP, get(preview::preview_group));
 
-    // Added last, so the scrub layer runs outermost: it sees the guard's refusals as well as
-    // the routes' own errors and axum's plain-text extractor rejections.
+    // The layers, in the order they run (the last `.layer` added is the outermost): the
+    // scrub layer runs outermost, so it sees the guard's refusals, the bounds' timeout and
+    // busy answers, and the routes' own errors and axum's plain-text extractor rejections.
+    // The bounds run inside the guard, so a request the guard refuses never holds one of
+    // the concurrency cap's slots, and the bounds' answers pass back through the guard,
+    // which adds the CORS headers an allowed origin needs to read them (#636).
     api.layer(axum::middleware::from_fn_with_state(
+        app.clone(),
+        bounds::bounds,
+    ))
+    .layer(axum::middleware::from_fn_with_state(
         app.clone(),
         crate::auth::guard,
     ))

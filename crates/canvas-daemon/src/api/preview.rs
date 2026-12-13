@@ -103,12 +103,14 @@ async fn run(mut socket: WebSocket, app: Arc<App>, stack_engine: Option<Arc<dyn 
     // one keeps its sink. (The plain socket has the same limit; it is left as it was so an
     // editor window that reconnects before its old socket closes still works.)
     if stack_engine.is_some() && count > 1 {
-        let _ = socket
-            .send(Message::Close(Some(CloseFrame {
-                code: 1013,
-                reason: "another stack preview is open; close it first".into(),
-            })))
-            .await;
+        // Release this refused socket's subscriber slot before sending the close frame, and bound
+        // the send so a peer that never reads cannot hold the session or the task.
+        drop(_session);
+        let close = Message::Close(Some(CloseFrame {
+            code: 1013,
+            reason: "another stack preview is open; close it first".into(),
+        }));
+        let _ = send_in_time(&mut socket, &app, close).await;
         tracing::info!("a second stack preview socket was refused");
         return;
     }
@@ -128,7 +130,7 @@ async fn run(mut socket: WebSocket, app: Arc<App>, stack_engine: Option<Arc<dyn 
                 payload.extend_from_slice(&(width as u16).to_le_bytes());
                 payload.extend_from_slice(&(height as u16).to_le_bytes());
                 payload.extend_from_slice(&rgb);
-                if socket.send(Message::Binary(payload.freeze())).await.is_err() {
+                if !send_in_time(&mut socket, &app, Message::Binary(payload.freeze())).await {
                     break;
                 }
             }
@@ -237,7 +239,7 @@ async fn send_in_time(socket: &mut WebSocket, app: &App, message: Message) -> bo
     match tokio::time::timeout(app.scene.feed.send_timeout(), socket.send(message)).await {
         Ok(sent) => sent.is_ok(),
         Err(_) => {
-            tracing::info!("a light preview window did not read; it was dropped");
+            tracing::info!("a preview window did not read; it was dropped");
             false
         }
     }

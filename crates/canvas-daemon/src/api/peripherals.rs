@@ -25,6 +25,13 @@ use crate::state::App;
 const PARTIAL_WRITE: &str =
     "The device stopped answering during the change. The change may be incomplete. Press Read again to see what the device holds.";
 
+/// The most devices whose access may be saved: `peripherals.json` never grows past this. The
+/// white balance map keeps the same cap (`api/devices.rs`).
+pub const PERIPHERAL_ACCESS_MAX_DEVICES: usize = 128;
+/// The longest device id an access is saved for. The white balance map keeps the same cap
+/// (`api/devices.rs`).
+pub const PERIPHERAL_ACCESS_MAX_ID_LEN: usize = 256;
+
 /// The name a person knows a device by, for a refusal that names it (#572).
 fn name_of(info: Option<&PeripheralInfo>) -> String {
     info.map(|info| info.name.clone()).unwrap_or_else(|| "this device".to_string())
@@ -146,6 +153,13 @@ pub async fn patch_peripheral(
 /// The access is saved per device id in `peripherals.json`. `writes` without `reads` is a
 /// validation error: a write patches what the device last reported, so the device has to be
 /// read first. Turning reads off closes the device, so the vendor app can take it back.
+///
+/// The caps apply to a NEW id only (#684): a device id is 1..=[`PERIPHERAL_ACCESS_MAX_ID_LEN`]
+/// bytes, and the map holds at most [`PERIPHERAL_ACCESS_MAX_DEVICES`] devices. A file that
+/// already holds longer ids or more entries still loads, and each entry in it can still be
+/// changed and switched off; only a new id is refused, so a script with the API token cannot
+/// grow `peripherals.json` past the daemon's read cap. An access of both off removes the entry:
+/// a missing id already means both off.
 pub async fn put_peripheral_access(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -165,11 +179,29 @@ pub async fn put_peripheral_access(
     crate::store_io::store_publish(
         &app,
         |store| {
+            // The decision runs under the writer mutex, so two PUTs cannot both find the map
+            // below the cap and then both store a new id. The caps are for a new id: an entry
+            // already in the file may hold a longer id or sit over the cap and still be changed.
+            let is_new = !store.peripherals.peripherals.contains_key(&key.0);
+            if is_new && (key.0.is_empty() || key.0.len() > PERIPHERAL_ACCESS_MAX_ID_LEN) {
+                return Err(ApiFailure::validation(format!(
+                    "a device id is 1..={PERIPHERAL_ACCESS_MAX_ID_LEN} bytes"
+                )));
+            }
+            let stores_an_entry = access.reads || access.writes;
+            if is_new
+                && stores_an_entry
+                && store.peripherals.peripherals.len() >= PERIPHERAL_ACCESS_MAX_DEVICES
+            {
+                return Err(ApiFailure::validation(format!(
+                    "at most {PERIPHERAL_ACCESS_MAX_DEVICES} devices can carry an access"
+                )));
+            }
             store.peripherals.set(&key, access);
             Ok(())
         },
         |store, ()| {
-            crate::peripherals::save(&store.home, &store.peripherals).map_err(|e| {
+            store.save_peripherals().map_err(|e| {
                 tracing::warn!(error = %e, "the peripheral access could not be saved");
                 ApiFailure::internal(
                     "The change could not be saved. In Settings, choose Open logs folder to see why.",

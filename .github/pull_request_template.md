@@ -30,4 +30,5 @@ For a UI change, attach screenshots at 1440 px and 390 px wide.
 - [ ] For a UI change: screenshots are attached (1440 px and 390 px).
 - [ ] For an effect: `canvas-rgb effects check` passes (see docs/effects.md).
 - [ ] For a new protocol: the NOTICE and docs/thanks.md credit the people whose work it used (see docs/adapters.md).
+- [ ] Docs that describe what this PR changes were updated in this PR (the doc-reference check catches names that no longer exist; it cannot catch a description that is now wrong).
 - [ ] No secrets, API tokens or personal paths are in the diff or the output pasted here.

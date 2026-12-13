@@ -1319,6 +1319,171 @@ async fn turning_reads_off_disconnects_the_device() {
     assert!(!log.writes_enabled, "the write gate is off with it");
 }
 
+/// #684: a new device id over 256 bytes is refused with a 422 that names the limit, so a script
+/// with the API token cannot grow `peripherals.json` past the daemon's read cap.
+#[tokio::test]
+async fn a_new_device_id_over_the_length_limit_is_refused() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake);
+    let over = "a".repeat(257);
+    let response = call_with_body(
+        &router,
+        "PUT",
+        &access_path_of(&over),
+        r#"{"reads":true,"writes":false}"#,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(response).await;
+    assert!(
+        body.get("message").and_then(|m| m.as_str()).is_some_and(|m| m.contains("256")),
+        "the refusal names the limit: {body}"
+    );
+    assert!(
+        app.store.read().await.peripherals.peripherals.is_empty(),
+        "a refused id is not stored"
+    );
+
+    // 256 bytes is the limit, so an id at the limit is stored.
+    let at_limit = "a".repeat(256);
+    let response = call_with_body(
+        &router,
+        "PUT",
+        &access_path_of(&at_limit),
+        r#"{"reads":true,"writes":false}"#,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(app.store.read().await.peripherals.peripherals.len(), 1);
+}
+
+/// #684: an access of both off is what a device that is not saved already is, so the route stores
+/// nothing for a new id.
+#[tokio::test]
+async fn an_access_of_both_off_stores_nothing_for_a_new_id() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake);
+    let response = call_with_body(
+        &router,
+        "PUT",
+        &access_path_of("never-turned-on"),
+        r#"{"reads":false,"writes":false}"#,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        app.store.read().await.peripherals.peripherals.is_empty(),
+        "both off stores no entry; a missing id already means both off"
+    );
+}
+
+/// #684: the access map stops at 128 devices. The 129th new id is refused with a 422 that names
+/// the limit, and none of the first 128 is lost.
+#[tokio::test]
+async fn a_129th_new_device_is_refused_and_the_first_128_are_kept() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake);
+    for index in 0..128 {
+        let id = format!("script-device-{index:03}");
+        let response = call_with_body(
+            &router,
+            "PUT",
+            &access_path_of(&id),
+            r#"{"reads":true,"writes":false}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "storing device {index}");
+    }
+    assert_eq!(app.store.read().await.peripherals.peripherals.len(), 128);
+
+    let response = call_with_body(
+        &router,
+        "PUT",
+        &access_path_of("script-device-128"),
+        r#"{"reads":true,"writes":false}"#,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(response).await;
+    assert!(
+        body.get("message").and_then(|m| m.as_str()).is_some_and(|m| m.contains("128")),
+        "the refusal names the limit: {body}"
+    );
+    assert_eq!(
+        app.store.read().await.peripherals.peripherals.len(),
+        128,
+        "the refused 129th id is not stored and the first 128 stay"
+    );
+}
+
+/// #684, existing data: a `peripherals.json` with 200 entries, one of them a 400-byte id, still
+/// loads, and every entry in it can still be changed and switched off through the route. The
+/// caps are for new ids only.
+#[tokio::test]
+async fn a_saved_file_over_the_caps_still_loads_and_every_entry_can_be_changed_and_switched_off() {
+    let home = TempHome::new();
+    let long_id = "x".repeat(400);
+    let mut entries = serde_json::Map::new();
+    for index in 0..199 {
+        entries.insert(
+            format!("saved-device-{index:03}"),
+            serde_json::json!({"reads": true, "writes": false}),
+        );
+    }
+    entries.insert(long_id.clone(), serde_json::json!({"reads": true, "writes": false}));
+    let file = serde_json::json!({"schema_version": 1, "peripherals": entries});
+    std::fs::write(home.path.join("peripherals.json"), serde_json::to_vec(&file).unwrap())
+        .expect("the saved file is written");
+
+    let fake = FakePeripheral::default();
+    let (router, app, home) = build_in(fake, home.path.clone(), home);
+    assert_eq!(
+        app.store.read().await.peripherals.peripherals.len(),
+        200,
+        "an over-cap file still loads"
+    );
+    let ids: Vec<String> =
+        app.store.read().await.peripherals.peripherals.keys().cloned().collect();
+
+    // Every saved entry, the over-long id among them, can still be changed through the route.
+    for id in &ids {
+        let response = call_with_body(
+            &router,
+            "PUT",
+            &access_path_of(id),
+            r#"{"reads":true,"writes":true}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "changing the saved device {id:?}");
+    }
+    assert_eq!(
+        app.store.read().await.peripherals.access(&DeviceId(long_id.clone())),
+        PeripheralAccess { reads: true, writes: true },
+        "the over-long saved id took the change"
+    );
+
+    // Every one can still be switched off, and a switch-off removes its entry.
+    for id in &ids {
+        let response = call_with_body(
+            &router,
+            "PUT",
+            &access_path_of(id),
+            r#"{"reads":false,"writes":false}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "switching off the saved device {id:?}");
+    }
+    assert!(
+        app.store.read().await.peripherals.peripherals.is_empty(),
+        "every switch-off removed its entry"
+    );
+    let reloaded = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(
+        reloaded.peripherals.peripherals.is_empty(),
+        "the file on disk holds the switched-off state"
+    );
+}
+
 #[tokio::test]
 async fn a_saved_access_with_writes_but_no_reads_does_not_open_the_device() {
     let fake = FakePeripheral::default();

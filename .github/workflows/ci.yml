@@ -91,10 +91,17 @@ jobs:
               - 'deny.toml'
               - 'tools/poison-compare/**'
               # The agent skills quote the command line (#377). This job builds the CLI and runs
-              # the doc-lint, so a change to the text or to the lint has to reach it.
+              # the doc-lint, so a change to the text or to the lint has to reach it. The
+              # doc-reference checks (#623) read every doc in scope too.
               - '.claude/skills/**'
               - 'AGENTS.md'
+              - 'README.md'
+              - 'CONTRIBUTING.md'
+              - 'docs/**'
               - 'tools/tests/SkillDoc.Tests.ps1'
+              - 'tools/tests/DocRefs.Tests.ps1'
+              - 'tools/tests/doc-refs-allow.txt'
+              - 'tools/tests/fixtures/doc-refs/**'
               # The in-router example test reads the published reference; the generator writes it.
               - 'site/content/docs/api-reference.json'
               - 'site/scripts/gen-api-reference.mjs'
@@ -109,10 +116,16 @@ jobs:
               - '.cargo/**'
             installer:
               - 'installer/**'
+              # installer/tests/Detect.Tests.ps1 reads these to check the installer and the
+              # service name the same PawnIO files (#689).
+              - 'crates/canvas-svc/src/pawnio*.rs'
               - 'tools/*.ps1'
               - '.github/workflows/release.yml'
               - '.github/workflows/test-build.yml'
               - '.github/workflows/experimental.yml'
+              # installer/tests/PagesWorkflow.Tests.ps1 guards this workflow's shape, so a change to
+              # it alone has to run that suite too.
+              - '.github/workflows/pages.yml'
             versions:
               # Every file that carries a copy of the version (tools/set-version.ps1 lists them):
               # the manifests, the lock file, the editor's and the site's packages, the Tauri

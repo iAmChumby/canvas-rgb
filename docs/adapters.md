@@ -133,7 +133,10 @@ to the `peripherals` vector in `main.rs` (lines 117 to 120), and add `pub mod yo
 `crates/canvas-adapters/src/lib.rs`.
 
 The hub never opens a device on its own. `peripherals.json` holds `PeripheralAccess`
-(`reads`, `writes`) per device id, and a device with no entry has both off.
+(`reads`, `writes`) per device id, and a device with no entry has both off. The route saves at
+most 128 devices and a new id is 1 to 256 bytes (`crates/canvas-daemon/src/api/peripherals.rs`),
+so a script with the API token cannot grow the file past the daemon's read cap; an access of both
+off removes the entry, because a missing entry already means both off.
 
 ## 5. How the settings reach the editor
 
@@ -181,9 +184,12 @@ From `CLAUDE.md` in the repo root:
   a device while Luke is playing or working on that machine.
 - **Agents do not edit `canvas-proto`.** The spine holds every name and shape that crosses an
   area boundary. If your adapter needs a change there, bring it back to the main agent.
-- **Any new client needs the 9430 check.** No client sends the API token to a listener on
-  port 9430 until it has checked that a `canvas-rgbd.exe` owned by the calling user's SID is
-  listening there. The adapters do not connect to 9430. A new client that does must run the check.
+- **Any new client needs the listener check.** No client sends the API token to a listener
+  until it has checked that a `canvas-rgbd.exe` owned by the calling user's SID is listening
+  on the port it will send to. A release build uses 9430; a debug build may use
+  `CANVAS_RGB_TEST_API_PORT`, and the check follows the base the client is built from. The
+  adapters do not connect to the daemon's API. A new client that does must run the check on
+  the same base it sends the token to.
 - **Credit the people whose protocol work you used.** Add a `NOTICE` line and a `docs/thanks.md`
   paragraph. The X6 is credited in `NOTICE` lines 31 to 34 and `docs/thanks.md` lines 24 to 27.
   The 8BitDo is credited in `NOTICE` lines 36 to 40 and `docs/thanks.md` lines 29 to 35.

@@ -1508,13 +1508,25 @@ async fn a_draft_put_in_the_gap_of_an_import_reads_the_imported_layout() {
     );
 }
 
+#[cfg(windows)]
 #[tokio::test]
 async fn a_broken_effect_file_over_the_cap_is_refused() {
+    use std::os::windows::fs::OpenOptionsExt;
+
     let (router, app, _home, folder) = build().await;
     // A file that does not parse (so it is not in the library and the source route falls
-    // back to the file) and is over the cap the preview and the draft use.
-    let big = "a".repeat(canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES + 1);
-    std::fs::write(folder.join("big.html"), &big).expect("the file is written");
+    // back to the file) and is over the library's read cap. It is sparse and held with every
+    // share mode off, so an open would fail: the 422 below proves the length was checked
+    // before any read, and the answer says the size and the limit in plain words.
+    let path = folder.join("big.html");
+    let file = std::fs::File::create(&path).expect("the sparse file is created");
+    file.set_len(1024 * 1024 * 1024).expect("the file is one GiB without the bytes");
+    drop(file);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("the file is held with every share mode off");
     app.user_effects.rescan(&folder);
     assert!(
         app.user_effects
@@ -1528,18 +1540,27 @@ async fn a_broken_effect_file_over_the_cap_is_refused() {
         .oneshot(request("GET", "/api/v1/effects/html:big/source"))
         .await
         .expect("the router answers");
+    drop(held);
     assert_eq!(
         response.status(),
         StatusCode::UNPROCESSABLE_ENTITY,
-        "a file over the cap is refused, not read"
+        "a file over the cap is refused with a validation error, not a 500"
     );
     let message = json(response).await["message"]
         .as_str()
         .unwrap_or_default()
         .to_string();
     assert!(
-        message.contains("the limit is"),
+        message.contains("1.0 GiB"),
+        "the answer names the file's size: {message}"
+    );
+    assert!(
+        message.contains("the limit is 8 MiB"),
         "the answer names the limit: {message}"
+    );
+    assert!(
+        !message.contains("could not read"),
+        "the file was opened and read: {message}"
     );
 }
 

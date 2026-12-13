@@ -525,7 +525,9 @@ mod xinput {
     use std::sync::OnceLock;
 
     use windows_sys::Win32::Foundation::HMODULE;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
 
     use super::codec::XState;
 
@@ -576,7 +578,10 @@ mod xinput {
 
     fn load_library(name: &str) -> Option<HMODULE> {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+        // System32 only (#659): the daemon runs as the user, so a planted DLL gains no
+        // privilege, but XInput is a system DLL and the rest of the search path adds nothing.
+        let handle =
+            unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
         (!handle.is_null()).then_some(handle)
     }
 

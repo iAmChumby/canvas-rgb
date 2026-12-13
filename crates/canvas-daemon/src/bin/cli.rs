@@ -889,8 +889,13 @@ fn config_export(cli: &Cli, file: &str) -> Result<(), CliError> {
 /// `canvas-rgb config import <file>`.
 fn config_import(cli: &Cli, file: &str) -> Result<(), CliError> {
     let client = client(cli)?;
-    let text = std::fs::read_to_string(file)
-        .map_err(|e| CliError::Other(format!("could not read {file}: {e}")))?;
+    // The bundle is a daemon config file: read through the daemon's one read path, so a file
+    // over the size cap is refused instead of read whole (#635).
+    let bytes = canvas_daemon::paths::read_checked(std::path::Path::new(file))
+        .map_err(|e| CliError::Other(format!("could not read {file}: {e}")))?
+        .ok_or_else(|| CliError::Other(format!("could not read {file}: it does not exist")))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| CliError::Other(format!("{file} is not text (UTF-8)")))?;
     // Check it parses before sending it, so the error is clear.
     serde_json::from_str::<serde_json::Value>(&text)
         .map_err(|e| CliError::Other(format!("{file} is not valid JSON: {e}")))?;

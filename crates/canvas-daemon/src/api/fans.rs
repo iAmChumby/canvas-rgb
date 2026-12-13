@@ -18,6 +18,14 @@ use std::sync::Arc;
 use crate::api::{ApiFailure, ApiResult, WriteFailure};
 use crate::state::App;
 
+/// The store's home and whether `fans.last.toml` could not be read at start (#626). Taken before
+/// the `fans_last` lock, the order every fans route keeps: the store's home first, then
+/// `fans_last` (issue #225).
+async fn home_and_fans_copy(app: &Arc<App>) -> (std::path::PathBuf, bool) {
+    let store = app.store.read().await;
+    (store.home.clone(), store.blocked.contains(crate::storage::FANS_LAST_FILE))
+}
+
 /// The floor the daemon validates against. The service may report its own.
 async fn configured_floor(app: &Arc<App>) -> u8 {
     app.fans
@@ -186,7 +194,7 @@ pub async fn patch_profile(
     // Issue #295 review: the profile lives in the service's config, and this is the lock the
     // whole-config pushes hold across their read-modify-push. Held from before the send, so a
     // push that started first cannot put the old profile back over this one. Bounded (#225).
-    let home = app.store.read().await.home.clone();
+    let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
     let mut guard = app.fans_last.write().await;
     let response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::SetProfile {
         name: request.name.clone(),
@@ -200,7 +208,7 @@ pub async fn patch_profile(
     // down still shows the right profile.
     if let Some(fans) = guard.as_mut() {
         fans.active_profile = request.name.clone();
-        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans));
+        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
     }
     drop(guard);
 
@@ -219,7 +227,7 @@ pub async fn delete_profile(
     // The fans lock is held from before the send (#295 review): a whole-config push that read its
     // base before this delete would otherwise put the deleted profile back. Bounded (#225).
     {
-        let home = app.store.read().await.home.clone();
+        let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
         let mut guard = app.fans_last.write().await;
         let response = send_under_fans_lock(
             &app,
@@ -230,7 +238,7 @@ pub async fn delete_profile(
         // Keep the daemon's copy of the fans file in step, as `put_profile` does.
         if let Some(fans) = guard.as_mut() {
             fans.profiles.retain(|p| p.name != name);
-            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans));
+            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
         }
     }
 
@@ -308,10 +316,10 @@ async fn base_fans_config(app: &Arc<App>) -> Result<FansFile, ApiFailure> {
 }
 
 /// Sends one request to the service while the caller holds the `fans_last` lock, and gives up
-/// after `App::fans_pipe_limit` with 503 (issue #225). The pipe client has no timeout of its
-/// own, so without this bound a hung service would hold the lock and block config export and
-/// every other fans writer. Dropping the future on timeout ends the exchange; the caller's
-/// early return then releases the lock.
+/// after `App::fans_pipe_limit` with 503 (issue #225). Every pipe exchange is bounded on its own
+/// (issue #628); this tighter bound releases the lock sooner, so a hung service blocks config
+/// export and the other fans writers for at most this long. Dropping the future on timeout ends
+/// the exchange; the caller's early return then releases the lock.
 async fn send_under_fans_lock(
     app: &Arc<App>,
     request: &canvas_proto::pipe::PipeRequest,
@@ -365,7 +373,7 @@ pub async fn put_profile(
     // concurrent hot-limit PUT, profile PUT, profile delete or header/profile PATCH waits, so no
     // push lands between two sends and no two writes lose each other's change (#225, #295). Lock
     // order: the store's home first, then `fans_last` (as the other fans routes do).
-    let home = app.store.read().await.home.clone();
+    let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
     let mut guard = app.fans_last.write().await;
     // The base comes BEFORE the first send (issue #295 review): when the service cannot give its
     // config the write is refused with 503, instead of saving the profile and then answering that
@@ -410,7 +418,7 @@ pub async fn put_profile(
     // agree again; the daemon's copy here only feeds the export while the service is down.
     let response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await?;
     expect_ok(response)?;
-    crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next));
+    crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
     *guard = Some(next);
 
     tracing::info!(profile = %profile.name, "the fan profile was saved");
@@ -445,7 +453,7 @@ pub async fn put_fan_hot(
     // saved only after the service said Ok; a refusal (a pipe `Error`, like
     // `delete_profile` maps) saves nothing.
     {
-        let home = app.store.read().await.home.clone();
+        let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
         let mut guard = app.fans_last.write().await;
         // The base is the config the service holds (`GetFanConfig`), and its `floor_percent` is the
         // service's own floor: the push keeps it rather than lowering it to the daemon's cached copy.
@@ -453,7 +461,7 @@ pub async fn put_fan_hot(
         next.hot_limits = limits;
         let response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await?;
         expect_ok(response)?;
-        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next));
+        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
         *guard = Some(next.clone());
     }
 
