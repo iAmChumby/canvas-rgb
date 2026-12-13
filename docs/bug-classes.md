@@ -622,13 +622,18 @@ runs without it.
   divides by it (zero gives NaN) and multiplies by it (a negative step moves the cap the wrong
   way). Fixed as one helper, `numeric_attr` (`crates/canvas-html/src/lib.rs`), that every
   numeric attribute of a property tag goes through — a number's `min`, `max`, `step` and
-  default, and a hue's default — with `step` required to be above zero; the property is dropped
-  with the same ignored-part warning as above. A value that is not a number at all keeps its
-  documented fallback (a number default falls back to `min`). Tests:
+  default, and a hue's default. A non-finite value drops the property with the ignored-part
+  warning from above. A `step` of zero or below is kept, because a third-party file that ships
+  `step="0"` should not lose its control: the step becomes the default (`1`), and a second
+  helper, `kept_part`, pushes a warning that names the property and says the step was not above
+  zero and 1 was used. A value that is not a number at all keeps its documented fallback (a
+  number default falls back to `min`). Tests:
   `tests::break_a_non_finite_hue_default_or_step_loads_silently` covers each attribute with
-  `NaN`, `inf`, `-inf`, `Infinity` and `1e999`, and `step="0"`, `"-1"` and `"-0.5"`;
-  `a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs` covers the warning,
-  the dropped property and the effect still running. Sibling search (a number from a file):
+  `NaN`, `inf`, `-inf`, `Infinity` and `1e999`;
+  `a_step_at_or_below_zero_keeps_the_property_with_the_default_step_and_a_warning` covers
+  `step="0"` and `"-1"` (the property, step 1, the unchanged default and one warning);
+  `a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs` covers the ignored
+  warning, the dropped property and the effect still running. Sibling search (a number from a file):
   `canvas-effects` `props_util`'s `number`, `hue` and `angle` already refuse a non-finite value
   and fall back to the schema default; the thumbnail's `warm_up`, `loop`, `crossfade` and
   `props` values are checked in `thumbnail_recipe`, and the daemon clamps the recipe again; a

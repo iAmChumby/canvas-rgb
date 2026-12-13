@@ -218,13 +218,16 @@ impl HtmlEffect {
                 continue;
             }
             let label = meta.attr("label").unwrap_or(key).to_string();
-            let kind = match property_kind(meta, &label) {
-                Ok(kind) => kind,
+            let (kind, note) = match property_kind(meta, &label) {
+                Ok(parsed) => parsed,
                 Err(error) => {
                     warnings.push(ignored_part(&format!("<meta property={key:?}> tag"), &error));
                     continue;
                 }
             };
+            if let Some(note) = note {
+                warnings.push(kept_part(&format!("<meta property={key:?}> tag"), &note));
+            }
             properties.push(PropertyDef { key: key.to_string(), label, kind });
         }
 
@@ -631,6 +634,15 @@ fn ignored_part(part: &str, error: &HtmlError) -> String {
     format!("the {part} was ignored: {error}")
 }
 
+/// The warning for a part of the file that was kept with a value the runtime replaced.
+///
+/// A part can still be used when one value is unusable: a `step` of zero or below becomes the
+/// default step, and the property keeps its control in the editor. The warning says so, in the
+/// same list the ignored parts use (bug class `cause:bad-file-part`, #668).
+fn kept_part(part: &str, note: &str) -> String {
+    format!("the {part} was kept: {note}")
+}
+
 /// A seed for one instance's `Math.random`. The clock's nanoseconds are mixed with a
 /// process-wide counter, so two instances created back to back never share a seed. The
 /// mix is splitmix64.
@@ -648,11 +660,18 @@ fn entropy_seed() -> u32 {
     (x ^ (x >> 32)) as u32
 }
 
+/// The step a number property gets when its `step` is missing, or is zero or below.
+const DEFAULT_STEP: f64 = 1.0;
+
 /// Builds a property's kind from its `<meta>` tag.
+///
+/// The second value is a note when the property was kept but one value was replaced (a `step`
+/// at or below zero); the caller pushes it as a warning. An `Err` means the property itself is
+/// ignored with a warning (#16, #668).
 fn property_kind(
     meta: &parse::MetaTag,
     label: &str,
-) -> Result<PropKind, HtmlError> {
+) -> Result<(PropKind, Option<String>), HtmlError> {
     let ty = meta.attr("type").unwrap_or("").trim().to_ascii_lowercase();
     let default = meta.attr("default").unwrap_or("").trim().to_string();
 
@@ -673,15 +692,15 @@ fn property_kind(
             let rgb: canvas_proto::Rgb8 = format!("#{parsed}")
                 .parse()
                 .map_err(|_| HtmlError::Parse(format!("{label}: bad color default {default:?}")))?;
-            Ok(PropKind::Color { default: rgb })
+            Ok((PropKind::Color { default: rgb }, None))
         }
         "number" => {
             // min, max, step and the default are the numeric attributes of a number property,
             // and every one of them goes through `numeric_attr` (#668).
-            let min = numeric_attr(meta, "min", 0.0, label, NumberRange::Finite)?;
-            let max = numeric_attr(meta, "max", 100.0, label, NumberRange::Finite)?;
-            let step = numeric_attr(meta, "step", 1.0, label, NumberRange::AboveZero)?;
-            let default = numeric_attr(meta, "default", min, label, NumberRange::Finite)?;
+            let min = numeric_attr(meta, "min", 0.0, label)?;
+            let max = numeric_attr(meta, "max", 100.0, label)?;
+            let mut step = numeric_attr(meta, "step", DEFAULT_STEP, label)?;
+            let default = numeric_attr(meta, "default", min, label)?;
             // The range is held to what `f64::clamp` accepts: it panics on a minimum above the
             // maximum. A property that cannot be clamped is ignored with a warning, like any
             // other part of the file the runtime cannot read.
@@ -690,12 +709,23 @@ fn property_kind(
                     "{label}: the minimum ({min}) is above the maximum ({max})"
                 )));
             }
-            Ok(PropKind::Number { min, max, step, default })
+            // The editor's slider divides by the step (zero gives NaN) and multiplies by it (a
+            // negative step moves the cap the wrong way). The property is kept, because a
+            // third-party file that ships `step="0"` should not lose its control, and the step
+            // becomes the one a missing attribute gets.
+            let mut note = None;
+            if step <= 0.0 {
+                note = Some(format!(
+                    "{label}: the step ({step}) is not above zero, so {DEFAULT_STEP} was used"
+                ));
+                step = DEFAULT_STEP;
+            }
+            Ok((PropKind::Number { min, max, step, default }, note))
         }
         "boolean" => {
             // SignalRGB writes booleans as "true" or "1".
             let default = matches!(default.to_ascii_lowercase().as_str(), "true" | "1");
-            Ok(PropKind::Bool { default })
+            Ok((PropKind::Bool { default }, None))
         }
         "combobox" | "list" | "select" => {
             let options: Vec<String> = meta
@@ -714,30 +744,21 @@ fn property_kind(
             } else {
                 options[0].clone()
             };
-            Ok(PropKind::Choice { options, default })
+            Ok((PropKind::Choice { options, default }, None))
         }
         "hue" => {
             // A hue's only numeric attribute is its default.
-            let default = numeric_attr(meta, "default", 0.0, label, NumberRange::Finite)?;
-            Ok(PropKind::Hue { default })
+            let default = numeric_attr(meta, "default", 0.0, label)?;
+            Ok((PropKind::Hue { default }, None))
         }
         "textfield" | "text" => {
             // A text field is a free-form string; the editor shows it as a choice with
             // the single current value.
-            Ok(PropKind::Choice { options: vec![default.clone()], default })
+            Ok((PropKind::Choice { options: vec![default.clone()], default }, None))
         }
         // An unknown type is treated as a text field rather than failing the load.
-        _ => Ok(PropKind::Choice { options: vec![default.clone()], default }),
+        _ => Ok((PropKind::Choice { options: vec![default.clone()], default }, None)),
     }
-}
-
-/// The range a numeric attribute of a property tag is allowed to take.
-#[derive(Debug, Clone, Copy)]
-enum NumberRange {
-    /// Any finite number.
-    Finite,
-    /// A finite number above zero.
-    AboveZero,
 }
 
 /// Reads one numeric attribute of a property tag, and refuses a value the runtime cannot use.
@@ -746,15 +767,12 @@ enum NumberRange {
 /// the finite test: `NaN`, `inf`, `-inf`, `Infinity` and a value that overflows to infinity all
 /// parse as numbers, and would otherwise reach the effect's globals, the API (where a NaN is
 /// serialised as `null`) and the editor's slider. A value that is not a number at all keeps the
-/// documented fallback, as it did before. A `step` must also be above zero: the editor's slider
-/// divides by it (zero gives NaN) and multiplies by it (a negative step moves the cap the wrong
-/// way).
+/// documented fallback, as it did before.
 fn numeric_attr(
     meta: &parse::MetaTag,
     name: &str,
     fallback: f64,
     label: &str,
-    range: NumberRange,
 ) -> Result<f64, HtmlError> {
     let value = match meta.attr(name).map(str::trim).filter(|text| !text.is_empty()) {
         None => return Ok(fallback),
@@ -766,11 +784,6 @@ fn numeric_attr(
     if !value.is_finite() {
         return Err(HtmlError::Parse(format!(
             "{label}: the {name} ({value}) must be finite"
-        )));
-    }
-    if matches!(range, NumberRange::AboveZero) && value <= 0.0 {
-        return Err(HtmlError::Parse(format!(
-            "{label}: the {name} ({value}) must be above zero"
         )));
     }
     Ok(value)
@@ -978,24 +991,27 @@ mod tests {
     /// BREAK: `property_kind` refuses a non-finite minimum, maximum or default for a `number`
     /// property (the #16 sibling), but a `hue` property's default and a `number` property's
     /// `step` take any parseable float. `default="NaN"` on a hue loads with no warning and
-    /// installs NaN in the effect; `step="NaN"` reaches the editor's slider. A `step` of zero
-    /// gives the slider NaN and a negative step moves it backwards, so both are refused too.
+    /// installs NaN in the effect; `step="NaN"` reaches the editor's slider.
     ///
     /// Every numeric attribute of a property tag is covered, with every spelling of a value
-    /// that is not a finite number, and each case names the property and the attribute.
+    /// that is not a finite number, and each case names the property and the attribute. A step
+    /// of zero or below is not this test: it is kept with the default step and a warning, in the
+    /// integration test `a_step_at_or_below_zero_keeps_the_property_with_the_default_step_and_a_warning`.
     #[test]
     fn break_a_non_finite_hue_default_or_step_loads_silently() {
         let meta = |attrs: &[(&str, &str)]| super::parse::MetaTag {
             attrs: attrs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect(),
         };
-        let refuse = |case: &str, kind: Result<super::PropKind, HtmlError>, wants: &str| {
+        let refuse = |case: &str,
+                      kind: Result<(super::PropKind, Option<String>), HtmlError>,
+                      wants: &str| {
             match kind {
                 Err(HtmlError::Parse(text)) => assert!(
                     text.contains(wants),
                     "{case}: refused for the wrong reason: {text}"
                 ),
                 Err(other) => panic!("{case}: unexpected error {other:?}"),
-                Ok(other) => panic!("{case}: accepted into the effect as {other:?}"),
+                Ok((other, _)) => panic!("{case}: accepted into the effect as {other:?}"),
             }
         };
         // NaN and the infinities, in the forms a file can write. `1e999` overflows to infinity
@@ -1026,24 +1042,6 @@ mod tests {
                     "must be finite",
                 );
             }
-        }
-        // The editor's slider divides by the step and multiplies by it: zero gives NaN and a
-        // negative step moves the cap the wrong way. Both are refused like a non-finite one.
-        for value in ["0", "-1", "-0.5"] {
-            let tag = meta(&[
-                ("property", "n"),
-                ("label", "N"),
-                ("type", "number"),
-                ("min", "0"),
-                ("max", "10"),
-                ("step", value),
-                ("default", "5"),
-            ]);
-            refuse(
-                &format!("N step={value}"),
-                super::property_kind(&tag, "N"),
-                "must be above zero",
-            );
         }
     }
 }

@@ -1274,8 +1274,9 @@ fn a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs() {
             "extra7",
             "must be finite",
         ),
-        // A hue's default and a number's step are numeric attributes too (#668). Zero breaks
-        // the editor's slider, which divides by the step and multiplies by it.
+        // A hue's default and a number's step are numeric attributes too (#668); a non-finite
+        // one drops the property. A step of zero or below is kept with the default step, in
+        // `a_step_at_or_below_zero_keeps_the_property_with_the_default_step_and_a_warning`.
         (
             r#"<meta property="extra8" label="Extra 8" type="hue" default="NaN" />"#,
             "extra8",
@@ -1285,11 +1286,6 @@ fn a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs() {
             r#"<meta property="extra9" label="Extra 9" type="number" min="0" max="10" step="inf" default="5" />"#,
             "extra9",
             "must be finite",
-        ),
-        (
-            r#"<meta property="extra10" label="Extra 10" type="number" min="0" max="10" step="0" default="5" />"#,
-            "extra10",
-            "must be above zero",
         ),
     ] {
         let effect = HtmlEffect::from_source("html:t", &with_recipe(tag), &Props::new())
@@ -1319,6 +1315,45 @@ fn a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs() {
             canvas.pixels.iter().any(|p| p.iter().any(|v| *v > 0.1)),
             "{tag}: the effect ran but painted nothing"
         );
+    }
+}
+
+#[test]
+fn a_step_at_or_below_zero_keeps_the_property_with_the_default_step_and_a_warning() {
+    // The editor's slider divides by the step and multiplies by it: zero gives NaN and a
+    // negative step moves the cap backwards. The property is kept with the same step a missing
+    // attribute gets, so a third-party file that ships `step="0"` keeps its control (#668).
+    for step in ["0", "-1"] {
+        let tag = format!(
+            r#"<meta property="n" label="N" type="number" min="2" max="9" step="{step}" default="4" />"#
+        );
+        let effect = HtmlEffect::from_source("html:t", &with_recipe(&tag), &Props::new())
+            .unwrap_or_else(|e| panic!("step={step}: the effect must load: {e}"));
+        let schema = effect.schema();
+        let def = schema
+            .properties
+            .iter()
+            .find(|property| property.key == "n")
+            .unwrap_or_else(|| panic!("step={step}: the property was dropped"));
+        match &def.kind {
+            PropKind::Number { min, max, step: used, default } => {
+                assert_eq!(
+                    (*min, *max, *used, *default),
+                    (2.0, 9.0, 1.0, 4.0),
+                    "step={step}: the range, the fallback step or the default changed"
+                );
+            }
+            other => panic!("step={step}: unexpected {other:?}"),
+        }
+        let warnings = effect.warnings();
+        assert_eq!(warnings.len(), 1, "step={step}: {warnings:?}");
+        let warning = &warnings[0];
+        for wants in ["n", "step", "not above zero", "1 was used"] {
+            assert!(
+                warning.contains(wants),
+                "step={step}: {wants:?} is not in {warning:?}"
+            );
+        }
     }
 }
 
