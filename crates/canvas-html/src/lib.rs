@@ -939,7 +939,7 @@ mod tests {
     /// `step` take any parseable float. `default="NaN"` on a hue loads with no warning and
     /// installs NaN in the effect; `step="NaN"` reaches the editor's slider.
     #[test]
-    #[ignore = "break: a hue default of NaN and a number step of NaN load with no warning; issue to be filed"]
+    #[ignore = "break: a hue default of NaN and a number step of NaN load with no warning; #668"]
     fn break_a_non_finite_hue_default_or_step_loads_silently() {
         let meta = |attrs: &[(&str, &str)]| super::parse::MetaTag {
             attrs: attrs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect(),

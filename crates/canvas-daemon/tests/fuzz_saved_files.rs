@@ -10,7 +10,7 @@
 //!   and `read_bundle`.
 //!
 //! The property through the loaders: the load returns, never panics, and a file it could not use
-//! is never written over — its bytes are still there, or a `.corrupt` copy exists. A file that
+//! is never written over â€” its bytes are still there, or a `.corrupt` copy exists. A file that
 //! *did* parse may be repaired in place (scenes, lights); that is the only rewrite allowed.
 
 use canvas_daemon::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
@@ -71,14 +71,18 @@ impl Rng {
     }
 }
 
-fn probe(seed: u64, input: &[u8], case: impl FnOnce(&[u8])) {
-    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(input))) {
+fn probe(seed: u64, case: usize, input: &[u8], f: impl FnOnce(&[u8])) {
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(input))) {
         let message = payload
             .downcast_ref::<&str>()
             .map(|s| (*s).to_string())
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "a panic with no text".into());
-        panic!("fuzz case panicked: seed {seed:#x}, {} bytes: {message}", input.len());
+        panic!(
+            "fuzz case panicked: seed {seed:#x}, case {case}, {} bytes: {message}\ninput: {}",
+            input.len(),
+            hex(input)
+        );
     }
 }
 
@@ -127,17 +131,21 @@ impl Drop for Home {
     }
 }
 
-/// Whether a `.corrupt` copy of `file` sits beside it (the loader names it `<file>.<stamp>.corrupt`).
-fn kept_aside(home: &Path, file: &str) -> bool {
-    std::fs::read_dir(home).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.starts_with(&format!("{file}.")) && name.ends_with(".corrupt")
-        })
+/// A `.corrupt` copy of `file` whose bytes are exactly `bytes`, if one exists. The loader names
+/// the copy `<file>.<stamp>.corrupt` (`storage.rs:420-429`), so a copy from an earlier case can
+/// never stand in for this one.
+fn copy_holding(home: &Path, file: &str, bytes: &[u8]) -> Option<String> {
+    std::fs::read_dir(home).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with(&format!("{file}.")) && name.ends_with(".corrupt")) {
+            return None;
+        }
+        (std::fs::read(entry.path()).ok().as_deref() == Some(bytes)).then_some(name)
     })
 }
 
-/// Drops the `.corrupt` copies the last few cases made, so every scan stays small.
+/// Drops the `.corrupt` copies the last case made. Every case purges first, so the only copy a
+/// check can see is one this case made; a stale copy is never proof.
 fn purge_copies(home: &Path) {
     if let Ok(entries) = std::fs::read_dir(home) {
         for entry in entries.flatten() {
@@ -146,6 +154,44 @@ fn purge_copies(home: &Path) {
             }
         }
     }
+}
+
+/// The property every load keeps, checked by bytes: a file the loader could not parse holds
+/// exactly its input bytes, or (only for the store's documented copy-aside rule:
+/// `storage.rs:216-222`, docs/bug-classes.md #626/#627/#637/#640) a `.corrupt` copy holds
+/// exactly this case's bytes. A file that parsed may be repaired in place only where its loader
+/// documents one (`may_repair`: scenes and lights).
+fn check_file(home: &Path, file: &str, bytes: &[u8], may_repair: bool, case: usize) {
+    let parsed = parses(file, bytes);
+    if parsed && may_repair {
+        return;
+    }
+    let path = home.join(file);
+    let after = std::fs::read(&path).ok();
+    if after.as_deref() == Some(bytes) {
+        return;
+    }
+    if !parsed {
+        if let Some(copy) = copy_holding(home, file, bytes) {
+            let _ = copy;
+            return;
+        }
+    }
+    let listing: Vec<String> = std::fs::read_dir(home)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    panic!(
+        "case {case}: {file}: a load changed or removed a file it could not parse ({} bytes{})\ninput: {}\nafter: {}\nlisting: {listing:?}",
+        bytes.len(),
+        if parsed { ", though the parser accepts it" } else { "" },
+        hex(bytes),
+        after.as_deref().map_or_else(|| "<absent>".to_string(), hex),
+    );
 }
 
 fn json<T: serde::Serialize>(value: &T) -> Vec<u8> {
@@ -213,7 +259,7 @@ fn every_mutation_of_a_saved_file_parses_without_panicking() {
     let case = Cell::new(0usize);
     let lights = empty_lights();
     let run = |file: &str, bytes: &[u8]| {
-        probe(0x6430_3F00, bytes, |input| {
+        probe(0x6430_3F00, case.get(), bytes, |input| {
             let text = std::str::from_utf8(input).ok();
             match file {
                 CONFIG_FILE => {
@@ -306,12 +352,13 @@ fn every_mutation_of_a_saved_file_parses_without_panicking() {
 
 // ------------------------------------------------------------- the real loaders, on a temp home
 
-/// Runs one file case through `Store::load_from`: write, load, then assert the file was not
-/// written over unless the loader could use it.
+/// Runs one file case through `Store::load_from`: write the bytes exactly, load, then assert the
+/// file was not written over unless the loader could use it.
 ///
-/// The file is kept open and rewritten in place, padded to one length with spaces: a fresh
-/// `fs::write` of a new shape costs about a millisecond here (a scan of the new file), and the
-/// sampled cases still have to fit in seconds. Trailing spaces mean nothing to either parser.
+/// A shape that comes through a `Writer` is rewritten in place (seek, write, truncate): a fresh
+/// `fs::write` of a new shape costs about a millisecond here, and the sampled cases still have to
+/// fit in seconds. The file's length is the shape's exact length, never padded, so every check is
+/// a byte comparison.
 struct Cases {
     home: Home,
     cases: usize,
@@ -322,71 +369,46 @@ impl Cases {
         Self { home: Home::new(tag), cases: 0 }
     }
 
-    fn check(&mut self, file: &str, bytes: &[u8], _cap: usize, may_repair: bool) {
-        // A shape is written exactly, not padded: the loaders that leave a file alone are
-        // compared byte for byte.
-        std::fs::write(self.home.path().join(file), bytes).unwrap();
-        probe(0x6430_4000, bytes, |_| {
+    /// Purges the last case's copies, writes `bytes` exactly, and runs `load`, so every case
+    /// starts from one file and no `.corrupt` copy.
+    fn prepare(&mut self, file: &str, write: impl FnOnce(&Path)) {
+        purge_copies(self.home.path());
+        write(&self.home.path().join(file));
+    }
+
+    fn finish(&mut self, file: &str, bytes: &[u8], may_repair: bool) {
+        check_file(self.home.path(), file, bytes, may_repair, self.cases);
+        self.cases += 1;
+    }
+
+    fn check(&mut self, file: &str, bytes: &[u8], may_repair: bool) {
+        self.prepare(file, |path| std::fs::write(path, bytes).unwrap());
+        let case = self.cases;
+        probe(0x6430_4000, case, bytes, |_| {
             let _ = Store::load_from(self.home.path());
         });
-        let path = self.home.path().join(file);
-        let after = if may_repair { std::fs::read(&path).ok() } else { None };
-        let unchanged = if may_repair { after.as_deref() == Some(bytes) } else { path.exists() };
-        if !unchanged {
-            let listing: Vec<String> = std::fs::read_dir(self.home.path())
-                .map(|entries| {
-                    entries
-                        .flatten()
-                        .map(|e| e.file_name().to_string_lossy().into_owned())
-                        .collect()
-                })
-                .unwrap_or_default();
-            assert!(
-                kept_aside(self.home.path(), file) || parses(file, bytes),
-                "{file}: a load changed or removed a file it could not parse ({} bytes): {}\nlisting: {listing:?}",
-                bytes.len(),
-                hex(bytes)
-            );
-        }
-        self.cases += 1;
-        if self.cases.is_multiple_of(64) {
-            purge_copies(self.home.path());
-        }
+        self.finish(file, bytes, may_repair);
     }
 
     fn run_with(&mut self, file: &str, bytes: &[u8], writer: &mut Writer, may_repair: bool) {
-        writer.put(bytes);
-        probe(0x6430_4000, bytes, |_| {
+        // A repair saves over the file through a temp file and a rename, and a quarantine moves
+        // it out from under the handle: take the path again before every case.
+        writer.reopen();
+        self.prepare(file, |_| writer.put(bytes));
+        let case = self.cases;
+        probe(0x6430_4000, case, bytes, |_| {
             let _ = Store::load_from(self.home.path());
         });
-        if may_repair {
-            // A repair saves over the file through a temp file and a rename, which leaves the
-            // open handle on the old file; the next case must write the path it now names.
-            writer.reopen();
-        }
-        let path = self.home.path().join(file);
-        let after = if may_repair { std::fs::read(&path).ok() } else { None };
-        let unchanged = if may_repair { after.as_deref() == Some(bytes) } else { path.exists() };
-        if !unchanged {
-            let listing: Vec<String> = std::fs::read_dir(self.home.path())
-                .map(|entries| {
-                    entries
-                        .flatten()
-                        .map(|e| e.file_name().to_string_lossy().into_owned())
-                        .collect()
-                })
-                .unwrap_or_default();
-            assert!(
-                kept_aside(self.home.path(), file) || parses(file, bytes),
-                "{file}: a load changed or removed a file it could not parse ({} bytes): {}\nlisting: {listing:?}",
-                bytes.len(),
-                hex(bytes)
-            );
-        }
-        self.cases += 1;
-        if self.cases.is_multiple_of(64) {
-            purge_copies(self.home.path());
-        }
+        self.finish(file, bytes, may_repair);
+    }
+
+    /// The same exact-bytes case for a loader that is not the store (stacks, patterns).
+    fn check_store(&mut self, file: &str, bytes: &[u8], writer: &mut Writer, load: impl FnOnce(&Path)) {
+        writer.reopen();
+        self.prepare(file, |_| writer.put(bytes));
+        let case = self.cases;
+        probe(0x6430_4001, case, bytes, |_| load(self.home.path()));
+        self.finish(file, bytes, false);
     }
 }
 
@@ -400,7 +422,7 @@ fn hex(bytes: &[u8]) -> String {
     }
 }
 
-/// One file kept open and rewritten in place, padded with spaces to the widest case.
+/// One file kept open and rewritten in place, at each case's exact length.
 struct Writer {
     path: PathBuf,
     file: std::fs::File,
@@ -428,10 +450,10 @@ impl Writer {
         if !self.path.exists() {
             self.file = Self::open(&self.path);
         }
-        let mut padded = bytes.to_vec();
-        padded.resize(self.cap, b' ');
         self.file.seek(SeekFrom::Start(0)).unwrap();
-        self.file.write_all(&padded).unwrap();
+        self.file.write_all(bytes).unwrap();
+        // The exact length: a shorter shape leaves no tail from the case before it.
+        self.file.set_len(bytes.len() as u64).unwrap();
     }
 }
 
@@ -442,12 +464,13 @@ fn through_the_loader(cases: &mut Cases, file: &str, base: &[u8], may_repair: bo
     let cap = base.len().max(1);
     let mut writer = Writer::new(cases.home.path().join(file), cap);
     let mut run = |bytes: &[u8]| cases.run_with(file, bytes, &mut writer, may_repair);
-    // Every truncation (the case that cuts each field), then flips every 16th byte and a few
-    // random bytes: the full flip set runs in memory in the test above.
-    sampled(base, 1, 16, &mut run);
+    // Every third truncation, flips every 32nd byte and four random shapes per seed: the full set
+    // (every truncation, every bit flip) runs in memory in the test above, and each loader case
+    // costs a real write, so this sample keeps every test under two seconds.
+    sampled(base, 3, 32, &mut run);
     for seed in SEEDS {
         let mut rng = Rng::new(seed);
-        for _ in 0..5 {
+        for _ in 0..4 {
             let len = rng.len().min(cap);
             let bytes = rng.bytes(len);
             run(&bytes);
@@ -463,10 +486,10 @@ fn config_toml_load_never_panics_or_overwrites() {
     let base = valid_file(CONFIG_FILE);
     through_the_loader(&mut cases, CONFIG_FILE, &base, false);
     for shape in toml_shapes(&base) {
-        cases.check(CONFIG_FILE, &shape, shape.len().max(base.len()), false);
+        cases.check(CONFIG_FILE, &shape, false);
     }
     println!("config load cases: {}", cases.cases);
-    assert!(cases.cases > 400, "{} config cases ran", cases.cases);
+    assert!(cases.cases > 200, "{} config cases ran", cases.cases);
 }
 
 /// `layouts.json`, `lights.json` and `scenes.json`: the files whose load does work beyond parsing
@@ -481,7 +504,7 @@ fn scenes_and_lights_load_never_panic_or_overwrite() {
         through_the_loader(&mut cases, file, &base, may_repair);
     }
     println!("scenes load cases: {}", cases.cases);
-    assert!(cases.cases > 300, "{} scenes cases ran", cases.cases);
+    assert!(cases.cases > 200, "{} scenes cases ran", cases.cases);
 }
 
 /// `zones.json`, `effects.json`, `displays.json` and `peripherals.json`: the small documents.
@@ -493,7 +516,7 @@ fn simple_store_files_load_never_panic_or_overwrite() {
         through_the_loader(&mut cases, file, &base, false);
     }
     println!("simple load cases: {}", cases.cases);
-    assert!(cases.cases > 400, "{} simple cases ran", cases.cases);
+    assert!(cases.cases > 180, "{} simple cases ran", cases.cases);
 }
 
 /// The text shapes every JSON file can take: the schema at 0, 2 and both ends of u32, a BOM,
@@ -508,19 +531,18 @@ fn store_text_shapes_never_panic_or_overwrite() {
     ] {
         let base = valid_file(file);
         for shape in json_shapes(&base) {
-            cases.check(file, &shape, shape.len().max(base.len()), true);
+            // Only the scenes and lights loaders document a repair of a file that parsed.
+            cases.check(file, &shape, matches!(file, LIGHTS_FILE | SCENES_FILE));
         }
     }
     cases.check(
         SCENES_FILE,
         br#"{"schema_version":1,"active":"nope","scenes":[]}"#,
-        64,
         true,
     );
     cases.check(
         LIGHTS_FILE,
         br#"{"schema_version":1,"lights":[{"id":"openrgb:board#z0","device_id":"openrgb:board","zone_index":0,"arrangement":"strip"}],"chains":[]}"#,
-        256,
         true,
     );
     println!("shape load cases: {}", cases.cases);
@@ -605,27 +627,19 @@ fn stack_and_pattern_reload_never_panic_or_overwrite() {
         let cap = base.len().max(1);
         let mut writer = Writer::new(cases.home.path().join(file), cap);
         let mut run = |bytes: &[u8]| {
-            writer.put(bytes);
-            probe(0x6430_4001, bytes, |_| match file {
-                STACKS_FILE => Stacks::new(cases.home.path()).reload_with(&KnownEffects::default()),
-                PATTERNS_FILE => Patterns::new(cases.home.path()).reload(),
+            cases.check_store(file, bytes, &mut writer, |home| match file {
+                STACKS_FILE => Stacks::new(home).reload_with(&KnownEffects::default()),
+                PATTERNS_FILE => Patterns::new(home).reload(),
                 other => panic!("no store for {other}"),
             });
-            if !cases.home.path().join(file).exists() {
-                assert!(
-                    kept_aside(cases.home.path(), file),
-                    "{file}: a load moved a file it did not quarantine"
-                );
-            }
-            cases.cases += 1;
-            if cases.cases.is_multiple_of(64) {
-                purge_copies(cases.home.path());
-            }
         };
-        sampled(&base, 1, 16, &mut run);
+        // Every third truncation, flips every 96th byte and two random shapes per seed: the full
+        // set runs in memory in the test above, and this is the case set that must stay under two
+        // seconds.
+        sampled(&base, 3, 96, &mut run);
         for seed in SEEDS {
             let mut rng = Rng::new(seed);
-            for _ in 0..10 {
+            for _ in 0..2 {
                 let len = rng.len().min(cap);
                 let bytes = rng.bytes(len);
                 run(&bytes);
@@ -633,7 +647,7 @@ fn stack_and_pattern_reload_never_panic_or_overwrite() {
         }
     }
     println!("stack/pattern load cases: {}", cases.cases);
-    assert!(cases.cases > 200, "{} store cases ran", cases.cases);
+    assert!(cases.cases > 180, "{} store cases ran", cases.cases);
 }
 
 /// The config import reader: `read_bundle` parses a JSON file and validates every part.
@@ -665,10 +679,17 @@ fn bundle_import_reader_never_panics() {
     let cases = std::cell::Cell::new(0usize);
     let mut run = |bytes: &[u8]| {
         writer.put(bytes);
-        probe(0x6430_4002, bytes, |_| {
+        let case = cases.get();
+        probe(0x6430_4002, case, bytes, |_| {
             let _ = read_bundle(&path);
         });
-        cases.set(cases.get() + 1);
+        // The bundle reader only reads: its input file holds exactly the bytes it was given.
+        assert_eq!(
+            std::fs::read(&path).ok().as_deref(),
+            Some(bytes),
+            "case {case}: read_bundle changed its input"
+        );
+        cases.set(case + 1);
     };
     // Every fourth truncation, flips every 64th byte, random bytes: the component files are
     // fuzzed on their own, this is the reader over them.
@@ -706,9 +727,15 @@ fn bundle_import_reader_never_panics() {
         format!("{{\"schema_version\":1,\"future\":{}}}", "[".repeat(10_000)),
     ] {
         std::fs::write(&path, &shape).unwrap();
-        probe(0x6430_4003, shape.as_bytes(), |_| {
+        probe(0x6430_4003, cases.get(), shape.as_bytes(), |_| {
             let _ = read_bundle(&path);
         });
+        assert_eq!(
+            std::fs::read(&path).ok().as_deref(),
+            Some(shape.as_bytes()),
+            "read_bundle changed its input"
+        );
+        cases.set(cases.get() + 1);
     }
     println!("bundle cases: {}", cases.get());
 }

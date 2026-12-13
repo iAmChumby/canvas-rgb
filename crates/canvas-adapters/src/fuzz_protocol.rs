@@ -12,6 +12,77 @@ use crate::protocol::{
 };
 use canvas_proto::Rgb8;
 
+// ------------------------------------------------- an allocation watch for the hostile lengths
+//
+// The OpenRGB size field and controller count are the other numbers a server chooses for us. The
+// decoders refuse them before reading further, and this watch proves nothing sizes from them: the
+// largest single request this thread makes while a decode runs stays small. It is thread-local
+// because the lib test binary runs the other tests in parallel.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct Counting;
+
+thread_local! {
+    static WATCHING: Cell<bool> = const { Cell::new(false) };
+    static LARGEST: Cell<usize> = const { Cell::new(0) };
+}
+
+impl Counting {
+    fn note(size: usize) {
+        if WATCHING.try_with(Cell::get).unwrap_or(false) {
+            let _ = LARGEST.try_with(|largest| largest.set(largest.get().max(size)));
+        }
+    }
+}
+
+// It records the request and hands it to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        Self::note(layout.size());
+        System.alloc(layout)
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        Self::note(layout.size());
+        System.alloc_zeroed(layout)
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        Self::note(new_size);
+        System.realloc(ptr, layout, new_size)
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        System.dealloc(ptr, layout)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+struct Watch;
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = WATCHING.try_with(|watching| watching.set(false));
+    }
+}
+
+/// The largest single allocation this thread made while `case` ran.
+fn largest_during(case: impl FnOnce()) -> usize {
+    LARGEST.with(|largest| largest.set(0));
+    WATCHING.with(|watching| watching.set(true));
+    let watch = Watch;
+    case();
+    drop(watch);
+    LARGEST.with(Cell::get)
+}
+
+/// A decode may not ask for a kilobyte of memory more than a small payload needs.
+const ALLOCATION_BOUND: usize = 1024 * 1024;
+
 /// A valid controller-data payload for `version`: one mode, one zone (a matrix and a segment),
 /// two LEDs, colours and the protocol 6 tail, so every field of the layout is reachable.
 fn wire(version: u32) -> Vec<u8> {
@@ -97,6 +168,61 @@ fn openrgb_controller_data_never_panics() {
     }
     println!("openrgb controller cases: {cases}");
     assert!(cases > 10_000, "{cases} cases ran");
+}
+
+/// The OpenRGB size field and controller count at 4 GiB through the full decoders: each is
+/// refused by its own check before anything is sized from it, and the allocator watch proves no
+/// request near the untrusted number was made.
+///
+/// - `WireController::decode` refuses a size that is not the payload's own length
+///   (`protocol.rs:250-254`), so a 4 GiB claim on a short payload is an error.
+/// - `decode_controller_count` at protocol 6 refuses a count whose id list cannot fit the payload
+///   (`protocol.rs:205-209`); at protocol 5 the reply carries no list, so the count is a number
+///   and no ids are read (`protocol.rs:204`).
+#[test]
+fn extreme_openrgb_lengths_are_refused_without_allocating_for_them() {
+    let mut cases = 0usize;
+    for advertised in [u32::MAX, u32::MAX - 1, 1 << 20] {
+        let mut payload = advertised.to_le_bytes().to_vec();
+        payload.extend_from_slice(&[0u8; 8]);
+        for version in [4u32, 5, 6] {
+            let largest = largest_during(|| {
+                let _ = WireController::decode(&payload, version);
+            });
+            assert!(
+                largest < ALLOCATION_BOUND,
+                "a {advertised}-byte OpenRGB size at protocol {version} made a {largest}-byte allocation"
+            );
+            assert!(
+                WireController::decode(&payload, version).is_err(),
+                "a {advertised}-byte size on a {} byte payload must be refused",
+                payload.len()
+            );
+            cases += 1;
+        }
+    }
+    for count in [u32::MAX, u32::MAX - 1, 1 << 20] {
+        let mut payload = count.to_le_bytes().to_vec();
+        payload.extend_from_slice(&[0u8; 4]);
+        let largest = largest_during(|| {
+            let _ = decode_controller_count(&payload, 6);
+        });
+        assert!(
+            largest < ALLOCATION_BOUND,
+            "a count of {count} made a {largest}-byte allocation"
+        );
+        assert!(
+            decode_controller_count(&payload, 6).is_err(),
+            "a count of {count} that cannot fit its id list must be refused"
+        );
+        let pre_events = decode_controller_count(&payload, 5);
+        assert!(
+            matches!(pre_events, Ok((got, ref ids)) if got == count && ids.is_empty()),
+            "protocol 5 carries no id list, got {pre_events:?}"
+        );
+        cases += 2;
+    }
+    println!("extreme OpenRGB length cases: {cases}");
 }
 
 /// The controller-count reply: a count that promises more ids than the payload holds must be

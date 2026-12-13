@@ -597,7 +597,7 @@ mod fuzz {
     /// Minimal failing input: three `<title></title>` tags (45 bytes, 90 scanned against a
     /// linear 45). The fix caches one lowercase copy (or searches case-insensitively without one).
     #[test]
-    #[ignore = "break: the scanner copies the whole file once per <title>/<script> tag; issue to be filed"]
+    #[ignore = "break: the scanner copies the whole file once per <title>/<script> tag; #667"]
     fn break_every_tag_lowercases_the_whole_file() {
         let html = "<title></title>".repeat(64);
         scan_work::take();
