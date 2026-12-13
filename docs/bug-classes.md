@@ -628,23 +628,27 @@ holds the thread that loads it. The work is measured in bytes read, never by the
   the whole file to find one `</title>` or `</script>` tag, once per tag
   (`crates/canvas-html/src/parse.rs`, `read_text_until` and `skip_past_close`). A file of tags at
   the 1 MiB import cap (`EFFECT_IMPORT_MAX_BYTES`) stalls the import past the editor's 60 s
-  deadline and holds the daemon's blocking load thread. Fixed: the close tag is found by one
-  forward, case-insensitive byte search from the scanner's current position; a tag's close is
-  consumed once and the read returns where the next scan starts; the duplicate skip pass is gone.
-  The fuzz test (`parse::fuzz::break_every_tag_lowercases_the_whole_file`) counts bytes examined
-  (and copied) and fails when a search begins behind an earlier one: 64 empty titles, 10,000
-  script pairs, an unclosed script with 100 KiB behind it, and mixed-case tags each stay within
-  four times the file length. `parse::tests::bundled_effects_parse_to_the_same_shape` pins the
-  title, property names and script count of every bundled effect.
-- **The rule:** a search inside a loop over an input's elements starts where the last one
-  stopped. A size cap is a budget for one pass, not for one element.
+  deadline and holds the daemon's blocking load thread. Fixed: the positions of every `</title`,
+  every `</script` and every `>` are collected in one pass over the file at the start of the parse
+  (`CloseTags`), and the two reads binary-search that index. The scan position keeps main's exact
+  rules (a title does not move it), so the parsed result is unchanged as well as the work. The
+  fuzz test (`parse::fuzz::break_every_tag_lowercases_the_whole_file`) counts bytes examined by
+  the index and fails when a lookup begins behind an earlier one: 64 empty titles, 10,000 script
+  pairs, an unclosed script with 100 KiB behind it, mixed-case tags, 64 titles with one close at
+  the end, and 10,000 unclosed titles or scripts each stay within four times the file length.
+  `parse::fuzz::the_scanner_matches_main_for_every_input` compares the branch with a copy of
+  main's old scanner for the review's three inputs, the whole fuzz corpus, every effect file in
+  the repo and the close-tag shapes; `parse::tests::bundled_effects_parse_to_the_same_shape` pins
+  the title, property names and script count of every bundled effect.
+- **The rule:** a scan collects what every element needs in one pass, or each search starts where
+  the last one stopped. A size cap is a budget for one pass, not for one element.
 - Sibling search (#667, `crates/canvas-html/src` and `crates/canvas-daemon/src/user_effects.rs`):
   - `parse.rs` `MetaTag::attr` and `tag_name`: a `find` and a `to_ascii_lowercase` over one tag's
     own bytes, with a fixed number of lookups per tag: linear in the tag. Left.
   - `parse.rs` `find_tag_end`, `parse_attrs` and `find_sub` (comments): one scan over one tag or
     one comment, and the outer loop resumes past it: linear in the file. Left.
-  - `parse.rs` `read_text_until` and `skip_past_close`: the bug; fixed as above, and the second
-    pass is removed.
+  - `parse.rs` `read_text_until` and `skip_past_close`: the bug; fixed as above, with the close
+    positions indexed once and searched by binary search.
   - `lib.rs` `property_kind`'s per-attribute `to_ascii_lowercase` and `split`: one pass over one
     attribute: linear in the tag. Left.
   - `lib.rs` `thumbnail_recipe`: `properties.iter().find` for each `key=value` pair in the
