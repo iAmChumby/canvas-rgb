@@ -116,17 +116,18 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | axum | rust, prod | 0.8.9 | MIT | approved (baseline 2026-11-05) |
 | base64 | rust, prod | 0.23.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | bytes | rust, prod | 1.12.1 | MIT | approved (baseline 2026-11-05) |
-| canvas-adapters | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-client | rust, prod | 0.17.0 | Apache-2.0 | approved (2026-11-06) |
-| canvas-diag | rust, prod | 0.20.0 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
-| canvas-core | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-effects | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-html | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-proto | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-adapters | rust, prod | 0.21.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-client | rust, prod | 0.21.2 | Apache-2.0 | approved (2026-11-06) |
+| canvas-core | rust, prod | 0.21.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-diag | rust, prod | 0.21.2 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
+| canvas-effects | rust, prod | 0.21.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-html | rust, prod | 0.21.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-proto | rust, prod | 0.21.2 | Apache-2.0 | approved (baseline 2026-11-05) |
 | clap | rust, prod | 4.6.7 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | futures-util | rust, prod | 0.3.34 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | gif | rust, prod | 0.14.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | hidapi | rust, prod | 2.6.7 | MIT | approved (baseline 2026-11-05) |
+| hyper-util | rust, prod | 0.1.21 | MIT | approved (2026-12-13) |
 | libloading | rust, prod | 0.9.1 | ISC | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | minisign-verify | rust, prod | 0.3.0 | MIT | approved (baseline 2026-11-05) |
 | png | rust, prod | 0.18.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
@@ -136,7 +137,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | rustfft | rust, prod | 6.4.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | semver | rust, prod | 1.0.28 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | serde | rust, prod | 1.0.229 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| serde_json | rust, prod | 1.0.154 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| serde_json | rust, prod | 1.0.157 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | tauri | rust, prod | 2.12.5 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | tauri-build | rust, prod | 2.7.4 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | tauri-plugin-opener | rust, prod | 2.7.3 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
@@ -154,7 +155,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | tracing-subscriber | rust, prod | 0.3.23 | MIT | approved (baseline 2026-11-05) |
 | ts-rs | rust, prod | 12.0.1 | MIT | approved (baseline 2026-11-05) |
 | ureq | rust, prod | 3.5.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| url | rust, prod | 2.5.8 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| url | rust, prod | 2.5.9 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | webview2-com | rust, prod | 0.39.1 | MIT | approved (2026-12-13, pinned to the version wry resolves; move the pin and wry together on every tauri/wry bump) |
 | windows | rust, prod | 0.62.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-core | rust, prod | 0.62.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |

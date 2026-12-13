@@ -577,6 +577,7 @@ dependencies = [
  "clap",
  "futures-util",
  "gif",
+ "hyper-util",
  "png",
  "rand 0.10.5",
  "rustfft",

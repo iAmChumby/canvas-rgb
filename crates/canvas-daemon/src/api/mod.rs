@@ -21,6 +21,7 @@ pub mod preview;
 pub mod safe_start;
 pub mod scenes;
 pub mod scrub_errors;
+pub mod serve;
 pub mod settings;
 pub mod stack_preview;
 pub mod stacks;
