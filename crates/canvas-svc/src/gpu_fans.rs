@@ -92,17 +92,9 @@ impl NvmlFans {
     /// Loads NVML, initialises it and opens GPU 0. A missing driver, a missing entry point or a
     /// GPU with no fans is an `Err`, never a panic.
     pub fn open() -> io::Result<Self> {
-        // SAFETY: loading a DLL runs its initialiser; `nvml.dll` is the NVIDIA driver library.
-        // Only from System32 (where the NVIDIA driver installs it), never the DLL search path:
-        // this runs as LocalSystem, and a PATH directory may be user-writable.
-        let library: libloading::Library = unsafe {
-            libloading::os::windows::Library::load_with_flags(
-                "nvml.dll",
-                libloading::os::windows::LOAD_LIBRARY_SEARCH_SYSTEM32,
-            )
-        }
-        .map_err(|e| unavailable("load", e))?
-        .into();
+        // The load's name and flags live in `crate::nvml_load`: System32 only, never the DLL
+        // search path (this runs as LocalSystem, and a PATH directory may be user-writable).
+        let library: libloading::Library = crate::nvml_load::load_nvml().map_err(|e| unavailable("load", e))?;
         // SAFETY: each symbol is looked up under its documented name and the signature from
         // nvml.h; the copied function pointers are used only while `library` is alive.
         let (init, handle, num_fans, get_speed, get_target, get_policy, set_speed, set_default, get_threshold, shutdown) = unsafe {
