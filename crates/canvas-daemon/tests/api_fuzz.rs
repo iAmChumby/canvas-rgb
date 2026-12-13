@@ -5,17 +5,23 @@
 //! `%ProgramData%` or real device is touched: `CANVAS_RGB_HOME` moves every daemon path root
 //! into the temporary tree for the whole test.
 //!
-//! Per route: a missing, malformed, wrong-typed, oversized and non-finite body; a wrong method;
-//! a missing and a wrong token; and hostile path ids and names (separators, `..`, drive letters,
-//! `\\?\`, device names, trailing dots and spaces, 300 characters, encoded forms), generated
-//! from the one seed below. Concurrency: the same write twice and two conflicting writes that
-//! name a `rev`.
+//! Per route: a missing, malformed, wrong-typed, oversized and non-finite body, invalid UTF-8,
+//! duplicate fields and unknown fields; a wrong method; a missing and a wrong token; and hostile
+//! path ids and names (separators, `..`, drive letters, `\\?\`, device names, trailing dots and
+//! spaces, 300 characters, encoded forms), generated from the one seed below. Every hostile id
+//! and odd body pins its exact expected status in the route table, so a 2xx on an input the route
+//! exists to refuse is a failure, not a pass (#654). Concurrency runs on a multi-thread runtime,
+//! two `tokio::spawn`ed requests released by a barrier, 50 rounds, with the exact combined
+//! outcome asserted each time.
 //!
 //! The property every answer must keep: the request finishes (a hang guard, never a verdict), a
 //! handler panic or a 500 is a break, every refusal is the API's error shape (an axum extractor
-//! rejection may be its own plain text), no file lands outside the temporary home, and the
-//! store loads cleanly afterwards with the seeded data still in it. The table's size is checked
-//! against the router source, so a route added without a row here fails the coverage test.
+//! rejection may be its own plain text), no file lands inside the harness folder outside the
+//! temporary home, no entry of the harness folder's parent (a private temp root) changes outside
+//! the harness folder, and the store loads cleanly afterwards with the seeded data still in it. A
+//! path a store builds from an id is asserted to stay under the temporary home. The table's size
+//! is checked against the router source, so a route added without a row here fails the coverage
+//! test.
 
 mod common;
 
@@ -69,15 +75,225 @@ impl Rng {
     }
 }
 
-/// What a handler reads from the request body.
-#[derive(Clone, Copy, PartialEq)]
+/// What a handler reads from the request body, and what every body shape must answer. The
+/// variant is the expectation, so a route added without one fails to compile, and a route whose
+/// handler changes its serde shape has to change this line in the same place.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum BodyKind {
-    /// No body: an accidental one is ignored.
+    /// No body: one is sent to prove the handler ignores it; the status is the route's own.
     None,
-    /// A typed `Json<T>` extractor.
-    Json,
-    /// Bytes the handler parses itself.
+    /// `Json<T>` with a required field: a parse error is 400, a shape error 422.
+    JsonStrict,
+    /// `Json<T>` with only optional fields: `{}` is a valid no-op, unknown fields are ignored.
+    JsonOptional,
+    /// `Json<T>` where every field defaults: `{}` and `[]` are the empty write.
+    JsonDefaults,
+    /// `Json<SceneCreate>`: a required `name` reads the separators case as a scene name.
+    JsonNamed,
+    /// `Json<FanProfileName>`: a required `name`; the service refuses a profile it lacks.
+    JsonProfileName,
+    /// `Json<SceneActivePut>`: a required `id`; the separators case names a scene that is absent.
+    JsonIdString,
+    /// `Json<Props>` behind an id: `{}` is a valid props map, then the id is looked up.
+    JsonPropsId,
+    /// `Json<Props>` that the handler refuses: `{}` is a valid props map but the route says no.
+    JsonProps,
+    /// `Json<serde_json::Value>`: the JSON parses, then the handler refuses every odd shape.
+    JsonValue,
+    /// `Json<T>` with only optional fields, then the id is looked up.
+    JsonOptionalId,
+    /// `Json<T>` with every field defaulted, then the id is looked up.
+    JsonDefaultsId,
+    /// Bytes the handler parses itself as a typed document; a parse error is the API's 422.
     Raw,
+    /// Bytes the handler parses itself; every odd body is a 422.
+    RawStrict,
+}
+
+/// The body shapes every body-reading route is sent, in the order [`body_cases`] builds them.
+/// A shape is pinned per kind in [`BodyKind::expected`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BodyCase {
+    Empty,
+    Truncated,
+    EmptyObject,
+    EmptyArray,
+    String,
+    Number,
+    Null,
+    OneMegabyteString,
+    HundredThousandArray,
+    Numbers,
+    NonFinite,
+    SeparatorsAndNul,
+    Deep,
+    InvalidUtf8,
+    TruncatedUtf8,
+    DuplicateFields,
+    UnknownFields,
+}
+
+impl BodyCase {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Truncated => "truncated",
+            Self::EmptyObject => "empty-object",
+            Self::EmptyArray => "empty-array",
+            Self::String => "string",
+            Self::Number => "number",
+            Self::Null => "null",
+            Self::OneMegabyteString => "one-megabyte-string",
+            Self::HundredThousandArray => "hundred-thousand-array",
+            Self::Numbers => "numbers",
+            Self::NonFinite => "non-finite",
+            Self::SeparatorsAndNul => "separators-and-nul",
+            Self::Deep => "deep",
+            Self::InvalidUtf8 => "invalid-utf8",
+            Self::TruncatedUtf8 => "truncated-utf8",
+            Self::DuplicateFields => "duplicate-fields",
+            Self::UnknownFields => "unknown-fields",
+        }
+    }
+}
+
+impl BodyKind {
+    /// The exact status this kind answers for `case`. Every 2xx here is a body that is valid for
+    /// the route: it says why in a comment. Everything else is 400 (a JSON parse error), 422 (a
+    /// shape error or a handler validation) or 404 (the body parsed and the id was looked up).
+    fn expected(self, case: BodyCase) -> u16 {
+        use BodyCase::*;
+        match self {
+            Self::None => unreachable!("no body case is sent to a route that reads none"),
+            Self::JsonStrict => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                _ => 422,
+            },
+            Self::JsonIdString => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                // The body carries a scene id that is not in the seeded store: a 404, not a pass.
+                SeparatorsAndNul => 404,
+                _ => 422,
+            },
+            Self::JsonOptional => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                // A body with every field optional: `{}` is a valid no-op, and an object whose
+                // unknown fields are ignored is the same no-op (the finding in the report).
+                EmptyObject | OneMegabyteString | HundredThousandArray | SeparatorsAndNul
+                | Deep | DuplicateFields | UnknownFields => 200,
+                _ => 422,
+            },
+            Self::JsonDefaults => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                // Every field defaults, so `{}` and `[]` are the empty document, and unknown
+                // fields in an object are ignored. This is the same write the route does for an
+                // explicit empty document (the finding in the report).
+                EmptyObject | EmptyArray | OneMegabyteString | HundredThousandArray | Numbers
+                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 200,
+                _ => 422,
+            },
+            Self::JsonNamed => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                // The separators case holds the required `name` ("CON"); the unknown `id` and
+                // `path` are ignored, so the scene is created (the finding in the report).
+                SeparatorsAndNul => 200,
+                _ => 422,
+            },
+            Self::JsonProfileName => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                // The separators case holds the required `name` ("CON"); the fake service is as
+                // strict as the real one and refuses a profile it does not have.
+                SeparatorsAndNul => 404,
+                _ => 422,
+            },
+            Self::JsonPropsId => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                // An empty props map is valid, then the path id is looked up and absent.
+                EmptyObject => 404,
+                _ => 422,
+            },
+            Self::JsonProps => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                _ => 422,
+            },
+            Self::JsonValue => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                _ => 422,
+            },
+            Self::JsonOptionalId => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                EmptyObject | OneMegabyteString | HundredThousandArray | Numbers
+                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 404,
+                _ => 422,
+            },
+            Self::JsonDefaultsId => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
+                EmptyObject | OneMegabyteString | HundredThousandArray | Numbers
+                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 404,
+                _ => 422,
+            },
+            Self::Raw => match case {
+                Empty | Truncated | String | Number | Null | NonFinite | InvalidUtf8
+                | TruncatedUtf8 => 422,
+                EmptyObject | EmptyArray | OneMegabyteString | HundredThousandArray | Numbers
+                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 404,
+            },
+            Self::RawStrict => 422,
+        }
+    }
+}
+
+/// What a hostile value in this route's path must answer. A route that addresses a stored thing
+/// answers 404 (the lookup missed) or 422 (the id is malformed); the variants that answer 200
+/// are documented in the comment beside them and in the report.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdKind {
+    /// The path has no stored-thing placeholder.
+    None,
+    /// The handler looks the value up and answers 404.
+    NotFound,
+    /// The handler validates the value and answers 422.
+    Validation,
+    /// The whole-document body is refused (422) before the id is reached; the id path is covered
+    /// by the routes that carry no body or an easy one.
+    BodyRefused,
+    /// `DELETE /effects/{id}`: a non-`html:` id is 422; a `stack:` id is 409, which names the
+    /// stack route (`devices`/`effects` handlers, effects.rs:1111).
+    EffectDelete,
+    /// A white balance is a setting keyed by device id; the device need not be connected
+    /// (devices.rs:293), so 200 is correct, and an id over 256 bytes is 422 (devices.rs:323).
+    WhiteBalance,
+    /// Peripheral access is saved for the device to come back (peripherals.rs:160), so 200 is
+    /// correct for any id.
+    PeripheralAccess,
+    /// Read progress for an id that is not reading is `idle` by definition
+    /// (peripherals.rs:200), so 200 is correct.
+    PeripheralRead,
+    /// The service knows the profiles; an unknown name is 404 (fans.rs:219).
+    FanProfile,
+}
+
+impl IdKind {
+    fn expected(self, value: &str) -> u16 {
+        match self {
+            Self::None => unreachable!("no id is substituted into a route without one"),
+            Self::NotFound | Self::FanProfile => 404,
+            Self::Validation | Self::BodyRefused => 422,
+            Self::EffectDelete if value.starts_with("stack:") => 409,
+            Self::EffectDelete => 422,
+            Self::WhiteBalance if value.len() > 256 => 422,
+            Self::WhiteBalance | Self::PeripheralAccess | Self::PeripheralRead => 200,
+        }
+    }
+
+    /// The status a zone value that parses as `u32` answers, with the benign id and the route's
+    /// probe body: a failed lookup is 404, a refused body 422.
+    fn zone_expected(self) -> u16 {
+        match self {
+            Self::NotFound => 404,
+            _ => 422,
+        }
+    }
 }
 
 /// One method registration. The table has one row per (method, route), which is what the
@@ -87,112 +303,135 @@ struct Route {
     method: &'static str,
     path: &'static str,
     body: BodyKind,
+    id: IdKind,
+    /// The body the hostile-id loop sends to reach the handler's lookup. `None` sends `{}` (or
+    /// no body on a `BodyKind::None` route). A whole-document body that is expensive to build
+    /// stays `{}` with [`IdKind::BodyRefused`].
+    probe: Option<&'static [u8]>,
 }
 
-const fn r(constant: &'static str, method: &'static str, path: &'static str, body: BodyKind) -> Route {
-    Route { constant, method, path, body }
+const fn r(
+    constant: &'static str,
+    method: &'static str,
+    path: &'static str,
+    body: BodyKind,
+    id: IdKind,
+) -> Route {
+    Route { constant, method, path, body, id, probe: None }
+}
+
+const fn rp(
+    constant: &'static str,
+    method: &'static str,
+    path: &'static str,
+    body: BodyKind,
+    id: IdKind,
+    probe: &'static [u8],
+) -> Route {
+    Route { constant, method, path, body, id, probe: Some(probe) }
 }
 
 /// Every route in `crates/canvas-daemon/src/api/mod.rs`. `{id}`, `{name}`, `{h}`, `{zone}`,
-/// `{device}`, `{group}` and `{key}` are the router's placeholders.
+/// `{device}`, `{group}` and `{key}` are the router's placeholders. The body kind pins every odd
+/// body's status, and the id kind pins every hostile id's status.
 const TABLE: &[Route] = &[
-    r("STATUS", "GET", routes::STATUS, BodyKind::None),
-    r("ABOUT", "GET", routes::ABOUT, BodyKind::None),
-    r("ABOUT_REPORT", "GET", routes::ABOUT_REPORT, BodyKind::None),
-    r("SAFE_START", "PUT", routes::SAFE_START, BodyKind::Json),
-    r("OUTPUT", "GET", routes::OUTPUT, BodyKind::None),
-    r("OUTPUT", "PATCH", routes::OUTPUT, BodyKind::Json),
-    r("DEVICES", "GET", routes::DEVICES, BodyKind::None),
-    r("DEVICE_ZONE", "PATCH", routes::DEVICE_ZONE, BodyKind::Json),
-    r("DEVICE_IDENTIFY", "POST", routes::DEVICE_IDENTIFY, BodyKind::Json),
-    r("WHITE_BALANCE", "GET", routes::WHITE_BALANCE, BodyKind::None),
-    r("DEVICE_WHITE_BALANCE", "PUT", routes::DEVICE_WHITE_BALANCE, BodyKind::Json),
-    r("DEVICE_WHITE_BALANCE", "DELETE", routes::DEVICE_WHITE_BALANCE, BodyKind::None),
-    r("EFFECTS", "GET", routes::EFFECTS, BodyKind::None),
-    r("EFFECT", "GET", routes::EFFECT, BodyKind::None),
-    r("EFFECT", "PUT", routes::EFFECT, BodyKind::Json),
-    r("EFFECT", "DELETE", routes::EFFECT, BodyKind::None),
-    r("EFFECTS_IMPORT", "POST", routes::EFFECTS_IMPORT, BodyKind::Raw),
-    r("EFFECT_PRESETS", "POST", routes::EFFECT_PRESETS, BodyKind::Json),
-    r("EFFECT_PRESET", "PUT", routes::EFFECT_PRESET, BodyKind::Json),
-    r("EFFECT_PRESET", "DELETE", routes::EFFECT_PRESET, BodyKind::None),
-    r("EFFECT_ACTIVATE", "POST", routes::EFFECT_ACTIVATE, BodyKind::Json),
-    r("EFFECT_DEFAULTS", "PATCH", routes::EFFECT_DEFAULTS, BodyKind::Json),
-    r("EFFECT_THUMBNAIL", "GET", routes::EFFECT_THUMBNAIL, BodyKind::None),
-    r("EFFECT_FAVORITE", "PUT", routes::EFFECT_FAVORITE, BodyKind::Json),
-    r("EFFECT_SOURCE", "GET", routes::EFFECT_SOURCE, BodyKind::None),
-    r("EFFECT_PREVIEW", "POST", routes::EFFECT_PREVIEW, BodyKind::Raw),
-    r("EFFECT_DRAFT", "GET", routes::EFFECT_DRAFT, BodyKind::None),
-    r("EFFECT_DRAFT", "PUT", routes::EFFECT_DRAFT, BodyKind::Raw),
-    r("EFFECT_DRAFT", "DELETE", routes::EFFECT_DRAFT, BodyKind::None),
-    r("SCENES", "GET", routes::SCENES, BodyKind::None),
-    r("SCENES", "POST", routes::SCENES, BodyKind::Json),
-    r("SCENES", "PUT", routes::SCENES, BodyKind::Json),
-    r("SCENE_ACTIVE", "PUT", routes::SCENE_ACTIVE, BodyKind::Json),
-    r("SCENE", "PUT", routes::SCENE, BodyKind::Json),
-    r("SCENE", "DELETE", routes::SCENE, BodyKind::None),
-    r("GROUP_PROPS", "PATCH", routes::GROUP_PROPS, BodyKind::Json),
-    r("GROUP_BRIGHTNESS", "PUT", routes::GROUP_BRIGHTNESS, BodyKind::Json),
-    r("GROUP_MOVE", "POST", routes::GROUP_MOVE, BodyKind::Json),
-    r("LIGHTS_FLASH", "POST", routes::LIGHTS_FLASH, BodyKind::Json),
-    r("LIGHTS", "GET", routes::LIGHTS, BodyKind::None),
-    r("LIGHT", "PATCH", routes::LIGHT, BodyKind::Raw),
-    r("LIGHT", "DELETE", routes::LIGHT, BodyKind::None),
-    r("CHAINS", "GET", routes::CHAINS, BodyKind::None),
-    r("CHAIN_SETUP", "POST", routes::CHAIN_SETUP, BodyKind::None),
-    r("CHAIN_SETUP", "DELETE", routes::CHAIN_SETUP, BodyKind::Json),
-    r("CHAIN_SETUP_LIGHT", "POST", routes::CHAIN_SETUP_LIGHT, BodyKind::Json),
-    r("CHAIN_SETUP_COMMIT", "POST", routes::CHAIN_SETUP_COMMIT, BodyKind::Json),
-    r("CHAIN_SETUP_EMPTY", "POST", routes::CHAIN_SETUP_EMPTY, BodyKind::Json),
-    r("STACKS", "GET", routes::STACKS, BodyKind::None),
-    r("PATTERNS", "GET", routes::PATTERNS, BodyKind::None),
-    r("PATTERN", "GET", routes::PATTERN, BodyKind::None),
-    r("PATTERN", "PUT", routes::PATTERN, BodyKind::Raw),
-    r("PATTERN", "DELETE", routes::PATTERN, BodyKind::None),
-    r("STACK_PREVIEW", "PUT", routes::STACK_PREVIEW, BodyKind::Raw),
-    r("STACK_PREVIEW", "DELETE", routes::STACK_PREVIEW, BodyKind::None),
-    r("STACK", "GET", routes::STACK, BodyKind::None),
-    r("STACK", "PUT", routes::STACK, BodyKind::Raw),
-    r("STACK", "DELETE", routes::STACK, BodyKind::None),
-    r("DISPLAYS", "GET", routes::DISPLAYS, BodyKind::None),
-    r("DISPLAY", "PUT", routes::DISPLAY, BodyKind::Json),
-    r("DISPLAY", "DELETE", routes::DISPLAY, BodyKind::None),
-    r("DISPLAY_VALUE", "PUT", routes::DISPLAY_VALUE, BodyKind::Json),
-    r("PERIPHERALS", "GET", routes::PERIPHERALS, BodyKind::None),
-    r("PERIPHERAL", "GET", routes::PERIPHERAL, BodyKind::None),
-    r("PERIPHERAL", "PATCH", routes::PERIPHERAL, BodyKind::Json),
-    r("PERIPHERAL_ACCESS", "PUT", routes::PERIPHERAL_ACCESS, BodyKind::Json),
-    r("PERIPHERAL_READ", "GET", routes::PERIPHERAL_READ, BodyKind::None),
-    r("FANS", "GET", routes::FANS, BodyKind::None),
-    r("FAN_HOT", "PUT", routes::FAN_HOT, BodyKind::Json),
-    r("FAN_HEADER", "PATCH", routes::FAN_HEADER, BodyKind::Json),
-    r("FAN_HEADER_AVAILABILITY", "PUT", routes::FAN_HEADER_AVAILABILITY, BodyKind::Json),
-    r("FAN_PROFILE", "GET", routes::FAN_PROFILE, BodyKind::None),
-    r("FAN_PROFILE", "PATCH", routes::FAN_PROFILE, BodyKind::Json),
-    r("FAN_PROFILES", "PUT", routes::FAN_PROFILES, BodyKind::Json),
-    r("FAN_PROFILES", "DELETE", routes::FAN_PROFILES, BodyKind::None),
-    r("SETTINGS", "GET", routes::SETTINGS, BodyKind::None),
-    r("SETTINGS", "PUT", routes::SETTINGS, BodyKind::Json),
-    r("AUDIO_SOURCES", "GET", routes::AUDIO_SOURCES, BodyKind::None),
-    r("AUDIO_SOURCE", "PUT", routes::AUDIO_SOURCE, BodyKind::Json),
-    r("AUDIO_TEST", "PUT", routes::AUDIO_TEST, BodyKind::Json),
-    r("AUDIO_TEST", "GET", "/api/v1/audio/test?lease=nope", BodyKind::None),
-    r("AUDIO_TEST", "DELETE", "/api/v1/audio/test?lease=nope", BodyKind::None),
-    r("DISMISS_ZONE_PANEL", "POST", routes::DISMISS_ZONE_PANEL, BodyKind::None),
-    r("FAULT_DISMISS", "POST", routes::FAULT_DISMISS, BodyKind::None),
-    r("FAULT_DISMISS", "DELETE", routes::FAULT_DISMISS, BodyKind::None),
-    r("ONBOARDING_COMPLETE", "POST", routes::ONBOARDING_COMPLETE, BodyKind::None),
-    r("CONFIG_EXPORT", "GET", routes::CONFIG_EXPORT, BodyKind::None),
-    r("CONFIG_IMPORT", "POST", routes::CONFIG_IMPORT, BodyKind::Json),
-    r("QUIT", "POST", routes::QUIT, BodyKind::None),
-    r("UPDATE_INSTALL", "POST", routes::UPDATE_INSTALL, BodyKind::Json),
-    r("DIAG_READBACK", "GET", routes::DIAG_READBACK, BodyKind::None),
-    r("DIAG_BUNDLE", "GET", routes::DIAG_BUNDLE, BodyKind::None),
-    r("DIAG_BUNDLE", "POST", routes::DIAG_BUNDLE, BodyKind::None),
-    r("(literal)", "POST", "/api/v1/diag/fail-sensor", BodyKind::Json),
-    r("PREVIEW", "GET", routes::PREVIEW, BodyKind::None),
-    r("PREVIEW_LIGHTS", "GET", routes::PREVIEW_LIGHTS, BodyKind::None),
-    r("PREVIEW_GROUP", "GET", routes::PREVIEW_GROUP, BodyKind::None),
+    r("STATUS", "GET", routes::STATUS, BodyKind::None, IdKind::None),
+    r("ABOUT", "GET", routes::ABOUT, BodyKind::None, IdKind::None),
+    r("ABOUT_REPORT", "GET", routes::ABOUT_REPORT, BodyKind::None, IdKind::None),
+    r("SAFE_START", "PUT", routes::SAFE_START, BodyKind::JsonStrict, IdKind::None),
+    r("OUTPUT", "GET", routes::OUTPUT, BodyKind::None, IdKind::None),
+    r("OUTPUT", "PATCH", routes::OUTPUT, BodyKind::JsonOptional, IdKind::None),
+    r("DEVICES", "GET", routes::DEVICES, BodyKind::None, IdKind::None),
+    rp("DEVICE_ZONE", "PATCH", routes::DEVICE_ZONE, BodyKind::JsonStrict, IdKind::NotFound, b"{\"led_count\":1}"),
+    rp("DEVICE_IDENTIFY", "POST", routes::DEVICE_IDENTIFY, BodyKind::JsonStrict, IdKind::NotFound, b"{\"zone\":0,\"led\":0}"),
+    r("WHITE_BALANCE", "GET", routes::WHITE_BALANCE, BodyKind::None, IdKind::None),
+    rp("DEVICE_WHITE_BALANCE", "PUT", routes::DEVICE_WHITE_BALANCE, BodyKind::JsonStrict, IdKind::WhiteBalance, b"{\"red\":1,\"green\":1,\"blue\":1}"),
+    r("DEVICE_WHITE_BALANCE", "DELETE", routes::DEVICE_WHITE_BALANCE, BodyKind::None, IdKind::WhiteBalance),
+    r("EFFECTS", "GET", routes::EFFECTS, BodyKind::None, IdKind::None),
+    r("EFFECT", "GET", routes::EFFECT, BodyKind::None, IdKind::NotFound),
+    r("EFFECT", "PUT", routes::EFFECT, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("EFFECT", "DELETE", routes::EFFECT, BodyKind::None, IdKind::EffectDelete),
+    r("EFFECTS_IMPORT", "POST", routes::EFFECTS_IMPORT, BodyKind::RawStrict, IdKind::None),
+    rp("EFFECT_PRESETS", "POST", routes::EFFECT_PRESETS, BodyKind::JsonStrict, IdKind::NotFound, b"{\"name\":\"x\",\"props\":{}}"),
+    rp("EFFECT_PRESET", "PUT", routes::EFFECT_PRESET, BodyKind::JsonStrict, IdKind::NotFound, b"{\"props\":{},\"expected\":{}}"),
+    r("EFFECT_PRESET", "DELETE", routes::EFFECT_PRESET, BodyKind::None, IdKind::NotFound),
+    r("EFFECT_ACTIVATE", "POST", routes::EFFECT_ACTIVATE, BodyKind::JsonDefaultsId, IdKind::NotFound),
+    r("EFFECT_DEFAULTS", "PATCH", routes::EFFECT_DEFAULTS, BodyKind::JsonPropsId, IdKind::NotFound),
+    r("EFFECT_THUMBNAIL", "GET", routes::EFFECT_THUMBNAIL, BodyKind::None, IdKind::NotFound),
+    rp("EFFECT_FAVORITE", "PUT", routes::EFFECT_FAVORITE, BodyKind::JsonStrict, IdKind::NotFound, b"{\"favorite\":true}"),
+    r("EFFECT_SOURCE", "GET", routes::EFFECT_SOURCE, BodyKind::None, IdKind::NotFound),
+    r("EFFECT_PREVIEW", "POST", routes::EFFECT_PREVIEW, BodyKind::RawStrict, IdKind::None),
+    r("EFFECT_DRAFT", "GET", routes::EFFECT_DRAFT, BodyKind::None, IdKind::None),
+    r("EFFECT_DRAFT", "PUT", routes::EFFECT_DRAFT, BodyKind::RawStrict, IdKind::None),
+    r("EFFECT_DRAFT", "DELETE", routes::EFFECT_DRAFT, BodyKind::None, IdKind::None),
+    r("SCENES", "GET", routes::SCENES, BodyKind::None, IdKind::None),
+    r("SCENES", "POST", routes::SCENES, BodyKind::JsonNamed, IdKind::None),
+    r("SCENES", "PUT", routes::SCENES, BodyKind::JsonDefaults, IdKind::None),
+    r("SCENE_ACTIVE", "PUT", routes::SCENE_ACTIVE, BodyKind::JsonIdString, IdKind::None),
+    r("SCENE", "PUT", routes::SCENE, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("SCENE", "DELETE", routes::SCENE, BodyKind::None, IdKind::NotFound),
+    r("GROUP_PROPS", "PATCH", routes::GROUP_PROPS, BodyKind::JsonPropsId, IdKind::NotFound),
+    rp("GROUP_BRIGHTNESS", "PUT", routes::GROUP_BRIGHTNESS, BodyKind::JsonStrict, IdKind::NotFound, b"{\"brightness\":50}"),
+    rp("GROUP_MOVE", "POST", routes::GROUP_MOVE, BodyKind::JsonStrict, IdKind::NotFound, b"{\"to\":\"x\",\"copy\":false,\"expected_rev_from\":0,\"expected_rev_to\":0}"),
+    r("LIGHTS_FLASH", "POST", routes::LIGHTS_FLASH, BodyKind::JsonStrict, IdKind::None),
+    r("LIGHTS", "GET", routes::LIGHTS, BodyKind::None, IdKind::None),
+    r("LIGHT", "PATCH", routes::LIGHT, BodyKind::Raw, IdKind::NotFound),
+    r("LIGHT", "DELETE", routes::LIGHT, BodyKind::None, IdKind::NotFound),
+    r("CHAINS", "GET", routes::CHAINS, BodyKind::None, IdKind::None),
+    r("CHAIN_SETUP", "POST", routes::CHAIN_SETUP, BodyKind::None, IdKind::NotFound),
+    r("CHAIN_SETUP", "DELETE", routes::CHAIN_SETUP, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("CHAIN_SETUP_LIGHT", "POST", routes::CHAIN_SETUP_LIGHT, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("CHAIN_SETUP_COMMIT", "POST", routes::CHAIN_SETUP_COMMIT, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("CHAIN_SETUP_EMPTY", "POST", routes::CHAIN_SETUP_EMPTY, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("STACKS", "GET", routes::STACKS, BodyKind::None, IdKind::None),
+    r("PATTERNS", "GET", routes::PATTERNS, BodyKind::None, IdKind::None),
+    r("PATTERN", "GET", routes::PATTERN, BodyKind::None, IdKind::NotFound),
+    r("PATTERN", "PUT", routes::PATTERN, BodyKind::RawStrict, IdKind::BodyRefused),
+    r("PATTERN", "DELETE", routes::PATTERN, BodyKind::None, IdKind::NotFound),
+    r("STACK_PREVIEW", "PUT", routes::STACK_PREVIEW, BodyKind::RawStrict, IdKind::None),
+    r("STACK_PREVIEW", "DELETE", routes::STACK_PREVIEW, BodyKind::None, IdKind::None),
+    r("STACK", "GET", routes::STACK, BodyKind::None, IdKind::NotFound),
+    r("STACK", "PUT", routes::STACK, BodyKind::RawStrict, IdKind::BodyRefused),
+    r("STACK", "DELETE", routes::STACK, BodyKind::None, IdKind::NotFound),
+    r("DISPLAYS", "GET", routes::DISPLAYS, BodyKind::None, IdKind::None),
+    r("DISPLAY", "PUT", routes::DISPLAY, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("DISPLAY", "DELETE", routes::DISPLAY, BodyKind::None, IdKind::NotFound),
+    r("DISPLAY_VALUE", "PUT", routes::DISPLAY_VALUE, BodyKind::JsonOptionalId, IdKind::NotFound),
+    r("PERIPHERALS", "GET", routes::PERIPHERALS, BodyKind::None, IdKind::None),
+    r("PERIPHERAL", "GET", routes::PERIPHERAL, BodyKind::None, IdKind::NotFound),
+    r("PERIPHERAL", "PATCH", routes::PERIPHERAL, BodyKind::JsonProps, IdKind::Validation),
+    rp("PERIPHERAL_ACCESS", "PUT", routes::PERIPHERAL_ACCESS, BodyKind::JsonStrict, IdKind::PeripheralAccess, b"{\"reads\":false,\"writes\":false}"),
+    r("PERIPHERAL_READ", "GET", routes::PERIPHERAL_READ, BodyKind::None, IdKind::PeripheralRead),
+    r("FANS", "GET", routes::FANS, BodyKind::None, IdKind::None),
+    r("FAN_HOT", "PUT", routes::FAN_HOT, BodyKind::JsonDefaults, IdKind::None),
+    r("FAN_HEADER", "PATCH", routes::FAN_HEADER, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("FAN_HEADER_AVAILABILITY", "PUT", routes::FAN_HEADER_AVAILABILITY, BodyKind::JsonValue, IdKind::Validation),
+    r("FAN_PROFILE", "GET", routes::FAN_PROFILE, BodyKind::None, IdKind::None),
+    r("FAN_PROFILE", "PATCH", routes::FAN_PROFILE, BodyKind::JsonProfileName, IdKind::None),
+    r("FAN_PROFILES", "PUT", routes::FAN_PROFILES, BodyKind::JsonStrict, IdKind::BodyRefused),
+    r("FAN_PROFILES", "DELETE", routes::FAN_PROFILES, BodyKind::None, IdKind::FanProfile),
+    r("SETTINGS", "GET", routes::SETTINGS, BodyKind::None, IdKind::None),
+    r("SETTINGS", "PUT", routes::SETTINGS, BodyKind::JsonValue, IdKind::None),
+    r("AUDIO_SOURCES", "GET", routes::AUDIO_SOURCES, BodyKind::None, IdKind::None),
+    r("AUDIO_SOURCE", "PUT", routes::AUDIO_SOURCE, BodyKind::JsonStrict, IdKind::None),
+    r("AUDIO_TEST", "PUT", routes::AUDIO_TEST, BodyKind::JsonDefaults, IdKind::None),
+    r("AUDIO_TEST", "GET", "/api/v1/audio/test?lease=nope", BodyKind::None, IdKind::None),
+    r("AUDIO_TEST", "DELETE", "/api/v1/audio/test?lease=nope", BodyKind::None, IdKind::None),
+    r("DISMISS_ZONE_PANEL", "POST", routes::DISMISS_ZONE_PANEL, BodyKind::None, IdKind::None),
+    r("FAULT_DISMISS", "POST", routes::FAULT_DISMISS, BodyKind::None, IdKind::Validation),
+    r("FAULT_DISMISS", "DELETE", routes::FAULT_DISMISS, BodyKind::None, IdKind::Validation),
+    r("ONBOARDING_COMPLETE", "POST", routes::ONBOARDING_COMPLETE, BodyKind::None, IdKind::None),
+    r("CONFIG_EXPORT", "GET", routes::CONFIG_EXPORT, BodyKind::None, IdKind::None),
+    r("CONFIG_IMPORT", "POST", routes::CONFIG_IMPORT, BodyKind::JsonStrict, IdKind::None),
+    r("QUIT", "POST", routes::QUIT, BodyKind::None, IdKind::None),
+    r("UPDATE_INSTALL", "POST", routes::UPDATE_INSTALL, BodyKind::JsonStrict, IdKind::None),
+    r("DIAG_READBACK", "GET", routes::DIAG_READBACK, BodyKind::None, IdKind::None),
+    r("DIAG_BUNDLE", "GET", routes::DIAG_BUNDLE, BodyKind::None, IdKind::None),
+    r("DIAG_BUNDLE", "POST", routes::DIAG_BUNDLE, BodyKind::None, IdKind::None),
+    r("(literal)", "POST", "/api/v1/diag/fail-sensor", BodyKind::JsonStrict, IdKind::None),
+    r("PREVIEW", "GET", routes::PREVIEW, BodyKind::None, IdKind::None),
+    r("PREVIEW_LIGHTS", "GET", routes::PREVIEW_LIGHTS, BodyKind::None, IdKind::None),
+    r("PREVIEW_GROUP", "GET", routes::PREVIEW_GROUP, BodyKind::None, IdKind::None),
 ];
 
 /// A temporary parent with one `home` inside it, removed when dropped.
@@ -202,7 +441,7 @@ struct TempTree {
 
 impl TempTree {
     fn new() -> Self {
-        let parent = std::env::temp_dir().join(format!("canvas-rgb-fuzz647-{}", std::process::id()));
+        let parent = std::env::temp_dir().join(format!("canvas-rgb-fuzz654-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&parent);
         std::fs::create_dir_all(&parent).expect("the fuzz parent is created");
         Self { parent }
@@ -239,6 +478,43 @@ impl Drop for HomeEnv {
     }
 }
 
+/// Points `TMP` and `TEMP` at a private root under the real system temp for the duration of the
+/// main test, so the parent listing sees only what the daemon writes. Every other program's temp
+/// files stay in the real system temp, and the harness folder's parent is a tree this test owns.
+/// A write that escapes the harness folder (`home/../..`) lands in this root and is caught; the
+/// folder is removed when the guard drops.
+struct TempEnv {
+    root: PathBuf,
+    previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+impl TempEnv {
+    fn set() -> Self {
+        let root = std::env::temp_dir().join(format!("canvas-rgb-fuzz654-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("the private temp root is created");
+        let mut previous = Vec::new();
+        for key in ["TMP", "TEMP"] {
+            previous.push((key, std::env::var_os(key)));
+            std::env::set_var(key, &root);
+        }
+        Self { root, previous }
+    }
+}
+
+impl Drop for TempEnv {
+    fn drop(&mut self) {
+        for (key, value) in self.previous.drain(..) {
+            if let Some(value) = value {
+                std::env::set_var(key, value);
+            } else {
+                std::env::remove_var(key);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
 /// The service pipe, answered in process. Nothing here is a real pipe.
 struct FakePipe;
 
@@ -268,6 +544,17 @@ impl PipeLink for FakePipe {
                     hot: Vec::new(),
                 },
             }),
+            // The service knows its profiles: an unknown one is `not_found`, as the real
+            // service answers (the daemon maps that code to 404, fans.rs:203). Without this the
+            // permissive fake would report a hostile profile name as a 200.
+            PipeRequest::SetProfile { name } | PipeRequest::DeleteProfile { name }
+                if name != "Default" =>
+            {
+                Ok(PipeResponse::Error {
+                    code: canvas_proto::api::error_codes::NOT_FOUND.to_string(),
+                    message: format!("no fan profile named {name}"),
+                })
+            }
             _ => Ok(PipeResponse::Ok),
         }
     }
@@ -343,9 +630,10 @@ async fn perform(router: &axum::Router, request: Request<Body>) -> Answer {
     }
 }
 
-/// Checks the properties every answer keeps. Failures are collected, not thrown, so one run
-/// lists them all.
-fn check(failures: &mut Vec<String>, what: &str, answer: &Answer) {
+/// Checks the shape every answer keeps: no panic or hang, no redirect, no 5xx, and a refusal is
+/// the API's error shape (an axum extractor rejection may be its own plain text). The status
+/// itself is not a verdict here; a caller with a pinned status uses [`check_status`].
+fn check_shape(failures: &mut Vec<String>, what: &str, answer: &Answer) {
     if let Some(failure) = &answer.failure {
         failures.push(format!("{what}: {failure}"));
         return;
@@ -398,6 +686,21 @@ fn check(failures: &mut Vec<String>, what: &str, answer: &Answer) {
             body_text(&answer.body)
         ));
     }
+}
+
+/// Checks one answer against the exact status the route table pins, then the shape rules. This
+/// is the whole point of #654: a 2xx a case did not ask for is a failure, not a pass.
+fn check_status(failures: &mut Vec<String>, what: &str, answer: &Answer, expected: u16) {
+    if let Some(status) = answer.status {
+        let code = status.as_u16();
+        if code != expected {
+            failures.push(format!(
+                "{what}: answered {code}, expected {expected}; body: {}",
+                body_text(&answer.body)
+            ));
+        }
+    }
+    check_shape(failures, what, answer);
 }
 
 fn request(method: &str, uri: &str, body: Option<&Bytes>) -> Request<Body> {
@@ -472,37 +775,42 @@ fn import_names() -> Vec<String> {
     ]
 }
 
-/// Bodies every body-reading route is sent.
-fn body_cases(rng: &mut Rng) -> Vec<(&'static str, Bytes)> {
+/// Bodies every body-reading route is sent, in [`BodyCase`] order.
+fn body_cases(rng: &mut Rng) -> Vec<(BodyCase, Bytes)> {
     let big = rng.text(1024 * 1024, b"abcdef0123456789");
     let array = format!("{{\"x\":[{}]}}", vec!["0"; 100_000].join(","));
     vec![
-        ("empty", Bytes::new()),
-        ("truncated", Bytes::from_static(b"{")),
-        ("empty-object", Bytes::from_static(b"{}")),
-        ("empty-array", Bytes::from_static(b"[]")),
-        ("string", Bytes::from_static(b"\"x\"")),
-        ("number", Bytes::from_static(b"1")),
-        ("null", Bytes::from_static(b"null")),
-        ("one-megabyte-string", Bytes::from(format!("{{\"x\":\"{big}\"}}"))),
-        ("hundred-thousand-array", Bytes::from(array)),
+        (BodyCase::Empty, Bytes::new()),
+        (BodyCase::Truncated, Bytes::from_static(b"{")),
+        (BodyCase::EmptyObject, Bytes::from_static(b"{}")),
+        (BodyCase::EmptyArray, Bytes::from_static(b"[]")),
+        (BodyCase::String, Bytes::from_static(b"\"x\"")),
+        (BodyCase::Number, Bytes::from_static(b"1")),
+        (BodyCase::Null, Bytes::from_static(b"null")),
+        (BodyCase::OneMegabyteString, Bytes::from(format!("{{\"x\":\"{big}\"}}"))),
+        (BodyCase::HundredThousandArray, Bytes::from(array)),
         (
-            "numbers",
+            BodyCase::Numbers,
             Bytes::from_static(
                 b"{\"rev\":18446744073709551615,\"value\":-1,\"fps\":0.5,\"brightness\":-1}",
             ),
         ),
         (
-            "non-finite",
+            BodyCase::NonFinite,
             Bytes::from_static(b"{\"value\":NaN,\"number\":Infinity,\"other\":-Infinity}"),
         ),
         (
-            "separators-and-nul",
+            BodyCase::SeparatorsAndNul,
             Bytes::from_static(
                 br#"{"id":"a\u0000b/../..\\C:\\","name":"CON","path":"\\\\?\\C:\\x"}"#,
             ),
         ),
-        ("deep", Bytes::from_static(b"{\"a\":{\"b\":{\"c\":[[[[[[]]]]]]}}}")),
+        (BodyCase::Deep, Bytes::from_static(b"{\"a\":{\"b\":{\"c\":[[[[[[]]]]]]}}}")),
+        // #647's three missing shapes, plus the truncated multi-byte sequence #654 names.
+        (BodyCase::InvalidUtf8, Bytes::from_static(&[0xFF, 0xFE])),
+        (BodyCase::TruncatedUtf8, Bytes::from_static(&[0xE2, 0x82])),
+        (BodyCase::DuplicateFields, Bytes::from_static(br#"{"id":"a","id":"b"}"#)),
+        (BodyCase::UnknownFields, Bytes::from_static(br#"{"rev":0,"nope":1}"#)),
     ]
 }
 
@@ -536,6 +844,102 @@ fn check_home(parent: &Path, home: &Path, failures: &mut Vec<String>) -> Vec<Pat
         }
     }
     files
+}
+
+/// One direct child of the harness folder's parent, as the outside-the-home walk sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TempEntry {
+    is_dir: bool,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+/// The direct children of `temp`, by name, without the harness's own folder. Direct children
+/// only: a walk of the whole temp tree would be slow and would see files this test does not own.
+/// A changed size or modified time is how a write that escaped the harness shows itself.
+fn outside_entries(
+    temp: &Path,
+    harness: &Path,
+) -> std::collections::BTreeMap<String, TempEntry> {
+    let harness_name = harness.file_name().map(|name| name.to_string_lossy().into_owned());
+    let mut entries = std::collections::BTreeMap::new();
+    let Ok(read) = std::fs::read_dir(temp) else { return entries };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if harness_name.as_deref() == Some(name.as_str()) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else { continue };
+        entries.insert(
+            name,
+            TempEntry {
+                is_dir: metadata.is_dir(),
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+            },
+        );
+    }
+    entries
+}
+
+/// Fails on any new or changed direct child of the harness folder's parent outside the harness
+/// folder (#654): a write that escapes the harness parent lands here, where the old home-only
+/// walk could not see it. Called before and after every family, so the culprit is a small set.
+/// A removed entry is not failed: another program cleaning up its own temp files would fail a
+/// run this one cannot have caused, and the brief asks for new or changed entries.
+fn check_outside(
+    temp: &Path,
+    harness: &Path,
+    before: &std::collections::BTreeMap<String, TempEntry>,
+    failures: &mut Vec<String>,
+    what: &str,
+) {
+    let now = outside_entries(temp, harness);
+    for (name, entry) in &now {
+        match before.get(name) {
+            Some(old) if old == entry => {}
+            Some(_) => failures.push(format!(
+                "{what}: the temp entry {name:?} changed outside the harness folder"
+            )),
+            None => failures.push(format!(
+                "{what}: a new temp entry {name:?} appeared outside the harness folder"
+            )),
+        }
+    }
+}
+
+/// The stores that build a path from an id: the user-effects folder (user_effects.rs:1117). Every
+/// hostile value is run through the same check the routes use, and every path either function
+/// returns is asserted to stay under the temporary home. No production function is added: these
+/// two are already public and are the ones the routes call.
+fn check_effect_paths(home: &Path, values: &[String], failures: &mut Vec<String>) {
+    let dir = home.join("effects");
+    if !dir.starts_with(home) {
+        failures.push("the effects folder is outside the temporary home".to_string());
+    }
+    for value in values {
+        let file_name = format!("{value}.html");
+        if let Ok(id) = canvas_daemon::user_effects::check_file_name(&file_name) {
+            if !id.starts_with(canvas_daemon::user_effects::USER_EFFECT_PREFIX) {
+                failures.push(format!("an accepted effect name did not become an html: id: {id}"));
+            }
+            let path = dir.join(&file_name);
+            if !path.starts_with(home) {
+                failures.push(format!(
+                    "an accepted effect name resolves outside the temporary home: {}",
+                    path.display()
+                ));
+            }
+        }
+        if let Some(path) = canvas_daemon::user_effects::existing_file(&dir, &file_name) {
+            if !path.starts_with(home) {
+                failures.push(format!(
+                    "a user-effect lookup returned a path outside the temporary home: {}",
+                    path.display()
+                ));
+            }
+        }
+    }
 }
 
 fn check_reload(home: &Path, expect_seeded_fps: bool, failures: &mut Vec<String>) {
@@ -601,17 +1005,54 @@ fn build(home: &Path) -> (axum::Router, Arc<App>, tokio::sync::mpsc::UnboundedRe
 /// `CANVAS_RGB_HOME` is process-global: only one test in this binary may set it at a time.
 static HOME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-#[tokio::test]
+/// Two requests released together by a barrier on a multi-thread runtime: the barrier is the
+/// only coordination and both are `tokio::spawn`ed, so they can run on different workers. A
+/// `tokio::join!` on a current-thread runtime cannot show a race that needs two threads (#654).
+async fn race_once(router: &axum::Router, a: Request<Body>, b: Request<Body>) -> (Answer, Answer) {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let first_router = router.clone();
+    let second_router = router.clone();
+    let first_barrier = Arc::clone(&barrier);
+    let first = tokio::spawn(async move {
+        first_barrier.wait().await;
+        perform(&first_router, a).await
+    });
+    let second = tokio::spawn(async move {
+        barrier.wait().await;
+        perform(&second_router, b).await
+    });
+    (
+        first.await.expect("the first racing request did not finish"),
+        second.await.expect("the second racing request did not finish"),
+    )
+}
+
+/// The rounds each race runs. Every round is asserted, so one failure is one line, not a lucky
+/// interleaving.
+const RACE_ROUNDS: usize = 50;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     let _home_guard = HOME_LOCK.lock().await;
+    // The parent listing is deterministic: `TMP`/`TEMP` point at a private root under the real
+    // system temp, so no other program's temp files appear in it.
+    let _temp_env = TempEnv::set();
     let tree = TempTree::new();
     let home = tree.home();
     std::fs::create_dir_all(&home).expect("the temporary home is created");
     let _env = HomeEnv::set(&home);
     let (router, _app, _quit_rx) = build(&home);
     // The parent's files before the fuzz. Every walk below fails on a file outside the home;
-    // this baseline also fails if a seeded file disappears.
+    // this baseline also fails if a seeded file disappears. The harness folder's parent (the
+    // private temp root) is snapshotted direct children only, so a write that escapes the harness
+    // parent is caught (#654).
     let before = files_under(&tree.parent);
+    let system_temp = tree
+        .parent
+        .parent()
+        .expect("the harness folder is inside the private temp root")
+        .to_path_buf();
+    let before_temp = outside_entries(&system_temp, &tree.parent);
     let mut failures = Vec::new();
     let mut rng = Rng(SEED);
 
@@ -625,24 +1066,21 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
             && route.method == "GET";
         let what = format!("{} {} (no token)", route.method, route.constant);
         let answer = perform(&router, unauthenticated(route.method, &uri, None)).await;
-        if route.constant == "STATUS" && route.method == "GET" {
-            if answer.status != Some(StatusCode::OK) {
-                failures.push(format!("{what}: status must be open, answered {:?}", answer.status));
-            }
+        let expected = if route.constant == "STATUS" && route.method == "GET" {
+            200
+        } else if preview {
+            400
         } else {
-            let expected = if preview { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED };
-            if answer.status != Some(expected) {
-                failures.push(format!("{what}: answered {:?}, not {expected}", answer.status));
-            }
-            check(&mut failures, &what, &answer);
-        }
+            401
+        };
+        check_status(&mut failures, &what, &answer, expected);
+
         let what = format!("{} {} (wrong token)", route.method, route.constant);
         let answer =
             perform(&router, unauthenticated(route.method, &uri, Some("wrong-token"))).await;
-        if route.constant != "STATUS" && !preview && answer.status != Some(StatusCode::UNAUTHORIZED) {
-            failures.push(format!("{what}: answered {:?}, not 401", answer.status));
-        }
-        check(&mut failures, &what, &answer);
+        let expected = if route.constant == "STATUS" || preview { 200 } else { 401 };
+        let expected = if preview { 400 } else { expected };
+        check_status(&mut failures, &what, &answer, expected);
     }
 
     // 2. A method the path does not register is refused with 405.
@@ -659,32 +1097,37 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         let uri = benign(route.path);
         let what = format!("{wrong} {} (wrong method)", route.constant);
         let answer = perform(&router, request(wrong, &uri, Some(&Bytes::from_static(b"{}")))).await;
-        if answer.status != Some(StatusCode::METHOD_NOT_ALLOWED) {
-            failures.push(format!("{what}: answered {:?}, not 405", answer.status));
-        }
-        check(&mut failures, &what, &answer);
+        check_status(&mut failures, &what, &answer, 405);
     }
+    check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "guards");
 
-    // 3. Odd bodies, on every route whose handler reads one.
+    // 3. Every body shape, on every route whose handler reads one. The route table pins the
+    // exact status per shape; a route that reads no body is sent one to prove it ignores it, and
+    // only the shape rules apply (a body it does not read is not a verdict).
     let cases = body_cases(&mut rng);
     for route in TABLE.iter().filter(|route| route.method != "GET") {
         let uri = benign(route.path);
         if route.body == BodyKind::None {
             let what = format!("{} {} (ignored body)", route.method, route.constant);
             let answer = perform(&router, request(route.method, &uri, Some(&Bytes::from_static(b"{}")))).await;
-            check(&mut failures, &what, &answer);
+            check_shape(&mut failures, &what, &answer);
             continue;
         }
-        for (label, body) in &cases {
-            let what = format!("{} {} body {label}", route.method, route.constant);
+        for (case, body) in &cases {
+            let what = format!("{} {} body {}", route.method, route.constant, case.label());
             let answer = perform(&router, request(route.method, &uri, Some(body))).await;
-            check(&mut failures, &what, &answer);
+            check_status(&mut failures, &what, &answer, route.body.expected(*case));
         }
     }
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "bodies");
     check_reload(&home, true, &mut failures);
 
-    // 4. Hostile ids and names in every path parameter.
+    // 4. Hostile ids and names in every path parameter. The status is pinned per route family
+    // and value, so a 2xx on a value the route exists to refuse is a failure. Each route's probe
+    // body is the smallest body that reaches the id lookup; a whole-document body that is
+    // expensive to build keeps `{}` and says the body refuses first.
     let long = "a".repeat(300);
     let mut evil: Vec<String> = vec![
         "..".into(),
@@ -712,56 +1155,63 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     evil.push(rng.text(24, b"ab./\\:% _-"));
     evil.push(long.clone());
     for route in TABLE.iter().filter(|route| route.path.contains('{')) {
+        let body = route
+            .probe
+            .map(Bytes::from_static)
+            .or_else(|| (route.body != BodyKind::None).then(|| Bytes::from_static(b"{}")));
         for value in &evil {
             let uri = substituted(route.path, value, "0");
-            let body = if route.method == "GET" || route.body == BodyKind::None {
-                None
-            } else {
-                Some(Bytes::from_static(b"{}"))
-            };
             let what = format!("{} {} id {:?}", route.method, route.constant, value);
             let answer = perform(&router, request(route.method, &uri, body.as_ref())).await;
-            check(&mut failures, &what, &answer);
+            check_status(&mut failures, &what, &answer, route.id.expected(value));
         }
         if route.path.contains("{zone}") {
             for zone in ["-1", "4294967296", "0x10", "1.5", "000000000000000000000"] {
                 let uri = substituted(route.path, "nope", zone);
-                let body = if route.body == BodyKind::None { None } else { Some(Bytes::from_static(b"{}")) };
                 let what = format!("{} {} zone {zone}", route.method, route.constant);
                 let answer = perform(&router, request(route.method, &uri, body.as_ref())).await;
-                check(&mut failures, &what, &answer);
+                let expected = if zone.parse::<u32>().is_ok() {
+                    route.id.zone_expected()
+                } else {
+                    400
+                };
+                check_status(&mut failures, &what, &answer, expected);
             }
         }
     }
+    // The one store that builds a path from an id is the user-effects folder. Run every hostile
+    // value through the same check the routes use, and assert every returned path stays under
+    // the temporary home.
+    check_effect_paths(&home, &evil, &mut failures);
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "hostile ids");
     check_reload(&home, true, &mut failures);
 
     // 5. Odd queries the hand-written routes parse themselves.
-    let query_cases: &[(&str, String, Option<&str>, &[u16])] = &[
-        ("GET", "/api/v1/devices?rescan=maybe".into(), None, &[422]),
-        ("GET", "/api/v1/devices?rescan=true&rescan=false".into(), None, &[422]),
-        ("GET", "/api/v1/peripherals/nope?fresh=maybe".into(), None, &[422]),
-        ("GET", "/api/v1/audio/test?lease=".into(), None, &[410]),
-        ("GET", "/api/v1/audio/test?lease=%00".into(), None, &[410]),
-        ("DELETE", "/api/v1/audio/test?lease=..%5C..".into(), None, &[200]),
-        ("GET", "/api/v1/preview?token=wrong".into(), None, &[400]),
-        ("GET", "/api/v1/preview?token=wrong&stack=1".into(), None, &[400]),
-        ("GET", "/api/v1/preview/lights?token=wrong".into(), None, &[400]),
-        ("GET", "/api/v1/preview/group?token=wrong&group=..%5C..".into(), None, &[400]),
-        ("DELETE", "/api/v1/effects/html:x?keep_presets=maybe".into(), None, &[400]),
-        ("PUT", "/api/v1/settings?expected_rev=abc".into(), Some("{}"), &[400]),
-        ("PUT", "/api/v1/stacks/x?expected_rev=18446744073709551616".into(), Some("{}"), &[400]),
-        ("DELETE", "/api/v1/patterns/x?force=maybe".into(), None, &[400]),
+    let query_cases: &[(&str, String, Option<&str>, u16)] = &[
+        ("GET", "/api/v1/devices?rescan=maybe".into(), None, 422),
+        ("GET", "/api/v1/devices?rescan=true&rescan=false".into(), None, 422),
+        ("GET", "/api/v1/peripherals/nope?fresh=maybe".into(), None, 422),
+        ("GET", "/api/v1/audio/test?lease=".into(), None, 410),
+        ("GET", "/api/v1/audio/test?lease=%00".into(), None, 410),
+        ("DELETE", "/api/v1/audio/test?lease=..%5C..".into(), None, 200),
+        ("GET", "/api/v1/preview?token=wrong".into(), None, 400),
+        ("GET", "/api/v1/preview?token=wrong&stack=1".into(), None, 400),
+        ("GET", "/api/v1/preview/lights?token=wrong".into(), None, 400),
+        ("GET", "/api/v1/preview/group?token=wrong&group=..%5C..".into(), None, 400),
+        ("DELETE", "/api/v1/effects/html:x?keep_presets=maybe".into(), None, 400),
+        ("PUT", "/api/v1/settings?expected_rev=abc".into(), Some("{}"), 400),
+        ("PUT", "/api/v1/stacks/x?expected_rev=18446744073709551616".into(), Some("{}"), 400),
+        ("DELETE", "/api/v1/patterns/x?force=maybe".into(), None, 400),
     ];
     for (method, uri, body, expected) in query_cases {
         let bytes = body.map(|b| Bytes::from(b.as_bytes().to_vec()));
         let answer = perform(&router, request(method, uri, bytes.as_ref())).await;
         let what = format!("{method} {uri}");
-        check(&mut failures, &what, &answer);
-        if !expected.contains(&answer.status.map(|s| s.as_u16()).unwrap_or(0)) {
-            failures.push(format!("{what}: answered {:?}, expected {expected:?}", answer.status));
-        }
+        check_status(&mut failures, &what, &answer, *expected);
     }
+    check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "queries");
 
     // 6. Effect import names: refused names write nothing; a good name writes inside the home.
     let html = b"<html><body>fuzz</body></html>";
@@ -771,10 +1221,7 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         );
         let answer = perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&body))).await;
         let what = format!("import file_name {name:?}");
-        check(&mut failures, &what, &answer);
-        if answer.status != Some(StatusCode::UNPROCESSABLE_ENTITY) {
-            failures.push(format!("{what}: answered {:?}, not 422", answer.status));
-        }
+        check_status(&mut failures, &what, &answer, 422);
     }
     let good = serde_json::json!({
         "file_name": "fuzz-ok.html",
@@ -786,10 +1233,7 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(good.to_string()))),
     )
     .await;
-    check(&mut failures, "import a valid file", &answer);
-    if answer.status != Some(StatusCode::OK) {
-        failures.push(format!("import a valid file: answered {:?}", answer.status));
-    }
+    check_status(&mut failures, "import a valid file", &answer, 200);
     let written = home.join("effects").join("fuzz-ok.html");
     match std::fs::read(&written) {
         Ok(bytes) if bytes == html => {}
@@ -800,80 +1244,135 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         Err(e) => failures.push(format!("the imported file is not in the temporary home: {e}")),
     }
     check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "imports");
 
-    // 7. Concurrency: two settings writes from one rev, then two imports of one name.
+    // 7. The races, on a multi-thread runtime, 50 rounds each, the exact combined outcome
+    // asserted every round.
     use canvas_proto::config::Settings;
     let first = Settings { fps: 30, ..Settings::default() };
     let second = Settings { fps: 40, ..Settings::default() };
     let one = Bytes::from(serde_json::to_vec(&first).expect("settings serialize"));
     let two = Bytes::from(serde_json::to_vec(&second).expect("settings serialize"));
-    let (a, b) = tokio::join!(
-        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&one))),
-        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&two))),
-    );
-    let mut codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
-    codes.sort_unstable();
-    if codes != [200, 409] {
-        failures.push(format!("two settings writes from rev 0 answered {codes:?}, not [200, 409]"));
-    }
-    check(&mut failures, "settings write A", &a);
-    check(&mut failures, "settings write B", &b);
-    for answer in [&a, &b] {
-        if answer.status == Some(StatusCode::CONFLICT) {
-            match serde_json::from_slice::<canvas_proto::rev::StaleWrite<serde_json::Value>>(
-                &answer.body,
-            ) {
-                Ok(stale) if stale.error == canvas_proto::api::error_codes::STALE => {}
-                _ => failures.push("a stale settings write did not answer a StaleWrite body".to_string()),
+
+    // Two settings writes from one rev: the store lock serializes them, the second sees the rev
+    // moved and answers 409 `stale`, and the stored rev advanced by exactly one.
+    for round in 0..RACE_ROUNDS {
+        let rev = Store::load_from(&home).config.settings.rev;
+        let uri = format!("/api/v1/settings?expected_rev={rev}");
+        let (a, b) = race_once(
+            &router,
+            request("PUT", &uri, Some(&one)),
+            request("PUT", &uri, Some(&two)),
+        )
+        .await;
+        let mut codes =
+            [a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+        codes.sort_unstable();
+        if codes != [200, 409] {
+            failures.push(format!(
+                "settings race round {round} from rev {rev}: answered {codes:?}, not [200, 409]"
+            ));
+        }
+        for answer in [&a, &b] {
+            let expected = if answer.status == Some(StatusCode::CONFLICT) { 409 } else { 200 };
+            check_status(&mut failures, &format!("settings race round {round}"), answer, expected);
+            if answer.status == Some(StatusCode::CONFLICT) {
+                match serde_json::from_slice::<canvas_proto::rev::StaleWrite<serde_json::Value>>(
+                    &answer.body,
+                ) {
+                    Ok(stale) if stale.error == canvas_proto::api::error_codes::STALE => {}
+                    _ => failures.push(format!(
+                        "settings race round {round}: a stale write did not answer a StaleWrite body"
+                    )),
+                }
             }
         }
-    }
-    let reloaded = Store::load_from(&home);
-    if reloaded.config.settings.rev != 1 {
-        failures.push(format!("the settings rev is {}, not 1", reloaded.config.settings.rev));
-    }
-    if !matches!(reloaded.config.settings.fps, 30 | 40) {
-        failures.push(format!("the surviving settings write has fps {}", reloaded.config.settings.fps));
-    }
-
-    let race = serde_json::json!({
-        "file_name": "fuzz-race.html",
-        "html": String::from_utf8_lossy(html),
-        "replace": false,
-    })
-    .to_string();
-    let race = Bytes::from(race);
-    let (a, b) = tokio::join!(
-        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
-        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
-    );
-    codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
-    codes.sort_unstable();
-    if codes != [200, 409] {
-        failures.push(format!("two imports of one new name answered {codes:?}, not [200, 409]"));
-    }
-    check(&mut failures, "import race A", &a);
-    check(&mut failures, "import race B", &b);
-    match std::fs::read(home.join("effects").join("fuzz-race.html")) {
-        Ok(bytes) if bytes == html => {}
-        _ => failures.push("the file two imports raced for is not the request's html".to_string()),
+        let reloaded = Store::load_from(&home);
+        if reloaded.config.settings.rev != rev + 1 {
+            failures.push(format!(
+                "settings race round {round}: the stored rev is {}, not {}",
+                reloaded.config.settings.rev,
+                rev + 1
+            ));
+        }
+        if !matches!(reloaded.config.settings.fps, 30 | 40) {
+            failures.push(format!(
+                "settings race round {round}: the surviving write has fps {}, not one body's",
+                reloaded.config.settings.fps
+            ));
+        }
     }
 
+    // Two imports of one new name: one creates the file with 200, the other loses the atomic
+    // create and answers 409 `conflict`; the file holds exactly one of the two bodies, whole.
+    let html_a = b"<html><body>race A</body></html>";
+    let html_b = b"<html><body>race B</body></html>";
+    let text_a = String::from_utf8_lossy(html_a);
+    let text_b = String::from_utf8_lossy(html_b);
+    for round in 0..RACE_ROUNDS {
+        let name = format!("fuzz-race-{round}.html");
+        let race = |html: &str| {
+            Bytes::from(
+                serde_json::json!({ "file_name": &name, "html": html, "replace": false })
+                    .to_string(),
+            )
+        };
+        let (a, b) = race_once(
+            &router,
+            request("POST", routes::EFFECTS_IMPORT, Some(&race(&text_a))),
+            request("POST", routes::EFFECTS_IMPORT, Some(&race(&text_b))),
+        )
+        .await;
+        let mut codes =
+            [a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+        codes.sort_unstable();
+        if codes != [200, 409] {
+            failures.push(format!(
+                "import race round {round} for {name}: answered {codes:?}, not [200, 409]"
+            ));
+        }
+        for answer in [&a, &b] {
+            let expected = if answer.status == Some(StatusCode::CONFLICT) { 409 } else { 200 };
+            check_status(&mut failures, &format!("import race round {round}"), answer, expected);
+        }
+        match std::fs::read(home.join("effects").join(&name)) {
+            Ok(bytes) if bytes.as_slice() == html_a || bytes.as_slice() == html_b => {}
+            Ok(bytes) => failures.push(format!(
+                "import race round {round}: the file holds neither body whole: {:?}",
+                String::from_utf8_lossy(&bytes)
+            )),
+            Err(e) => failures.push(format!("import race round {round}: the file is not there: {e}")),
+        }
+    }
+
+    // The same favourite written twice: `put_favorite` sets the value under the store lock and
+    // has no rev, so both writes succeed (the second is a no-op), and the list holds the id once.
     let builtin = canvas_proto::EFFECT_IDS[0];
     let favorite = Bytes::from_static(b"{\"favorite\":true}");
     let uri = format!("/api/v1/effects/{}/favorite", pct(builtin));
-    let (a, b) = tokio::join!(
-        perform(&router, request("PUT", &uri, Some(&favorite))),
-        perform(&router, request("PUT", &uri, Some(&favorite))),
-    );
-    check(&mut failures, "favorite twice A", &a);
-    check(&mut failures, "favorite twice B", &b);
-    if a.status != Some(StatusCode::OK) || b.status != Some(StatusCode::OK) {
-        failures.push(format!("the same favorite twice answered {:?} and {:?}", a.status, b.status));
+    for round in 0..RACE_ROUNDS {
+        let (a, b) = race_once(
+            &router,
+            request("PUT", &uri, Some(&favorite)),
+            request("PUT", &uri, Some(&favorite)),
+        )
+        .await;
+        check_status(&mut failures, &format!("favorite race round {round}"), &a, 200);
+        check_status(&mut failures, &format!("favorite race round {round}"), &b, 200);
+        let count = Store::load_from(&home)
+            .effects
+            .favorites
+            .iter()
+            .filter(|id| id.as_str() == builtin)
+            .count();
+        if count != 1 {
+            failures.push(format!(
+                "favorite race round {round}: the favourite is listed {count} times, not once"
+            ));
+        }
     }
-    if !Store::load_from(&home).effects.favorites.iter().any(|id| id.as_str() == builtin) {
-        failures.push("effects.json did not keep the favorite after two writes".to_string());
-    }
+    check_home(&tree.parent, &home, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "races");
 
     // 8. The final home: nothing outside it, the seeded files still there, the saves still load.
     let final_files = check_home(&tree.parent, &home, &mut failures);
@@ -883,16 +1382,16 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
         }
     }
     check_reload(&home, false, &mut failures);
+    check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "final");
     if !failures.is_empty() {
         panic!(
-            "{} odd-input cases broke a property ({} files in the home):\n{}",
+            "{} odd-input cases broke a property (seed {SEED:#x}; {} files in the home):\n{}",
             failures.len(),
             final_files.len(),
             failures.join("\n")
         );
     }
 }
-
 /// #652's regression test: a 300-character file name is over the file system's component
 /// limit, so the route refuses it before the write and answers 422 `validation` that says the
 /// name is too long. Before the fix the write failed and the answer was 500 `internal`
