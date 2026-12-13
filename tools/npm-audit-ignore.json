@@ -1,8 +1,1 @@
-[
-  {
-    "id": "GHSA-fc5q-39xc-vjpf",
-    "package": "picomatch",
-    "reason": "ReDoS through repeated extglobs (high). Every version up to 4.0.7, the latest, is affected and no patched version exists, so no upgrade from here clears it. All lock copies (2.3.2, and 4.0.7 under tinyglobby, vite and vitest) are dev-only: eslint, vite and vitest tooling, never in the static export that ships.",
-    "added": "2026-11-17"
-  }
-]
+[]

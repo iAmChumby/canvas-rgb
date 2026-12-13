@@ -33,7 +33,7 @@
   weaker signal, and the PR title is text a check cannot rely on.
 
   A release also updates the compare-link definitions at the bottom of the file
-  (docs/releasing.md, step 3 of Cutting a release): the '[Unreleased]:' line and a new
+  (docs/releasing.md, step 4 of Cutting a release): the '[Unreleased]:' line and a new
   '[<newVersion>]:' line. Those footer link definitions are not changelog entries, so on an
   upgrade the check allows an added or removed footer link definition whose label is
   'Unreleased' or the new version but only when the line sits in the trailing link-definition
