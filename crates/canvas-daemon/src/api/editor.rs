@@ -60,33 +60,24 @@ pub async fn effect_source(
     }
 }
 
-/// Reads an effect file for the source route, with the cap the preview and the draft use.
+/// Reads an effect file for the source route, through the library's one capped reader.
 ///
 /// A file that does not parse is still a file the editor has to open, so the fallback reads
-/// it. The read is capped like the other two routes' HTML is: a file over the cap is
-/// refused with the same shape (a validation error that names the limit) instead of being
-/// read into memory (#94).
+/// it. The read is capped like every other read of an effect file: a file over
+/// [`crate::user_effects::EFFECT_READ_MAX_BYTES`] is refused with a validation error that
+/// names its size and the limit, before it is opened (#656).
 fn read_effect_source(path: &std::path::Path) -> ApiResult<String> {
-    use std::io::Read;
-    let limit = canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES;
-    let file = std::fs::File::open(path)
-        .map_err(|e| ApiFailure::internal(format!("could not read the effect file: {e}")))?;
-    // The read stops one byte over the cap, so a file that grew after it was opened is
-    // caught too.
-    let mut bytes = Vec::new();
-    std::io::Read::take(file, limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| ApiFailure::internal(format!("could not read the effect file: {e}")))?;
-    if bytes.len() > limit {
-        // The size the file had when it was opened can differ from the size the read
-        // found, so the answer names the limit and not a size that could contradict the
-        // refusal.
-        return Err(ApiFailure::validation(format!(
-            "the effect file is over the limit; the limit is {limit} bytes"
-        )));
-    }
+    let bytes = match crate::user_effects::read_effect_file(path) {
+        Ok(bytes) => bytes,
+        Err(error @ crate::user_effects::EffectReadError::TooLarge { .. }) => {
+            return Err(ApiFailure::validation(error.to_string()))
+        }
+        Err(crate::user_effects::EffectReadError::Io(error)) => {
+            return Err(ApiFailure::internal(format!("could not read the effect file: {error}")))
+        }
+    };
     String::from_utf8(bytes)
-        .map_err(|e| ApiFailure::internal(format!("could not read the effect file: {e}")))
+        .map_err(|_| ApiFailure::internal("could not read the effect file: it is not text (UTF-8)"))
 }
 
 /// How many previews may render at once. Each one can hold a blocking thread for up to the

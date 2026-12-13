@@ -451,6 +451,16 @@ export async function refreshSettings(n?: number): Promise<void> {
   }
 }
 
+/**
+ * Re-reads the status and the settings after this window changed the output (a pause, a
+ * brightness or a warmth): the daemon saves that change in the settings and moves their `rev`
+ * (#473). The Settings page then holds the revision the daemon has, so its own save is never
+ * refused as "changed in another window" for a change this window made.
+ */
+export async function refreshAfterOutput(): Promise<void> {
+  await Promise.all([refreshStatus(), refreshSettings()]);
+}
+
 export async function refreshDisplays(n?: number): Promise<void> {
   const req = n ?? beginRequest("displays");
   try {

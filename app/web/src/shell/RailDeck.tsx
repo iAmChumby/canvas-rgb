@@ -9,7 +9,7 @@ import { Slider } from "@/components/Slider";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
-import { getSnap, patchSnap, refreshAll, refreshStatus, useSnap } from "@/lib/store";
+import { getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, useSnap } from "@/lib/store";
 import type { FansStatus } from "@/proto/FansStatus";
 import { RailStrip } from "@/shell/RailStrip";
 import { RunningPresetName } from "@/shell/RunningPresetName";
@@ -84,7 +84,8 @@ export function RailDeck() {
     try {
       await api.patchOutput({ power: wasPaused ? "running" : "paused", brightness: null, warmth: null });
       patchSnap({ status: { ...snap, power: wasPaused ? "running" : "paused" } });
-      await refreshStatus();
+      // The pause is saved in the settings too: this window must hold their new `rev` (#473).
+      await refreshAfterOutput();
     } catch (e) {
       notify(messageOf(e), "down");
     }
@@ -186,7 +187,8 @@ function LightsPanel({
         await api.patchOutput({ power: null, brightness: v, warmth: null });
         if (snap) patchSnap({ status: { ...snap, brightness: v } });
         setDraft(null);
-        await refreshStatus();
+        // The brightness is saved in the settings too: this window must hold their new `rev` (#473).
+        await refreshAfterOutput();
       } catch (e) {
         setDraft(null);
         notify(messageOf(e), "down");

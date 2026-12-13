@@ -669,6 +669,7 @@ pub fn fake_fans_status() -> FansStatus {
         override_available: None,
     };
     FansStatus {
+        profile_revs: Default::default(),
         chip_problem: None,
         chip_checked: true,
         chip: Some("NCT6687D-R @ 0xA20 (fake)".into()),

@@ -1336,6 +1336,30 @@ fn issue146_a_failed_save_on_set_false_changes_nothing() {
 }
 
 #[test]
+fn issue627_a_refused_fans_write_keeps_the_file_and_reports_a_store_error() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    let why = "fans.toml is unreadable and could not be copied aside".to_string();
+    r.fans.refuse_fans_writes(why.clone());
+    let err = r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap_err();
+    assert!(matches!(err, FanError::Store(_)), "the refused save is the error: {err}");
+    assert!(err.to_string().contains("fans.toml"), "the error names the file: {err}");
+    assert!(!paths::fans_path(r.dir.path()).exists(), "a refused write creates nothing");
+}
+
+#[test]
+fn issue627_a_refused_chip_write_keeps_chip_toml_and_changes_nothing() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.refuse_chip_writes("chip.toml is unreadable and could not be copied aside".into());
+    let err = r.fans.set_header_override("sys_fan1", false).unwrap_err();
+    assert!(matches!(err, FanError::Store(_)), "the refused save is the error: {err}");
+    assert!(err.to_string().contains("chip.toml"), "the error names the file: {err}");
+    assert!(!paths::chip_path(r.dir.path()).exists(), "a refused write creates nothing");
+    assert!(r.fans.header_available("sys_fan1"), "the in-memory word is unchanged");
+}
+
+#[test]
 fn issue146_a_failed_save_on_clear_changes_nothing() {
     let t0 = Instant::now();
     let dir = tempfile::tempdir().unwrap();
@@ -3017,4 +3041,37 @@ fn r6_a_stuck_header_keeps_retrying_until_it_is_released() {
     assert_eq!(r.fans.fans_on_bios(), Some(true));
     assert!(!r.chip.manual(SYS_FAN1));
     assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+}
+
+#[test]
+fn a_header_mode_change_raises_the_active_profiles_rev_473() {
+    // #473 review: the header PATCH writes the active profile, so a profile PUT made from the rev
+    // before it must see a newer rev (and be refused as stale), not silently put the old header back.
+    let t0 = Instant::now();
+    let r = rig(FansFile::default(), t0);
+    let mut fans = r.fans;
+    let active = fans.status().active_profile;
+    let before = store::load_fans(&paths::fans_path(r.dir.path())).unwrap().map_or(0, |f| {
+        f.profiles.iter().find(|p| p.name == active).map_or(0, |p| p.rev)
+    });
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let saved = store::load_fans(&paths::fans_path(r.dir.path())).unwrap().unwrap();
+    let after = saved.profiles.iter().find(|p| p.name == active).unwrap();
+    assert_eq!(after.headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 50 }));
+    assert_eq!(after.rev, before + 1, "the header write raised the profile's rev");
+}
+
+#[test]
+fn the_status_carries_each_profiles_rev_473() {
+    // #473: the editor's Save names the revision of the headers it shows, so the status the
+    // headers come from carries every profile's rev, and a header write raises the active one's.
+    let t0 = Instant::now();
+    let r = rig(FansFile::default(), t0);
+    let mut fans = r.fans;
+    let status = fans.status();
+    assert_eq!(status.profile_revs.len(), status.profiles.len(), "{status:?}");
+    let before = status.profile_revs[&status.active_profile];
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let after = fans.status();
+    assert_eq!(after.profile_revs[&after.active_profile], before + 1);
 }

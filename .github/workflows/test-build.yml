@@ -101,7 +101,7 @@ jobs:
           "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           Write-Host "dev version: $v"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -116,7 +116,7 @@ jobs:
 
       # build-installer.ps1 generates the Credits page's notices from cargo-about.
       # Pin 0.9.3 with the same action SHA as ci.yml.
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
         with:
           tool: cargo-about@0.9.3
 
@@ -198,7 +198,7 @@ jobs:
           $got = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path dist $Matches[2])).Hash.ToLowerInvariant()
           if ($got -ne $Matches[1]) { throw "SHA-256 mismatch for $($Matches[2]): $got" }
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

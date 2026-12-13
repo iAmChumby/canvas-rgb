@@ -183,9 +183,9 @@ fn in_flight(phase: &UpdatePhase) -> bool {
 pub type Launcher = Arc<dyn Fn(&Path) -> Result<launch::Started, launch::RunError> + Send + Sync>;
 
 struct Inner {
-    stored: Stored,
+    stored: state::Loaded<Stored>,
     /// What the person chose in the tray's prefs (#203). The tray is the only writer.
-    prefs: TrayPrefs,
+    prefs: crate::prefs::Loaded<TrayPrefs>,
     phase: UpdatePhase,
     available: Option<UpdateInfo>,
     update: Option<Update>,
@@ -283,7 +283,7 @@ impl Controller {
 
     /// What the tray remembers between runs.
     pub fn prefs(&self) -> TrayPrefs {
-        self.lock().prefs.clone()
+        self.lock().prefs.value.clone()
     }
 
     /// The feed the tray reads: stable, or experimental with the dev feed beside it.
@@ -295,11 +295,11 @@ impl Controller {
     /// channel is not a version rule of its own: it decides which feed is read, and the feed
     /// decides what may be offered.
     pub fn set_channel(&self, channel: UpdateChannel) -> TrayPrefs {
-        let prefs = TrayPrefs { channel, ..self.lock().prefs.clone() };
+        let prefs = TrayPrefs { channel, ..self.lock().prefs.value.clone() };
         self.write_prefs(&prefs, "the channel");
         self.change(|i| {
             let changed = i.prefs.channel != prefs.channel;
-            i.prefs = prefs.clone();
+            i.prefs.value = prefs.clone();
             // An offer found on the other channel is stale: it is withdrawn at once, so a dev build
             // offered before the switch can never be installed after it. A download or an install
             // already running is left alone; the check that follows the switch brings the new offer.
@@ -319,7 +319,8 @@ impl Controller {
     fn write_prefs(&self, prefs: &TrayPrefs, what: &str) {
         match state::refuse_reparse(&self.settings.guard_root, &self.settings.prefs_path) {
             Ok(()) => {
-                if let Err(e) = crate::prefs::save(&self.settings.prefs_path, prefs) {
+                let loaded = crate::prefs::Loaded { value: prefs.clone(), blocked: self.lock().prefs.blocked };
+                if let Err(e) = crate::prefs::save(&self.settings.prefs_path, &loaded) {
                     log::append(&format!("prefs: could not save {}: {e}", self.settings.prefs_path.display()));
                 }
             }

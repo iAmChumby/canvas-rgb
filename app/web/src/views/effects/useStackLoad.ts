@@ -92,7 +92,7 @@ export function useStackLoad({
       .stack(initialName)
       .then((detail) => {
         if (!mountedRef.current) return;
-        const stack: Stack = { id: detail.stack.id, layers: detail.stack.layers };
+        const stack: Stack = { id: detail.stack.id, rev: detail.stack.rev, layers: detail.stack.layers };
         setBase(stack);
         resetDraft(stack);
         setStatuses(Object.fromEntries(detail.layers.map((layer) => [layer.id, layer])));

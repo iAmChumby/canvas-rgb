@@ -2763,6 +2763,12 @@
               "meaning": "The names of the profiles the fan service knows."
             },
             {
+              "name": "profile_revs",
+              "type": "an object keyed by text, with number values",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
+              "optional": true
+            },
+            {
               "name": "floor_percent",
               "type": "number",
               "meaning": "The lowest duty the fan service allows, in percent."
@@ -2951,6 +2957,11 @@
               "meaning": "The profiles the service knows."
             },
             {
+              "name": "profile_revs",
+              "type": "JSON object",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save."
+            },
+            {
               "name": "floor_percent",
               "type": "number",
               "meaning": "The lowest duty the service allows."
@@ -3056,6 +3067,12 @@
               "name": "profiles",
               "type": "array of string",
               "meaning": "The names of the profiles the fan service knows."
+            },
+            {
+              "name": "profile_revs",
+              "type": "an object keyed by text, with number values",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
+              "optional": true
             },
             {
               "name": "floor_percent",
@@ -3245,10 +3262,19 @@
         }
       },
       "queryParams": {
-        "PUT": [],
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ],
         "DELETE": []
       },
-      "queryType": {}
+      "queryType": {
+        "PUT": "WriteQuery"
+      }
     },
     {
       "path": "/api/v1/faults/{key}/dismiss",
@@ -3922,7 +3948,14 @@
       },
       "queryParams": {
         "GET": [],
-        "PUT": [],
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ],
         "DELETE": [
           {
             "name": "force",
@@ -3933,6 +3966,7 @@
         ]
       },
       "queryType": {
+        "PUT": "WriteQuery",
         "DELETE": "DeletePatternQuery"
       }
     },
@@ -4083,7 +4117,7 @@
         }
       ],
       "descriptions": {
-        "PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported."
+        "PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry."
       },
       "examples": {
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"reads\":true,\"writes\":true}' \"http://127.0.0.1:9430/api/v1/peripherals/<id>/access\""
@@ -5105,9 +5139,18 @@
       },
       "queryParams": {
         "GET": [],
-        "PUT": []
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ]
       },
-      "queryType": {}
+      "queryType": {
+        "PUT": "WriteQuery"
+      }
     },
     {
       "path": "/api/v1/stacks",
@@ -5278,7 +5321,14 @@
       },
       "queryParams": {
         "GET": [],
-        "PUT": [],
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ],
         "DELETE": [
           {
             "name": "force",
@@ -5289,6 +5339,7 @@
         ]
       },
       "queryType": {
+        "PUT": "WriteQuery",
         "DELETE": "DeleteStackQuery"
       }
     },
@@ -6721,6 +6772,12 @@
           "meaning": "The names of the profiles the fan service knows."
         },
         {
+          "name": "profile_revs",
+          "type": "an object keyed by text, with number values",
+          "optional": true,
+          "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none."
+        },
+        {
           "name": "floor_percent",
           "type": "number",
           "optional": false,
@@ -7792,6 +7849,16 @@
           "type": "string",
           "optional": true,
           "meaning": "The page's epoch: the editor page's session counter. A delete from a page that does not own the draft leaves the draft running."
+        }
+      ]
+    },
+    "WriteQuery": {
+      "fields": [
+        {
+          "name": "expected_rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does."
         }
       ]
     },

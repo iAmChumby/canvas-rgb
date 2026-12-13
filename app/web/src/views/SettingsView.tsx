@@ -12,8 +12,10 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { Toggle } from "@/components/Toggle";
 import { NumberField } from "@/components/NumberField";
 import { Slider } from "@/components/Slider";
+import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
+import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { exportConfig, importConfigFile } from "@/lib/config-transfer";
 import { BLACK_HEX } from "@/lib/color";
 import { openLogsFolder, tauriHost } from "@/lib/host";
@@ -79,12 +81,36 @@ export function SettingsView() {
   const save = async (patch: Partial<Settings>) => {
     setErr(null);
     setNote(null);
-    const next: Settings = { ...settings, ...patch };
+    // The document as the store holds it, with its `rev` (#473): the save names the revision the
+    // page is showing, so another window's save is refused instead of overwritten.
+    const base = getSnap().settings;
+    if (!base) return;
+    const next: Settings = { ...base, ...patch };
     patchSnap({ settings: next });
     try {
-      await api.putSettings(next);
+      const saved = await api.putSettings(next, base.rev);
+      patchSnap({ settings: saved });
       await refreshSettings();
     } catch (e) {
+      const stale = staleWriteOf<Settings>(e);
+      if (stale) {
+        // Another window saved the settings first. The daemon's document is taken as they are
+        // now, and the change just made is put on top of it once, the way the scenes page puts
+        // its unsent changes on the scene that won: both windows' changes survive.
+        notify(stale.current ? CONFLICT_MESSAGE : removedMessage("settings document"), "down");
+        if (stale.current) {
+          patchSnap({ settings: stale.current });
+          try {
+            const retried = await api.putSettings({ ...stale.current, ...patch }, stale.current.rev);
+            patchSnap({ settings: retried });
+          } catch {
+            // The second save is refused too: the page keeps the daemon's document, and the
+            // control sits on the value that is stored.
+          }
+        }
+        await refreshSettings();
+        return;
+      }
       setErr(caught(e));
       await refreshSettings();
     }

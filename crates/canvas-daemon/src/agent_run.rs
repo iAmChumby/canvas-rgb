@@ -291,12 +291,15 @@ pub fn no_record(run: &str) -> String {
 /// Reads the record's file, with no check of the run id: `Ok(None)` when it is not there.
 fn read_file(run: &str) -> Result<Option<RunRecord>, String> {
     let path = record_path(run);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    // The record is a file under the user's home, so it goes through the daemon's one read
+    // path: a file over the cap is refused before it is read, and a read error is never
+    // treated as a missing record (#626, #635, #656).
+    let bytes = match crate::paths::read_checked(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
         Err(e) => return Err(format!("the run record at {} cannot be read: {e}", path.display())),
     };
-    serde_json::from_str::<RunRecord>(&text)
+    serde_json::from_slice::<RunRecord>(&bytes)
         .map(Some)
         .map_err(|e| format!("the run record at {} cannot be read: {e}", path.display()))
 }

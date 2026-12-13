@@ -19,8 +19,6 @@ use canvas_proto::api::{
 };
 use canvas_proto::fans::{FansStatus, PIPE_LOST_WARN_MS};
 
-use canvas_proto::consts;
-
 use crate::{api, commands, editor, log, onboard, update};
 
 pub const TRAY_ID: &str = "main";
@@ -199,7 +197,9 @@ fn auto_open_for_onboarding<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) {
         return;
     }
     match onboard::bump_auto_open_count(&dir) {
-        Ok(n) => log::append(&format!(
+        // The counter could not be read: it was left alone, and bump logged it.
+        Ok(onboard::Bumped::Unreadable) => {}
+        Ok(onboard::Bumped::Count(n)) => log::append(&format!(
             "onboarding: the poll opened the window ({n} of {})",
             onboard::AUTO_OPEN_LIMIT
         )),
@@ -209,12 +209,13 @@ fn auto_open_for_onboarding<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) {
 }
 
 fn poll() -> Snapshot {
+    let client = api::client();
     // The status route needs no token, but its answer drives the menu and tooltip: only a
-    // listener that passes the peer check (canvas-rgbd.exe, same user) may supply it.
-    if canvas_client::peer::check(consts::API_PORT).is_err() {
+    // listener that passes the peer check (canvas-rgbd.exe, same user) may supply it. The
+    // check is on the base the client talks to, which is the debug test port when one is set.
+    if canvas_client::peer::check_base(client.base()).is_err() {
         return Snapshot::offline();
     }
-    let client = api::client();
     let status: Status = match client.status() {
         Ok(status) => status,
         Err(_) => return Snapshot::offline(),

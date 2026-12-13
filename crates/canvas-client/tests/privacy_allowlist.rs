@@ -449,7 +449,16 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
     // #595 added lib/releaseHistory.ts and lib/updateFrom.ts in the editor: two files, no network access.
     // #473 added rev.rs in the spine (the shared conflict check): one file, no network access.
     // #203 removed gpui_editor.rs from the tray: one file fewer.
-    assert_eq!(files.len(), 514, "the set of scanned source files moved");
+    // #473 added lib/staleWrite.ts in the editor (the shared stale-write check): one file, no network access.
+    // #641 added lib/browserGuard.ts in the editor (the browser-behaviour guard): one file, no network access.
+    // #638 added state_file.rs in the tray (the shared unreadable-state-file read): one file, no network access.
+    // #634 added nvml_load.rs in the service (the one NVML loader): one file, no network access.
+    // #659 added pawnio_load.rs in the service (the one PawnIO loader): one file, no network access.
+    // #643 added fuzz_support.rs, fuzz_protocol.rs and fuzz_decoders.rs in the adapters (test-only fuzz
+    // modules): three files, no network access.
+    // #636 added api/bounds.rs in the daemon (the router's time bound and concurrency cap): one
+    // file, no network access.
+    assert_eq!(files.len(), 523, "the set of scanned source files moved");
     assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(

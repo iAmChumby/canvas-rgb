@@ -15,9 +15,12 @@
 // the browser's Back and a closed window all ask before the strokes are dropped. The draft the
 // editor opened ends when it goes.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { NameField } from "@/components/NameField";
+import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { ApiFailure } from "@/lib/errors";
+import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { refreshAll } from "@/lib/store";
 import { PatternEditor } from "@/views/patterns/PatternEditor";
 import { patternName } from "@/views/effects/PatternTile";
@@ -64,6 +67,11 @@ export function PatternNew({
   const id = `${PATTERN_ID_PREFIX}${trimmed}`;
   /** The saved patterns' names, compared the way the store compares them: ignoring case. */
   const takenNames = new Set(taken.map((saved) => patternName(saved).toLowerCase()));
+  /**
+   * The revision the next save names (#473): the saved pattern's, then each answer's. A new
+   * pattern has none, so its first save is a create and is never checked.
+   */
+  const rev = useRef<number | undefined>(fresh ? undefined : pattern.rev);
 
   /**
    * The daemon's answer, or its refusal thrown to the editor's own row.
@@ -78,7 +86,22 @@ export function PatternNew({
     if (fresh && takenNames.has(trimmed.toLowerCase())) {
       throw new Error(`${trimmed} is already another pattern's name, ignoring case`);
     }
-    const saved = await api.putPattern(id, { ...document, id });
+    let saved: Pattern;
+    try {
+      saved = await api.putPattern(id, { ...document, id }, rev.current);
+    } catch (e) {
+      const stale = staleWriteOf<Pattern>(e);
+      if (!stale) throw e;
+      // Another window saved this pattern first (#473), as on the pattern page: its revision
+      // becomes the base the next save names, and the editor keeps the person's strokes and its
+      // unsaved mark. A pattern removed in another window has no base, so the next save makes it
+      // again from the strokes.
+      rev.current = stale.current?.rev;
+      const message = stale.current ? CONFLICT_MESSAGE : removedMessage("pattern");
+      notify(message, "down");
+      throw new ApiFailure(409, "stale", message);
+    }
+    rev.current = saved.rev;
     // The library's own list gains the pattern, and the inspector shows the saved document.
     await refreshAll();
     onSaved(saved);

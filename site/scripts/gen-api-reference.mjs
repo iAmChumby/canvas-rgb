@@ -109,7 +109,7 @@ const DESCRIPTIONS = {
   "PERIPHERALS:GET": "Lists the peripherals the adapters see.",
   "PERIPHERAL:GET": "Reports one peripheral's schema and last-read values; ?fresh=true reads the device now.",
   "PERIPHERAL:PATCH": "Changes one peripheral's settings.",
-  "PERIPHERAL_ACCESS:PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.",
+  "PERIPHERAL_ACCESS:PUT": "Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.",
   "PERIPHERAL_READ:GET": "Reports the progress of the read running on one peripheral.",
   "AUDIO_SOURCES:GET": "Lists the audio endpoints available as sources and the resolved current choice.",
   "AUDIO_SOURCE:PUT": "Chooses the audio source.",
@@ -348,6 +348,7 @@ const HAND_SHAPES = {
       { name: "temps", type: "array of JSON objects", meaning: "The temperature readings the service reports." },
       { name: "active_profile", type: "string", meaning: "The profile in force." },
       { name: "profiles", type: "array of strings", meaning: "The profiles the service knows." },
+      { name: "profile_revs", type: "JSON object", meaning: "Each saved profile's revision, by name, for the `expected_rev` of its next save." },
       { name: "floor_percent", type: "number", meaning: "The lowest duty the service allows." },
       { name: "hot", type: "array of JSON objects", meaning: "The hot line in force for each source kind." },
       { name: "chip_problem", type: "string or null", meaning: "Why the fan chip could not be reached, when it could not." },
@@ -594,6 +595,7 @@ const QUERY_PARAM_INFO = {
   token: { value: "$TOKEN", type: "string", meaning: "The API token, in the query string because a browser cannot set a header on a WebSocket handshake." },
   stack: { value: "true", type: "boolean", meaning: "True streams the stack preview engine." },
   group: { value: "everything", type: "string", meaning: "The id of a group in the active scene. The default scene's only group has the id everything." },
+  "WriteQuery.expected_rev": { value: "1", example: false, type: "number", meaning: "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does." },
 };
 
 /**
@@ -857,6 +859,7 @@ const FIELD_MEANINGS = {
   "FansStatus.headers": "One entry per fan header, with its mode and state.",
   "FansStatus.hot": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty.",
   "FansStatus.profiles": "The names of the profiles the fan service knows.",
+  "FansStatus.profile_revs": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
   "FansStatus.temps": "The temperature readings the fan service reports.",
   "FlashRequest.lights": "The ids of the lights to flash.",
   "FlashRequest.stop": "True stops the flash.",
@@ -1237,6 +1240,7 @@ const FIELD_MEANINGS = {
   "array of DisplayStatus.config": "How the display is set.",
   "array of DisplayStatus.info": "What the display is.",
   "array of DisplayStatus.shown": "The value shown on the display, when one has been written.",
+  "WriteQuery.expected_rev": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
 };
 
 /**
@@ -1808,7 +1812,9 @@ function rustStruct(name) {
 /** Reads `pub struct Name { pub field: Type }` from the spine and the api handler files. */
 function parseStructFields() {
   const fields = new Map();
-  const sources = [API_RS];
+  // The query structs live beside their routes (`DeleteStackQuery` and the others) or in the spine
+  // (`WriteQuery`, in `rev.rs`, is the query of the four whole-document PUTs, #473).
+  const sources = [API_RS, path.join(PROTO_SRC, "rev.rs")];
   for (const file of fs.readdirSync(API_DIR).filter((f) => f.endsWith(".rs"))) {
     sources.push(path.join(API_DIR, file));
   }
@@ -2403,7 +2409,13 @@ const EXAMPLE_NOTES = {
 /** One copy-pasteable curl example for a route and method. */
 function curlExample(entry, method) {
   const path = entry.path.replace(/\{(\w+)\}/g, "<$1>");
-  const params = entry.queryParams[method] || [];
+  // A parameter marked `example: false` is published with its meaning but left out of the URL:
+  // `expected_rev` names the rev of one saved document, so no one value fits a copy-paste example.
+  const queryType = entry.queryType[method] || "";
+  const params = (entry.queryParams[method] || []).filter((p) => {
+    const info = QUERY_PARAM_INFO[`${queryType}.${p.name}`] || QUERY_PARAM_INFO[p.name] || {};
+    return info.example !== false;
+  });
   const websocket = entry.responseType[method] === "WebSocket (binary frames)";
   const query = params.length ? `?${params.map((p) => `${p.name}=${p.value}`).join("&")}` : "";
   const scheme = websocket ? "ws" : "http";

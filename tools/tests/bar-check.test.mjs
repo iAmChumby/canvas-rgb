@@ -130,6 +130,17 @@ test("B9/B13: context and row count come from one measured rule, not the window"
   assert.ok(!/\.rd-context/.test(narrow), "no second 1150/1151 rule for context");
 });
 
+test("R9: a clip is a clip with no tolerance, whatever text-overflow says", () => {
+  const mjs = source("tools/bar-check.mjs");
+  const measure = mjs.slice(mjs.indexOf("export const MEASURE"));
+  // The audit's Fans @1280 case was one pixel of a title drawn "Fan…": a +1 tolerance let it pass.
+  assert.ok(!/reference \+ 1\b/.test(measure), "the clip rule carries no +1px tolerance");
+  assert.ok(!/scrollWidth > el\.clientWidth \+ 1\b/.test(measure), "the spill rule carries no +1px tolerance");
+  // A leaf wider than its own box is drawn short whether or not it asks for an ellipsis.
+  assert.match(measure, /el\.scrollWidth > el\.clientWidth\b/);
+  assert.ok(!/textOverflow === "ellipsis"/.test(measure), "no text-overflow test decides a lost word");
+});
+
 test("an accessible name shorter than the visible words is a failure", () => {
   const m = measurement();
   m.names.push({ selector: ".select-trigger", name: "Audio source", visible: "Audio source: Voicemeeter Input" });
@@ -187,4 +198,29 @@ test("a phone says the unsent changes in words and keeps Revert in the overflow"
   const bad = judge(m, state("peripherals", "overflow"));
   assert.ok(bad.some((b) => b.includes("not said in words")));
   assert.ok(bad.some((b) => b.includes("not in the overflow menu on a phone")));
+});
+
+test("#591: a phone's bar keeps the primary key in view at the page's bottom", () => {
+  assert.ok(STATES.some((s) => s.state === "sticky" && s.name === "fans"));
+  assert.ok(STATES.some((s) => s.state === "sticky" && s.name === "peripherals"));
+  const m = measurement();
+  m.vw = 390;
+  m.scrollY = 0;
+  assert.ok(judge(m, state("fans", "sticky")).some((b) => b.includes("did not scroll")));
+  m.scrollY = 1400;
+  m.primaryPresent = false;
+  assert.ok(judge(m, state("fans", "sticky")).some((b) => b.includes("left the viewport")));
+  m.primaryPresent = true;
+  assert.deepEqual(judge(m, state("fans", "sticky")), []);
+});
+
+test("the layout class check reports clipped content and overlapping rows", () => {
+  const m = measurement();
+  m.classIssues = [
+    "clipped: div.rd-page \"credits\" is past main.content on the bottom by 900px with no scroller to reach it",
+    "overlap: div.rd-dev-row and div.rd-dev-row share 240x12px",
+  ];
+  const bad = judge(m, state("credits"));
+  assert.ok(bad.some((b) => b.includes("clipped")));
+  assert.ok(bad.some((b) => b.includes("overlap")));
 });

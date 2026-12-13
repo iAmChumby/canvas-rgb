@@ -323,7 +323,9 @@ async function send<T>(
         const retry = Number(res.headers.get("retry-after"));
         const retryAfterMs = Number.isFinite(retry) && retry > 0 ? retry * 1000 : undefined;
         const hint = typeof parsed.hint === "string" && parsed.hint.length > 0 ? parsed.hint : undefined;
-        throw new ApiFailure(res.status, code, message, retryAfterMs, hint);
+        // The whole body goes with the failure: a stale write's 409 carries the document as
+        // it is now (#473), and `staleWriteOf` hands it back to the editor.
+        throw new ApiFailure(res.status, code, message, retryAfterMs, hint, parsed);
       }
       // The body is read under the same deadline: a body that never finishes is a timeout too.
       return await read(res);

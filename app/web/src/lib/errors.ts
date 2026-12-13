@@ -13,14 +13,27 @@ export class ApiFailure extends Error {
    * local error has no hint until the caller supplies one.
    */
   readonly hint?: string;
+  /**
+   * The whole body the daemon answered with, when it is JSON (#473). A stale write's `409`
+   * carries `current`, the document as it is now, and `staleWriteOf` reads it from here.
+   */
+  readonly body?: unknown;
 
-  constructor(status: number, code: string, message: string, retryAfterMs?: number, hint?: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    retryAfterMs?: number,
+    hint?: string,
+    body?: unknown,
+  ) {
     super(message);
     this.name = "ApiFailure";
     this.status = status;
     this.code = code;
     this.retryAfterMs = retryAfterMs;
     this.hint = hint;
+    this.body = body;
   }
 }
 
@@ -138,7 +151,7 @@ export function messageOf(e: unknown): string {
 export function inContext(lead: string, e: unknown): Failure {
   const text = `${lead} ${messageOf(e)}`;
   return e instanceof ApiFailure
-    ? new ApiFailure(e.status, e.code, text, e.retryAfterMs, e.hint)
+    ? new ApiFailure(e.status, e.code, text, e.retryAfterMs, e.hint, e.body)
     : new Error(text);
 }
 

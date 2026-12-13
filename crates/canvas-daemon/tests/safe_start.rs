@@ -571,6 +571,8 @@ async fn r5_safe_start_lights_the_lights_whatever_was_saved() {
         lit("after a settings save");
         let mut stored = app.store.read().await.config.settings.clone();
         stored.fps = before.fps;
+        // The save is its own rev (#473); everything else the save did not ask for is as it was.
+        stored.rev = before.rev;
         assert_eq!(stored, before, "safe start wrote to the store");
 
         // The owner's own change wins, and is saved as in any run.

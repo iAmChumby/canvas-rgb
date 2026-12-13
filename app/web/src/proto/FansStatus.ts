@@ -13,7 +13,13 @@ chip: string | null,
  * G4: whether the chip has a hardware fan watchdog reachable via PawnIO
  * (`None` = not settled).
  */
-hardware_watchdog: boolean | null, headers: Array<FanHeaderStatus>, temps: Array<TempReading>, active_profile: string, profiles: Array<string>, floor_percent: number, 
+hardware_watchdog: boolean | null, headers: Array<FanHeaderStatus>, temps: Array<TempReading>, active_profile: string, profiles: Array<string>, 
+/**
+ * #473: each saved profile's `rev`, by name, as the service holds it, so a Save made from
+ * this status names the revision of the headers it shows (`?expected_rev=`). A service
+ * older than this sends none and it reads empty.
+ */
+profile_revs?: { [key in string]: number }, floor_percent: number, 
 /**
  * Issue #130: the hot line in force per kind of source (CPU, GPU, board), for the curve
  * chart. Old payloads without it parse as empty.

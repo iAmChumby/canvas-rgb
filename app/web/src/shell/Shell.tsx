@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { startSync, useSnap, getSnap, patchSnap, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
+import { startSync, useSnap, getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
 import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
 import { onNavigate } from "@/lib/host";
+import { installBrowserGuard } from "@/lib/browserGuard";
 import { requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
@@ -82,6 +83,10 @@ function Frame({ children }: { children: ReactNode }) {
 
   useEffect(() => startSync(), []);
 
+  // WebView2's own browser behaviour is off in the tray's window (#641). A plain browser keeps
+  // its own; the guard installs nothing there.
+  useEffect(() => installBrowserGuard(), []);
+
   // An in-app link drops the query; a reload has to find the preview flag still there (#579).
   useEffect(() => keepPreviewInAddress());
 
@@ -137,7 +142,8 @@ function Frame({ children }: { children: ReactNode }) {
     try {
       await api.patchOutput({ power: paused ? "running" : "paused", brightness: null, warmth: null });
       patchSnap({ status: { ...snap, power: paused ? "running" : "paused" } });
-      await refreshStatus();
+      // The pause is saved in the settings too: this window must hold their new `rev` (#473).
+      await refreshAfterOutput();
     } catch (e) {
       notify(messageOf(e), "down");
     }

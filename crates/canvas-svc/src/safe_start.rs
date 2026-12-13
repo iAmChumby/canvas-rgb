@@ -5,7 +5,9 @@
 //! tested without a process. Both files live in the fail-closed machine home: `svc-run.json` is
 //! written at service start and removed when the SCM stops it; `safe-start.json` is the streak
 //! and the mode and is never deleted at stop. Nothing here deletes, renames or adopts an
-//! untrusted file - it reads as no state and the caller logs the path.
+//! untrusted file - it reads as no state and the caller logs the path. A file that cannot be
+//! read is left exactly as it is and its save is refused for the run; one that reads but does
+//! not parse is copied aside (never moved) so the bytes stay and the state works again (#638).
 
 use crate::store::{self, StoreError};
 use canvas_proto::api::{LastExit, SafeStart, SafeStartMode, SafeStartReason};
@@ -189,19 +191,40 @@ pub fn load(home: &Path, trusted: impl Fn(&Path) -> bool) -> Loaded {
     let run = svc_run_path(home);
     let leftover = trusted(&run) && run.exists();
     let state = safe_start_path(home);
+    let mut blocked_state = false;
+    let mut parked_state = None;
     let persisted = if trusted(&state) {
         match std::fs::read(&state) {
             Ok(bytes) => match serde_json::from_slice::<Persisted>(&bytes) {
                 Ok(s) if s.unclean_streak < u32::MAX => s,
-                Ok(_) => Persisted::default(),
-                Err(_) => Persisted::default(),
+                Ok(_) | Err(_) => {
+                    // Damaged content: a copy keeps the bytes, then the defaults are used and
+                    // the state works again from this run. If the copy cannot be made, keep
+                    // the file and refuse every write to it instead.
+                    match store::set_aside(&state) {
+                        Ok(copy) => parked_state = Some(copy),
+                        Err(_) => blocked_state = true,
+                    }
+                    Persisted::default()
+                }
             },
-            Err(_) => Persisted::default(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Persisted::default(),
+            Err(_) => {
+                blocked_state = true;
+                Persisted::default()
+            }
         }
     } else {
         Persisted::default()
     };
-    Loaded { persisted, leftover, untrusted_run: run.exists() && !trusted(&run), untrusted_state: state.exists() && !trusted(&state) }
+    Loaded {
+        persisted,
+        leftover,
+        untrusted_run: run.exists() && !trusted(&run),
+        untrusted_state: state.exists() && !trusted(&state),
+        blocked_state,
+        parked_state,
+    }
 }
 
 /// What the fail-closed read found. Both untrusted flags name a file the service leaves alone.
@@ -212,6 +235,12 @@ pub struct Loaded {
     pub leftover: bool,
     pub untrusted_run: bool,
     pub untrusted_state: bool,
+    /// `safe-start.json` exists but could not be read, or could not be copied aside: it is left
+    /// exactly as it is, and every save of it is refused for the rest of the run (#638).
+    pub blocked_state: bool,
+    /// A damaged `safe-start.json` was copied to this path before the defaults were used, so
+    /// its bytes are kept and writes work again (#638).
+    pub parked_state: Option<PathBuf>,
 }
 
 /// The per-file owner check, the one the reads use, kept for every later write and delete.
@@ -227,6 +256,9 @@ pub struct Book {
     home: PathBuf,
     /// False when the machine home is not secured: no file in it may be written at all.
     writable: bool,
+    /// `safe-start.json` could not be read or parsed: every save of it is refused this run,
+    /// and the book carries on in memory (#638).
+    state_blocked: bool,
     trust: Trust,
 }
 
@@ -235,7 +267,14 @@ impl Book {
     /// `Unknown`, never `Unclean`; the persisted mode is otherwise honoured as written.
     pub fn open(home: &Path, loaded: Loaded, trust: impl Fn(&Path) -> bool + Send + 'static) -> Self {
         let last_exit = if loaded.leftover { LastExit::Unknown } else { loaded.persisted.last_exit };
-        Self { persisted: loaded.persisted, last_exit, home: home.to_path_buf(), writable: true, trust: Box::new(trust) }
+        Self {
+            persisted: loaded.persisted,
+            last_exit,
+            home: home.to_path_buf(),
+            writable: true,
+            state_blocked: loaded.blocked_state,
+            trust: Box::new(trust),
+        }
     }
 
     /// A book for an unsecured home: the decision stays Normal and nothing is ever written.
@@ -245,6 +284,7 @@ impl Book {
             last_exit: LastExit::Unknown,
             home: home.to_path_buf(),
             writable: false,
+            state_blocked: false,
             trust: Box::new(|_| false),
         }
     }
@@ -399,6 +439,10 @@ impl Book {
 
     fn flush(&self) {
         let path = safe_start_path(&self.home);
+        if self.state_blocked {
+            // app.rs logged the path once at start. The book keeps its state in memory.
+            return;
+        }
         if self.may_write(&path) {
             if let Err(e) = save(&self.home, &self.persisted) {
                 tracing::error!(path = %path.display(), error = %e, "could not save safe-start.json");

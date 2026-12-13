@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 /** Title 100, context 300, secondary key 90, primary 80: 570 in all. `now` adds what is playing. */
-function fit(width: number, wraps = false, phoneMenu = false, now = 0) {
+function fit(width: number, wraps = false, phoneMenu = false, now = 0, pageActions = false) {
   rowWidth = width;
   const { container } = render(
     <div className="strip">
@@ -70,7 +70,11 @@ function fit(width: number, wraps = false, phoneMenu = false, now = 0) {
       </div>
     </div>,
   );
-  return fitBar(container.querySelector(".strip") as HTMLElement, container.querySelector(".strip-row") as HTMLElement);
+  return fitBar(
+    container.querySelector(".strip") as HTMLElement,
+    container.querySelector(".strip-row") as HTMLElement,
+    pageActions,
+  );
 }
 
 describe("the strip's fit", () => {
@@ -109,6 +113,21 @@ describe("the strip's fit", () => {
 
   it("stays on one line where the stylesheet does not wrap the row", () => {
     expect(fit(175)).toEqual({ context: "body", secondary: "menu", rows: "1", now: "first" });
+  });
+
+  // #586 R7: a page with keys of its own holds two rows on a phone in every state, so its bar is
+  // one height whatever the page is doing.
+  it("holds two rows on a page with actions even where one row would fit", () => {
+    expect(fit(600, true, false, 0, true)).toEqual({ context: "bar", secondary: "bar", rows: "2", now: "first" });
+  });
+
+  it("still gives up the context before anything else on those two rows", () => {
+    // The first line is title 100 + context 300 + mark/controls 0; a 300 px row cannot hold 400.
+    expect(fit(300, true, false, 0, true)).toEqual({ context: "body", secondary: "bar", rows: "2", now: "first" });
+  });
+
+  it("stays on one row on a page with actions where the stylesheet does not wrap", () => {
+    expect(fit(600, false, false, 0, true)).toEqual({ context: "bar", secondary: "bar", rows: "1", now: "first" });
   });
 });
 

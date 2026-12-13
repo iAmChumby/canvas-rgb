@@ -6,17 +6,54 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Fixed
+
+- Daemon: a chain commit now writes its setup's restore record and its intent as one set, so a failed write leaves the record the setup wrote and no new intent, instead of a new intent beside a record the set could not replace. (#681)
+- Daemon: deleting a light, deleting a saved pattern or stack with its presets and favourite, and recovering the files of an interrupted chain setup now write every file they change as one set, so a failed write leaves the previous files in place instead of a scene, preset or favourite that names something that is gone. (#681)
+- Daemon: first-run setup now saves the sized ARGB headers and the first-run scene that lights them together, so a failed save leaves the saved zone sizes and scenes exactly as they were instead of zone sizes that disagree with the scenes. (#681)
+- Peripherals: saving Read or Change is limited to a 256-byte device id and 128 saved devices, so a script with the API token can no longer grow `peripherals.json` until the daemon cannot read it and every saved mouse and controller permission is ignored; a file that already holds more entries or a longer id still loads, and each of its devices can still be changed and switched off. (#684)
+- Daemon: two config imports in the same second now keep separate pre-import snapshots; the second no longer reuses or deletes the first, so both recoveries stay available. (#632)
+- Daemon: a config import now writes its config, scenes, lights, effects, zones, displays, stacks, patterns and fan copy as one set, so an import that fails leaves the machine as it was instead of half applied. It refuses before changing anything when a file it writes cannot be snapshotted, with a conflict that names the file; a file it does not write, such as a locked or oversized `layouts.json` or `peripherals.json`, is skipped in the snapshot, recorded, and left alone. (#632)
+- Daemon: when one save writes several files, a reported failure now leaves every file as it was instead of a mix of the old and new save that no version of the app ever made. This covers the save-all set (config, zones, effects, displays and peripherals together), a chain commit's scenes, lights and zones, the first run's lights and scenes, and the cleanup of a leftover light. A crash or power loss in the middle of a save can still leave a mix. (#632)
+- Daemon: first-run setup reads at most 8 MiB of the newest SignalRGB log, so a log grown to a gigabyte no longer stalls setup or fills the daemon's memory; an over-cap log is skipped, the log line names its size, and the JARGB header counts stay unknown until the guided step. (#676)
+- Daemon: every request now has a time limit and there is a limit on how many run at once, so a stuck window or a stalled request can no longer pile up until the editor shows "Daemon connecting" although the app still runs. A request that outlives its bound is answered with a clear error and the daemon frees its work, and when the daemon is at its limit it answers at once with a busy error instead of queueing. The slow jobs by design (the diagnostics bundle, the config import, an effect import, the thumbnails and the update install) keep the time their work needs. (#636)
+- Effects: a hue's default or a number's step that is not a finite number (`NaN`, infinity) is now reported and the property is left out, so the editor no longer gets a control that does nothing; a step of zero or below keeps the property with the default step of 1 and a warning that names it. (#668)
+- Effects: an effect file dropped straight into the effects folder is read only after its size is checked, so a file grown to a gigabyte no longer stalls the daemon or the editor's effect list; it is listed as a file that did not load, with its size and the 8 MiB limit, and never plays, while an import stays limited to 1 MiB. (#656)
+- Effects: a new effect whose file name is longer than the file system can hold is refused with a 422 that says the name is too long (the limit is 219 characters) instead of an internal error; effects already in the folder with longer names still list, open and delete, and a full path over Windows' path limit is refused the same way. (#652)
+- Effects: an effect file made of many tags is now scanned in one pass, so a large file no longer stalls the import or the app's start-up scan. (#667)
+- Tray and service: a saved file that exists but cannot be read (another program holds it, its permissions changed, a disk error) is kept and left alone for the run, so the tray keeps the editor and update channel you chose, a pending update and the onboarding count, and the service keeps its safe-start streak and mode. A damaged file, which reads but does not parse, is copied beside itself as `*.corrupt` before defaults are used, so its bytes are never lost and the feature works again. (#638)
+- Daemon: a saved config, scenes or other data file over 8 MiB is refused before it is read: the daemon starts from defaults, leaves the file where it is, and refuses to write over it, so a file grown by a bug or a script can no longer stall the daemon at start or fill its memory. (#635)
+- Diagnostics: saving or listing the diagnostics bundle no longer slows the rest of the app while a large log is read and zipped. (#631)
+- Fans: a program on your PC that connects to the fan service and then sends nothing, or half a message, no longer holds the connection open forever. It is closed after a few seconds, and the number of connections served at once is capped, so idle connections can no longer use up every slot and make the app and tray report the service as down. (#629)
+- Stack preview: a stack preview in a window that stopped responding no longer blocks the next one; the daemon drops the stalled preview socket after the send timeout so a new window can preview. (#630)
+- Daemon: a settings file that exists but could not be read is no longer treated as missing, so the next save cannot replace it with defaults; the file is left alone and the save refuses, naming it, until the daemon restarts. The API token is the one exception: it is a random secret with no user data, so a new one is made instead of leaving the lights dark. (#626)
+- Service: a `fans.toml` or `chip.toml` that will not parse is copied beside itself as `*.corrupt` before the service starts from defaults, so the next fan save no longer destroys the profiles, curves, hot limits or header overrides it could not read. If the copy cannot be made, the service leaves the file alone for the rest of the run. (#627)
+- Fans and settings: when the fan service takes the pipe connection and stops answering, the Fans page keeps updating and those routes answer within seconds instead of waiting for the rest of the run; the daemon closes the stalled connection and reconnects. (#628)
+- Editor: right-clicking no longer shows the browser's menu, links and images cannot be dragged out, F5, Ctrl+R, Ctrl+F, Ctrl+P and the other browser keys do nothing, and the nav, bars and buttons no longer take a text selection while text fields and copyable values still do. (#641)
+- Editor: links outside the app open in your browser instead of replacing the editor, "Open link in new window" no longer opens a bare WebView2 window, Ctrl+wheel no longer zooms the window, and release builds keep devtools off. (#641)
+- Service: the PawnIO runtime DLL is loaded with its dependencies searched only in its own folder and System32, so the SYSTEM fan service can no longer load a DLL planted on a user-writable PATH folder through a dependency. (#659)
+- 8BitDo Ultimate 2: the controller's XInput library is loaded from System32 only, where Windows ships it, and no longer through the DLL search path. (#659)
+
+## [0.21.2] - 2026-12-12
+
 ### Removed
 
 - Tray: the experimental GPUI editor is gone; the tray always opens the editor window. (#203)
+
 ### Fixed
 
+- Page bar: on a phone a page with its own keys (Save, Apply, New effect, Undo) always holds two rows — the title above, the keys below — so the bar is one height and the page below it never jumps; each page gives up its context, its now-playing detail, its status words, its keys, its switch, its power words and finally its primary's label in that order, and the strip's thresholds are the widths its own rows were measured at. (#586)
+- Devices: the white-balance hint ("Show White on every light…") wraps instead of ending in an ellipsis, so the instruction is read whole. (#586)
+- Fans: a fan profile saved from a window that never saved it before is now checked too, so another window's newer save of it is refused with "changed in another window" instead of being overwritten. (#473)
+- Phone pages: the page bar (Save, Apply, Revert) stays under the top while the page scrolls, so a change made far down a page can still be saved. (#591)
 - Credits: the page scrolls on a desktop window instead of cutting off everything below the first panel. (#596)
 - Help & About: the Restart in safe start and Release notes keys no longer touch. (#596)
 - Devices: in a wide, short window a long device name or sub-line grows its row instead of drawing over the row below, and an ARGB header's state ("8 LEDs · shown 8 times") wraps instead of running under its Set up key. (#597)
+- Stacks, patterns, fan profiles and settings: a save from a window that is out of date is refused with "changed in another window" instead of overwriting the newer one. (#473)
 - Updates: What's new now lists every release between the version you came from and the one running, newest first, each under its own version and date, so an update that skipped releases shows all of them. (#595)
 - Devices: a failed HID call on the ROYUAN keyboard or the CHIONE display is reported as a link failure (`Io`) instead of a protocol error, so the log and the error a caller reads say the device stopped answering rather than that it refused the request, and a device that is gone is handled as gone. (#570)
 - Site: after the page stalls, the hero glow catches up at its normal speed instead of jumping, and a burst of catch-up frames no longer moves it several frames' worth in a few milliseconds. (#611)
+- Editor: saving a stack, a pattern, a fan profile or the settings from a window that read an older revision now says "Changed in another window" and takes the newer document instead of overwriting it, and the settings this window's own pause, brightness or warmth changed are re-read so that same window's next save is not refused. (Refs #473)
 
 ## [0.21.1] - 2026-11-28
 
@@ -537,7 +574,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.19.0...v0.20.0

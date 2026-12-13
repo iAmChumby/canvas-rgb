@@ -55,7 +55,10 @@ pub fn generate() -> String {
 /// older build can carry a wider ACL. When it does, the locked-down DACL is put back before the
 /// token is handed out, and the token value is left exactly as it was.
 pub fn load_or_create(path: &Path) -> std::io::Result<String> {
-    if let Some(bytes) = crate::paths::read_optional(path) {
+    // A token file that cannot be read is regenerated on purpose (#626 review): the token is a
+    // random secret with no user data, and refusing to start would leave the user with no lights.
+    // The write below is what can still fail, and that error is returned.
+    if let Some(bytes) = crate::paths::read_checked(path).ok().flatten() {
         let text = String::from_utf8_lossy(&bytes).trim().to_string();
         if !text.is_empty() {
             lock_down_existing(path)?;

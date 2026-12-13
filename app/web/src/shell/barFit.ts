@@ -64,8 +64,13 @@ export type BarFit = {
  *
  * It must run with `data-measure` on the strip (nothing shrinks), and it leaves the attributes it
  * tried in place; the caller publishes the answer.
+ *
+ * `pageActions`: the page draws keys of its own in the bar. Such a page holds the phone's second
+ * row in every state (`rows: "2"`), so its bar is one height from the first frame and nothing
+ * below it moves between states (#586 R7, R8). Only a stylesheet that wraps the row has a second
+ * line at all; on a desktop the answer is one row as it always was.
  */
-export function fitBar(strip: HTMLElement, row: HTMLElement): BarFit {
+export function fitBar(strip: HTMLElement, row: HTMLElement, pageActions = false): BarFit {
   const root = document.documentElement;
   const answer: BarFit = { context: "bar", secondary: "bar", rows: "1", now: "first" };
   const apply = () => {
@@ -84,16 +89,11 @@ export function fitBar(strip: HTMLElement, row: HTMLElement): BarFit {
     return widthOf(row, items()) + extra <= row.clientWidth + 0.5;
   };
   const all = () => rowItems(row);
-  if (!fits(all)) {
-    answer.context = "body";
-    apply();
-  }
-  if (!fits(all)) {
-    answer.secondary = "menu";
-    apply();
-  }
   const floor = middleCut(full, USER_TITLE_FLOOR);
   const now = row.querySelector<HTMLElement>(".strip-now");
+  const primary = row.querySelector("[data-bar-primary]");
+  /** Only a stylesheet that wraps the row gives it a second line (the phone's). */
+  const wraps = () => getComputedStyle(row).getPropertyValue("--bar-wraps").trim() === "1";
   /** The last step of a one-line bar: the swatch stays and the page body says the name. */
   const oneLine = () => {
     if (now && !fits(all, floor)) {
@@ -102,15 +102,35 @@ export function fitBar(strip: HTMLElement, row: HTMLElement): BarFit {
     }
     return answer;
   };
-  const primary = row.querySelector("[data-bar-primary]");
-  if (!primary || fits(all, floor)) return oneLine();
-  answer.rows = "2";
-  apply();
-  // Only a stylesheet that wraps the row gives it a second line (the phone's).
-  if (getComputedStyle(row).getPropertyValue("--bar-wraps").trim() !== "1") {
-    answer.rows = "1";
+  // A page with actions owns the phone's two rows in every state, so its height does not move
+  // when a change is staged. On a desktop the stylesheet does not wrap, and the answer is one row.
+  if (pageActions) {
+    answer.rows = "2";
     apply();
-    return oneLine();
+    if (!wraps()) {
+      answer.rows = "1";
+      apply();
+    }
+  }
+  const forced = pageActions && answer.rows === "2";
+  // One row: the context leaves first (1), then the secondary keys (5), then the name is cut.
+  if (!forced) {
+    if (!fits(all)) {
+      answer.context = "body";
+      apply();
+    }
+    if (!fits(all)) {
+      answer.secondary = "menu";
+      apply();
+    }
+    if (!primary || fits(all, floor)) return oneLine();
+    answer.rows = "2";
+    apply();
+    if (!wraps()) {
+      answer.rows = "1";
+      apply();
+      return oneLine();
+    }
   }
   // With the keys on their own line, both lines are asked again.
   answer.context = "bar";

@@ -216,6 +216,38 @@ async fn an_imported_effect_lands_in_the_folder_and_in_the_library() {
     assert_eq!(built.schema().id, "html:spark");
 }
 
+/// #681: the import route writes one file, the effect, and never `effects.json`. There is no
+/// file-then-favourite pair on this path to make a set. This pins that: if an import ever starts
+/// writing the favourite, it meets this test as a failed request and has to write both as one
+/// set.
+#[tokio::test]
+async fn an_import_writes_only_the_effect_file_and_never_effects_json() {
+    let (router, _app, home, folder) = build();
+    let effects_path = home.path.join(canvas_proto::config::EFFECTS_FILE);
+    assert!(!effects_path.exists(), "the store starts with no effects.json on disk");
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    gate.fail_write_of(effects_path.clone());
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "POST",
+            routes::EFFECTS_IMPORT,
+            &import_body("spark.html", VALID, false),
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(folder.join("spark.html").exists(), "the effect file is written");
+    assert!(
+        !effects_path.exists(),
+        "the import wrote effects.json; a favourite must land with the file as one set"
+    );
+    // The armed failure is still there: spend it here so it cannot meet a later write in a test
+    // that reuses this folder.
+    let _ = canvas_daemon::storage::write_atomic(&effects_path, b"{}");
+}
+
 #[tokio::test]
 async fn a_file_name_with_a_separator_is_refused() {
     let (router, _app, _home, folder) = build();
@@ -760,6 +792,81 @@ async fn an_import_whose_normal_load_timed_out_but_the_longer_one_loaded_is_a_no
     assert_eq!(body["effect"]["name"], "Spark");
     assert_eq!(body["effect"]["description"], "A test effect.");
     assert!(effect_ids(&router).await.contains(&"html:spark".to_string()));
+}
+
+/// A sparse file of `len` bytes, held with every share mode off, so any open fails: a test
+/// that reads it says "sharing violation" instead of the reason the code meant to give.
+#[cfg(windows)]
+fn held_sparse_file(path: &std::path::Path, len: u64) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let file = std::fs::File::create(path).expect("the sparse file is created");
+    file.set_len(len).expect("the length is set without the bytes");
+    drop(file);
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("the file is held with every share mode off")
+}
+
+/// #656: a file placed straight in the effects folder over the read cap is listed as unusable,
+/// with its size and the limit, and every other effect still lists. The file is held with
+/// every share mode off, so an open would fail: the sized reason proves it was never read.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_effect_file_over_the_read_cap_is_listed_as_too_large() {
+    let (router, app, _home, folder) = build();
+    std::fs::write(folder.join("good.html"), VALID).expect("the good effect is written");
+    let held = held_sparse_file(&folder.join("big.html"), 1024 * 1024 * 1024);
+    app.user_effects.rescan(&folder);
+
+    let failed = failed_effects(&router).await;
+    drop(held);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].0, "big.html", "the failed entry names the file");
+    assert!(
+        failed[0].1.contains("1.0 GiB"),
+        "the reason states the file's size: {failed:?}"
+    );
+    assert!(
+        failed[0].1.contains("the limit is 8 MiB"),
+        "the reason states the limit: {failed:?}"
+    );
+    assert!(
+        !failed[0].1.contains("could not read"),
+        "the file was opened and read: {failed:?}"
+    );
+    // The other effect is listed and playable, and the oversized one is not in the library.
+    let ids = effect_ids(&router).await;
+    assert!(ids.contains(&"html:good".to_string()), "the good effect still lists: {ids:?}");
+    assert!(!ids.contains(&"html:big".to_string()), "the oversized file is not listed: {ids:?}");
+    assert!(app.user_effects.create("html:good").is_some(), "the good effect still plays");
+}
+
+/// #652's rule: a file over the read cap already in the folder is still deletable through the
+/// API, and deleting it leaves every other effect alone (#656).
+#[cfg(windows)]
+#[tokio::test]
+async fn an_effect_file_over_the_read_cap_can_still_be_deleted() {
+    let (router, app, _home, folder) = build();
+    std::fs::write(folder.join("good.html"), VALID).expect("the good effect is written");
+    let big = folder.join("big.html");
+    let held = held_sparse_file(&big, 1024 * 1024 * 1024);
+    app.user_effects.rescan(&folder);
+    drop(held);
+    assert_eq!(app.user_effects.failures().len(), 1, "the oversized file is the one failure");
+
+    let response = router
+        .clone()
+        .oneshot(request("DELETE", "/api/v1/effects/html:big"))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the oversized file is deleted");
+    assert!(!big.exists(), "the file is gone from the folder");
+    assert!(app.user_effects.failures().is_empty(), "its failed entry is gone");
+    let ids = effect_ids(&router).await;
+    assert!(ids.contains(&"html:good".to_string()), "the other effect is untouched: {ids:?}");
+    assert!(!ids.contains(&"html:big".to_string()), "the deleted effect is gone: {ids:?}");
 }
 
 /// A script that needs longer than the normal load budget, but less than the import's longer
