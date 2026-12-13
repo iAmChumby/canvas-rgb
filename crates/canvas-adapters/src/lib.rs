@@ -17,6 +17,12 @@ pub mod write_failure;
 pub mod zones;
 
 #[cfg(test)]
+mod fuzz_decoders;
+#[cfg(test)]
+mod fuzz_protocol;
+#[cfg(test)]
+mod fuzz_support;
+#[cfg(test)]
 mod test_logs;
 
 use std::sync::atomic::{AtomicU64, Ordering};
