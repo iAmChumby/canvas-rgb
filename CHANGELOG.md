@@ -8,6 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
+- Daemon: first-run setup reads at most 8 MiB of the newest SignalRGB log, so a log grown to a gigabyte no longer stalls setup or fills the daemon's memory; an over-cap log is skipped, the log line names its size, and the JARGB header counts stay unknown until the guided step. (#676)
 - Effects: a hue's default or a number's step that is not a finite number (`NaN`, infinity) is now reported and the property is left out, so the editor no longer gets a control that does nothing; a step of zero or below keeps the property with the default step of 1 and a warning that names it. (#668)
 - Effects: an effect file dropped straight into the effects folder is read only after its size is checked, so a file grown to a gigabyte no longer stalls the daemon or the editor's effect list; it is listed as a file that did not load, with its size and the 8 MiB limit, and never plays, while an import stays limited to 1 MiB. (#656)
 - Effects: a new effect whose file name is longer than the file system can hold is refused with a 422 that says the name is too long (the limit is 219 characters) instead of an internal error; effects already in the folder with longer names still list, open and delete, and a full path over Windows' path limit is refused the same way. (#652)

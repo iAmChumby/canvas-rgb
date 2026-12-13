@@ -175,8 +175,17 @@ fn find_in_registry() -> JargbCounts {
 /// The log names the MSI board's ARGB headers and their LED counts on one line, e.g.
 /// `JARGB1: 120 LEDs`.
 fn find_in_logs() -> JargbCounts {
-    let dir = signalrgb_log_dir();
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    find_in_logs_in(&signalrgb_log_dir())
+}
+
+/// [`find_in_logs`] with the folder passed in, so a test can use a temp folder.
+///
+/// The scan takes the counts from any line, so the whole file matters. The newest `.log` is
+/// read through the daemon's length-checked read ([`crate::paths::read_checked`]) rather than
+/// whole: a log over the cap is skipped with a line naming its size, and the counts stay
+/// unknown, so a gigabyte log can no longer stall the first run or fill its memory (#676).
+fn find_in_logs_in(dir: &std::path::Path) -> JargbCounts {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
     };
     // The newest log file wins.
@@ -196,7 +205,19 @@ fn find_in_logs() -> JargbCounts {
     let Some((_, path)) = newest else {
         return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
     };
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let bytes = match crate::paths::read_checked(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return JargbCounts { source: CountSource::Unknown, counts: Vec::new() },
+        Err(error) => {
+            tracing::warn!(
+                log = %path.display(),
+                %error,
+                "the newest SignalRGB log is skipped; the JARGB LED counts stay unknown"
+            );
+            return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
+        }
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
         return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
     };
 
@@ -579,12 +600,112 @@ async fn run(app: &std::sync::Arc<crate::state::App>) {
 mod tests {
     use super::*;
 
+    /// A fresh folder for one test, removed when the test ends.
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("canvas-rgb-first-run-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("the temp folder is created");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A sample of the lines SignalRGB writes around device detection, under one file.
+    const SAMPLE_LOG: &str = "\
+2026-12-12 09:00:00.000 [1234-] SignalRGB.root.INFO - Device - Adding zone [JARGB1], Id: 88
+2026-12-12 09:00:00.001 [1234-] SignalRGB.root.INFO - Device - Adding zone [JARGB2], Id: 89
+2026-12-12 09:00:00.002 [1234-] SignalRGB.root.INFO - Device has 0 Onboard LEDs, 1 RGB Headers, 1 ARGB Headers, and 0 JPipe LEDs.
+2026-12-12 09:00:00.010 [1234-] SignalRGB.root.INFO - MSI ARGB header JARGB1: 120 LEDs
+2026-12-12 09:00:00.011 [1234-] SignalRGB.root.INFO - MSI ARGB header JARGB2: 60 LEDs
+2026-12-12 09:00:01.000 [1234-] SignalRGB.root.INFO - Effect - Loading Aurora
+";
+
+    /// The scan as it was on main: the log read whole and every line scanned. The tests compare
+    /// it with the bounded read, so a log under the cap gives exactly the answer main gave.
+    fn main_scan_log(path: &std::path::Path) -> JargbCounts {
+        let text = std::fs::read_to_string(path).expect("the sample log is readable");
+        let mut counts = Vec::new();
+        for line in text.lines() {
+            if !line.to_ascii_lowercase().contains("jargb") {
+                continue;
+            }
+            if let Some(found) = counts_in_text(line) {
+                counts.extend(found);
+            }
+        }
+        if counts.is_empty() {
+            JargbCounts { source: CountSource::Unknown, counts: Vec::new() }
+        } else {
+            JargbCounts { source: CountSource::Log, counts }
+        }
+    }
+
     #[test]
     fn counts_are_pulled_out_of_a_log_line() {
         let found = counts_in_text("MSI ARGB header JARGB1: 120 LEDs").unwrap();
         assert_eq!(found, vec![120]);
         let none = counts_in_text("nothing to see here");
         assert!(none.is_none());
+    }
+
+    /// #676: a log under the cap scans exactly as it did before the cap: same source, same
+    /// counts, on a sample of SignalRGB's device-detection lines.
+    #[test]
+    fn a_log_under_the_cap_scans_as_main_did() {
+        let dir = TempDir::new("log-under-cap");
+        let path = dir.0.join("SignalRgb.log");
+        std::fs::write(&path, SAMPLE_LOG).expect("the sample log is written");
+
+        let found = find_in_logs_in(&dir.0);
+
+        assert_eq!(found, main_scan_log(&path), "a log under the cap gives the answer main gave");
+        assert_eq!(found.source, CountSource::Log);
+        assert_eq!(found.counts, vec![120, 60]);
+    }
+
+    /// #676: the first-run scan takes the newest log's length from its metadata and skips an
+    /// over-cap file without opening it. The file is sparse (its length is set without writing
+    /// the bytes) and held with every share mode off, so an open would fail with a sharing
+    /// violation: the line names the size and the cap instead, and the scan still completes.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_over_the_cap_is_skipped_for_its_size_and_never_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = TempDir::new("log-over-cap");
+        let path = dir.0.join("SignalRgb.log");
+        let file = std::fs::File::create(&path).expect("the sparse log is created");
+        file.set_len(1024 * 1024 * 1024).expect("the log is one GiB without the bytes");
+        drop(file);
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the log is held with every share mode off");
+
+        let (counts, text) = crate::test_logs::captured(|| find_in_logs_in(&dir.0));
+        drop(held);
+
+        assert_eq!(counts.source, CountSource::Unknown, "{text}");
+        assert!(!counts.is_known(), "{text}");
+        let cap = crate::paths::MAX_CONFIG_BYTES;
+        assert!(
+            text.contains("1073741824 bytes") && text.contains(&format!("{cap} byte cap")),
+            "the line names the log's size and the cap: {text}"
+        );
+        assert!(
+            !text.contains("sharing violation") && !text.contains("os error 32"),
+            "the log was opened: {text}"
+        );
     }
 
     #[test]
