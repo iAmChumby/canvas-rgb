@@ -695,13 +695,23 @@ or acts as if a step worked without checking that it did.
   `a_commit_writes_what_the_stores_hold_and_leaves_no_records`,
   `a_restore_record_that_cannot_be_deleted_after_a_commit_leaves_the_files_alone` and
   `an_import_writes_only_the_effect_file_and_never_effects_json`.
-  **Sibling search:** the first run's zone sizes and scenes are still written one after the other:
-  that is the follow-up #681 lists. The chain records are one pair now: a commit writes the
-  setup's restore record with its intent as one set, so a failed write leaves the record the setup
-  wrote and no intent. The effect import writes one file and never `effects.json`, so there is no
-  file-then-favourite pair on that path; a test pins it. The service's settings and token are one
-  file each and stay out. **The rule:** files that must agree are written as one set through
-  `storage::write_set`, never one after another.
+  The first run's zone sizes, lights and scenes are one set through
+  `Store::prepare_finish_scenes` (the build half of `Store::finish_scenes_at`, split out so the
+  held migration is written with the sizing instead of before it) and `write_set`, published
+  through `store_save_rolled` so a failed set leaves the store's zone sizes, lights, scenes and
+  held migration as they were; each file keeps the `may_write_scenes_files` guard the single-file
+  saves use, so a `lights.json` or `scenes.json` the store could not read at load is never written
+  over (#626). Tests: `a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were`,
+  `a_failed_first_run_save_leaves_lights_and_scenes_as_they_were`,
+  `the_first_run_writes_what_the_stores_hold`, `the_first_run_leaves_an_unreadable_scenes_file_alone`
+  and `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes`
+  (`crates/canvas-daemon/tests/scenes.rs`).
+  **Sibling search:** every multi-file action #681 listed is one set now. The chain records are
+  one pair: a commit writes the setup's restore record with its intent as one set, so a failed
+  write leaves the record the setup wrote and no intent. The effect import writes one file and
+  never `effects.json`, so there is no file-then-favourite pair on that path; a test pins it. The
+  service's settings and token are one file each and stay out. **The rule:** files that must agree
+  are written as one set through `storage::write_set`, never one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
