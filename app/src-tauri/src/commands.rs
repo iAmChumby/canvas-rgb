@@ -18,15 +18,14 @@ fn scrub_error(value: impl std::fmt::Display) -> String {
 /// `get_api_config`: the token is read from the file at call time, so the editor never
 /// bundles it. The token is returned to the WebView only; it is not logged.
 ///
-/// The token is only handed out when the daemon really holds 127.0.0.1:9430: it is a
-/// bearer secret, and the editor sends it to whatever answers on that port.
+/// The token is only handed out when the daemon really holds the port in `base_url`: it is
+/// a bearer secret, and the editor sends it to whatever answers on that base. The base and
+/// the token come from one value, so the checked port is the port the editor talks to.
 #[tauri::command]
 pub fn get_api_config() -> Result<ApiConfig, String> {
-    let token = api::read_token().map_err(scrub_error)?;
-    Ok(ApiConfig {
-        base_url: consts::api_base_url(),
-        token,
-    })
+    let base_url = consts::api_base_url();
+    let token = api::read_token_for_base(&base_url).map_err(scrub_error)?;
+    Ok(ApiConfig { base_url, token })
 }
 
 /// `open_logs_folder`: opens `%LOCALAPPDATA%\canvas-rgb\logs` in Explorer (G8).
