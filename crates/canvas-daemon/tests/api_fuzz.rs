@@ -34,6 +34,7 @@ use canvas_daemon::state::App;
 use canvas_daemon::storage::Store;
 use canvas_daemon::user_effects::UserEffects;
 use canvas_proto::api::routes;
+use canvas_proto::device::DeviceId;
 use canvas_proto::traits::Effect;
 use common::{FakeAdapter, FakeEffect, FakeEngine};
 use futures_util::FutureExt;
@@ -262,9 +263,12 @@ enum IdKind {
     EffectDelete,
     /// A white balance is a setting keyed by device id; the device need not be connected
     /// (devices.rs:293), so 200 is correct, and an id over 256 bytes is 422 (devices.rs:323).
+    /// The probe body is deliberately not neutral (red 0.5), so an accepted id is stored and
+    /// saved instead of removing an entry.
     WhiteBalance,
     /// Peripheral access is saved for the device to come back (peripherals.rs:160), so 200 is
-    /// correct for any id.
+    /// correct for an id up to 256 bytes; an id over 256 bytes is a new id the route refuses
+    /// with a 422 (api/peripherals.rs, `PERIPHERAL_ACCESS_MAX_ID_LEN`).
     PeripheralAccess,
     /// Read progress for an id that is not reading is `idle` by definition
     /// (peripherals.rs:200), so 200 is correct.
@@ -282,6 +286,7 @@ impl IdKind {
             Self::EffectDelete if value.starts_with("stack:") => 409,
             Self::EffectDelete => 422,
             Self::WhiteBalance if value.len() > 256 => 422,
+            Self::PeripheralAccess if value.len() > 256 => 422,
             Self::WhiteBalance | Self::PeripheralAccess | Self::PeripheralRead => 200,
         }
     }
@@ -345,7 +350,7 @@ const TABLE: &[Route] = &[
     rp("DEVICE_ZONE", "PATCH", routes::DEVICE_ZONE, BodyKind::JsonStrict, IdKind::NotFound, b"{\"led_count\":1}"),
     rp("DEVICE_IDENTIFY", "POST", routes::DEVICE_IDENTIFY, BodyKind::JsonStrict, IdKind::NotFound, b"{\"zone\":0,\"led\":0}"),
     r("WHITE_BALANCE", "GET", routes::WHITE_BALANCE, BodyKind::None, IdKind::None),
-    rp("DEVICE_WHITE_BALANCE", "PUT", routes::DEVICE_WHITE_BALANCE, BodyKind::JsonStrict, IdKind::WhiteBalance, b"{\"red\":1,\"green\":1,\"blue\":1}"),
+    rp("DEVICE_WHITE_BALANCE", "PUT", routes::DEVICE_WHITE_BALANCE, BodyKind::JsonStrict, IdKind::WhiteBalance, b"{\"red\":0.5,\"green\":1,\"blue\":1}"),
     r("DEVICE_WHITE_BALANCE", "DELETE", routes::DEVICE_WHITE_BALANCE, BodyKind::None, IdKind::WhiteBalance),
     r("EFFECTS", "GET", routes::EFFECTS, BodyKind::None, IdKind::None),
     r("EFFECT", "GET", routes::EFFECT, BodyKind::None, IdKind::NotFound),
@@ -908,13 +913,38 @@ fn check_outside(
     }
 }
 
+/// True when `path` names a place outside `home` once its `.` and `..` components are resolved.
+///
+/// Comparing the raw path is not enough: `home/effects/../../x.html` starts with `home` as a
+/// string but names a file beside it. The path is always built with `home.join(...)`, so the
+/// part after `home` is what is resolved, one name at a time. No file system call is made.
+fn escapes_root(home: &Path, path: &Path) -> bool {
+    let Ok(rest) = path.strip_prefix(home) else { return true };
+    let mut below: Vec<&std::ffi::OsStr> = Vec::new();
+    for component in rest.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                // A `..` with nothing below it climbs out of the home folder.
+                if below.pop().is_none() {
+                    return true;
+                }
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(name) => below.push(name),
+            // A rooted or prefixed part replaces everything before it.
+            _ => return true,
+        }
+    }
+    false
+}
+
 /// The stores that build a path from an id: the user-effects folder (user_effects.rs:1117). Every
 /// hostile value is run through the same check the routes use, and every path either function
-/// returns is asserted to stay under the temporary home. No production function is added: these
-/// two are already public and are the ones the routes call.
+/// returns is asserted to stay under the temporary home once its `..` parts are resolved. No
+/// production function is added: these two are already public and are the ones the routes call.
 fn check_effect_paths(home: &Path, values: &[String], failures: &mut Vec<String>) {
     let dir = home.join("effects");
-    if !dir.starts_with(home) {
+    if escapes_root(home, &dir) {
         failures.push("the effects folder is outside the temporary home".to_string());
     }
     for value in values {
@@ -924,7 +954,7 @@ fn check_effect_paths(home: &Path, values: &[String], failures: &mut Vec<String>
                 failures.push(format!("an accepted effect name did not become an html: id: {id}"));
             }
             let path = dir.join(&file_name);
-            if !path.starts_with(home) {
+            if escapes_root(home, &path) {
                 failures.push(format!(
                     "an accepted effect name resolves outside the temporary home: {}",
                     path.display()
@@ -932,7 +962,7 @@ fn check_effect_paths(home: &Path, values: &[String], failures: &mut Vec<String>
             }
         }
         if let Some(path) = canvas_daemon::user_effects::existing_file(&dir, &file_name) {
-            if !path.starts_with(home) {
+            if escapes_root(home, &path) {
                 failures.push(format!(
                     "a user-effect lookup returned a path outside the temporary home: {}",
                     path.display()
@@ -940,6 +970,18 @@ fn check_effect_paths(home: &Path, values: &[String], failures: &mut Vec<String>
             }
         }
     }
+}
+
+/// The path check resolves `..` before it compares, so a path that starts with the home folder
+/// as a string and names a file beside it is caught. The old lexical compare passed it.
+#[test]
+fn the_effect_path_check_resolves_parent_components() {
+    let home = Path::new("C:\\canvas-rgb-home");
+    let escaping = home.join("effects").join("..").join("..").join("x.html");
+    assert!(escaping.starts_with(home), "a lexical compare would pass the escaping path");
+    assert!(escapes_root(home, &escaping), "the resolved compare fails the escaping path");
+    assert!(!escapes_root(home, &home.join("effects").join("x.html")));
+    assert!(!escapes_root(home, &home.join("effects").join("..").join("x.html")));
 }
 
 fn check_reload(home: &Path, expect_seeded_fps: bool, failures: &mut Vec<String>) {
@@ -1183,6 +1225,22 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     // value through the same check the routes use, and assert every returned path stays under
     // the temporary home.
     check_effect_paths(&home, &evil, &mut failures);
+
+    // 4b. The white balance probe above is not neutral, so an accepted hostile id is stored
+    // instead of removing an entry; the loop's own DELETE then empties the map. One hostile key
+    // is stored here by itself, and it must still be there after the store reloads from
+    // `config.toml`: the save and the parse keep a hostile key whole.
+    let uri = substituted(routes::DEVICE_WHITE_BALANCE, "..", "0");
+    let balance = Bytes::from_static(br#"{"red":0.5,"green":1,"blue":1}"#);
+    let answer = perform(&router, request("PUT", &uri, Some(&balance))).await;
+    check_status(&mut failures, "PUT DEVICE_WHITE_BALANCE a hostile key to store", &answer, 200);
+    let reloaded = Store::load_from(&home);
+    if !reloaded.config.white_balance.contains_key(&DeviceId("..".to_string())) {
+        failures.push(format!(
+            "the stored hostile white-balance key did not survive the save and the reload: {:?}",
+            reloaded.config.white_balance.keys().map(|id| id.0.clone()).collect::<Vec<_>>()
+        ));
+    }
     check_home(&tree.parent, &home, &mut failures);
     check_outside(&system_temp, &tree.parent, &before_temp, &mut failures, "hostile ids");
     check_reload(&home, true, &mut failures);
