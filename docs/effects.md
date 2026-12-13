@@ -46,19 +46,25 @@ the editor) and a `type`.
 | Type | What it is | Example |
 | --- | --- | --- |
 | `color` | A colour. The default is a hex string. | `<meta property="tint" label="Tint" type="color" default="#19e6ff" />` |
-| `number` | A number with a range. `min`, `max` and `step` are optional; they default to 0, 100 and 1. | `<meta property="speed" label="Speed" type="number" min="0" max="100" default="12" />` |
+| `number` | A number with a range. `min`, `max` and `step` are optional; they default to 0, 100 and 1. A step of zero or below is replaced by 1 with a warning. | `<meta property="speed" label="Speed" type="number" min="0" max="100" default="12" />` |
 | `boolean` | A switch. The default is `true` or `1`. | `<meta property="glow" label="Glow" type="boolean" default="true" />` |
 | `combobox` | A list of choices. `values` holds the options, separated by commas. The default must be one of them; if it is not, the first one wins. | `<meta property="shape" label="Shape" type="combobox" values="circle,square" default="circle" />` |
-| `hue` | A hue in degrees. The editor shows 0 to 360. | `<meta property="hue" label="Hue" type="hue" default="180" />` |
+| `hue` | A hue in degrees. The editor shows 0 to 360. The default must be a finite number. | `<meta property="hue" label="Hue" type="hue" default="180" />` |
 | `textfield` | A free-form string. | `<meta property="label" label="Label" type="textfield" default="hello" />` |
 
 `list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the
 runtime does not know is read as a text field.
 
 A colour default may be `#rgb` or `#rrggbb`. A number default that is not a number falls
-back to `min`. A number property whose `min` is above its `max`, or whose `min`, `max` or
-default is not finite (`NaN`, `inf`), is ignored with a warning like any other property the
-file describes badly: the effect loads and runs, and the editor shows one property less.
+back to `min`. Every numeric attribute of a property tag — a number's `min`, `max`, `step`
+and default, and a hue's default — must be a finite number: `NaN`, `inf`, `-inf`,
+`Infinity` and a value that overflows to infinity are reported, and the property is ignored
+with a warning like any other property the file describes badly. A number's `step` of zero
+or below is reported too, but the property is kept: the step becomes the default (`1`), and
+the warning names the property and the step. The editor divides by the step, so zero would
+give no value, and a negative step moves the slider backwards. A number property whose
+`min` is above its `max` is ignored the same way. The effect loads and runs, and the editor
+shows one property less when a property is ignored.
 
 ## The library tile
 
@@ -320,7 +326,9 @@ canvas-rgb effects check sample-effect.html
 
 The check needs no daemon. It parses the file with the same runtime the daemon uses and
 renders 120 frames on the 320x200 canvas. It prints the name, the properties, the frame
-times, and whether the picture moves and whether it is more than one flat colour.
+times, and whether the picture moves and whether it is more than one flat colour. The check
+reads the file at the import's 1 MiB cap, so a file it refuses is one an import would refuse
+too.
 
 It also renders the effect's library tile (see [The library tile](#the-library-tile)) and
 prints how lit it is, whether every row and column is lit, and how much the loop jumps
@@ -363,6 +371,12 @@ Copy the file into the effects folder:
 The daemon picks it up within five seconds. The effect's id is `html:` plus the file's
 name without the extension, so `sample-effect.html` becomes `html:sample-effect`.
 
+A file copied in by hand is read with a cap: an effect file over 8 MiB is never read. The
+library lists it under the files that did not load, with its size and the limit, so you can
+see which file it is; it never plays, and it can still be deleted. The import limit below is
+smaller (1 MiB): a file that came through `effects import` is always under 1 MiB, while a
+file copied into the folder or edited there may be larger, up to the 8 MiB read cap.
+
 Or let the daemon write the file:
 
 ```
@@ -377,8 +391,12 @@ canvas-rgb effects import sample-effect.html --replace
 ```
 
 A file name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
-`.html`. No folders, no `..`, no name Windows reserves, and no name that would carry a
-built-in effect's id (`solid.html` is refused).
+`.html`. A name you import or create may be at most 219 characters: the file system
+allows 255 units in one name, and an import writes through a temporary name longer than
+the file's, so a longer new name is refused before anything is written. A file already in
+the folder with a longer name still lists, plays, opens and deletes. No folders, no `..`,
+no name Windows reserves, and no name that would carry a built-in effect's id
+(`solid.html` is refused).
 
 To take an effect out again, call the API. It needs the token, like every other route:
 

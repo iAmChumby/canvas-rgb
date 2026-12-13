@@ -50,6 +50,115 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// The largest effect file the daemon reads from the effects folder: 8 MiB.
+///
+/// [`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`] is the import's own limit and stays 1 MiB:
+/// only a file imported through the API is held to it. A file placed in the folder by hand, or
+/// edited in place past 1 MiB, is not an import, and refusing it at 1 MiB would take away an
+/// effect that plays today. The read cap is the daemon's cap for a file it holds whole
+/// ([`crate::paths::MAX_CONFIG_BYTES`]): 8 MiB is nearly 600 times the largest effect that ships
+/// (the 14 KiB `wet-smear.html`), so every real effect still plays while a file grown to a
+/// gigabyte is refused before its bytes reach memory (#656).
+pub const EFFECT_READ_MAX_BYTES: u64 = crate::paths::MAX_CONFIG_BYTES;
+
+/// Why an effect file could not be read.
+#[derive(Debug)]
+pub enum EffectReadError {
+    /// The file's length is over the cap. Its bytes were never read.
+    TooLarge { length: u64, limit: u64 },
+    /// The file could not be read.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for EffectReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge { length, limit } => {
+                // A file that grew between the check and the read can be one byte over the
+                // cap, whose words round to the cap's own. Say the exact bytes then, so the
+                // sentence cannot read "8 MiB; the limit is 8 MiB".
+                let shown = size_words(*length);
+                let limit_words = size_words(*limit);
+                if shown == limit_words {
+                    write!(f, "this effect file is {length} bytes; the limit is {limit_words}")
+                } else {
+                    write!(f, "this effect file is {shown}; the limit is {limit_words}")
+                }
+            }
+            Self::Io(e) => write!(f, "could not read the file: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for EffectReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(e) => Some(e),
+            Self::TooLarge { .. } => None,
+        }
+    }
+}
+
+/// A byte count in the words the editor shows: `512 bytes`, `1.5 KiB`, `8 MiB`, `1.0 GiB`.
+fn size_words(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    const GIB: u64 = 1024 * MIB;
+    let (value, unit, keep_decimal) = if bytes >= GIB {
+        (bytes as f64 / GIB as f64, "GiB", true)
+    } else if bytes >= MIB {
+        (bytes as f64 / MIB as f64, "MiB", false)
+    } else if bytes >= KIB {
+        (bytes as f64 / KIB as f64, "KiB", false)
+    } else {
+        return format!("{bytes} bytes");
+    };
+    let mut text = format!("{value:.1}");
+    if !keep_decimal {
+        if let Some(whole) = text.strip_suffix(".0") {
+            text = whole.to_string();
+        }
+    }
+    format!("{text} {unit}")
+}
+
+/// Reads one effect file whole, after checking its length from its metadata.
+///
+/// This is the one read path for an effect file: the rescan's load, the listing's content
+/// hash, the editor's source route and the CLI's check and import all go through it. The
+/// length comes from the directory entry before the file is opened, so a file over
+/// [`EFFECT_READ_MAX_BYTES`] is refused without its bytes ever reaching memory, and the read
+/// stops one byte over the cap so a file that grows after the check is caught too. The same
+/// approach as [`crate::paths::read_checked`] (#635), at the effect read cap rather than the
+/// daemon's config cap.
+pub fn read_effect_file(path: &Path) -> Result<Vec<u8>, EffectReadError> {
+    read_effect_file_at_most(path, EFFECT_READ_MAX_BYTES)
+}
+
+/// Reads a file that is being installed as an effect, at the import's cap.
+///
+/// An import stays limited to [`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`] (1 MiB), so
+/// the CLI refuses a file the daemon's import route would refuse, and with its own sentence.
+pub fn read_effect_file_for_import(path: &Path) -> Result<Vec<u8>, EffectReadError> {
+    read_effect_file_at_most(path, canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES as u64)
+}
+
+/// [`read_effect_file`] and [`read_effect_file_for_import`] with the cap passed in.
+fn read_effect_file_at_most(path: &Path, cap: u64) -> Result<Vec<u8>, EffectReadError> {
+    use std::io::Read as _;
+    let length = std::fs::metadata(path).map_err(EffectReadError::Io)?.len();
+    if length > cap {
+        return Err(EffectReadError::TooLarge { length, limit: cap });
+    }
+    let file = std::fs::File::open(path).map_err(EffectReadError::Io)?;
+    let mut bytes = Vec::with_capacity(length as usize);
+    file.take(cap + 1).read_to_end(&mut bytes).map_err(EffectReadError::Io)?;
+    if bytes.len() as u64 > cap {
+        return Err(EffectReadError::TooLarge { length: bytes.len() as u64, limit: cap });
+    }
+    Ok(bytes)
+}
+
 /// The runtime's position in a draft, from its own message: the `eval_script:<line>:<col>` (or
 /// `eval_script:<line>`) a thrown script puts in its stack. `(None, None)` when it gave none.
 ///
@@ -844,8 +953,10 @@ impl UserEffects {
             .to_string_lossy()
             .into_owned();
         let id = format!("{USER_EFFECT_PREFIX}{stem}");
-        let source = std::fs::read_to_string(path)
-            .map_err(|e| ParseFailure::plain(format!("could not read the file: {e}")))?;
+        let source = read_effect_file(path).map_err(|e| ParseFailure::plain(e.to_string()))?;
+        let source = String::from_utf8(source).map_err(|_| {
+            ParseFailure::plain("could not read the file: it is not text (UTF-8)".to_string())
+        })?;
         let effect = (self.builder)(&id, &source).map_err(ParseFailure::from_error)?;
         let mut schema = effect.schema();
         // The id is the file's, whatever the effect reports.
@@ -869,7 +980,9 @@ fn listing(dir: &Path) -> Result<BTreeMap<PathBuf, Stamp>, String> {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
-        let hash = std::fs::read(&path).map(|bytes| fnv1a(&bytes)).unwrap_or(0);
+        // The length is checked before the bytes are read, so an over-cap file is never
+        // opened here; the rescan's load names it as failed with the size and the limit.
+        let hash = read_effect_file(&path).map(|bytes| fnv1a(&bytes)).unwrap_or(0);
         out.insert(path, (meta.modified().ok(), meta.len(), hash));
     }
     Ok(out)
@@ -886,6 +999,38 @@ const RESERVED_NAMES: &[&str] = &[
     "lpt8", "lpt9",
 ];
 
+/// One file name component may hold this many UTF-16 units: NTFS stores a name in UTF-16,
+/// and 255 units is the limit Windows enforces on one component whatever the file system.
+const MAX_COMPONENT_UNITS: usize = 255;
+
+/// The decimal digits `n` needs.
+const fn decimal_digits(mut n: u64) -> usize {
+    let mut digits = 1;
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+/// What [`temp_path`] adds to a file name, in UTF-16 units: the `.` prefix, `.tmp`, the
+/// process id (`u32`) and a `-` and the counter (`u64`). Taken from the types the format
+/// prints, so it covers the longest name any process can make, not one process's.
+const TEMP_NAME_OVERHEAD_UNITS: usize =
+    1 + ".tmp".len() + decimal_digits(u32::MAX as u64) + 1 + decimal_digits(u64::MAX);
+
+/// The longest file name a NEW effect may take, in UTF-16 units, the unit NTFS counts.
+///
+/// This is a rule for new names only: a file already in the folder may have a longer name
+/// (up to the file system's component limit) and must still open, play and delete. The
+/// write goes through a temp file named `.{name}.tmp{pid}-{counter}`, so the temp name is
+/// the longest component a new write makes. This is [`MAX_COMPONENT_UNITS`] less
+/// [`TEMP_NAME_OVERHEAD_UNITS`], so every accepted new name has a valid temp name for
+/// every process id and counter. The final name is shorter than the temp name, so it fits
+/// too. The full path can still be over Windows' 260-unit limit in a deep effects folder;
+/// the import route answers that case with a validation error as well.
+pub const MAX_FILE_NAME_UNITS: usize = MAX_COMPONENT_UNITS - TEMP_NAME_OVERHEAD_UNITS;
+
 /// True when `base` is one of the names Windows reserves, ignoring ASCII case. The caller passes
 /// the part of a name before its first dot.
 ///
@@ -895,11 +1040,14 @@ pub fn is_reserved_name(base: &str) -> bool {
     RESERVED_NAMES.contains(&base.to_ascii_lowercase().as_str())
 }
 
-/// Checks a file name for an effect and returns the id the file will carry.
+/// Checks a file name for an effect and returns the id the file carries.
 ///
-/// The name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
+/// This is the safety check every route uses, for a new name and for a file that is already
+/// there: the name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
 /// `.html`. A folder, a `..`, a reserved Windows name and a name that would carry a
-/// built-in effect's id are all refused. The error message says why.
+/// built-in effect's id are all refused. Length is not checked here: an existing file may
+/// be longer than a new name may be, and it must still open, play and delete. Use
+/// [`check_new_file_name`] where a name is created.
 pub fn check_file_name(file_name: &str) -> Result<String, String> {
     let trimmed = file_name.trim();
     if trimmed.is_empty() {
@@ -939,6 +1087,26 @@ pub fn check_file_name(file_name: &str) -> Result<String, String> {
         ));
     }
     Ok(format!("{USER_EFFECT_PREFIX}{stem}"))
+}
+
+/// Checks a file name for an effect that does not exist yet, and returns the id it will carry.
+///
+/// This is the length rule a NEW name must keep, [`MAX_FILE_NAME_UNITS`] UTF-16 units measured
+/// in the units the file system stores, plus [`check_file_name`]. The length is measured first,
+/// so a name over the limit says so whatever characters it holds. Use it only where a name is
+/// created (a first import, Save as, a rename or duplicate target). A route that addresses a
+/// file already in the folder uses [`check_file_name`] alone, so an existing file with a longer
+/// name still opens and deletes.
+pub fn check_new_file_name(file_name: &str) -> Result<String, String> {
+    let units = file_name.encode_utf16().count();
+    if units > MAX_FILE_NAME_UNITS {
+        return Err(format!(
+            "the file name is too long: {units} UTF-16 units; the limit for a new effect is \
+             {MAX_FILE_NAME_UNITS}. The file system allows {MAX_COMPONENT_UNITS} per file name, \
+             and an import writes through a temporary name longer than the file's"
+        ));
+    }
+    check_file_name(file_name)
 }
 
 /// The file in `dir` whose name is `file_name`, compared without regard to case.
@@ -1282,6 +1450,58 @@ mod tests {
         assert!(failures[0].0.ends_with("bad.html"));
         assert_eq!(failures[0].1, "parse: no script");
         assert!(effects.create("html:bad").is_none());
+    }
+
+    /// #656: a file over the read cap is never read or hashed, and the library names it as
+    /// unusable with its size and the limit. The file is sparse (its length is set without
+    /// writing the bytes) and held with every share mode off, so any attempt to open it fails
+    /// with a sharing violation: the refusal names the cap instead, which is only possible when
+    /// the length was checked before any read was tried.
+    #[cfg(windows)]
+    #[test]
+    fn an_effect_file_over_the_read_cap_is_listed_unusable_and_never_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = TempDir::new("oversized-effect");
+        dir.write("good.html", "Good\n<canvas></canvas>");
+        let path = dir.0.join("big.html");
+        let file = std::fs::File::create(&path).expect("the sparse file is created");
+        file.set_len(1024 * 1024 * 1024).expect("the file is one GiB without the bytes");
+        drop(file);
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the file is held with every share mode off");
+
+        let parses = Arc::new(AtomicUsize::new(0));
+        let effects = UserEffects::new(fake_builder(parses.clone()));
+        assert!(effects.rescan(&dir.0), "the listing answers and reports the new file");
+        let failures = effects.failures();
+        drop(held);
+
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].0.ends_with("big.html"), "{failures:?}");
+        assert!(
+            failures[0].1.contains("1.0 GiB"),
+            "the reason states the file's size: {:?}",
+            failures[0].1
+        );
+        assert!(
+            failures[0].1.contains("the limit is 8 MiB"),
+            "the reason states the limit: {:?}",
+            failures[0].1
+        );
+        assert!(
+            !failures[0].1.contains("could not read"),
+            "the file was opened and read: {:?}",
+            failures[0].1
+        );
+        // Every other effect is unaffected: it lists and still plays.
+        assert_eq!(names(&effects), vec![("html:good".to_string(), "Good".to_string())]);
+        assert_eq!(parses.load(Ordering::SeqCst), 1, "only the good file was parsed");
+        assert!(effects.create("html:good").is_some(), "the good effect still plays");
+        assert!(effects.create("html:big").is_none(), "the oversized file never plays");
     }
 
     #[test]
@@ -1805,6 +2025,55 @@ mod tests {
         assert_eq!(check_file_name("my-effect.html").unwrap(), "html:my-effect");
         assert_eq!(check_file_name("My Effect 2.html").unwrap(), "html:My Effect 2");
         assert_eq!(check_file_name("a.b.html").unwrap(), "html:a.b");
+    }
+
+    #[test]
+    fn a_new_file_name_at_the_length_limit_is_accepted_and_one_more_is_refused() {
+        // The write goes through `.{name}.tmp{pid}-{counter}`, so the temp name is the
+        // longest component the write can make. The file system allows 255 UTF-16 units in
+        // one name; the limit leaves room for the widest process id (`u32`) and counter
+        // (`u64`).
+        let overhead =
+            1 + ".tmp".len() + decimal_digits(u32::MAX as u64) + 1 + decimal_digits(u64::MAX);
+        assert_eq!(TEMP_NAME_OVERHEAD_UNITS, overhead);
+        assert_eq!(MAX_FILE_NAME_UNITS, MAX_COMPONENT_UNITS - overhead);
+        assert_eq!(MAX_FILE_NAME_UNITS, 219);
+        let limit = MAX_FILE_NAME_UNITS;
+
+        let longest = format!("{}.html", "a".repeat(limit - ".html".len()));
+        assert_eq!(longest.encode_utf16().count(), limit);
+        assert_eq!(
+            check_new_file_name(&longest).unwrap(),
+            format!("html:{}", &longest[..limit - ".html".len()])
+        );
+
+        let one_more = format!("{}.html", "a".repeat(limit - ".html".len() + 1));
+        let error =
+            check_new_file_name(&one_more).expect_err("one unit over the new-name limit is refused");
+        assert!(error.contains("too long"), "the error says the name is too long: {error}");
+        assert!(error.contains(&limit.to_string()), "the error states the limit: {error}");
+        // The safety check every route uses still accepts it: an existing file with this
+        // name must open and delete.
+        assert!(check_file_name(&one_more).is_ok(), "the safety check has no length rule");
+    }
+
+    #[test]
+    fn a_multi_byte_file_name_is_measured_in_utf16_units() {
+        // NTFS stores at most 255 UTF-16 units in one name. 110 emoji are 110 chars and 440
+        // bytes, but 220 UTF-16 units, so the new-name length rule, not the character rule,
+        // refuses them: a limit counted in chars or bytes would judge this name wrong.
+        let name = format!("{}.html", "\u{1f600}".repeat(110));
+        assert_eq!(name.chars().count(), 115);
+        assert_eq!(name.encode_utf16().count(), 225);
+        let error = check_new_file_name(&name).expect_err("over the limit in UTF-16 units");
+        assert!(error.contains("too long"), "the error says the name is too long: {error}");
+
+        // 100 emoji are 205 UTF-16 units, inside the limit: the name is refused for its
+        // characters alone, not for its length.
+        let inside = format!("{}.html", "\u{1f600}".repeat(100));
+        assert_eq!(inside.encode_utf16().count(), 205);
+        let error = check_new_file_name(&inside).expect_err("only ASCII characters are allowed");
+        assert!(!error.contains("too long"), "the length is not the reason: {error}");
     }
 
     #[test]

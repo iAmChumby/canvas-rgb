@@ -11,6 +11,7 @@
 
 /// One parsed `<meta property=...>` element, with its attributes.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct MetaTag {
     pub attrs: Vec<(String, String)>,
 }
@@ -27,6 +28,7 @@ impl MetaTag {
 
 /// Everything the runtime needs from an effect file.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct ParsedEffect {
     pub title: Option<String>,
     pub description: Option<String>,
@@ -40,9 +42,26 @@ pub struct ParsedEffect {
     pub canvas: Option<MetaTag>,
 }
 
+/// How the scanner reads the text of an element and skips past its close tag.
+///
+/// The product uses [`IndexedScanner`]. The differential test in `fuzz` keeps main's old
+/// scanner as a second implementation, so both parse every input the same way (#667).
+trait TextScanner {
+    /// The text content of the element that starts at `from`, up to its matching close tag.
+    fn read_text(&self, html: &str, from: usize, tag: &str) -> String;
+    /// The position just past the matching close tag, or the end of the file when there is none.
+    fn skip_past_close(&self, html: &str, from: usize, tag: &str) -> usize;
+}
+
 /// Scans an effect file. Never fails: a file with no recognizable structure yields an
 /// empty `ParsedEffect` and the caller reports a parse error.
 pub fn parse(html: &str) -> ParsedEffect {
+    parse_with(html, &IndexedScanner::new(html))
+}
+
+/// The scanner's main loop. It keeps main's scan-position rules exactly, and takes the two
+/// close-tag operations from a scanner so the differential test can run main's old one.
+fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
     let mut out = ParsedEffect::default();
     let bytes = html.as_bytes();
     let mut i = 0usize;
@@ -82,9 +101,15 @@ pub fn parse(html: &str) -> ParsedEffect {
 
         match lower.as_str() {
             "title" => {
-                let text = read_text_until(html, i, "title");
-                if out.title.is_none() && !text.trim().is_empty() {
-                    out.title = Some(text.trim().to_string());
+                // A title does not move the scan position, as main's parser never did: an
+                // unclosed title is text to the end of the file, and the tags after it are
+                // still scanned. Once a title is found the read is skipped, which is what
+                // keeps a file of unclosed titles linear.
+                if out.title.is_none() {
+                    let text = scanner.read_text(html, i, "title");
+                    if !text.trim().is_empty() {
+                        out.title = Some(text.trim().to_string());
+                    }
                 }
             }
             "meta" => {
@@ -113,11 +138,11 @@ pub fn parse(html: &str) -> ParsedEffect {
                 // Inline script only: a `src` script has no body here.
                 let attrs = parse_attrs(raw);
                 let has_src = attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("src"));
-                let body = read_text_until(html, i, "script");
+                let body = scanner.read_text(html, i, "script");
                 if !has_src {
                     out.scripts.push(body);
                 }
-                i = skip_past_close(html, i, "script");
+                i = scanner.skip_past_close(html, i, "script");
             }
             _ => {}
         }
@@ -126,53 +151,142 @@ pub fn parse(html: &str) -> ParsedEffect {
     out
 }
 
-/// What the scanner copies through `to_ascii_lowercase`, for the fuzz test that measures its
-/// work (#643). Test-only: the product never reads it. Two helpers read text or skip past a
-/// close tag, and each lowercases the whole file to search case-insensitively.
+/// The work the effect-file scanner does, for the tests that measure it (#643, #667).
+///
+/// Test-only: the product never reads it. Building the close-tag index reports every byte it
+/// examines, and each close-tag lookup records where it began; a lookup that begins behind an
+/// earlier one is counted. A scan that reads the file more than a constant number of times
+/// fails the tests below.
 #[cfg(test)]
 pub(crate) mod scan_work {
     use std::cell::Cell;
 
+    /// What one measured stretch of scanning did.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Work {
+        /// Bytes examined while the close tags were indexed.
+        pub bytes: usize,
+        /// Searches that began behind the start of an earlier search.
+        pub backwards: usize,
+    }
+
     thread_local! {
-        static SCANNED: Cell<usize> = const { Cell::new(0) };
+        static BYTES: Cell<usize> = const { Cell::new(0) };
+        static LAST_START: Cell<usize> = const { Cell::new(usize::MAX) };
+        static BACKWARDS: Cell<usize> = const { Cell::new(0) };
     }
 
+    /// Records `bytes` of scan work: a byte position examined by a search, or a byte copied.
     pub fn add(bytes: usize) {
-        SCANNED.with(|scanned| scanned.set(scanned.get() + bytes));
+        BYTES.with(|counter| counter.set(counter.get() + bytes));
     }
 
-    /// The bytes scanned since the last call, and zero it.
-    pub fn take() -> usize {
-        SCANNED.with(|scanned| scanned.replace(0))
+    /// Records where a close-tag search began, and counts it when that is behind the last one.
+    pub fn start(at: usize) {
+        LAST_START.with(|last| {
+            let previous = last.replace(at);
+            if previous != usize::MAX && at < previous {
+                BACKWARDS.with(|backwards| backwards.set(backwards.get() + 1));
+            }
+        });
+    }
+
+    /// Takes the work measured since the last call and resets it.
+    pub fn take() -> Work {
+        LAST_START.with(|last| last.set(usize::MAX));
+        Work {
+            bytes: BYTES.with(|bytes| bytes.replace(0)),
+            backwards: BACKWARDS.with(|backwards| backwards.replace(0)),
+        }
     }
 }
 
-/// The text content of the element that starts at `from`, up to its matching close tag.
-/// The close tag is consumed; `from` points just after the opening tag.
-fn read_text_until(html: &str, from: usize, tag: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    #[cfg(test)]
-    scan_work::add(html.len());
-    let close = format!("</{tag}");
-    let Some(end) = lower[from..].find(&close) else {
-        return html[from..].to_string();
-    };
-    html[from..from + end].to_string()
+/// Where the close tags and `>` bytes are, found once per parse (#667).
+///
+/// Main's scanner found the first `</title` or `</script` at or after a position by lowercasing
+/// and scanning the whole file. The positions are collected in one pass here and found by
+/// binary search, so the scan position keeps main's rules and the work stays linear. A close
+/// tag inside a comment or a script string is included, as main's search included it.
+#[derive(Debug, Default)]
+struct CloseTags {
+    title: Vec<usize>,
+    script: Vec<usize>,
+    gt: Vec<usize>,
 }
 
-/// Advances `from` past the matching close tag of `tag`, if there is one.
-fn skip_past_close(html: &str, from: usize, tag: &str) -> usize {
-    let lower = html.to_ascii_lowercase();
+impl CloseTags {
+    fn new(html: &str) -> Self {
+        let bytes = html.as_bytes();
+        let mut tags = Self::default();
+        for (at, &byte) in bytes.iter().enumerate() {
+            #[cfg(test)]
+            scan_work::add(1);
+            match byte {
+                b'<' if bytes.get(at + 1) == Some(&b'/') => {
+                    if starts_with_ignore_ascii_case(bytes, at + 2, b"title") {
+                        tags.title.push(at);
+                    } else if starts_with_ignore_ascii_case(bytes, at + 2, b"script") {
+                        tags.script.push(at);
+                    }
+                }
+                b'>' => tags.gt.push(at),
+                _ => {}
+            }
+        }
+        tags
+    }
+
+    /// The first close tag named `tag` at or after `from`.
+    fn first_close(&self, from: usize, tag: &str) -> Option<usize> {
+        let positions = if tag == "title" { &self.title } else { &self.script };
+        let at = positions.partition_point(|&position| position < from);
+        positions.get(at).copied()
+    }
+
+    /// The position just past the first `>` at or after `at`, or `len` when there is none.
+    fn after_close(&self, at: usize, len: usize) -> usize {
+        let next = self.gt.partition_point(|&position| position < at);
+        self.gt.get(next).map_or(len, |&gt| gt + 1)
+    }
+}
+
+/// Whether `needle` is at `at`, comparing ASCII letters without regard to case.
+fn starts_with_ignore_ascii_case(bytes: &[u8], at: usize, needle: &[u8]) -> bool {
     #[cfg(test)]
-    scan_work::add(html.len());
-    let close = format!("</{tag}");
-    let Some(end) = lower[from..].find(&close) else {
-        return html.len();
-    };
-    let after = from + end;
-    match lower[after..].find('>') {
-        Some(gt) => after + gt + 1,
-        None => html.len(),
+    scan_work::add(needle.len());
+    bytes
+        .get(at..at + needle.len())
+        .is_some_and(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// The product's scanner: main's close-tag rules, with the close positions indexed once.
+struct IndexedScanner {
+    tags: CloseTags,
+}
+
+impl IndexedScanner {
+    fn new(html: &str) -> Self {
+        Self { tags: CloseTags::new(html) }
+    }
+}
+
+impl TextScanner for IndexedScanner {
+    fn read_text(&self, html: &str, from: usize, tag: &str) -> String {
+        #[cfg(test)]
+        scan_work::start(from);
+        match self.tags.first_close(from, tag) {
+            Some(at) => html[from..at].to_string(),
+            None => html[from..].to_string(),
+        }
+    }
+
+    fn skip_past_close(&self, html: &str, from: usize, tag: &str) -> usize {
+        #[cfg(test)]
+        scan_work::start(from);
+        match self.tags.first_close(from, tag) {
+            Some(at) => self.tags.after_close(at, html.len()),
+            None => html.len(),
+        }
     }
 }
 
@@ -394,6 +508,83 @@ mod tests {
         let p = parse(r#"<script src="x.js"></script>"#);
         assert!(p.scripts.is_empty());
     }
+
+    /// The shape the scanner gives every effect file the repo ships, pinned (#667): the title,
+    /// the property names in order and the script count. A scanner change that alters what any
+    /// bundled effect parses to fails here. Every `.html` in the two folders needs an entry, so
+    /// a new bundled effect cannot be left out of the comparison.
+    #[test]
+    fn bundled_effects_parse_to_the_same_shape() {
+        type Golden = (&'static str, Option<&'static str>, &'static [&'static str], usize);
+        const GOLDEN: &[Golden] = &[
+            (
+                "tests/fixtures/generic.html",
+                Some("Generic Test Effect"),
+                &["speed", "showArc", "primary", "secondary"],
+                1,
+            ),
+            (
+                "tests/fixtures/lumen.html",
+                Some("Lumen"),
+                &["background", "tint1", "tint2", "tint3", "speed"],
+                1,
+            ),
+            (
+                "../canvas-daemon/stock-effects/ink-drop.html",
+                Some("Ink Drop"),
+                &["water", "ink1", "ink2", "ink3", "speed", "curl", "seed"],
+                1,
+            ),
+            (
+                "../canvas-daemon/stock-effects/palette-knife.html",
+                Some("Palette Knife"),
+                &["colour1", "colour2", "colour3", "colour4", "speed", "slabs", "seed"],
+                1,
+            ),
+            (
+                "../canvas-daemon/stock-effects/wet-smear.html",
+                Some("Wet Smear"),
+                &["ground", "paint1", "paint2", "paint3", "speed", "smear", "seed"],
+                1,
+            ),
+        ];
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (relative, title, properties, scripts) in GOLDEN {
+            let path = root.join(relative);
+            let html = match std::fs::read_to_string(&path) {
+                Ok(html) => html,
+                Err(error) => panic!("{relative}: {error}"),
+            };
+            let parsed = parse(&html);
+            let names: Vec<&str> = parsed
+                .metas
+                .iter()
+                .filter_map(|meta| meta.attr("property"))
+                .collect();
+            assert_eq!(parsed.title.as_deref(), *title, "{relative}: title");
+            assert_eq!(names, *properties, "{relative}: property names");
+            assert_eq!(parsed.scripts.len(), *scripts, "{relative}: script count");
+        }
+        for folder in ["tests/fixtures", "../canvas-daemon/stock-effects"] {
+            let entries = match std::fs::read_dir(root.join(folder)) {
+                Ok(entries) => entries,
+                Err(error) => panic!("{folder}: {error}"),
+            };
+            let mut files: Vec<String> = entries
+                .map(|entry| entry.expect("a directory entry").file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".html"))
+                .collect();
+            files.sort();
+            for name in files {
+                let relative = format!("{folder}/{name}");
+                assert!(
+                    GOLDEN.iter().any(|(known, ..)| *known == relative.as_str()),
+                    "{relative} has no golden entry; add one"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -528,13 +719,14 @@ mod fuzz {
         out
     }
 
-    #[test]
-    fn arbitrary_effect_text_never_panics() {
-        for seed in SEEDS {
-            let mut rng = Rng::new(seed);
-            for _ in 0..500 {
+    /// The random cases the fuzz test has always generated, from the same seeds and in the same
+    /// order, so the differential test below compares exactly those inputs too.
+    fn random_text(seed: u64) -> Vec<String> {
+        let mut rng = Rng::new(seed);
+        (0..500)
+            .map(|_| {
                 let len = rng.len();
-                let text: String = (0..len)
+                (0..len)
                     .map(|_| match rng.below(16) {
                         0 => '<',
                         1 => '>',
@@ -551,7 +743,15 @@ mod fuzz {
                         12 => '😀',
                         _ => char::from(b'a' + (rng.below(26) as u8)),
                     })
-                    .collect();
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn arbitrary_effect_text_never_panics() {
+        for seed in SEEDS {
+            for text in random_text(seed) {
                 probe(seed, &text, || {
                     let _ = parse(&text);
                 });
@@ -576,37 +776,202 @@ mod fuzz {
         }
     }
 
+    /// Main's scanner before #667, kept as the reference the differential test compares with.
+    /// A copy of `read_text_until` and `skip_past_close` from the commit before the fix.
+    fn read_text_until_reference(html: &str, from: usize, tag: &str) -> String {
+        let lower = html.to_ascii_lowercase();
+        let close = format!("</{tag}");
+        let Some(end) = lower[from..].find(&close) else {
+            return html[from..].to_string();
+        };
+        html[from..from + end].to_string()
+    }
+
+    fn skip_past_close_reference(html: &str, from: usize, tag: &str) -> usize {
+        let lower = html.to_ascii_lowercase();
+        let close = format!("</{tag}");
+        let Some(end) = lower[from..].find(&close) else {
+            return html.len();
+        };
+        let after = from + end;
+        match lower[after..].find('>') {
+            Some(gt) => after + gt + 1,
+            None => html.len(),
+        }
+    }
+
+    /// Main's whole parser: the shared loop with main's old scanner. Keeping the loop shared
+    /// means the test compares the scanner itself, not two copies of the loop.
+    fn parse_reference(html: &str) -> ParsedEffect {
+        struct OldScanner;
+        impl super::TextScanner for OldScanner {
+            fn read_text(&self, html: &str, from: usize, tag: &str) -> String {
+                read_text_until_reference(html, from, tag)
+            }
+            fn skip_past_close(&self, html: &str, from: usize, tag: &str) -> usize {
+                skip_past_close_reference(html, from, tag)
+            }
+        }
+        super::parse_with(html, &OldScanner)
+    }
+
+    fn clip(input: &str) -> String {
+        input.chars().take(120).collect()
+    }
+
+    fn check_same(name: &str, input: &str) {
+        assert!(
+            parse(input) == parse_reference(input),
+            "{name}: input {:?} parses differently",
+            clip(input)
+        );
+    }
+
+    /// Every `.html` file under a folder, recursively.
+    fn html_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display())) {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                html_files(&path, out);
+            } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html")) {
+                out.push(path);
+            }
+        }
+    }
+
+    /// The branch parses every input exactly as main did (#667): the review's three inputs, the
+    /// whole existing fuzz corpus, every effect file in the repo, and the close-tag shapes.
+    #[test]
+    fn the_scanner_matches_main_for_every_input() {
+        let review = [
+            (
+                "unclosed title",
+                "<title>My Effect\n<meta property=\"speed\" label=\"Speed\" type=\"number\" default=\"1\"/><canvas id=\"c\" width=\"1\" height=\"1\"></canvas><script>x()</script>",
+            ),
+            ("script inside a title", "<title><script>a()</script></title>"),
+            (
+                "empty title then a body",
+                "<title></title><body><meta property=\"x\" label=\"X\" type=\"text\" default=\"y\"/></body>",
+            ),
+        ];
+        let failures: Vec<String> = review
+            .iter()
+            .filter(|(_, input)| parse(input) != parse_reference(input))
+            .map(|(name, input)| format!("{name}: input {:?} parses differently", clip(input)))
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "the branch and main parse differently:\n{}",
+            failures.join("\n")
+        );
+
+        for seed in SEEDS {
+            for (index, input) in random_text(seed).iter().enumerate() {
+                check_same(&format!("random {seed:#x} #{index}"), input);
+            }
+        }
+        variants(EFFECT, &mut |input| check_same("a variant of the test effect", input));
+        for (index, shape) in shapes().iter().enumerate() {
+            check_same(&format!("shape #{index}"), shape);
+        }
+        for (name, shape) in extra_shapes() {
+            check_same(name, &shape);
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = 0usize;
+        for folder in ["tests/fixtures", "../canvas-daemon/stock-effects"] {
+            let mut paths = Vec::new();
+            html_files(&root.join(folder), &mut paths);
+            paths.sort();
+            for path in paths {
+                let html = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                check_same(&path.display().to_string(), &html);
+                files += 1;
+            }
+        }
+        assert!(files > 0, "no effect .html files found under the two folders");
+        println!("effect files compared: {files}");
+    }
+
+    fn extra_shapes() -> Vec<(&'static str, String)> {
+        let mut out: Vec<(&str, String)> = [
+            ("mixed-case close tags", "<TITLE>x</TiTlE><SCRIPT>y()</ScRiPt>"),
+            ("script close with a space", "<script>a()</script >"),
+            ("close tag with attributes", "<script>a()</script foo=\"bar\">"),
+            ("scriptx close", "<script>a()</scriptx>"),
+            ("title close with no >", "<title>x</title"),
+            ("unclosed script at eof", "<script>a()"),
+            ("script close in a js string", "<script>var s = \"</script>\";</script>"),
+            (
+                "script inside a comment",
+                "<!-- <script>a()</script> --><canvas width=\"1\" height=\"1\"></canvas>",
+            ),
+            ("non-ascii around a title", "héllo 😀 <title>Été 😀</title><script>é()</script>"),
+        ]
+        .iter()
+        .map(|(name, shape)| (*name, (*shape).to_string()))
+        .collect();
+        out.push(("50 unclosed titles", "<title>".repeat(50)));
+        out.push(("50 unclosed scripts", "<script>".repeat(50)));
+        out
+    }
+
     /// The work the scanner does is linear in the file: one pass per element, no more. A fix for
     /// the ignored test below keeps this passing.
     #[test]
     fn a_normal_effect_is_scanned_in_linear_work() {
         scan_work::take();
         let _ = parse(EFFECT);
-        let scanned = scan_work::take();
+        let work = scan_work::take();
         assert!(
-            scanned <= 4 * EFFECT.len(),
-            "the scanner copied {scanned} bytes for a {} byte effect",
+            work.bytes <= 4 * EFFECT.len(),
+            "the scanner examined {} bytes for a {} byte effect",
+            work.bytes,
             EFFECT.len()
         );
+        assert_eq!(work.backwards, 0, "a close-tag search restarted behind the previous one");
     }
 
-    /// BREAK: `read_text_until` and `skip_past_close` lowercase the whole file to find one close
-    /// tag, and the scanner calls them once (twice for a script) per tag. A file of N `<title>`
-    /// or `<script>` tags costs N times the file length: a 1 MiB effect file is allowed by
-    /// `EFFECT_IMPORT_MAX_BYTES`, and 1 MiB of `<script></script>` pairs scans about 128 GB.
-    /// Minimal failing input: three `<title></title>` tags (45 bytes, 90 scanned against a
-    /// linear 45). The fix caches one lowercase copy (or searches case-insensitively without one).
+    /// The close-tag search reads the file once, not once per tag (#667).
+    ///
+    /// `read_text_until` and `skip_past_close` used to lowercase the whole file for every
+    /// `<title>` and `<script>` tag, so a file of N tags cost N times its length. A fix that
+    /// still searches from the start of the file for every tag is just as quadratic, so this
+    /// counts the bytes each search examines (and any bytes copied) and asks for a small
+    /// constant times the file length. No wall clock: the count is the same on every machine.
     #[test]
-    #[ignore = "break: the scanner copies the whole file once per <title>/<script> tag; #667"]
     fn break_every_tag_lowercases_the_whole_file() {
-        let html = "<title></title>".repeat(64);
-        scan_work::take();
-        let _ = parse(&html);
-        let scanned = scan_work::take();
-        assert!(
-            scanned <= 2 * html.len(),
-            "the scanner copied {scanned} bytes for a {} byte file",
-            html.len()
+        fn check(name: &str, html: &str) {
+            scan_work::take();
+            let _ = parse(html);
+            let work = scan_work::take();
+            assert_eq!(
+                work.backwards, 0,
+                "{name}: a close-tag search began behind an earlier search"
+            );
+            assert!(
+                work.bytes <= 4 * html.len(),
+                "{name}: the scanner examined {} bytes for a {} byte file",
+                work.bytes,
+                html.len()
+            );
+        }
+
+        check("64 empty titles", &"<title></title>".repeat(64));
+        check("10,000 script pairs", &"<script></script>".repeat(10_000));
+        check(
+            "one unclosed script and 100 KiB of text",
+            &("<script>".to_string() + &"x".repeat(100 * 1024)),
         );
+        check("mixed-case tags", &"<SCRIPT></ScRiPt>".repeat(1_000));
+        // The unclosed tag above must not make every later tag search to the end of the file.
+        check(
+            "many titles and one close at the end",
+            &("<title>".repeat(64) + "</title>"),
+        );
+        check("10,000 unclosed titles", &"<title>".repeat(10_000));
+        check("10,000 unclosed scripts", &"<script>".repeat(10_000));
     }
 }
