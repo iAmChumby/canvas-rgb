@@ -650,7 +650,7 @@ or acts as if a step worked without checking that it did.
   `a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore`; red on the sequential
   writes and the all-required snapshot, green after. **Sibling search:** the remaining
   multi-file actions outside `storage.rs`
-  are listed on #632 for follow-up: the light delete (`api/lights.rs`: `lights.json` then
+  are listed on #681 for follow-up: the light delete (`api/lights.rs`: `lights.json` then
   `scenes.json`, with a best-effort rollback), the pattern and stack delete
   (`patterns.json`/`stacks.json` then the favourite in `effects.json`), the chain records
   (`write_restore` then `write_intent`), the chain rollback's snapshot restore (three files), the
