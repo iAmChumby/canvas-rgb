@@ -878,9 +878,7 @@ fn snapshot_at(
 }
 
 /// Creates a snapshot folder that is new to this call. `<stamp>-<label>` is used when it is free;
-/// otherwise `-2`, `-3`, ... A folder this call did not create is never reused or removed.
-/// Creates a snapshot folder that is new to this call. `<stamp>-<label>` is used when it is free;
-/// otherwise `-2`, `-3`, ... A folder this call did not create is never reused or removed, so two
+/// otherwise `-1`, `-2`, ... A folder this call did not create is never reused or removed, so two
 /// imports in the same second keep their own snapshots.
 fn create_snapshot_dir(home: &Path, label: &str, stamp: &str) -> std::io::Result<PathBuf> {
     let backups = paths::backups_dir_in(home);
