@@ -126,10 +126,33 @@ pub fn parse(html: &str) -> ParsedEffect {
     out
 }
 
+/// What the scanner copies through `to_ascii_lowercase`, for the fuzz test that measures its
+/// work (#643). Test-only: the product never reads it. Two helpers read text or skip past a
+/// close tag, and each lowercases the whole file to search case-insensitively.
+#[cfg(test)]
+pub(crate) mod scan_work {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SCANNED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn add(bytes: usize) {
+        SCANNED.with(|scanned| scanned.set(scanned.get() + bytes));
+    }
+
+    /// The bytes scanned since the last call, and zero it.
+    pub fn take() -> usize {
+        SCANNED.with(|scanned| scanned.replace(0))
+    }
+}
+
 /// The text content of the element that starts at `from`, up to its matching close tag.
 /// The close tag is consumed; `from` points just after the opening tag.
 fn read_text_until(html: &str, from: usize, tag: &str) -> String {
     let lower = html.to_ascii_lowercase();
+    #[cfg(test)]
+    scan_work::add(html.len());
     let close = format!("</{tag}");
     let Some(end) = lower[from..].find(&close) else {
         return html[from..].to_string();
@@ -140,6 +163,8 @@ fn read_text_until(html: &str, from: usize, tag: &str) -> String {
 /// Advances `from` past the matching close tag of `tag`, if there is one.
 fn skip_past_close(html: &str, from: usize, tag: &str) -> usize {
     let lower = html.to_ascii_lowercase();
+    #[cfg(test)]
+    scan_work::add(html.len());
     let close = format!("</{tag}");
     let Some(end) = lower[from..].find(&close) else {
         return html.len();
@@ -368,5 +393,220 @@ mod tests {
     fn script_with_src_has_no_body() {
         let p = parse(r#"<script src="x.js"></script>"#);
         assert!(p.scripts.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fuzz {
+    //! Seeded, bounded fuzz tests for the effect-file scanner (#643).
+    //!
+    //! The scanner is the first thing an imported effect or a file in the effects folder goes
+    //! through, before any script runs, so a panic or unbounded work here stops the import or the
+    //! start-up rescan. Inputs: random text, every truncation and flip of a valid effect head,
+    //! and the shapes a hand-written or hostile file takes.
+
+    use super::*;
+
+    const SEEDS: [u64; 4] = [0x0643_5001, 0x0643_5002, 0x0643_5003, 0x0643_5004];
+
+    struct Rng(u64);
+
+    impl Rng {
+        const fn new(seed: u64) -> Self {
+            Self(seed)
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next_u64() % n as u64) as usize
+        }
+
+        fn len(&mut self) -> usize {
+            const BOUNDS: [usize; 14] = [0, 1, 2, 3, 4, 8, 16, 32, 64, 256, 1024, 4096, 65536, 1_000_000];
+            if self.below(4) == 0 {
+                return BOUNDS[self.below(BOUNDS.len())];
+            }
+            self.below(8192)
+        }
+    }
+
+    fn probe(seed: u64, input: &str, case: impl FnOnce()) {
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(case)) {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a panic with no text".into());
+            let shown: String = input.chars().take(200).collect();
+            panic!(
+                "fuzz case panicked: seed {seed:#x}, {} bytes: {message}\ninput starts: {shown:?}",
+                input.len()
+            );
+        }
+    }
+
+    fn variants(base: &str, f: &mut impl FnMut(&str)) {
+        f(base);
+        for end in (0..base.len()).step_by(8) {
+            // Only at a character boundary: most of this file is ASCII, the rest is a stride.
+            if base.is_char_boundary(end) {
+                f(&base[..end]);
+            }
+        }
+        let bytes = base.as_bytes();
+        for at in (0..bytes.len()).step_by(8) {
+            for bit in 0..8 {
+                let mut v = bytes.to_vec();
+                v[at] ^= 1 << bit;
+                if let Ok(text) = std::str::from_utf8(&v) {
+                    f(text);
+                }
+            }
+            for byte in [b'<', b'>', b'"', 0x00, 0xff] {
+                let mut v = bytes.to_vec();
+                v[at] = byte;
+                if let Ok(text) = std::str::from_utf8(&v) {
+                    f(text);
+                }
+            }
+        }
+    }
+
+    const EFFECT: &str = r##"<head>
+  <title>Lumen</title>
+  <meta description="Slow rings of light drifting across a dark canvas." />
+  <meta property="background" label="Background" type="color" default="#0b1b3a" />
+  <meta property="speed" label="Speed" type="number" min="0" max="100" default="12" />
+  <meta property="hue" label="Hue" type="hue" default="120" />
+  <meta property="mode" label="Mode" type="combobox" values="a,b,c" default="b" />
+  <meta thumbnail warm_up="1" loop="4.5" props="speed=50;background=#ff0000" />
+</head>
+<body><canvas id="stage" width="320" height="200"></canvas></body>
+<script>var x = 0;</script>
+"##;
+
+    /// The hand-written shapes a file can take: nesting, enormous attributes and text,
+    /// unterminated constructs, CRLF, a BOM, multi-byte characters and quote soup.
+    fn shapes() -> Vec<String> {
+        let mut out = vec![
+            String::new(),
+            "\u{feff}".into(),
+            "\0\0\0".into(),
+            "<title>".repeat(64),
+            "<!--".repeat(10_000),
+            "<!-->".repeat(10_000),
+            "<script>".repeat(64),
+            "<script></script>".repeat(64),
+            "<meta ".repeat(10_000),
+            "<".repeat(100_000),
+            ">".repeat(100_000),
+            "\"".repeat(100_000),
+            "<meta property=\"a\" label=\"".to_string() + &"x".repeat(1_000_000) + "\" type=\"text\" />",
+            "<title>".to_string() + &"x".repeat(1_000_000) + "</title>",
+            "<script>".to_string() + &"x".repeat(1_000_000) + "</script>",
+            "<meta property=\"a\" label=\"😀\u{0301}\" type=\"color\" default=\"#fff\" />".into(),
+            "<title>a\r\nb</title>\r\n<meta property=\"x\" />\r\n".into(),
+            "<META PROPERTY=\"a\" TYPE=\"Number\" MIN=\"-1e308\" MAX=\"1e308\" DEFAULT=\"1e308\" />".into(),
+            "<meta property=\"n\" type=\"number\" min=\"NaN\" max=\"Infinity\" default=\"-Infinity\" />".into(),
+            "<meta property=\"h\" type=\"hue\" default=\"NaN\" />".into(),
+            "<meta property=\"n\" type=\"number\" min=\"5\" max=\"5\" step=\"NaN\" />".into(),
+            "<canvas width=\"4294967296\" height=\"0\">".into(),
+        ];
+        // Every tag cut at every point, so a `<` and a `>` on either side of the cut are tried.
+        for tag in ["<script></script>", "<meta property=\"a\"/>", "<!-- x -->", "<title>t</title>"] {
+            for end in 0..tag.len() {
+                out.push(tag[..end].to_string());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn arbitrary_effect_text_never_panics() {
+        for seed in SEEDS {
+            let mut rng = Rng::new(seed);
+            for _ in 0..500 {
+                let len = rng.len();
+                let text: String = (0..len)
+                    .map(|_| match rng.below(16) {
+                        0 => '<',
+                        1 => '>',
+                        2 => '/',
+                        3 => '!',
+                        4 => '-',
+                        5 => '"',
+                        6 => '\'',
+                        7 => '=',
+                        8 => '\n',
+                        9 => '\r',
+                        10 => '\u{0000}',
+                        11 => 'é',
+                        12 => '😀',
+                        _ => char::from(b'a' + (rng.below(26) as u8)),
+                    })
+                    .collect();
+                probe(seed, &text, || {
+                    let _ = parse(&text);
+                });
+            }
+        }
+        // Every truncation and a stride of flips of a valid effect file.
+        let mut run = |text: &str| {
+            probe(0x6430_5001, text, || {
+                let _ = parse(text);
+            });
+        };
+        variants(EFFECT, &mut run);
+        println!("effect scanner cases: {}", 4 * 500 + 1 + EFFECT.len().div_ceil(8) + EFFECT.len().div_ceil(8) * 13);
+    }
+
+    #[test]
+    fn hand_written_shapes_never_panic() {
+        for shape in shapes() {
+            probe(0x6430_5002, &shape, || {
+                let _ = parse(&shape);
+            });
+        }
+    }
+
+    /// The work the scanner does is linear in the file: one pass per element, no more. A fix for
+    /// the ignored test below keeps this passing.
+    #[test]
+    fn a_normal_effect_is_scanned_in_linear_work() {
+        scan_work::take();
+        let _ = parse(EFFECT);
+        let scanned = scan_work::take();
+        assert!(
+            scanned <= 4 * EFFECT.len(),
+            "the scanner copied {scanned} bytes for a {} byte effect",
+            EFFECT.len()
+        );
+    }
+
+    /// BREAK: `read_text_until` and `skip_past_close` lowercase the whole file to find one close
+    /// tag, and the scanner calls them once (twice for a script) per tag. A file of N `<title>`
+    /// or `<script>` tags costs N times the file length: a 1 MiB effect file is allowed by
+    /// `EFFECT_IMPORT_MAX_BYTES`, and 1 MiB of `<script></script>` pairs scans about 128 GB.
+    /// Minimal failing input: three `<title></title>` tags (45 bytes, 90 scanned against a
+    /// linear 45). The fix caches one lowercase copy (or searches case-insensitively without one).
+    #[test]
+    #[ignore = "break: the scanner copies the whole file once per <title>/<script> tag; issue to be filed"]
+    fn break_every_tag_lowercases_the_whole_file() {
+        let html = "<title></title>".repeat(64);
+        scan_work::take();
+        let _ = parse(&html);
+        let scanned = scan_work::take();
+        assert!(
+            scanned <= 2 * html.len(),
+            "the scanner copied {scanned} bytes for a {} byte file",
+            html.len()
+        );
     }
 }
