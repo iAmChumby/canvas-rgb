@@ -8,7 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
-- Daemon: a first-run setup whose sized ARGB headers and first-run scene cannot be saved is no longer marked done, and the headers are resized only after that save lands, so a failed save leaves the store, the files and the lights agreeing and the next start sizes the headers again, instead of a header that stays dark after the restart with no message. (#692)
+- Daemon: a first-run setup whose sized ARGB headers and first-run scene cannot be saved is no longer marked done, and the headers are resized only after that save lands, so a failed save leaves the store, the files and the lights agreeing and the next start sizes the headers again, instead of a header that stays dark after the restart with no message. A header the device reports as not resizable is left out of the sizing, and a header already at its saved size is not resized again. (#692)
 - Daemon: a chain commit now writes its setup's restore record and its intent as one set, so a failed write leaves the record the setup wrote and no new intent, instead of a new intent beside a record the set could not replace. (#681)
 - Daemon: deleting a light, deleting a saved pattern or stack with its presets and favourite, and recovering the files of an interrupted chain setup now write every file they change as one set, so a failed write leaves the previous files in place instead of a scene, preset or favourite that names something that is gone. (#681)
 - Daemon: first-run setup now saves the sized ARGB headers and the first-run scene that lights them together, so a failed save leaves the saved zone sizes and scenes exactly as they were instead of zone sizes that disagree with the scenes. (#681)

@@ -357,23 +357,35 @@ async fn settled_devices(app: &std::sync::Arc<crate::state::App>) -> Option<Vec<
 
 
 /// The zone sizes to save for the JARGB headers, by device fingerprint.
+///
+/// A header the device reports as not resizable is left out: the adapter refuses its resize
+/// (`zone_resizable` in `canvas-adapters/openrgb.rs`), so the first run must not record a size
+/// the device cannot take, nor the light a size that never landed would make (#692). The count
+/// index stays over every JARGB header, so a skipped header does not shift the next one's count.
 pub fn jargb_zone_sizes(devices: &[DeviceInfo], counts: &JargbCounts) -> BTreeMap<String, BTreeMap<u32, u32>> {
     let mut sizes = BTreeMap::new();
     if !counts.is_known() {
         return sizes;
     }
     for device in devices {
-        let jargb_zones: Vec<u32> =
-            device.zones.iter().filter(|z| is_jargb_zone(&device.name, &z.name)).map(|z| z.index).collect();
-        if jargb_zones.is_empty() {
-            continue;
-        }
+        let jargb_zones: Vec<(usize, &ZoneInfo)> = device
+            .zones
+            .iter()
+            .filter(|z| is_jargb_zone(&device.name, &z.name))
+            .enumerate()
+            .collect();
         let mut per_device = BTreeMap::new();
-        for (i, zone) in jargb_zones.iter().enumerate() {
+        for (i, zone) in jargb_zones {
+            if !zone.resizable {
+                tracing::warn!(device = %device.id, zone = zone.index, "the header is not resizable; the first run leaves its size alone");
+                continue;
+            }
             let count = counts.counts.get(i).copied().unwrap_or(SIGNALRGB_JARGB_LED_COUNT);
-            per_device.insert(*zone, count);
+            per_device.insert(zone.index, count);
         }
-        sizes.insert(device.id.0.clone(), per_device);
+        if !per_device.is_empty() {
+            sizes.insert(device.id.0.clone(), per_device);
+        }
     }
     sizes
 }
@@ -434,8 +446,10 @@ pub async fn size_headers(
     let mut sizes = jargb_zone_sizes(devices, counts);
     // A header a chain setup holds is the setup's until it ends (#338): it is left alone here.
     let _step = app.chain_setup.lock().await;
+    // Kept for the resize after the set: it applies the saved sizes with the holds overlaid,
+    // the same map the supervisor's refresh applies, so a raise in progress is not resized back.
+    let holds = app.zone_holds.read().await.clone();
     {
-        let holds = app.zone_holds.read().await;
         for (device, zones) in sizes.iter_mut() {
             zones.retain(|zone, _| !holds.contains_key(&(device.clone(), *zone)));
         }
@@ -564,29 +578,23 @@ pub async fn size_headers(
         return Sizing { devices: devices.to_vec(), saved };
     }
     // The set landed: the shared map the supervisor refreshes from, and the device, follow it.
+    // The resize is the supervisor's own refresh body (`openrgb_supervisor::refresh_devices`):
+    // a saved size the device does not have is applied, a zone already at its size is skipped
+    // (#692), and a refused resize is logged and left to the next 5 s refresh. The holds are
+    // overlaid as the supervisor overlays them, so a chain setup's raise is left alone.
+    let apply = crate::openrgb_supervisor::effective_sizes(&zones, &holds);
     *app.zones.write().await = zones;
-    for (device, zones) in &sizes {
-        for (zone, leds) in zones {
-            let mut adapter = app.adapter.lock().await;
-            if let Err(e) = adapter
-                .set_zone_size(&canvas_proto::device::DeviceId(device.clone()), *zone, *leds)
-                .await
-            {
-                // The saved size is in `zones.json`, so the supervisor applies it on its next
-                // refresh; this size is not lost.
-                tracing::warn!(device, zone, leds, error = %e, "could not size the header");
+    let devices = {
+        let mut adapter = app.adapter.lock().await;
+        match crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await {
+            Ok(list) => {
+                *app.devices.write().await = list.clone();
+                list
             }
-        }
-    }
-    // Read the devices again, so the scene and the engine see the new LED counts.
-    let devices = match app.adapter.lock().await.discover().await {
-        Ok(list) => {
-            *app.devices.write().await = list.clone();
-            list
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "could not re-discover after sizing the headers");
-            devices.to_vec()
+            Err(e) => {
+                tracing::warn!(error = %e, "could not re-read the devices after sizing the headers");
+                devices.to_vec()
+            }
         }
     };
     // A `zones.json` the store could not read at load kept the sizing off disk: the headers are
@@ -607,7 +615,9 @@ pub async fn should_run(app: &std::sync::Arc<crate::state::App>) -> bool {
 
 /// The first run: size the JARGB headers, place the devices, activate the first effect.
 ///
-/// It runs only once, when `config.first_run_done` is false and OpenRGB has devices.
+/// It runs while `config.first_run_done` is false and OpenRGB has devices. A first run that
+/// finished saves the flag and does not run again; one whose sizing could not be saved leaves
+/// the flag false, so the next start runs it again, once per start (`first_run_attempted`).
 /// Set while a first run is in progress, so two device callbacks can't both run it (the
 /// second would rebuild the layout without the effect the first one activated).
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -54,6 +54,10 @@ impl Drop for TempHome {
     }
 }
 
+/// The first run has one running token for the process (`first_run::RUNNING`), so two tests
+/// that drive `maybe_run` at once would skip one. The tests that drive it take this lock.
+static FIRST_RUN_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The most frames a [`Rec`] keeps; the oldest go first.
 const REC_HISTORY: usize = 4096;
 
@@ -1000,6 +1004,7 @@ async fn the_sized_jargb_headers_join_the_first_run_scene() {
     header.zones[0].led_count = 0;
     header.zones[0].min_leds = 0;
     header.zones[0].max_leds = 0;
+    header.zones[0].resizable = true;
 
     let mut store = canvas_daemon::storage::Store::at(&home.path);
     // The first-run scene: the default one, with no light yet: the header had no LEDs when the
@@ -1059,7 +1064,8 @@ async fn the_sized_jargb_headers_join_the_first_run_scene() {
     );
 }
 
-/// The JARGB header the first run sizes: 0 LEDs until the sizing gives it some.
+/// The JARGB header the first run sizes: 0 LEDs until the sizing gives it some, and resizable,
+/// as the MSI board's headers report themselves.
 fn jargb_header() -> DeviceInfo {
     let mut header = device("fake:MSI B850 Mystic Light");
     header.name = "MSI B850 Mystic Light".into();
@@ -1067,6 +1073,7 @@ fn jargb_header() -> DeviceInfo {
     header.zones[0].led_count = 0;
     header.zones[0].min_leds = 0;
     header.zones[0].max_leds = 0;
+    header.zones[0].resizable = true;
     header
 }
 
@@ -1081,12 +1088,33 @@ fn twelve_leds() -> canvas_daemon::first_run::JargbCounts {
 /// The App the first run sizes a header through: the store loaded from `home`, the saved zone
 /// sizes in `app.zones` the way start-up loads them, and a fake adapter holding `header`.
 async fn first_run_app(home: &TempHome, header: &DeviceInfo) -> Arc<App> {
+    first_run_app_with(home, header, |_| {}).await
+}
+
+/// [`first_run_app`] with a hook that prepares the fake adapter before it is boxed: it can
+/// queue a refused resize, or clone the `zone_sizes` log the adapter will keep.
+async fn first_run_app_with(
+    home: &TempHome,
+    header: &DeviceInfo,
+    prepare: impl FnOnce(&mut FakeAdapter),
+) -> Arc<App> {
     let store = canvas_daemon::storage::Store::load_from(&home.path);
-    app_with_store(store, header).await
+    let mut adapter = FakeAdapter::default();
+    prepare(&mut adapter);
+    app_with_store_and(store, header, adapter).await
 }
 
 /// The App around an already loaded `store`, for a test that loads while a file is held.
 async fn app_with_store(store: canvas_daemon::storage::Store, header: &DeviceInfo) -> Arc<App> {
+    app_with_store_and(store, header, FakeAdapter::default()).await
+}
+
+/// The App around a loaded `store` and a prepared fake adapter.
+async fn app_with_store_and(
+    store: canvas_daemon::storage::Store,
+    header: &DeviceInfo,
+    adapter: FakeAdapter,
+) -> Arc<App> {
     let zones = store.zones.sizes.clone();
     let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {
         fps: 30,
@@ -1095,7 +1123,6 @@ async fn app_with_store(store: canvas_daemon::storage::Store, header: &DeviceInf
         warmth: canvas_proto::consts::WARMTH_OFF,
     });
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let adapter = FakeAdapter::default();
     *adapter.devices.lock().unwrap() = vec![header.clone()];
     let mut app = App::new(
         store,
@@ -1396,6 +1423,7 @@ async fn the_first_run_writes_what_the_stores_hold() {
 /// three files.
 #[tokio::test(start_paused = true)]
 async fn a_first_run_whose_sizing_cannot_be_saved_runs_again_on_the_next_start() {
+    let _first_run = FIRST_RUN_TEST.lock().await;
     canvas_daemon::first_run::set_counts_for_test(twelve_leds());
     let home = TempHome::new();
     let header = jargb_header();
@@ -1484,6 +1512,162 @@ async fn a_first_run_whose_sizing_cannot_be_saved_runs_again_on_the_next_start()
     }
 }
 
+/// #692 review: a header the device reports as not resizable is left out of the sizing before
+/// the set is built, so the set never records a size the device cannot take, nor the light that
+/// size would make. main attempted the resize, was refused, and still wrote the requested size
+/// to `zones.json`; it made no light for the header, because the lights came from the re-read.
+#[tokio::test(start_paused = true)]
+async fn a_header_the_device_reports_as_not_resizable_is_left_out_of_the_first_run() {
+    let _first_run = FIRST_RUN_TEST.lock().await;
+    canvas_daemon::first_run::set_counts_for_test(twelve_leds());
+    let home = TempHome::new();
+    let mut header = jargb_header();
+    header.zones[0].resizable = false;
+    write_empty_zones(&home);
+    let app = first_run_app(&home, &header).await;
+
+    canvas_daemon::first_run::maybe_run(&app).await;
+
+    let store = app.store.read().await;
+    assert!(
+        !store.zones.sizes.contains_key(&header.id.0),
+        "a non-resizable header was sized: {:?}",
+        store.zones.sizes
+    );
+    assert!(
+        !store.lights.lights.iter().any(|light| light.device_id == header.id),
+        "a non-resizable header is a light: {:?}",
+        store.lights.lights
+    );
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 0, "a non-resizable header was resized");
+    assert!(
+        store.config.first_run_done,
+        "a first run with nothing it can size is not done"
+    );
+}
+
+/// #692 review: the set lands, then the device refuses (or the link drops) the resize. The saved
+/// size stays on disk and in memory, and the supervisor's own refresh body applies it later, so
+/// memory, disk and the device agree again. This fails the first `set_zone_size` on the fake and
+/// then runs `refresh_devices`, the body of the supervisor's 5 s refresh
+/// (`crates/canvas-daemon/src/openrgb_supervisor.rs`).
+#[tokio::test(start_paused = true)]
+async fn a_resize_that_fails_after_the_set_lands_is_applied_by_the_supervisor_refresh() {
+    let _first_run = FIRST_RUN_TEST.lock().await;
+    canvas_daemon::first_run::set_counts_for_test(twelve_leds());
+    let home = TempHome::new();
+    let header = jargb_header();
+    write_empty_zones(&home);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&calls);
+    let refused = (header.id.clone(), 0, 12);
+    let app = first_run_app_with(&home, &header, move |adapter| {
+        adapter.zone_sizes = log;
+        adapter.fail_zone_sizes.lock().unwrap().push(refused);
+    })
+    .await;
+
+    canvas_daemon::first_run::maybe_run(&app).await;
+
+    let store = app.store.read().await;
+    assert_eq!(
+        store.zones.sizes.get(&header.id.0).and_then(|zones| zones.get(&0)),
+        Some(&12),
+        "the set did not save the size"
+    );
+    assert_eq!(store.lights.lights.len(), 1, "the set did not make the light");
+    assert!(store.config.first_run_done, "a first run whose set landed is not done");
+    drop(store);
+    assert_eq!(
+        app.zones.read().await.get(&header.id.0).and_then(|zones| zones.get(&0)),
+        Some(&12),
+        "memory lost the saved size"
+    );
+    assert_eq!(calls.lock().unwrap().len(), 1, "the first run did not try the resize");
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 0, "the refused resize changed the device");
+
+    // The supervisor's 5 s refresh body, with no holds: it finds the saved size the device lacks.
+    let zones = app.zones.read().await.clone();
+    let applied = {
+        let mut adapter = app.adapter.lock().await;
+        canvas_daemon::openrgb_supervisor::refresh_devices(adapter.as_mut(), &zones).await
+    }
+    .expect("the refresh reads the devices");
+    assert_eq!(
+        applied[0].zones[0].led_count, 12,
+        "the supervisor refresh did not apply the saved size"
+    );
+    assert_eq!(calls.lock().unwrap().len(), 2, "the refresh did not send the resize");
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 12, "the fake header is not at the saved size");
+    let store = app.store.read().await;
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_proto::config::ZONES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.zones).unwrap(),
+        "zones.json is not the size memory holds"
+    );
+}
+
+/// #692 review: a home whose `zones.json` is blocked on every start repeats the first run, but a
+/// header the device already reports at the saved size is not resized again: the refresh skips
+/// it instead of sending a RESIZE_ZONE and re-enumerating. The block is set as the load sets it;
+/// the #626 tests prove that load path.
+#[tokio::test(start_paused = true)]
+async fn a_second_start_does_not_resize_a_header_already_at_its_saved_size() {
+    let _first_run = FIRST_RUN_TEST.lock().await;
+    canvas_daemon::first_run::set_counts_for_test(twelve_leds());
+    let home = TempHome::new();
+    let header = jargb_header();
+    write_empty_zones(&home);
+
+    // The first start: the size cannot be saved, so it is applied in memory and on the device
+    // only, and the lights and scenes still land.
+    let first_calls = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&first_calls);
+    let mut store = canvas_daemon::storage::Store::load_from(&home.path);
+    store.blocked.insert(canvas_proto::config::ZONES_FILE);
+    let app = app_with_store_and(
+        store,
+        &header,
+        FakeAdapter { zone_sizes: log, ..FakeAdapter::default() },
+    )
+    .await;
+    canvas_daemon::first_run::maybe_run(&app).await;
+    assert_eq!(
+        first_calls.lock().unwrap().len(),
+        1,
+        "the first start did not size the header"
+    );
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 12, "the first start did not size the fake header");
+
+    // The second start: the same home, the same block, and the device already at the size.
+    let mut sized = header.clone();
+    sized.zones[0].led_count = 12;
+    sized.zones[0].min_leds = 12;
+    sized.zones[0].max_leds = 12;
+    let second_calls = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&second_calls);
+    let mut store = canvas_daemon::storage::Store::load_from(&home.path);
+    store.blocked.insert(canvas_proto::config::ZONES_FILE);
+    let app = app_with_store_and(
+        store,
+        &sized,
+        FakeAdapter { zone_sizes: log, ..FakeAdapter::default() },
+    )
+    .await;
+    canvas_daemon::first_run::maybe_run(&app).await;
+    assert!(
+        second_calls.lock().unwrap().is_empty(),
+        "the second start resized a header already at its saved size: {:?}",
+        second_calls.lock().unwrap()
+    );
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 12, "the second start changed the fake header's size");
+}
+
 /// #626: a `zones.json` that exists but could not be read at start is not written over by the
 /// first run's sizing. The block is set at load, so it stands even once the file can be read
 /// again, until the daemon restarts.
@@ -1498,6 +1682,7 @@ async fn the_first_run_leaves_an_unreadable_zones_file_alone() {
     header.zones[0].led_count = 0;
     header.zones[0].min_leds = 0;
     header.zones[0].max_leds = 0;
+    header.zones[0].resizable = true;
 
     // The owner's zone sizes. They cannot be read at load, because the file is held.
     let zones_path = home.path.join(canvas_proto::config::ZONES_FILE);
