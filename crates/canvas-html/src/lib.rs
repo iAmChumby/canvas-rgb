@@ -804,6 +804,13 @@ fn thumbnail_recipe(
     properties: &[PropertyDef],
 ) -> Result<canvas_proto::props::ThumbnailRecipe, HtmlError> {
     let mut recipe = canvas_proto::props::ThumbnailRecipe::default();
+    // A recipe's prop pairs each name a property. Looking each one up with a linear scan of
+    // the whole schema is work that grows with the square of the file (#667), so the schema
+    // is indexed once. The first property of a repeated key wins, as a linear search did.
+    let mut by_key: std::collections::HashMap<&str, &PropertyDef> = std::collections::HashMap::new();
+    for def in properties {
+        by_key.entry(def.key.as_str()).or_insert(def);
+    }
     let seconds = |name: &str| -> Result<Option<f64>, HtmlError> {
         match meta.attr(name).map(str::trim).filter(|v| !v.is_empty()) {
             None => Ok(None),
@@ -833,7 +840,7 @@ fn thumbnail_recipe(
             return Err(HtmlError::Parse(format!("thumbnail props: {pair:?} is not key=value")));
         };
         let (key, text) = (key.trim(), text.trim());
-        let Some(def) = properties.iter().find(|d| d.key == key) else {
+        let Some(def) = by_key.get(key).copied() else {
             return Err(HtmlError::Parse(format!("thumbnail props: the file has no property {key:?}")));
         };
         let bad = || HtmlError::Parse(format!("thumbnail props: {text:?} is not a valid {key}"));

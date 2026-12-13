@@ -644,6 +644,46 @@ runs without it.
 - **How to check a new part of a file:** read it into a value, and on a bad one push a
   warning and carry on. Never `?` out of the loader.
 
+### `cause:blocking-io`: work that grows with the square of an input the app accepts
+
+A size cap says how much one pass over an input may cost. Code that rescans the whole input
+once per element inside it turns that pass into a square, so an input under the cap still
+holds the thread that loads it. The work is measured in bytes read, never by the clock.
+
+- [#667](https://github.com/iAmChumby/canvas-rgb/issues/667): the effect HTML scanner lowercased
+  the whole file to find one `</title>` or `</script>` tag, once per tag
+  (`crates/canvas-html/src/parse.rs`, `read_text_until` and `skip_past_close`). A file of tags at
+  the 1 MiB import cap (`EFFECT_IMPORT_MAX_BYTES`) stalls the import past the editor's 60 s
+  deadline and holds the daemon's blocking load thread. Fixed: the positions of every `</title`,
+  every `</script` and every `>` are collected in one pass over the file at the start of the parse
+  (`CloseTags`), and the two reads binary-search that index. The scan position keeps main's exact
+  rules (a title does not move it), so the parsed result is unchanged as well as the work. The
+  fuzz test (`parse::fuzz::break_every_tag_lowercases_the_whole_file`) counts bytes examined by
+  the index and fails when a lookup begins behind an earlier one: 64 empty titles, 10,000 script
+  pairs, an unclosed script with 100 KiB behind it, mixed-case tags, 64 titles with one close at
+  the end, and 10,000 unclosed titles or scripts each stay within four times the file length.
+  `parse::fuzz::the_scanner_matches_main_for_every_input` compares the branch with a copy of
+  main's old scanner for the review's three inputs, the whole fuzz corpus, every effect file in
+  the repo and the close-tag shapes; `parse::tests::bundled_effects_parse_to_the_same_shape` pins
+  the title, property names and script count of every bundled effect.
+- **The rule:** a scan collects what every element needs in one pass, or each search starts where
+  the last one stopped. A size cap is a budget for one pass, not for one element.
+- Sibling search (#667, `crates/canvas-html/src` and `crates/canvas-daemon/src/user_effects.rs`):
+  - `parse.rs` `MetaTag::attr` and `tag_name`: a `find` and a `to_ascii_lowercase` over one tag's
+    own bytes, with a fixed number of lookups per tag: linear in the tag. Left.
+  - `parse.rs` `find_tag_end`, `parse_attrs` and `find_sub` (comments): one scan over one tag or
+    one comment, and the outer loop resumes past it: linear in the file. Left.
+  - `parse.rs` `read_text_until` and `skip_past_close`: the bug; fixed as above, with the close
+    positions indexed once and searched by binary search.
+  - `lib.rs` `property_kind`'s per-attribute `to_ascii_lowercase` and `split`: one pass over one
+    attribute: linear in the tag. Left.
+  - `lib.rs` `thumbnail_recipe`: `properties.iter().find` for each `key=value` pair in the
+    thumbnail's `props` attribute was properties × pairs. Fixed here with a map built once
+    (the first property of a repeated key wins, as before).
+  - `user_effects.rs`: the `to_lowercase` and `find` calls there are one per effect name or one
+    per lookup (sorting, reserved names, a file name in a directory listing), not inside the tag
+    or property loops: linear in the effect list. Left.
+
 ### `cause:react-lifecycle`: an effect restarts because a parent re-rendered
 An effect lists a callback or object that a parent creates inline. The shell re-renders every
 second on the status poll, so the effect tears down and starts again before it can finish.
