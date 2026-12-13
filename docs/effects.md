@@ -377,8 +377,10 @@ canvas-rgb effects import sample-effect.html --replace
 ```
 
 A file name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
-`.html`. No folders, no `..`, no name Windows reserves, and no name that would carry a
-built-in effect's id (`solid.html` is refused).
+`.html`. It may be at most 219 characters: the file system allows 255 units in one name,
+and the import writes through a temporary name longer than the file's, so a longer name is
+refused before anything is written. No folders, no `..`, no name Windows reserves, and no
+name that would carry a built-in effect's id (`solid.html` is refused).
 
 To take an effect out again, call the API. It needs the token, like every other route:
 

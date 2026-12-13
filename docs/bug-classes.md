@@ -531,6 +531,22 @@ or acts as if a step worked without checking that it did.
   `safe-start.json` falls back to `Persisted::default()` and is saved later; its read and parse
   errors are issue #638, left there. The update marker and `svc-run.json` are never defaulted
   over: a failed read is an error.
+- [#652](https://github.com/iAmChumby/canvas-rgb/issues/652): an effect import trusted the file
+  system to accept a file name it never measured. `check_file_name`
+  (`crates/canvas-daemon/src/user_effects.rs`) checked the characters, extension, reserved names
+  and `..` but not the length, and the write goes through `.{name}.tmp{pid}-{counter}`, so a
+  300-unit name failed at the temp file and the import answered 500 `internal` (os error 123)
+  instead of 422. Fixed: `MAX_FILE_NAME_UNITS` is the file system's 255-unit component limit less
+  the widest overhead `temp_path`'s format can add (`.` + `.tmp` + 10 pid digits + `-` + 20
+  counter digits = 219 units), checked in `check_file_name` so every caller gets it, and the
+  import route maps the OS path errors (123, 206, 3) to a 422 that states the path's length.
+  Tests: `a_file_name_at_the_length_limit_is_accepted_and_one_more_is_refused` and
+  `a_multi_byte_file_name_is_measured_in_utf16_units` (`user_effects.rs`),
+  `an_import_name_the_file_system_cannot_hold_is_a_validation_error` (the #647 fuzz test, now
+  un-ignored), the length and multi-byte cases in `tests/api_fuzz.rs`, and
+  `a_path_windows_refuses_is_a_validation_failure_that_names_its_length` (`api/effects.rs`).
+  **The rule:** a name that becomes a file is measured in the units the file system stores, and
+  a path Windows refuses for its length is the person's input, a 422.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 

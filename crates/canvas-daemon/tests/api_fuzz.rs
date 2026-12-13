@@ -893,12 +893,11 @@ async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
     }
 }
 
-/// #647's break, kept as the red test for its fix (#652). Today the route hands the file name
-/// to `user_effects::write_atomic_new` without a length check, the temp file's name is over the
-/// file system's component limit, and the answer is 500 `internal` ("The filename, directory
-/// name, or volume label syntax is incorrect. (os error 123)") instead of 422 `validation`.
+/// #652's regression test: a 300-character file name is over the file system's component
+/// limit, so the route refuses it before the write and answers 422 `validation` that says the
+/// name is too long. Before the fix the write failed and the answer was 500 `internal`
+/// ("The filename, directory name, or volume label syntax is incorrect. (os error 123)").
 #[tokio::test]
-#[ignore = "break: a 300-character effect file name answers 500 instead of 422; #652"]
 async fn an_import_name_the_file_system_cannot_hold_is_a_validation_error() {
     let _home_guard = HOME_LOCK.lock().await;
     let tree = TempTree::new();
@@ -925,6 +924,183 @@ async fn an_import_name_the_file_system_cannot_hold_is_a_validation_error() {
         body_text(&answer.body)
     );
     assert!(!home.join("effects").join(&name).exists(), "nothing may be written for it");
+}
+
+/// The longest name the import accepts is written with exactly that name and its whole content;
+/// one UTF-16 unit more is a 422 that says the name is too long and states the limit.
+#[tokio::test]
+async fn an_import_name_at_the_length_limit_is_imported_and_one_unit_more_is_refused() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let tree = TempTree::new();
+    let home = tree.home();
+    std::fs::create_dir_all(&home).expect("the temporary home is created");
+    let _env = HomeEnv::set(&home);
+    let (router, _app, _quit_rx) = build(&home);
+
+    let limit = canvas_daemon::user_effects::MAX_FILE_NAME_UNITS;
+    let longest = format!("{}.html", "a".repeat(limit - ".html".len()));
+    assert_eq!(longest.encode_utf16().count(), limit);
+    let html = b"<html><body>at the length limit</body></html>";
+    let body = serde_json::json!({
+        "file_name": longest,
+        "html": String::from_utf8_lossy(html),
+        "replace": false,
+    });
+    let answer = perform(
+        &router,
+        request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string()))),
+    )
+    .await;
+    assert_eq!(
+        answer.status,
+        Some(StatusCode::OK),
+        "the longest accepted name is imported: {}",
+        body_text(&answer.body)
+    );
+    let written = home.join("effects").join(&longest);
+    assert_eq!(
+        std::fs::read(&written).expect("the imported file is on disk"),
+        html.to_vec(),
+        "the file is on disk with exactly the accepted name and the request's html"
+    );
+
+    let one_more = format!("{}.html", "a".repeat(limit - ".html".len() + 1));
+    let body = serde_json::json!({
+        "file_name": one_more,
+        "html": "<html><body>fuzz</body></html>",
+        "replace": false,
+    });
+    let answer = perform(
+        &router,
+        request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string()))),
+    )
+    .await;
+    assert_eq!(
+        answer.status,
+        Some(StatusCode::UNPROCESSABLE_ENTITY),
+        "one unit over the limit is a client mistake: {}",
+        body_text(&answer.body)
+    );
+    let text = String::from_utf8_lossy(&answer.body);
+    assert!(text.contains("too long"), "the answer says the name is too long: {text}");
+    assert!(text.contains(&limit.to_string()), "the answer states the limit: {text}");
+    assert!(!home.join("effects").join(&one_more).exists(), "nothing is written for it");
+}
+
+/// A multi-byte file name is judged by the UTF-16 units the file system counts, not by chars or
+/// bytes: inside the limit it is refused for its characters, over it for its length, and never
+/// with a 500.
+#[tokio::test]
+async fn a_multi_byte_import_name_is_judged_in_utf16_units_and_never_answers_500() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let tree = TempTree::new();
+    let home = tree.home();
+    std::fs::create_dir_all(&home).expect("the temporary home is created");
+    let _env = HomeEnv::set(&home);
+    let (router, _app, _quit_rx) = build(&home);
+
+    let limit = canvas_daemon::user_effects::MAX_FILE_NAME_UNITS;
+    let cases = [
+        // 205 UTF-16 units, inside the limit: refused for the characters alone.
+        ("100 emoji", format!("{}.html", "\u{1f600}".repeat(100)), false),
+        // 205 UTF-16 units, inside the limit: refused for the characters alone.
+        ("200 CJK", format!("{}.html", "\u{6f22}".repeat(200)), false),
+        // 225 UTF-16 units, over the limit: refused for the length, counted in the units
+        // NTFS stores, not the 110 chars or 440 bytes.
+        ("110 emoji", format!("{}.html", "\u{1f600}".repeat(110)), true),
+    ];
+    for (what, name, over) in cases {
+        let body = serde_json::json!({
+            "file_name": name,
+            "html": "<html><body>fuzz</body></html>",
+            "replace": false,
+        });
+        let answer = perform(
+            &router,
+            request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string()))),
+        )
+        .await;
+        assert_ne!(
+            answer.status,
+            Some(StatusCode::INTERNAL_SERVER_ERROR),
+            "{what} must never be a server fault: {}",
+            body_text(&answer.body)
+        );
+        match answer.status {
+            Some(StatusCode::OK) => {
+                assert!(
+                    home.join("effects").join(&name).is_file(),
+                    "{what}: a 200 means the file is there"
+                );
+            }
+            Some(StatusCode::UNPROCESSABLE_ENTITY) => {
+                assert!(
+                    !home.join("effects").join(&name).exists(),
+                    "{what}: a refusal writes nothing"
+                );
+                if over {
+                    let text = String::from_utf8_lossy(&answer.body);
+                    assert!(text.contains("too long"), "{what} is refused for its length: {text}");
+                    assert!(text.contains(&limit.to_string()), "{what} states the limit: {text}");
+                }
+            }
+            other => panic!("{what} answered {other:?}: {}", body_text(&answer.body)),
+        }
+    }
+}
+
+/// A legal name in an effects folder whose full path is over Windows' 260-character limit is a
+/// 422 in words, or the file when long paths are on; never a 500.
+#[tokio::test]
+async fn an_effect_path_over_the_windows_path_limit_is_not_a_500() {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    let _home_guard = HOME_LOCK.lock().await;
+    let tree = TempTree::new();
+    // A home long enough that the store's own files fit under 260 units, but
+    // `home\effects\<name>` is over it: the failure is the user's path, not the daemon.
+    let base = tree.home();
+    let base_units = base.as_os_str().encode_wide().count();
+    let pad = 238usize.saturating_sub(base_units + 1);
+    let home = base.join("x".repeat(pad));
+    assert_eq!(home.as_os_str().encode_wide().count(), 238.max(base_units));
+    std::fs::create_dir_all(&home).expect("the temporary home is created");
+    let _env = HomeEnv::set(&home);
+    let (router, _app, _quit_rx) = build(&home);
+
+    let name = "long-path-probe.html";
+    let path = home.join("effects").join(name);
+    let path_units = path.as_os_str().encode_wide().count();
+    assert!(path_units > 260, "the probe path is {path_units} units, over 260");
+
+    let body = serde_json::json!({
+        "file_name": name,
+        "html": "<html><body>fuzz</body></html>",
+        "replace": false,
+    });
+    let answer = perform(
+        &router,
+        request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string()))),
+    )
+    .await;
+    match answer.status {
+        Some(StatusCode::OK) => {
+            assert!(path.is_file(), "a 200 means the file is there");
+        }
+        Some(StatusCode::UNPROCESSABLE_ENTITY) => {
+            let text = String::from_utf8_lossy(&answer.body);
+            assert!(text.contains("path"), "the answer names the path: {text}");
+            assert!(
+                text.contains(&path_units.to_string()) || text.contains("260"),
+                "the answer states the path length: {text}"
+            );
+            assert!(!path.exists(), "a refusal writes nothing");
+        }
+        other => panic!(
+            "a path over the limit answered {other:?}, not 422 or 200: {}",
+            body_text(&answer.body)
+        ),
+    }
 }
 
 /// The table above covers every method registration in the router. A route added without a row

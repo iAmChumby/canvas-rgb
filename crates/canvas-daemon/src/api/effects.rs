@@ -867,6 +867,25 @@ pub fn saved_presets(store: &crate::storage::Store) -> BTreeMap<String, Vec<canv
     store.effects.presets.clone()
 }
 
+/// The refusal an import's file write gets.
+///
+/// Windows refuses a path that is too long or not a legal name with `ERROR_INVALID_NAME`
+/// (123), `ERROR_FILENAME_EXCED_RANGE` (206) or `ERROR_PATH_NOT_FOUND` (3, what a path over
+/// `MAX_PATH` answers when long paths are off). That path is the person's file name or
+/// effects folder, not a daemon fault, so those codes are a validation error that states the
+/// path's length and the way out. Any other write failure stays an internal error.
+fn import_write_failure(path: &std::path::Path, e: std::io::Error) -> ApiFailure {
+    let length = path.as_os_str().to_string_lossy().encode_utf16().count();
+    match e.raw_os_error() {
+        Some(123) | Some(206) | Some(3) => ApiFailure::validation(format!(
+            "the effect's path cannot be written: it is {length} UTF-16 units, and Windows takes \
+             under 260 without long-path support; give the file a shorter name or move the \
+             effects folder (the system said: {e})"
+        )),
+        _ => ApiFailure::internal(format!("could not write the effect file: {e}")),
+    }
+}
+
 /// `POST /api/v1/effects/import`.
 ///
 /// Adds a SignalRGB-format HTML effect to the effects folder.
@@ -981,7 +1000,7 @@ pub async fn import_effect(
                 request.file_name
             ))
         } else {
-            ApiFailure::internal(format!("could not write the effect file: {e}"))
+            import_write_failure(&path, e)
         });
     }
 
@@ -1197,6 +1216,37 @@ pub const IMPORT_BODY_LIMIT: usize =
 mod tests {
     use super::*;
     use canvas_proto::props::PropValue;
+
+    /// The three codes Windows uses for a path it cannot create are a validation error that
+    /// states the path's length; any other write failure is still the daemon's own.
+    #[test]
+    fn a_path_windows_refuses_is_a_validation_failure_that_names_its_length() {
+        let path = std::path::Path::new("effects").join("a".repeat(220));
+        let units = path.as_os_str().to_string_lossy().encode_utf16().count();
+        for code in [123, 206, 3] {
+            let failure = import_write_failure(&path, std::io::Error::from_raw_os_error(code));
+            assert_eq!(
+                failure.status,
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "os error {code}"
+            );
+            assert_eq!(failure.code, canvas_proto::api::error_codes::VALIDATION, "os error {code}");
+            assert!(
+                failure.message.contains(&units.to_string()),
+                "os error {code} names the path length: {}",
+                failure.message
+            );
+            assert!(
+                failure.message.contains("260"),
+                "os error {code} names the limit: {}",
+                failure.message
+            );
+        }
+        // A real write failure (access denied) stays an internal error.
+        let failure = import_write_failure(&path, std::io::Error::from_raw_os_error(5));
+        assert_eq!(failure.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(failure.code, canvas_proto::api::error_codes::INTERNAL);
+    }
 
     /// A Rainbow Wave saved when Direction was a plain number loads with the same direction.
     #[test]
