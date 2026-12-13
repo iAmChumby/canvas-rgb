@@ -61,7 +61,9 @@ try {
         Assert-Equal $e[0].InstallLocation 'C:\Somewhere\PawnIO'
     }
     Test-Case 'pawnio: the app and the detector use the same files (PawnIOLib.dll, LpcIO.bin, AMDFamily17.bin, default folder)' {
-        $rs = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\crates\canvas-svc\src\pawnio.rs') -Raw
+        # The service keeps these names in two files since #670: the loader holds the library's name.
+        $svc = Join-Path $PSScriptRoot '..\..\crates\canvas-svc\src'
+        $rs = (Get-Content -LiteralPath (Join-Path $svc 'pawnio.rs') -Raw) + (Get-Content -LiteralPath (Join-Path $svc 'pawnio_load.rs') -Raw)
         $c = Get-CanvasConst
         Assert-True ($rs.Contains('"' + $c.PawnIoLib + '"')) 'PawnIOLib.dll name'
         foreach ($m in $c.PawnIoModules) { Assert-True ($rs.Contains('"' + $m + '"')) "module $m" }
