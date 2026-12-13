@@ -5,6 +5,7 @@
 
 pub mod about;
 pub mod audio;
+pub mod bounds;
 pub mod chains;
 pub mod diag;
 pub mod devices;
@@ -173,6 +174,13 @@ pub fn router(app: Arc<App>) -> Router {
     api.layer(axum::middleware::from_fn_with_state(
         app.clone(),
         crate::auth::guard,
+    ))
+    // The request bounds run inside the guard, so a request the guard refuses never holds
+    // one of the concurrency cap's slots, and inside the scrub layer, so the timeout and
+    // busy answers are scrubbed and hinted like every other error (#636).
+    .layer(axum::middleware::from_fn_with_state(
+        app.clone(),
+        bounds::bounds,
     ))
     .layer(axum::middleware::from_fn_with_state(
         app.clone(),
