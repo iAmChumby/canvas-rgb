@@ -63,6 +63,31 @@ describe("npm notice platform filtering", () => {
     expect(reason).toContain("platform-native package");
   });
 
+  it("excludes next 16.5's safe-image-optimization worker binary (#699)", () => {
+    // next 16.5 adds this optional worker family for its server-side image optimizer. The
+    // static export never runs that optimizer, and a 2026-12-13 build of next 16.5.1 put no
+    // file or chunk reference into app/web/out, so the family stays out of the notices.
+    const family = "@next/safe-image-optimization-win32-x64-msvc";
+    const gated = {
+      packages: { [`node_modules/${family}`]: { os: ["win32"], cpu: ["x64"], optional: true } },
+    };
+    const result = buildNotices({
+      components: [],
+      lock: gated,
+      manifest: { dependencies: {} },
+      accepted: new Set(["MIT"]),
+      generatedAt: "2026-11-26T00:00:00.000Z",
+      readPackage: () => {
+        throw new Error("a platform-gated variant must not be read");
+      },
+      readLicense: () => {
+        throw new Error("a platform-gated variant must not be read");
+      },
+    });
+    expect(result.packages).toBe(0);
+    expect(result.excluded.map((e) => e.name)).toContain(family);
+  });
+
   it("stops on a platform-gated package outside the known build-only families", () => {
     // A runtime package that declares os/cpu would otherwise be dropped silently and ship
     // without its notice.

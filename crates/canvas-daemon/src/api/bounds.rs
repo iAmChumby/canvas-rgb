@@ -8,10 +8,10 @@
 //!   within it is dropped — its future, so every lock and permit it holds — and the client
 //!   gets a clear error in the API's own JSON shape. The body side of a slow sender is
 //!   covered here too: axum runs every extractor inside the handler's future, so a body the
-//!   client never finishes parks inside the bound. The head side is not: `axum::serve`
-//!   builds hyper's connection with no header-read timeout and no way to set one, so a
-//!   client that sends half a header holds its connection task until the TCP layer notices;
-//!   that needs `hyper-util` as a direct dependency, an owner decision (see the issue).
+//!   client never finishes parks inside the bound. The head side is covered one layer below,
+//!   at the listener: every connection's HTTP/1 header read and the protocol-probe read before
+//!   it carry [`crate::api::serve::HEADER_READ_TIMEOUT`] (10 s), so a client that connects and
+//!   never finishes a head is cut by [`crate::api::serve::serve`] rather than held for ever.
 //! - **A concurrency cap** ([`MAX_CONCURRENT_REQUESTS`]). When the cap is full the next
 //!   request is answered at once with `daemon_busy` (`Retry-After: 1`), the way the preview
 //!   routes answer when both render slots are busy. There is no queue: a queued pile is the

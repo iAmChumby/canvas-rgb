@@ -330,6 +330,82 @@ function Get-NpmLockPackages {
     return @($out)
 }
 
+function Get-NpmLedgerRows {
+    <#
+    .SYNOPSIS
+      The npm rows of the dependency ledger: one row per direct dependency name.
+    .DESCRIPTION
+      A name can be a direct dependency of more than one project (site and app/web both depend
+      on next), and each project's lock file pins its own version. The row carries every
+      distinct version and licence the projects' lock files pin for that name, sorted and
+      joined with " / ", the way the Rust rows join their versions. A name keeps the kind of
+      its first appearance, and prod wins over dev and peer wherever else the name appears.
+
+      A name no lock file carries falls back to the manifest's version requirement and the
+      licence "unknown", and the run prints a warning naming the project.
+    .PARAMETER Repo
+      The repository to read.
+    .PARAMETER Known
+      The statuses already in the ledger: name -> status. A name not in it gets -Status.
+    .PARAMETER Status
+      The status a name that is not in the ledger yet gets.
+    .OUTPUTS
+      One object per row: Name, Kind, Version, Licence, Status.
+    #>
+    param(
+        [string]$Repo,
+        [hashtable]$Known = @{},
+        [string]$Status = 'pending approval'
+    )
+    $entries = New-Object System.Collections.ArrayList
+    $byName = @{}
+    foreach ($dep in (Get-NpmManifestDependencies -Repo $Repo)) {
+        $entry = $byName[$dep.Name]
+        if (-not $entry) {
+            $kind = switch ($dep.Kind) {
+                'dev' { 'npm, dev' }
+                'peer' { 'npm, peer' }
+                default { 'npm, prod' }
+            }
+            $entry = [pscustomobject]@{
+                Name = $dep.Name; Kind = $kind; Source = $dep.Source; FirstProject = $dep.Project
+                Projects = New-Object System.Collections.ArrayList
+                Versions = New-Object System.Collections.ArrayList
+                Licences = New-Object System.Collections.ArrayList
+            }
+            $byName[$dep.Name] = $entry
+            [void]$entries.Add($entry)
+        } elseif ($dep.Kind -eq 'prod' -and ($entry.Kind -eq 'npm, dev' -or $entry.Kind -eq 'npm, peer')) {
+            $entry.Kind = 'npm, prod'
+        }
+        if ($entry.Projects -contains $dep.Project) { continue }
+        [void]$entry.Projects.Add($dep.Project)
+        $lockPath = Join-Path (Join-Path $Repo $dep.Project) 'package-lock.json'
+        if (-not (Test-Path -LiteralPath $lockPath)) { continue }
+        foreach ($p in (Get-NpmLockPackages -Path $lockPath)) {
+            if ($p.Name -ne $dep.Name) { continue }
+            # Every copy the lock file pins, because a project can hold more than one.
+            if ($p.Version -and -not ($entry.Versions -contains $p.Version)) { [void]$entry.Versions.Add($p.Version) }
+            if ($p.Licence -and -not ($entry.Licences -contains $p.Licence)) { [void]$entry.Licences.Add($p.Licence) }
+        }
+    }
+    $rows = New-Object System.Collections.ArrayList
+    foreach ($entry in $entries) {
+        $version = (@($entry.Versions | Sort-Object -Unique) -join ' / ')
+        $licence = (@($entry.Licences | Sort-Object -Unique) -join ' / ')
+        if (-not $version) {
+            $version = $entry.Source
+            $licence = 'unknown'
+            Write-Host "warning: $($entry.Name) is not in $($entry.FirstProject)/package-lock.json."
+        }
+        [void]$rows.Add([pscustomobject]@{
+                Name = $entry.Name; Kind = $entry.Kind; Version = $version; Licence = $licence
+                Status = $(if ($Known.ContainsKey($entry.Name)) { $Known[$entry.Name] } else { $Status })
+            })
+    }
+    return @($rows)
+}
+
 function Get-LedgerRows {
     <#
     .SYNOPSIS

@@ -6,6 +6,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-13
+
 ### Fixed
 
 - Daemon: a first-run setup whose sized ARGB headers and first-run scene cannot be saved is no longer marked done, and the headers are resized only after that save lands, so a failed save leaves the store, the files and the lights agreeing and the next start sizes the headers again, instead of a header that stays dark after the restart with no message. A header the device reports as not resizable is left out of the sizing, and a header already at its saved size is not resized again. (#692)
@@ -18,6 +20,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Daemon: when one save writes several files, a reported failure now leaves every file as it was instead of a mix of the old and new save that no version of the app ever made. This covers the save-all set (config, zones, effects, displays and peripherals together), a chain commit's scenes, lights and zones, the first run's lights and scenes, and the cleanup of a leftover light. A crash or power loss in the middle of a save can still leave a mix. (#632)
 - Daemon: first-run setup reads at most 8 MiB of the newest SignalRGB log, so a log grown to a gigabyte no longer stalls setup or fills the daemon's memory; an over-cap log is skipped, the log line names its size, and the JARGB header counts stay unknown until the guided step. (#676)
 - Daemon: every request now has a time limit and there is a limit on how many run at once, so a stuck window or a stalled request can no longer pile up until the editor shows "Daemon connecting" although the app still runs. A request that outlives its bound is answered with a clear error and the daemon frees its work, and when the daemon is at its limit it answers at once with a busy error instead of queueing. The slow jobs by design (the diagnostics bundle, the config import, an effect import, the thumbnails and the update install) keep the time their work needs. (#636)
+- Daemon: a program that opens a connection to the API and never sends its request, or stops halfway through it, no longer holds the connection for ever; the daemon closes it after 10 seconds, and a connection that sends nothing at all is closed the same way, so stuck clients can no longer pile up until the app cannot answer. An idle connection is closed at that bound too and the next request opens a new one. (#636)
 - Effects: a hue's default or a number's step that is not a finite number (`NaN`, infinity) is now reported and the property is left out, so the editor no longer gets a control that does nothing; a step of zero or below keeps the property with the default step of 1 and a warning that names it. (#668)
 - Effects: an effect file dropped straight into the effects folder is read only after its size is checked, so a file grown to a gigabyte no longer stalls the daemon or the editor's effect list; it is listed as a file that did not load, with its size and the 8 MiB limit, and never plays, while an import stays limited to 1 MiB. (#656)
 - Effects: a new effect whose file name is longer than the file system can hold is refused with a 422 that says the name is too long (the limit is 219 characters) instead of an internal error; effects already in the folder with longer names still list, open and delete, and a full path over Windows' path limit is refused the same way. (#652)
@@ -576,7 +579,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.3...HEAD
+[0.21.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.20.0...v0.21.0

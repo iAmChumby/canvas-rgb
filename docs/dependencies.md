@@ -17,8 +17,7 @@ status changed to `approved (YYYY-MM-DD)`.
 CI checks the names, not the versions: `tools/check-dependency-ledger.ps1` fails when a
 manifest has a direct dependency with no row here, and when the row it has is not approved
 (the `dependencies` job in `.github/workflows/ci.yml`). A version bump therefore needs no
-new row: Dependabot moves versions every week, and the version column of a row is the
-version at the time of approval.
+new row: Dependabot moves versions every week, and the approval is by name, not by version.
 
 Approval is by name, across ecosystems: a row for the npm package `react` also satisfies a
 Rust crate called `react`. The row is the decision to have that name; cargo-deny and the npm
@@ -76,22 +75,27 @@ package in the project's `package-lock.json` is dev-only** (`"dev": true`). The 
 
 Add an entry only when no upgrade from here clears the advisory (no patched version, or the fix
 sits outside our version range) and the reason says why. An entry needs all four fields; one
-without a reason fails the check. Today: picomatch (GHSA-fc5q-39xc-vjpf, no patched version), in
-the eslint, vite and vitest tooling that never reaches the static export. The minimatch entry
-(GHSA-g3hv-75wg-m249) left on 2026-11-18: eslint 10.15.0 and typescript-eslint 8.73.0 both use
-minimatch 11, which is patched.
+without a reason fails the check. No advisory is waved today: the picomatch entry
+(GHSA-fc5q-39xc-vjpf) left on 2026-12-13, when the advisory no longer matched the locked
+versions. The minimatch entry (GHSA-g3hv-75wg-m249) left on 2026-11-18: eslint 10.15.0 and
+typescript-eslint 8.73.0 both use minimatch 11, which is patched.
 
 ## Reading the tables
 
 `Kind` says where the dependency is declared: `prod` means a `[dependencies]`,
 `[build-dependencies]` or `dependencies` section (a workspace path dependency counts as
 `prod`), `dev` means a `[dev-dependencies]` section only, and `peer` means a
-`peerDependencies` section only. `Version` is the version the lock file pins today,
-`Licence` the licence that crate or package declares, and `Status` the decision:
+`peerDependencies` section only. `Version` is the version the lock files pin today: one version,
+or every project's version joined with ` / ` when a package is a direct dependency of more than
+one project. `Licence` the licence that crate or package declares, and `Status` the decision:
 `approved (baseline 2026-11-05)` for everything that was in the tree when this ledger
 started, `approved (YYYY-MM-DD)` for a dependency Luke approved later, and
 `pending approval` for one that has not been approved yet. Only a status that starts with
 `approved` is an approval: `pending approval` is a request, and the checks fail on it.
+
+Run `powershell -NoProfile -File tools/generate-dependency-ledger.ps1` to refresh the version
+cells. They can trail the lock files between refreshes, because CI checks the names and not the
+versions: the lock files are the truth for versions.
 
 ## Build-only tools
 
@@ -111,32 +115,33 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 
 | Dependency | Kind | Version | Licence | Status |
 | --- | --- | --- | --- | --- |
-| anyhow | rust, prod | 1.0.104 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| anyhow | rust, prod | 1.0.105 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | async-trait | rust, prod | 0.1.92 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | axum | rust, prod | 0.8.9 | MIT | approved (baseline 2026-11-05) |
 | base64 | rust, prod | 0.23.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| bytes | rust, prod | 1.12.1 | MIT | approved (baseline 2026-11-05) |
-| canvas-adapters | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-client | rust, prod | 0.17.0 | Apache-2.0 | approved (2026-11-06) |
-| canvas-diag | rust, prod | 0.20.0 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
-| canvas-core | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-effects | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-html | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-proto | rust, prod | 0.17.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| clap | rust, prod | 4.6.7 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| bytes | rust, prod | 1.12.2 | MIT | approved (baseline 2026-11-05) |
+| canvas-adapters | rust, prod | 0.21.3 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-client | rust, prod | 0.21.3 | Apache-2.0 | approved (2026-11-06) |
+| canvas-core | rust, prod | 0.21.3 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-diag | rust, prod | 0.21.3 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
+| canvas-effects | rust, prod | 0.21.3 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-html | rust, prod | 0.21.3 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-proto | rust, prod | 0.21.3 | Apache-2.0 | approved (baseline 2026-11-05) |
+| clap | rust, prod | 4.6.10 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | futures-util | rust, prod | 0.3.34 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | gif | rust, prod | 0.14.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | hidapi | rust, prod | 2.6.7 | MIT | approved (baseline 2026-11-05) |
+| hyper-util | rust, prod | 0.1.21 | MIT | approved (2026-12-13) |
 | libloading | rust, prod | 0.9.1 | ISC | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | minisign-verify | rust, prod | 0.3.0 | MIT | approved (baseline 2026-11-05) |
 | png | rust, prod | 0.18.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| rand | rust, prod | 0.10.4 | MIT OR Apache-2.0 | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| rand | rust, prod | 0.10.5 | MIT OR Apache-2.0 | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | reqwest | rust, prod | 0.13.5 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| rquickjs | rust, prod | 0.14.0 | MIT | approved (baseline 2026-11-05) |
+| rquickjs | rust, prod | 0.15.0 | MIT | approved (baseline 2026-11-05) |
 | rustfft | rust, prod | 6.4.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | semver | rust, prod | 1.0.28 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| serde | rust, prod | 1.0.229 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| serde_json | rust, prod | 1.0.154 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| serde | rust, prod | 1.0.230 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| serde_json | rust, prod | 1.0.157 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | tauri | rust, prod | 2.12.5 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | tauri-build | rust, prod | 2.7.4 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | tauri-plugin-opener | rust, prod | 2.7.3 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
@@ -147,51 +152,51 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | time | rust, prod | 0.3.55 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | tiny-skia | rust, prod | 0.12.0 | BSD-3-Clause | approved (baseline 2026-11-05) |
 | tokio | rust, prod | 1.54.1 | MIT | approved (baseline 2026-11-05) |
-| toml | rust, prod | 1.2.1+spec-1.1.0 | MIT OR Apache-2.0 | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| toml | rust, prod | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | tower | rust, dev | 0.5.3 | MIT | approved (baseline 2026-11-05) |
 | tracing | rust, prod | 0.1.44 | MIT | approved (baseline 2026-11-05) |
 | tracing-appender | rust, prod | 0.2.5 | MIT | approved (baseline 2026-11-05) |
 | tracing-subscriber | rust, prod | 0.3.23 | MIT | approved (baseline 2026-11-05) |
 | ts-rs | rust, prod | 12.0.1 | MIT | approved (baseline 2026-11-05) |
 | ureq | rust, prod | 3.5.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| url | rust, prod | 2.5.8 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
+| url | rust, prod | 2.5.9 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | webview2-com | rust, prod | 0.39.1 | MIT | approved (2026-12-13, pinned to the version wry resolves; move the pin and wry together on every tauri/wry bump) |
 | windows | rust, prod | 0.62.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-core | rust, prod | 0.62.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-service | rust, prod | 0.8.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-sys | rust, prod | 0.61.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| zip | rust, prod | 9.5.1 | MIT | approved (baseline 2026-11-05) |
+| zip | rust, prod | 9.9.0 | MIT | approved (baseline 2026-11-05) |
 
 ### npm: direct dependencies
 
 | Dependency | Kind | Version | Licence | Status |
 | --- | --- | --- | --- | --- |
-| @codemirror/commands | npm, prod | 6.11.1 | MIT | approved (baseline 2026-11-05) |
+| @codemirror/commands | npm, prod | 6.11.2 | MIT | approved (baseline 2026-11-05) |
 | @codemirror/lang-html | npm, prod | 6.4.12 | MIT | approved (baseline 2026-11-05) |
 | @codemirror/language | npm, prod | 6.13.1 | MIT | approved (baseline 2026-11-05) |
 | @codemirror/lint | npm, prod | 6.9.8 | MIT | approved (baseline 2026-11-05) |
 | @codemirror/state | npm, prod | 6.7.6 | MIT | approved (baseline 2026-11-05) |
-| @codemirror/view | npm, prod | 6.43.15 | MIT | approved (baseline 2026-11-05) |
-| @fontsource-variable/jetbrains-mono | npm, prod | 5.3.0 | OFL-1.1 | approved (baseline 2026-11-05) |
-| @fontsource-variable/schibsted-grotesk | npm, prod | 5.3.0 | OFL-1.1 | approved (baseline 2026-11-05) |
+| @codemirror/view | npm, prod | 6.44.2 | MIT | approved (baseline 2026-11-05) |
+| @fontsource-variable/jetbrains-mono | npm, prod | 5.3.1 | OFL-1.1 | approved (baseline 2026-11-05) |
+| @fontsource-variable/schibsted-grotesk | npm, prod | 5.3.1 | OFL-1.1 | approved (baseline 2026-11-05) |
 | @lezer/highlight | npm, prod | 1.2.5 | MIT | approved (baseline 2026-11-05) |
 | @phosphor-icons/react | npm, prod | 2.1.10 | MIT | approved (baseline 2026-11-05) |
 | @tauri-apps/cli | npm, prod | 2.12.6 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | @testing-library/dom | npm, dev | 10.4.2 | MIT | approved (baseline 2026-11-05) |
 | @testing-library/react | npm, dev | 16.3.3 | MIT | approved (baseline 2026-11-05) |
-| @types/node | npm, dev | 26.6.6 | MIT | approved (baseline 2026-11-05) |
-| @types/react | npm, dev | 19.3.0 | MIT | approved (baseline 2026-11-05) |
+| @types/node | npm, dev | 26.6.11 | MIT | approved (baseline 2026-11-05) |
+| @types/react | npm, dev | 19.3.3 | MIT | approved (baseline 2026-11-05) |
 | @types/react-dom | npm, dev | 19.3.0 | MIT | approved (baseline 2026-11-05) |
-| eslint | npm, dev | 10.15.0 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
-| eslint-config-next | npm, dev | 16.4.6 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| eslint | npm, dev | 10.16.0 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| eslint-config-next | npm, dev | 16.5.1 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | jsdom | npm, dev | 31.0.1 | MIT | approved (baseline 2026-11-05) |
-| next | npm, prod | 16.4.6 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
-| playwright | npm, dev | 1.65.1 | Apache-2.0 | approved (baseline 2026-11-05) |
+| next | npm, prod | 16.5.1 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| playwright | npm, dev | 1.65.2 | Apache-2.0 | approved (baseline 2026-11-05) |
 | react | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | react-dom | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | sonner | npm, prod | 2.0.8 | MIT | approved (2026-11-05) |
-| typescript | npm, dev | 5.9.3 | Apache-2.0 | approved (baseline 2026-11-05) |
-| vitest | npm, dev | 5.1.0 | MIT | approved (baseline 2026-11-05) |
+| typescript | npm, dev | 6.0.3 / 7.0.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| vitest | npm, dev | 5.1.2 | MIT | approved (baseline 2026-11-05) |
 
 ### npm: packages with an install script
 

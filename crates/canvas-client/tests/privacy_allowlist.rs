@@ -458,7 +458,9 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
     // modules): three files, no network access.
     // #636 added api/bounds.rs in the daemon (the router's time bound and concurrency cap): one
     // file, no network access.
-    assert_eq!(files.len(), 523, "the set of scanned source files moved");
+    // #636 added api/serve.rs (the daemon's own accept loop with the header-read bound): one
+    // file, no network access.
+    assert_eq!(files.len(), 524, "the set of scanned source files moved");
     assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(

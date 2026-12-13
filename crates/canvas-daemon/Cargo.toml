@@ -23,6 +23,11 @@ canvas-html.workspace = true
 canvas-adapters.workspace = true
 tokio.workspace = true
 axum = { version = "0.8", features = ["ws", "json", "macros"] }
+# The daemon's own listener (#636): axum::serve offers no header-read timeout, so the accept
+# loop in `api/serve.rs` builds the connection itself. Pinned to the version axum already
+# puts in Cargo.lock, and only the features axum already enables, so no package is added and
+# no feature is turned on that axum's build did not have.
+hyper-util = { version = "=0.1.21", default-features = false, features = ["http1", "server", "service", "tokio"] }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

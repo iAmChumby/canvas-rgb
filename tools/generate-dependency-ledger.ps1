@@ -119,41 +119,7 @@ foreach ($dep in (Get-CargoManifestDependencies -Repo $Repo)) {
 
 # ---- npm: the manifests, resolved through the package-lock.json files ----
 
-$npmRows = New-Object System.Collections.ArrayList
-$npmSeen = @{}
-foreach ($dep in (Get-NpmManifestDependencies -Repo $Repo)) {
-    if ($npmSeen.ContainsKey($dep.Name)) {
-        $row = $npmSeen[$dep.Name]
-        if ($dep.Kind -eq 'prod' -and ($row.Kind -eq 'npm, dev' -or $row.Kind -eq 'npm, peer')) { $row.Kind = 'npm, prod' }
-        continue
-    }
-    $version = ''
-    $licence = ''
-    $lockPath = Join-Path (Join-Path $Repo $dep.Project) 'package-lock.json'
-    if (Test-Path -LiteralPath $lockPath) {
-        foreach ($p in (Get-NpmLockPackages -Path $lockPath)) {
-            if ($p.Name -ne $dep.Name) { continue }
-            if (-not $version) { $version = $p.Version }
-            if (-not $licence) { $licence = $p.Licence }
-        }
-    }
-    if (-not $version) {
-        $version = $dep.Source
-        $licence = 'unknown'
-        Write-Host "warning: $($dep.Name) is not in $($dep.Project)/package-lock.json."
-    }
-    $kind = switch ($dep.Kind) {
-        'dev' { 'npm, dev' }
-        'peer' { 'npm, peer' }
-        default { 'npm, prod' }
-    }
-    $row = [pscustomobject]@{
-        Name = $dep.Name; Kind = $kind; Version = $version; Licence = $licence
-        Status = $(if ($known.ContainsKey($dep.Name)) { $known[$dep.Name] } else { $Status })
-    }
-    $npmSeen[$dep.Name] = $row
-    [void]$npmRows.Add($row)
-}
+$npmRows = @(Get-NpmLedgerRows -Repo $Repo -Known $known -Status $Status)
 
 # ---- npm: the packages with an install script ----
 

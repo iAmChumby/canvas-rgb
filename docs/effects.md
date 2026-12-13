@@ -207,6 +207,22 @@ refused: it never loads at all.
 
 This is what stops `while (true) {}` from freezing the lights.
 
+## Memory
+
+An effect's script may hold 256 MB. The cap leaves room for the largest canvas (4096 ×
+4096 reads back as a 64 MB buffer) plus the effect's own data. A script that allocates
+past the limit is stopped:
+
+- at load, the effect is refused with a script error that says "out of memory";
+- in a frame, the frame stops where it is, what the canvas already holds stays on the
+  lights, and the effect is reported as failed.
+
+A single string has its own cap of 1 GB: a script that builds a longer one is stopped
+with "string too long" before the memory limit is reached.
+
+This is what stops `const a = []; for (;;) a.push(new Array(1e5).fill(1));` from
+growing the daemon until Windows ends it.
+
 ## What the runtime supports
 
 This list comes from the runtime's own source.

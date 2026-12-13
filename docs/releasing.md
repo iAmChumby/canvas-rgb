@@ -64,10 +64,13 @@ push and the release workflow runs it before it builds.
 
 1. Make sure `main` is green in CI.
 2. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`.
-3. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.1.1] - YYYY-MM-DD`, add a fresh empty
+3. Refresh the dependency ledger and commit it with the release:
+   `powershell -NoProfile -File tools/generate-dependency-ledger.ps1`. Run it after the version is set: the
+   ledger lists the workspace crates with their version.
+4. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.1.1] - YYYY-MM-DD`, add a fresh empty
    `## [Unreleased]` above it, and update the compare links at the bottom.
-4. Commit: `Release: 0.1.1`.
-5. Tag and push: `git tag v0.1.1` then `git push origin main v0.1.1`. The release workflow checks
+5. Commit: `Release: 0.1.1`.
+6. Tag and push: `git tag v0.1.1` then `git push origin main v0.1.1`. The release workflow checks
    that the tag matches `Cargo.toml`, builds `canvas-rgb-setup-0.1.1.exe`, signs it in the `sign` job
    (behind the `release` environment; only an admin can create the tag, see the tag ruleset under
    "The signing key" below), writes `latest.json` and attaches the installer, its `.sha256`, its `.sig`
@@ -77,7 +80,7 @@ push and the release workflow runs it before it builds.
    third-party release action. It dispatches `main` because `pages.yml` deploys in the `github-pages`
    environment, whose deployment policy allows `main` alone: a dispatch at the tag is refused, and the
    site would never update after a release.
-6. The workflow writes the release notes: the version's changelog section, then GitHub's list of merged
+7. The workflow writes the release notes: the version's changelog section, then GitHub's list of merged
    pull requests. Check them with `gh release view vX.Y.Z --json body`; the body must start with the
    section's first line. The script fails the release (exit 1), naming the line, on: a `#` or `##`
    heading that is not a version heading (a bare one too), a heading that starts with a bracketed

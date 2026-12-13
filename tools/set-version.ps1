@@ -82,4 +82,4 @@ if ($Check) {
 # Keep each file's own encoding: no BOM, line endings untouched.
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 foreach ($f in $texts.Keys) { [IO.File]::WriteAllText((Join-Path $repo $f), $texts[$f], $utf8) }
-Write-Host "set $($spots.Count) copies in $($texts.Count) files to $Version. Next: CHANGELOG.md, then docs/releasing.md step 4."
+Write-Host "set $($spots.Count) copies in $($texts.Count) files to $Version. Next: docs/releasing.md step 3 (the dependency ledger), CHANGELOG.md, then step 5 (commit)."
