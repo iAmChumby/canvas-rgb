@@ -660,6 +660,7 @@ dependencies = [
  "time",
  "ureq",
  "url",
+ "webview2-com",
  "windows",
 ]
 

@@ -8,6 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
+- Daemon: a first-run setup whose sized ARGB headers and first-run scene cannot be saved is no longer marked done, and the headers are resized only after that save lands, so a failed save leaves the store, the files and the lights agreeing and the next start sizes the headers again, instead of a header that stays dark after the restart with no message. A header the device reports as not resizable is left out of the sizing, and a header already at its saved size is not resized again. (#692)
 - Daemon: a chain commit now writes its setup's restore record and its intent as one set, so a failed write leaves the record the setup wrote and no new intent, instead of a new intent beside a record the set could not replace. (#681)
 - Daemon: deleting a light, deleting a saved pattern or stack with its presets and favourite, and recovering the files of an interrupted chain setup now write every file they change as one set, so a failed write leaves the previous files in place instead of a scene, preset or favourite that names something that is gone. (#681)
 - Daemon: first-run setup now saves the sized ARGB headers and the first-run scene that lights them together, so a failed save leaves the saved zone sizes and scenes exactly as they were instead of zone sizes that disagree with the scenes. (#681)
@@ -32,6 +33,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Fans and settings: when the fan service takes the pipe connection and stops answering, the Fans page keeps updating and those routes answer within seconds instead of waiting for the rest of the run; the daemon closes the stalled connection and reconnects. (#628)
 - Editor: right-clicking no longer shows the browser's menu, links and images cannot be dragged out, F5, Ctrl+R, Ctrl+F, Ctrl+P and the other browser keys do nothing, and the nav, bars and buttons no longer take a text selection while text fields and copyable values still do. (#641)
 - Editor: links outside the app open in your browser instead of replacing the editor, "Open link in new window" no longer opens a bare WebView2 window, Ctrl+wheel no longer zooms the window, and release builds keep devtools off. (#641)
+- Editor: the browser's own keys (F5, Ctrl+R, Ctrl+P, Ctrl+F and the rest) are now switched off at the editor's webview as well as in the page, in release builds, as a second layer under the page's own guard. (#697)
 - Service: the PawnIO runtime DLL is loaded with its dependencies searched only in its own folder and System32, so the SYSTEM fan service can no longer load a DLL planted on a user-writable PATH folder through a dependency. (#659)
 - 8BitDo Ultimate 2: the controller's XInput library is loaded from System32 only, where Windows ships it, and no longer through the DLL search path. (#659)
 

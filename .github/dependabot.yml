@@ -25,6 +25,12 @@ updates:
       # ignore when a `windows` release depends on windows-core 0.100.
       - dependency-name: "windows-core"
         versions: [">=0.100.0"]
+      # webview2-com is pinned to the exact version wry resolves (0.39.1 today): the settings
+      # cast needs the same COM types `with_webview` hands out. A lone bump to a new minor
+      # gives the tray a second copy and the build stops compiling; move the pin and wry in
+      # the same PR at every tauri/wry bump.
+      - dependency-name: "webview2-com"
+        versions: [">=0.40.0"]
 
   # The npm projects. They do not depend on each other, so each has its own entry.
   - package-ecosystem: npm

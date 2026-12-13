@@ -347,7 +347,12 @@ pub struct FakeAdapter {
     pub connected: Mutex<bool>,
     pub devices: Mutex<Vec<DeviceInfo>>,
     pub frames: Mutex<Vec<(DeviceId, Vec<canvas_proto::Rgb8>)>>,
-    pub zone_sizes: Mutex<Vec<(DeviceId, u32, u32)>>,
+    /// Every `set_zone_size` call, in order. An `Arc` so a test keeps the log after the adapter
+    /// is boxed: `first_run_app_with`'s hook clones the `Arc` before the `App` takes the adapter.
+    pub zone_sizes: std::sync::Arc<Mutex<Vec<(DeviceId, u32, u32)>>>,
+    /// `set_zone_size` calls that fail once, as a refused resize or a dropped link does. A call
+    /// that matches is removed before it is answered.
+    pub fail_zone_sizes: Mutex<Vec<(DeviceId, u32, u32)>>,
     pub identified: Mutex<Vec<(DeviceId, u32, u32)>>,
     pub read_back: Mutex<Vec<canvas_proto::Rgb8>>,
 }
@@ -358,7 +363,8 @@ impl Default for FakeAdapter {
             connected: Mutex::new(false),
             devices: Mutex::new(Vec::new()),
             frames: Mutex::new(Vec::new()),
-            zone_sizes: Mutex::new(Vec::new()),
+            zone_sizes: std::sync::Arc::new(Mutex::new(Vec::new())),
+            fail_zone_sizes: Mutex::new(Vec::new()),
             identified: Mutex::new(Vec::new()),
             read_back: Mutex::new(Vec::new()),
         }
@@ -428,6 +434,25 @@ impl DeviceAdapter for FakeAdapter {
         leds: u32,
     ) -> Result<(), AdapterError> {
         self.zone_sizes.lock().unwrap().push((device.clone(), zone, leds));
+        // A call the test queued to fail: answer as a refused resize does, and leave the device
+        // at its size, so the supervisor's refresh is the thing that retries it.
+        let refused = {
+            let mut failures = self.fail_zone_sizes.lock().unwrap();
+            match failures.iter().position(|(d, z, l)| d == device && *z == zone && *l == leds) {
+                Some(index) => {
+                    failures.remove(index);
+                    true
+                }
+                None => false,
+            }
+        };
+        if refused {
+            return Err(AdapterError::Zone {
+                device: device.clone(),
+                zone,
+                reason: "the test refused this resize".into(),
+            });
+        }
         // The zone has that many LEDs now, as a real adapter's does: the next discovery
         // reports them.
         let mut devices = self.devices.lock().unwrap();
