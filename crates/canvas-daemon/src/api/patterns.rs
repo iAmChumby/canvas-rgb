@@ -9,6 +9,7 @@ use axum::Json;
 use canvas_proto::api::{
     DeletePatternQuery, DeletePatternResponse, PatternsResponse,
 };
+use canvas_proto::config::EFFECTS_FILE;
 use canvas_proto::pattern::{Pattern, PATTERN_ID_PREFIX};
 use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
@@ -103,9 +104,9 @@ fn pattern_failure(error: PatternsError) -> WriteFailure {
 /// delete removes the pattern and its favourite, and the group that played it goes dark with a
 /// note, as a deleted stack's does.
 ///
-/// The whole delete runs on a task of its own, as a chain commit does: it is two writes
-/// (`effects.json`, then the pattern file) and a client that goes away between them must not leave
-/// the favourite gone and the pattern standing.
+/// The whole delete runs on a task of its own, as a chain commit does: `effects.json` and
+/// `patterns.json` are one set write (#681), so a client that goes away or a failed write never
+/// leaves the favourite gone and the pattern standing.
 pub async fn delete_pattern(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -146,9 +147,26 @@ async fn delete_the_pattern(
         )));
     }
 
-    // Its favourite is keyed by the id and would be unreachable with it gone. It goes first: a
-    // failed write of effects.json puts it back and leaves the pattern alone.
+    // Its favourite is keyed by the id and would be unreachable with it gone. It leaves in the
+    // same set write as the pattern: a failed write puts both files back, so the favourite never
+    // points at a pattern that is gone (#681).
+    finish_pattern_delete(Arc::clone(&app), id, pattern, named_by).await
+}
+
+/// The write and the rest of a pattern delete, for a pattern the route read a moment ago.
+///
+/// Public so a test can drive the delete with a pattern another request removed before the set
+/// write: that is a 404, as the two-write delete answered, never a 500 (#681).
+pub async fn finish_pattern_delete(
+    app: Arc<App>,
+    requested: String,
+    pattern: Pattern,
+    named_by: Vec<(String, String)>,
+) -> ApiResult<Json<DeletePatternResponse>> {
     let pid = pattern.id.clone();
+    let patterns = Arc::clone(&app.patterns);
+    let save_pid = pid.clone();
+    let missing_id = requested.clone();
     let favorite_removed = crate::store_io::store_save_rolled(
         &app,
         |store| {
@@ -158,39 +176,32 @@ async fn delete_the_pattern(
             let favorite_removed = store.effects.favorites.len() != before;
             Ok((favorite_removed, effects_before))
         },
-        |store| store.save_effects(),
-        |before, store, e, _| {
+        move |store| {
+            let files = vec![(store.home.join(EFFECTS_FILE), store.effects_set_bytes()?)];
+            match patterns.delete_with_files(&save_pid, files) {
+                Ok(true) => Ok(()),
+                // The pattern vanished between the read above and the set write: nothing was
+                // written, and the rollback below puts the memory back.
+                Ok(false) => Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "the pattern is gone",
+                )),
+                Err(e) => Err(std::io::Error::other(e.to_string())),
+            }
+        },
+        move |before, store, e, _| {
             store.effects = before;
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return ApiFailure::not_found(format!("no pattern with the id or name {missing_id}"));
+            }
             ApiFailure::internal(format!("the pattern was left as it was: {e}"))
         },
     )
     .await?;
 
-    // The pattern file is written on a blocking thread: the write syncs to disk.
-    let patterns = Arc::clone(&app.patterns);
-    let target = pattern.id.clone();
-    let deleted = tokio::task::spawn_blocking(move || patterns.delete(&target))
-        .await
-        .map_err(|e| ApiFailure::internal(format!("the pattern delete did not finish: {e}")))?;
-    let removed = match deleted {
-        Ok(Some(removed)) => removed,
-        Ok(None) => {
-            restore_favorite(&app, &pid, favorite_removed).await;
-            return Err(ApiFailure::not_found(format!(
-                "no pattern with the id or name {id}"
-            )));
-        }
-        Err(e) => {
-            // The pattern file was not written: put its favourite back too.
-            restore_favorite(&app, &pid, favorite_removed).await;
-            return Err(ApiFailure::internal(format!(
-                "the pattern could not be deleted, and nothing was removed: {e}"
-            )));
-        }
-    };
-
     // A draft of this pattern holds the lights: it ends here, before the pattern is gone, or it
     // would put a pattern that cannot be built any more back on the lights.
+    let removed = pattern;
     if app.draft.snapshot().is_some_and(|slot| drafts_pattern(&slot.id, &removed.id)) {
         let ended = crate::draft::stop_locked(&app, None).await;
         if let Some(ended) = ended.ended {
@@ -231,33 +242,4 @@ async fn delete_the_pattern(
 /// (`draft:pattern:<name>`), or the pattern itself, which a later step may use.
 fn drafts_pattern(slot: &str, pattern_id: &str) -> bool {
     slot == pattern_id || slot == format!("draft:{pattern_id}")
-}
-
-/// Puts a deleted pattern's favourite back after the pattern file could not be changed.
-///
-/// Only the favourite goes back, read and written inside the writer-serialised section: a copy of
-/// all of `effects.json` taken before the delete would overwrite a preset or a favourite another
-/// request saved in between.
-async fn restore_favorite(app: &Arc<App>, id: &str, favorite_removed: bool) {
-    if !favorite_removed {
-        return;
-    }
-    let id = id.to_string();
-    let result = crate::store_io::store_save(
-        app,
-        |store| {
-            if !store.effects.favorites.contains(&id) {
-                store.effects.favorites.push(id.clone());
-                store.effects.favorites.sort();
-            }
-            Ok(())
-        },
-        |store| {
-            store
-                .save_effects()
-                .map_err(|e| ApiFailure::internal(e.to_string()))
-        },
-    )
-    .await;
-    crate::logging::warn_if_err("a pattern's favourite could not be put back", result.map_err(|e| e.message));
 }

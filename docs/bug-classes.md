@@ -636,8 +636,10 @@ or acts as if a step worked without checking that it did.
   file as it was. A rename that fails puts back the files already renamed; the error names the
   file that failed and any file that could not be put back. Before putting a file back, the
   rollback reads it and leaves it alone, naming it as "changed by another save, left as is", when
-  a single-file save or another program wrote newer bytes there; `write_atomic` takes the same
-  set-writer lock, so an in-process single-file save cannot land between the set's renames. The
+  a single-file save or another program wrote newer bytes there; the compare-read is
+  `paths::read_checked`, so a file over the cap counts as another save's and is never read whole
+  (#681); `write_atomic` takes the same set-writer lock, so an in-process single-file save cannot
+  land between the set's renames. The
   old bytes are held in memory,
   because a rename over the target never leaves it missing, while a `.old` sibling leaves it
   absent between its two renames. `Store::save_all`, the first-run scenes migration, a chain
@@ -668,15 +670,32 @@ or acts as if a step worked without checking that it did.
   `an_import_conflicts_when_a_file_it_writes_cannot_be_snapshotted`,
   `a_snapshot_at_the_same_second_uses_a_new_folder_and_leaves_the_first_alone`,
   `a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore`; red on the sequential
-  writes and the all-required snapshot, green after. **Sibling search:** the remaining
-  multi-file actions outside `storage.rs`
-  are listed on #681 for follow-up: the light delete (`api/lights.rs`: `lights.json` then
-  `scenes.json`, with a best-effort rollback), the pattern and stack delete
-  (`patterns.json`/`stacks.json` then the favourite in `effects.json`), the chain records
-  (`write_restore` then `write_intent`), the chain rollback's snapshot restore (three files), the
-  first run's zone sizes and scenes, the effect import's file and the favourite, and the service's
-  settings and token. Each has its own snapshot or record, or one file. **The rule:** files that
-  must agree are written as one set through `storage::write_set`, never one after another.
+  writes and the all-required snapshot, green after. #681 finished the remaining actions outside
+  `storage.rs`: the light delete (`lights.json` and `scenes.json`),
+  the pattern and stack delete (`effects.json` with `patterns.json`/`stacks.json`), and the chain
+  rollback's snapshot restore (three files) are one set each, with the same set writer; the
+  rollback's compare-read is capped (see above), and a file the snapshot lacks is removed only
+  after the set landed (a removal that fails is named and the set stays). A pattern or stack that
+  another request removed before the set write still answers 404, not 500. Tests:
+  `a_failed_light_delete_leaves_lights_and_scenes_as_they_were`,
+  `a_light_delete_writes_what_the_store_holds`,
+  `a_failed_pattern_delete_leaves_effects_and_patterns_as_they_were`,
+  `a_pattern_delete_writes_what_the_stores_hold`,
+  `a_failed_stack_delete_leaves_effects_and_stacks_as_they_were`,
+  `a_stack_delete_writes_what_the_stores_hold`,
+  `a_restore_that_fails_on_its_third_file_puts_none_of_them_back` and
+  `the_import_set_and_import_files_name_the_same_files` (the import's write list and
+  `IMPORT_FILES` name the same nine files),
+  `a_restore_that_fails_before_its_set_keeps_the_extra_file_and_a_skipped_file`,
+  `a_removal_that_fails_after_the_set_names_the_file_and_keeps_the_set`,
+  `a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing` and
+  `a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing`; red on the sequential writes
+  and the 500, green after.
+  **Sibling search:** the first run's zone sizes and scenes are still written one after the other,
+  and the chain records (`write_restore` then `write_intent`) and the effect import's file and
+  favourite are left as they are: #681 fixes the actions above, and these are the follow-ups it
+  lists. The service's settings and token are one file each and stay out. **The rule:** files
+  that must agree are written as one set through `storage::write_set`, never one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
