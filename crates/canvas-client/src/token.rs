@@ -31,19 +31,23 @@ impl std::error::Error for TokenError {}
 
 /// Reads the token file at call time. Never cached: the daemon may rotate it.
 ///
-/// The token is only handed out when the daemon really holds the port: it is a bearer
-/// secret and must not reach another process.
-pub fn read_token() -> Result<String, TokenError> {
-    read_token_with(|| peer::check(consts::API_PORT), &consts::token_path())
+/// The token is only handed out when the daemon really holds `base`, the API base the
+/// caller will send it to: it is a bearer secret and must not reach another process. The
+/// caller passes the same base its client is built from, so the port whose owner is
+/// checked and the port the token is sent to are one value (#633).
+pub fn read_token_for_base(base: &str) -> Result<String, TokenError> {
+    read_token_for_with(base, peer::check_base, &consts::token_path())
 }
 
-/// [`read_token`] with the owner check and the token path passed in, so tests can prove the
-/// check runs first and a refusal never reads the file.
-fn read_token_with(
-    check: impl FnOnce() -> Result<(), peer::Refusal>,
+/// [`read_token_for_base`] with the owner check and the token path passed in, so tests can
+/// prove the check runs first, gets the base the client talks to, and a refusal never reads
+/// the file.
+fn read_token_for_with(
+    base: &str,
+    check: impl FnOnce(&str) -> Result<(), peer::Refusal>,
     path: &std::path::Path,
 ) -> Result<String, TokenError> {
-    check().map_err(|refusal| TokenError::NotTrusted(refusal.message()))?;
+    check(base).map_err(|refusal| TokenError::NotTrusted(refusal.message()))?;
     let text = std::fs::read_to_string(path)
         .map_err(|e| TokenError::Token(format!("{}: {e}", path.display())))?;
     let token = text.trim().to_string();
@@ -110,7 +114,8 @@ mod tests {
             port: consts::API_PORT,
         };
         let expected = refusal.message();
-        let err = read_token_with(|| Err(refusal), &file.0).expect_err("refused listener");
+        let err = read_token_for_with("http://127.0.0.1:9430", |_| Err(refusal), &file.0)
+            .expect_err("refused listener");
         match err {
             TokenError::NotTrusted(message) => assert_eq!(message, expected),
             other => panic!("expected NotTrusted, got {other:?}"),
@@ -121,8 +126,40 @@ mod tests {
     #[test]
     fn a_trusted_check_reads_and_trims_the_token() {
         let file = TempToken::new("ok", "  abc123\r\n");
-        assert_eq!(read_token_with(|| Ok(()), &file.0).expect("token"), "abc123");
+        assert_eq!(
+            read_token_for_with("http://127.0.0.1:9430", |_| Ok(()), &file.0).expect("token"),
+            "abc123"
+        );
         let empty = TempToken::new("empty", " \n");
-        assert!(matches!(read_token_with(|| Ok(()), &empty.0), Err(TokenError::Token(_))));
+        assert!(matches!(
+            read_token_for_with("http://127.0.0.1:9430", |_| Ok(()), &empty.0),
+            Err(TokenError::Token(_))
+        ));
+    }
+
+    /// #633: the port whose owner the check verifies is the port of the base the client
+    /// sends to, for the default base and for a debug test-port base. The check gets the
+    /// caller's own base string, so the two values cannot be built apart.
+    #[test]
+    fn the_owner_check_verifies_the_base_the_client_talks_to() {
+        for base in [consts::api_base_url(), "http://127.0.0.1:19430".to_string()] {
+            let seen = std::cell::RefCell::new(None);
+            let file = TempToken::new("base", "tok");
+            let token = read_token_for_with(
+                &base,
+                |checked| {
+                    *seen.borrow_mut() = Some(checked.to_string());
+                    Ok(())
+                },
+                &file.0,
+            )
+            .expect("token");
+            assert_eq!(token, "tok");
+            assert_eq!(
+                seen.into_inner().as_deref(),
+                Some(base.as_str()),
+                "the check must verify the base the client talks to"
+            );
+        }
     }
 }
