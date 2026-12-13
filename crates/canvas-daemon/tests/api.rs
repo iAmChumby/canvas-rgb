@@ -2105,6 +2105,155 @@ async fn the_config_is_exported_and_imported() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+/// The bundle this test app exports, as the request body an import takes.
+async fn exported_bundle(router: &axum::Router) -> String {
+    let response = router
+        .clone()
+        .oneshot(request("GET", routes::CONFIG_EXPORT))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await.to_string()
+}
+
+/// The snapshot folder an import left, with its skip record. Panics when there is none.
+fn snapshot_with_skips(home: &std::path::Path) -> std::path::PathBuf {
+    let backups = canvas_daemon::paths::backups_dir_in(home);
+    std::fs::read_dir(&backups)
+        .expect("the backups folder is there")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.is_dir()
+                && path.join(canvas_daemon::storage::SNAPSHOT_SKIPS_FILE).is_file()
+        })
+        .expect("a snapshot with a skip record")
+}
+
+/// #632 review: an oversized `peripherals.json` is the #635 left-alone state. The import never
+/// writes it, so its snapshot skips it, records the skip, and the import succeeds.
+#[tokio::test]
+async fn an_oversized_peripherals_file_does_not_refuse_the_import() {
+    use std::io::Write as _;
+    let (router, _app, home) = build();
+    let bundle = exported_bundle(&router).await;
+    // One file the import writes, so the snapshot has something to hold beside the skip record.
+    canvas_daemon::storage::write_toml(
+        &home.path.join("config.toml"),
+        &canvas_proto::config::ConfigFile::default(),
+    )
+    .expect("the config is written");
+
+    let path = home.path.join("peripherals.json");
+    let mut file = std::fs::File::create(&path).expect("the oversized file is made");
+    file.write_all(b"LOCKED").expect("the marker is written");
+    file.set_len(canvas_daemon::paths::MAX_CONFIG_BYTES + 1)
+        .expect("the file is grown past the cap");
+    drop(file);
+    let before = std::fs::read(&path).expect("the oversized file is readable in the test");
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the import goes on");
+    assert_eq!(
+        std::fs::read(&path).expect("the file is still there"),
+        before,
+        "peripherals.json is byte for byte what it was"
+    );
+
+    let snapshot = snapshot_with_skips(&home.path);
+    assert!(snapshot.join("config.toml").is_file(), "the files it writes are in the snapshot");
+    let skips: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(snapshot.join(canvas_daemon::storage::SNAPSHOT_SKIPS_FILE)).expect("the skip record")).unwrap();
+    assert!(
+        skips.get("peripherals.json").is_some(),
+        "the snapshot records that peripherals.json was not captured: {skips}"
+    );
+
+    // The import applied: the route saved over the settings, so their rev went up.
+    let settings = json(
+        router
+            .oneshot(request("GET", routes::SETTINGS))
+            .await
+            .expect("the router answers"),
+    )
+    .await;
+    assert_eq!(settings["rev"], 1, "the import wrote the settings: {settings}");
+}
+
+/// #632 review: a `layouts.json` another program holds is not a file the import writes. The
+/// snapshot skips it, records the skip, and the import succeeds with the file untouched.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_locked_layouts_file_does_not_refuse_the_import() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (router, _app, home) = build();
+    let bundle = exported_bundle(&router).await;
+
+    let path = home.path.join("layouts.json");
+    let before = br#"{"schema_version":1,"active":"mine","layouts":[]}"#;
+    std::fs::write(&path, before).expect("the layouts file is written");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("the file is held");
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the import goes on");
+    drop(held);
+    assert_eq!(
+        std::fs::read(&path).expect("the file is still there"),
+        before,
+        "layouts.json is byte for byte what it was"
+    );
+
+    let snapshot = snapshot_with_skips(&home.path);
+    let skips: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(snapshot.join(canvas_daemon::storage::SNAPSHOT_SKIPS_FILE)).expect("the skip record")).unwrap();
+    assert!(
+        skips.get("layouts.json").is_some(),
+        "the snapshot records that layouts.json was not captured: {skips}"
+    );
+}
+
+/// #632 review: a file the import WILL write that cannot be snapshotted refuses the import before
+/// anything changes. It is a conflict, and the message names the file and the snapshot.
+#[tokio::test]
+async fn an_import_conflicts_when_a_file_it_writes_cannot_be_snapshotted() {
+    let (router, _app, home) = build();
+    let bundle = exported_bundle(&router).await;
+    let config = home.path.join("config.toml");
+    canvas_daemon::storage::write_toml(&config, &canvas_proto::config::ConfigFile::default())
+        .expect("the config is written");
+    let before = std::fs::read(&config).expect("the config is readable");
+
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    gate.fail_next();
+    let response = router
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT, "a blocked store is a conflict");
+    let body = json(response).await;
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("config.toml"), "the message names the file: {message}");
+    assert!(message.contains("snapshot"), "the message names the snapshot: {message}");
+    assert_eq!(
+        std::fs::read(&config).expect("the config is still there"),
+        before,
+        "config.toml is byte for byte what it was"
+    );
+    assert!(!home.path.join("effects.json").exists(), "nothing after the snapshot was written");
+}
+
 #[tokio::test]
 async fn an_import_with_a_fan_value_below_the_floor_is_refused() {    let (router, _app, _home) = build();
     let bad = serde_json::json!({
