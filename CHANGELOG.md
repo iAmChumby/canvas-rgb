@@ -9,6 +9,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Fixed
 
 - Daemon: when one save writes several files, a write error now leaves every file as it was instead of a mix of the old and new save that no version of the app ever made. This covers the save-all set (config, zones, effects, displays and peripherals together), a chain commit's scenes, lights and zones, the first run's lights and scenes, and the cleanup of a leftover light. (#632)
+- Effects: a new effect whose file name is longer than the file system can hold is refused with a 422 that says the name is too long (the limit is 219 characters) instead of an internal error; effects already in the folder with longer names still list, open and delete, and a full path over Windows' path limit is refused the same way. (#652)
 - Tray and service: a saved file that exists but cannot be read (another program holds it, its permissions changed, a disk error) is kept and left alone for the run, so the tray keeps the editor and update channel you chose, a pending update and the onboarding count, and the service keeps its safe-start streak and mode. A damaged file, which reads but does not parse, is copied beside itself as `*.corrupt` before defaults are used, so its bytes are never lost and the feature works again. (#638)
 - Daemon: a saved config, scenes or other data file over 8 MiB is refused before it is read: the daemon starts from defaults, leaves the file where it is, and refuses to write over it, so a file grown by a bug or a script can no longer stall the daemon at start or fill its memory. (#635)
 - Diagnostics: saving or listing the diagnostics bundle no longer slows the rest of the app while a large log is read and zipped. (#631)
@@ -19,6 +20,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Fans and settings: when the fan service takes the pipe connection and stops answering, the Fans page keeps updating and those routes answer within seconds instead of waiting for the rest of the run; the daemon closes the stalled connection and reconnects. (#628)
 - Editor: right-clicking no longer shows the browser's menu, links and images cannot be dragged out, F5, Ctrl+R, Ctrl+F, Ctrl+P and the other browser keys do nothing, and the nav, bars and buttons no longer take a text selection while text fields and copyable values still do. (#641)
 - Editor: links outside the app open in your browser instead of replacing the editor, "Open link in new window" no longer opens a bare WebView2 window, Ctrl+wheel no longer zooms the window, and release builds keep devtools off. (#641)
+- Service: the PawnIO runtime DLL is loaded with its dependencies searched only in its own folder and System32, so the SYSTEM fan service can no longer load a DLL planted on a user-writable PATH folder through a dependency. (#659)
+- 8BitDo Ultimate 2: the controller's XInput library is loaded from System32 only, where Windows ships it, and no longer through the DLL search path. (#659)
 
 ## [0.21.2] - 2026-12-12
 

@@ -108,6 +108,19 @@ APIs, so the tests pass.
   `AreBrowserAcceleratorKeysEnabled` switch needs a direct `webview2-com` dependency, which the
   ledger does not allow, so the browser keys are refused in the page; whether WebView2 honours
   `preventDefault` for every accelerator key is UNKNOWN until one real press in the window.
+- [#659](https://github.com/iAmChumby/canvas-rgb/issues/659): the service opened `PawnIOLib.dll`
+  with `Library::new`, which applies the default load flags, so the DLL's own dependencies
+  resolved through the standard search order (the program folder, System32, then PATH) in a
+  LocalSystem process. Fixed: every service DLL load goes through one of two seams that own its
+  flags. `crates/canvas-svc/src/nvml_load.rs` loads `nvml.dll` from System32 only;
+  `crates/canvas-svc/src/pawnio_load.rs` loads `PawnIOLib.dll` from its admin-owned folder with
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` and refuses a relative
+  folder before any load. `crates/canvas-svc/tests/nvml_source.rs` fails with `file:line` on
+  any library load in `crates/canvas-svc/src` outside the two seams, whatever DLL it names, and
+  keeps the workspace-wide NVML rule. Tests: the flag pair and the relative-folder refusal in
+  `pawnio_load.rs`, and the scan's own fixtures. UNKNOWN until the first hardware session:
+  whether the installed `PawnIOLib.dll` has a dependency outside its folder and System32; the
+  fix holds whichever way that answers.
 - **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is
@@ -531,6 +544,27 @@ or acts as if a step worked without checking that it did.
   `safe-start.json` falls back to `Persisted::default()` and is saved later; its read and parse
   errors are fixed in #638, below. The update marker and `svc-run.json` are never defaulted
   over: a failed read is an error.
+- [#652](https://github.com/iAmChumby/canvas-rgb/issues/652): an effect import trusted the file
+  system to accept a file name it never measured. `check_file_name`
+  (`crates/canvas-daemon/src/user_effects.rs`) checked the characters, extension, reserved names
+  and `..` but not the length, and the write goes through `.{name}.tmp{pid}-{counter}`, so a
+  300-unit name failed at the temp file and the import answered 500 `internal` (os error 123)
+  instead of 422. Fixed: `MAX_FILE_NAME_UNITS` is the file system's 255-unit component limit less
+  the widest overhead `temp_path`'s format can add (`.` + `.tmp` + 10 pid digits + `-` + 20
+  counter digits = 219 units). It is checked by a separate `check_new_file_name`, used only where
+  a name is created (a first import, Save as, a rename or duplicate target); `check_file_name`
+  keeps the safety rules and no length rule, so a route that addresses an existing file (delete,
+  the editor's open, replace) still works on a longer name that imported before the rule. The
+  import route maps the OS path errors (123, 206, 3) to a 422 only when the name or the full path
+  is in fact long; on a short legal name they stay the internal error with the OS text.
+  Tests: `a_new_file_name_at_the_length_limit_is_accepted_and_one_more_is_refused` and
+  `a_multi_byte_file_name_is_measured_in_utf16_units` (`user_effects.rs`),
+  `an_import_name_the_file_system_cannot_hold_is_a_validation_error` (the #647 fuzz test, now
+  un-ignored), the length, multi-byte and existing-file cases in `tests/api_fuzz.rs`, and
+  `a_path_windows_refuses_is_a_validation_failure_only_when_it_is_long` (`api/effects.rs`).
+  **The rule:** a new-name length rule belongs in its own check; a shared safety check must not
+  gain a rule that refuses files that already exist. A new validation rule on a shared name
+  check must not apply to routes that address existing files.
 - [#638](https://github.com/iAmChumby/canvas-rgb/issues/638): the siblings of #626 outside the
   daemon, found by its sibling search. A read error was a missing file at four sites:
   `app/src-tauri/src/prefs.rs` and `app/src-tauri/src/update/state.rs` (`Err(_) => default`),
