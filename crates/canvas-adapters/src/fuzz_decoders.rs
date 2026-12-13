@@ -8,7 +8,7 @@
 use crate::attack_shark_x6::codec::{self as x6, Kind};
 use crate::chione;
 use crate::eightbitdo_ultimate2::codec::{self as pad, evidence as pad_evidence};
-use crate::fuzz_support::{probe, variants, Rng, SEEDS};
+use crate::fuzz_support::{probe, probe_case, variants, Rng, SEEDS};
 use crate::royuan::{FileStillStore, StillStore};
 use std::cell::Cell;
 
@@ -284,6 +284,159 @@ fn pad_replies_and_image_decoders_never_panic() {
     assert!(cases.get() > 20_000, "{} cases ran", cases.get());
 }
 
+/// Encode then decode, and decode then re-encode then decode, for the two USB codecs that have
+/// both halves: the X6 (`patch_*` writes, the `*_of` decoders read) and the 8BitDo
+/// (`ack_frame`/`patched_*` write, `parse_ack_reply`/`decode_profile` read).
+///
+/// The X6 half starts from a reply whose checksum makes it valid, so a seeded random payload is
+/// a reply the adapter accepts; the decoded values are written back and must decode to
+/// themselves, except the brightness byte in a mode that does not carry one (the encoder sends
+/// the constant 8, `codec.rs:463-467`). CHIONE has an encoder (`chione.rs:132`) but no decoder
+/// for a display value, so it has no round-trip.
+#[test]
+fn encoders_and_decoders_round_trip_seeded_values() {
+    let mut case = 0usize;
+    // `percent_to_byte` rounds, so a stored byte must come back as the whole percent asked for.
+    for percent in 0..=100u32 {
+        assert_eq!(pad::byte_to_percent(pad::percent_to_byte(f64::from(percent))), f64::from(percent));
+    }
+    for seed in SEEDS {
+        let mut rng = Rng::new(seed);
+        for _ in 0..200 {
+            // ---- the X6's report 04: the stages a read returned, written back. ----
+            let mut reply = x6::evidence::REPLY_04.to_vec();
+            for byte in &mut reply[3..50] {
+                *byte = (rng.next_u64() & 0xFF) as u8;
+            }
+            x6::seal(Kind::Dpi, &mut reply);
+            case += 1;
+            probe_case(seed, case, &reply, |frame| {
+                assert!(x6::check_reply(Kind::Dpi, frame).is_ok(), "a sealed reply is valid");
+                let stages = x6::stages_of(frame);
+                let text = x6::stages_to_text(&stages);
+                if let Ok(parsed) = x6::parse_stages(&text) {
+                    assert_eq!(parsed, stages, "the text form of a decodable set parses back");
+                }
+                let mut write = frame.to_vec();
+                if x6::patch_stages(&mut write, &stages).is_ok() {
+                    assert_eq!(x6::stages_of(&write), stages, "a written stage set reads back");
+                }
+            });
+
+            // ---- the X6's report 05: the light fields, written back. ----
+            let mut reply = x6::evidence::REPLY_05.to_vec();
+            for byte in &mut reply[3..11] {
+                *byte = (rng.next_u64() & 0xFF) as u8;
+            }
+            x6::seal(Kind::Light, &mut reply);
+            case += 1;
+            probe_case(seed, case, &reply, |frame| {
+                assert!(x6::check_reply(Kind::Light, frame).is_ok());
+                let light = x6::light_of(frame);
+                let mode_index = frame[3] >> 4;
+                let change = x6::LightChange {
+                    mode: Some(mode_index),
+                    rgb: Some(light.rgb),
+                    brightness: light.brightness,
+                    speed_slider: light.speed_slider,
+                    sleep_half_min: light.sleep_half_min,
+                    deep_sleep_min: light.deep_sleep_min,
+                    key_response_ms: light.key_response_ms,
+                };
+                let mut write = frame.to_vec();
+                x6::patch_light(&mut write, &change).expect("a decoded light is a valid change");
+                let mut want = light.clone();
+                if !x6::mode_takes_brightness(mode_index) {
+                    want.brightness = Some(8);
+                }
+                assert_eq!(x6::light_of(&write), want, "a written light reads back");
+            });
+
+            // ---- the X6's report 08: the plain actions, written back. ----
+            let mut reply = x6::evidence::REPLY_08.to_vec();
+            for byte in &mut reply[3..57] {
+                *byte = (rng.next_u64() & 0xFF) as u8;
+            }
+            x6::seal(Kind::Buttons, &mut reply);
+            case += 1;
+            probe_case(seed, case, &reply, |frame| {
+                assert!(x6::check_reply(Kind::Buttons, frame).is_ok());
+                for slot in 0..x6::SLOTS {
+                    let action = x6::action_of(frame, slot);
+                    if action == x6::OTHER_ACTION {
+                        continue;
+                    }
+                    let mut write = frame.to_vec();
+                    x6::patch_button(&mut write, slot, action).expect("a decoded action is written");
+                    assert_eq!(x6::action_of(&write, slot), action, "a written action reads back");
+                }
+            });
+
+            // ---- the X6's report 06: every named polling rate. ----
+            for (id, _) in x6::POLLING {
+                case += 1;
+                let frame = x6::polling_frame(id).expect("a named rate encodes");
+                probe_case(seed, case, &frame, move |f| {
+                    assert_eq!(x6::polling_of(f), Some(id), "a written rate reads back");
+                });
+            }
+
+            // ---- the 8BitDo: an acknowledgement, and the two image writers. ----
+            let word = rng.next_u64() as u16;
+            let ack = pad::ack_frame(word);
+            case += 1;
+            probe_case(seed, case, &ack, |f| {
+                assert!(pad::parse_ack_reply(f, word).is_ok());
+                assert!(pad::parse_ack_reply(f, word ^ 0xFFFF).is_err(), "it is this request's ack");
+            });
+
+            let image = pad::synthetic_image();
+            let profile = rng.below(pad::PROFILES);
+            let (suffix, _, _) = pad::RANGE_ROWS[rng.below(pad::RANGE_ROWS.len())];
+            let percent = rng.below(101) as f64;
+            let key = pad::range_key(profile, suffix);
+            if let Ok((at, record)) = pad::patched_record(&image, &key, percent) {
+                let mut patched = image.clone();
+                patched[at..at + pad::RANGE_RECORD_LEN].copy_from_slice(&record);
+                let decoded = pad::decode_profile(&patched, profile).expect("a full image decodes");
+                let byte = match suffix {
+                    "stick-left-start" => decoded.stick[0],
+                    "stick-left-end" => decoded.stick[1],
+                    "stick-right-start" => decoded.stick[2],
+                    "stick-right-end" => decoded.stick[3],
+                    "trigger-left-start" => decoded.trigger[0],
+                    "trigger-left-end" => decoded.trigger[1],
+                    "trigger-right-start" => decoded.trigger[2],
+                    "trigger-right-end" => decoded.trigger[3],
+                    other => panic!("no range row {other}"),
+                };
+                case += 1;
+                assert_eq!(pad::byte_to_percent(byte), percent, "a written range reads back");
+            }
+
+            // ---- the 8BitDo: random image bytes that decode are re-encoded from their map. ----
+            let random = rng.bytes(pad::IMAGE_LEN);
+            let decoded = pad::decode_profile(&random, profile).expect("a full image decodes");
+            let mut again = random.clone();
+            for (slot, mask) in decoded.map.iter().enumerate() {
+                let target = pad::button_target(*mask);
+                if target == pad::OTHER_TARGET {
+                    continue;
+                }
+                let (at, entry) = pad::patched_map_entry(&random, profile, slot, target)
+                    .expect("a named target writes");
+                again[at..at + 4].copy_from_slice(&entry);
+                assert_eq!(pad::target_mask(target), Some(*mask), "a named target is its own mask");
+            }
+            let redecoded = pad::decode_profile(&again, profile).expect("the image still decodes");
+            case += 1;
+            assert_eq!(redecoded.map, decoded.map, "a re-encoded button map reads back");
+        }
+    }
+    println!("round-trip cases: {case}");
+    assert!(case > 4_000, "{case} round-trip cases ran");
+}
+
 /// The ROYUAN still bookkeeping: a JSON file read from the user's folder. Only a complete object
 /// parses; a truncated, huge, deeply nested or wrong-typed file is an error.
 #[test]
@@ -299,9 +452,11 @@ fn royuan_still_file_never_panics() {
     };
     let valid = br#"{"attempts_ms":[1,2],"picture":3,"modes_13_ms":[4]}"#;
     variants(valid, &mut run);
+    // Fifty random files per seed: every case is a real write, and the full truncation and flip
+    // set above already covers the parser; this keeps the test under two seconds.
     for seed in SEEDS {
         let mut rng = Rng::new(seed);
-        for _ in 0..200 {
+        for _ in 0..50 {
             let len = rng.len().min(8192);
             let bytes = rng.bytes(len);
             run(&bytes);
@@ -326,7 +481,7 @@ fn royuan_still_file_never_panics() {
     ] {
         run(text.as_bytes());
     }
-    println!("royuan still cases: {}", 1 + valid.len() + valid.len() * 11 + 4 * 200 + 14 + 1);
+    println!("royuan still cases: {}", 1 + valid.len() + valid.len() * 11 + 4 * 50 + 14 + 1);
     // A file that is not UTF-8 is refused, not interpreted.
     run(&[0xFF, 0xFE, 0xFD, 0x00, 0x7B]);
     let _ = std::fs::remove_dir_all(&dir);

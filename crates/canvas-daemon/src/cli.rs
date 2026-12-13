@@ -714,18 +714,32 @@ pub fn check_effect(path: &str, png: Option<&str>) -> Result<CheckReport, String
 
 /// [`check_effect`] with `--prop key=value` arguments: the frames and the PNG are drawn with
 /// those properties laid over the defaults. The arguments are parsed before the file is read.
-/// The file is read through [`read_capped`], at [`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`],
-/// so a check never loads more than an import would take.
+/// The file is read through the library's one capped reader
+/// ([`crate::user_effects::read_effect_file_for_import`]), at
+/// [`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`], so a check never loads more than an
+/// import would take.
 pub fn check_effect_with(path: &str, png: Option<&str>, props: &[String]) -> Result<CheckReport, String> {
     parse_prop_args(props)?;
-    let source = check_source_file(path)?;
+    let source = read_effect_source_file(path)?;
     check_source_with(&source, png, props)
 }
 
-/// An effect file's text, read capped: no more than an import may hold.
-fn check_source_file(path: &str) -> Result<String, String> {
-    read_capped(path, canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES, "an effect file")
-        .map_err(|e| e.to_string())
+/// An effect file's text, read through the library's one capped reader at the import cap.
+///
+/// The reader checks the length before it opens the file, so a check never loads more than
+/// an import would take (#656). The CLI keeps its own sentences, which name the cap in bytes.
+fn read_effect_source_file(path: &str) -> Result<String, String> {
+    let bytes = crate::user_effects::read_effect_file_for_import(std::path::Path::new(path))
+        .map_err(|error| match error {
+            crate::user_effects::EffectReadError::TooLarge { .. } => format!(
+                "{path} is over {} bytes, more than an effect file may hold",
+                canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES
+            ),
+            crate::user_effects::EffectReadError::Io(error) => {
+                format!("could not read {path}: {error}")
+            }
+        })?;
+    String::from_utf8(bytes).map_err(|_| format!("{path} is not text (UTF-8)"))
 }
 
 /// Checks a SignalRGB-format HTML effect's source, with no daemon involved.
@@ -923,7 +937,7 @@ const PREVIEW_SHEET_GAP: usize = 4;
 /// quality bar, and (given a folder) writes the tile as a GIF and a contact sheet of its
 /// frames, so the picture can be looked at and not only measured.
 pub fn check_tile(path: &str, preview_dir: Option<&str>) -> Result<TileCheck, String> {
-    let source = check_source_file(path)?;
+    let source = read_effect_source_file(path)?;
     // The tile is rendered with the fixed tile seed, so the check scores the same picture
     // every time it is run.
     let mut effect = canvas_html::HtmlEffect::from_source_seeded(
@@ -2189,23 +2203,6 @@ fn effect_id_of(detail: &serde_json::Value, typed: &str) -> String {
         .to_string()
 }
 
-/// Reads a file of at most `max` bytes as text, reading no more than `max + 1` bytes of it. A
-/// file over the cap is refused with one sentence before anything is sent.
-fn read_capped(file: &str, max: usize, what: &str) -> Result<String, CliError> {
-    use std::io::Read as _;
-    let unreadable = |e: std::io::Error| CliError::Other(format!("could not read {file}: {e}"));
-    let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .map_err(unreadable)?
-        .take(max as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
-    if bytes.len() > max {
-        return Err(CliError::Other(format!("{file} is over {max} bytes, more than {what} may hold")));
-    }
-    String::from_utf8(bytes).map_err(|_| CliError::Other(format!("{file} is not text (UTF-8)")))
-}
-
 /// Writes `bytes` to a file that does not exist yet.
 fn write_new_file(path: &str, bytes: &[u8]) -> Result<(), CliError> {
     use std::io::Write as _;
@@ -2356,7 +2353,7 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| CliError::Other(format!("{} has no file name", args.file)))?;
-    let html = read_capped(&args.file, canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES, "an effect file")?;
+    let html = read_effect_source_file(&args.file)?;
 
     let mut record = None;
     if let Some(run) = &args.run {
@@ -3525,7 +3522,7 @@ mod tests {
             canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES
         );
         let error = check_effect(&big.path(), None).expect_err("a file over the cap is refused");
-        assert!(error.contains(&said), "read_capped's sentence is kept: {error}");
+        assert!(error.contains(&said), "the CLI's sentence is kept: {error}");
         let error = check_effect_with(&big.path(), None, &["speed=1".to_string()])
             .expect_err("a file over the cap is refused with --prop too");
         assert!(error.contains(&said), "{error}");
@@ -4647,6 +4644,34 @@ mod tests {
     /// The record's file under a home.
     fn record_at(home: &TempHome) -> PathBuf {
         home.path().join("agent-runs").join("agent-1.json")
+    }
+
+    /// #656 sibling: a run record over the daemon's read cap is refused before it is read.
+    /// The record is sparse and held with every share mode off, so an open would fail with the
+    /// OS's sharing error; the refusal names the cap instead.
+    #[cfg(windows)]
+    #[test]
+    fn a_run_record_over_the_read_cap_is_refused_without_being_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let home = TempHome::new("record-cap");
+        let path = home.path().join("agent-runs").join("big.json");
+        std::fs::create_dir_all(path.parent().expect("the run folder")).expect("the run folder is made");
+        let file = std::fs::File::create(&path).expect("the sparse record is created");
+        file.set_len(crate::paths::MAX_CONFIG_BYTES + 1).expect("the length is set");
+        drop(file);
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the record is held with every share mode off");
+
+        let refused = crate::agent_run::read("big").expect_err("a record over the cap is refused");
+        drop(held);
+        assert!(
+            refused.contains(&crate::paths::MAX_CONFIG_BYTES.to_string()),
+            "the refusal names the cap: {refused}"
+        );
+        assert!(!refused.contains("os error 32"), "the record was opened and read: {refused}");
     }
 
     /// A record with a pending write list, as a crashed run would leave it.

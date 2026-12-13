@@ -520,6 +520,24 @@ or acts as if a step worked without checking that it did.
   `safe-start.json`, and the tray's `prefs.json`, are read whole with no cap and are listed for a
   follow-up. **The rule:** a file is read only after its length is under the cap; a size the
   daemon never agreed to is a read error, not a file to parse.
+- [#656](https://github.com/iAmChumby/canvas-rgb/issues/656): the 1 MiB effect import cap
+  (`canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES`) covered only the import and editor routes,
+  so a file placed straight in the user effects folder was read whole on every rescan, and
+  hashed whole, with no cap. Fixed: every effect-file read goes through
+  `user_effects::read_effect_file`, which takes the length from the directory entry before it
+  opens the file and stops the read at cap + 1. The folder's cap is `EFFECT_READ_MAX_BYTES`
+  (8 MiB, the daemon's `paths::MAX_CONFIG_BYTES`), while the import stays at 1 MiB: an effect
+  that plays today is not refused because the import's smaller limit never applied to it. An
+  over-cap file appears in the effects answer's `failed` list, the same shape and place as a
+  file that does not parse (#16), with its size and the limit ("this effect file is 1.0 GiB;
+  the limit is 8 MiB"); it is never read, hashed, parsed or played, and it can still be
+  deleted. Tests: `an_effect_file_over_the_read_cap_is_listed_unusable_and_never_read`
+  (`user_effects.rs`, a sparse 1 GiB file held with every share mode off),
+  `an_effect_file_over_the_read_cap_is_listed_as_too_large` and
+  `an_effect_file_over_the_read_cap_can_still_be_deleted` (`tests/effects_import.rs`), and
+  `a_broken_effect_file_over_the_cap_is_refused` (`tests/effects_editor.rs`). **The rule:**
+  every read of a file the user can place in a folder goes through one length check, and the
+  folder's cap is not the import's cap.
 - A file that cannot be used is replaced by defaults, and the defaults are saved over it.
   [#627](https://github.com/iAmChumby/canvas-rgb/issues/627): the service read `fans.toml` and
   `chip.toml`, and on a parse error logged once and ran on `FansFile::default()` or
@@ -664,8 +682,74 @@ runs without it.
   `f64::clamp` when the property was set. It is the same class (a part of the file that cannot
   be used, not reported): `property_kind` now returns an error for it, so it takes the
   ignored-with-a-warning path above. The same test lists the three cases.
+- Siblings (#668, found by the #643 fuzz): a number property's `step` and a hue property's
+  default were read without the finite test that covered the number's `min`, `max` and default,
+  so `step="NaN"` or a hue `default="NaN"` loaded with no warning. The hue default reached the
+  effect's globals and the API as JSON `null`; the step reached the editor's slider, which
+  divides by it (zero gives NaN) and multiplies by it (a negative step moves the cap the wrong
+  way). Fixed as one helper, `numeric_attr` (`crates/canvas-html/src/lib.rs`), that every
+  numeric attribute of a property tag goes through — a number's `min`, `max`, `step` and
+  default, and a hue's default. A non-finite value drops the property with the ignored-part
+  warning from above. A `step` of zero or below is kept, because a third-party file that ships
+  `step="0"` should not lose its control: the step becomes the default (`1`), and a second
+  helper, `kept_part`, pushes a warning that names the property and says the step was not above
+  zero and 1 was used. A value that is not a number at all keeps its documented fallback (a
+  number default falls back to `min`). Tests:
+  `tests::break_a_non_finite_hue_default_or_step_loads_silently` covers each attribute with
+  `NaN`, `inf`, `-inf`, `Infinity` and `1e999`;
+  `a_step_at_or_below_zero_keeps_the_property_with_the_default_step_and_a_warning` covers
+  `step="0"` and `"-1"` (the property, step 1, the unchanged default and one warning);
+  `a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs` covers the ignored
+  warning, the dropped property and the effect still running. Sibling search (a number from a file):
+  `canvas-effects` `props_util`'s `number`, `hue` and `angle` already refuse a non-finite value
+  and fall back to the schema default; the thumbnail's `warm_up`, `loop`, `crossfade` and
+  `props` values are checked in `thumbnail_recipe`, and the daemon clamps the recipe again; a
+  live value is held to its range and replaced when it is not finite (`HtmlEffect::init`); the
+  default overrides are JSON, which carries no `NaN`, and every daemon caller passes an empty
+  map. Left: the effect's own script numbers (`js.rs`) belong to the program, not to a property
+  value.
 - **How to check a new part of a file:** read it into a value, and on a bad one push a
   warning and carry on. Never `?` out of the loader.
+
+### `cause:blocking-io`: work that grows with the square of an input the app accepts
+
+A size cap says how much one pass over an input may cost. Code that rescans the whole input
+once per element inside it turns that pass into a square, so an input under the cap still
+holds the thread that loads it. The work is measured in bytes read, never by the clock.
+
+- [#667](https://github.com/iAmChumby/canvas-rgb/issues/667): the effect HTML scanner lowercased
+  the whole file to find one `</title>` or `</script>` tag, once per tag
+  (`crates/canvas-html/src/parse.rs`, `read_text_until` and `skip_past_close`). A file of tags at
+  the 1 MiB import cap (`EFFECT_IMPORT_MAX_BYTES`) stalls the import past the editor's 60 s
+  deadline and holds the daemon's blocking load thread. Fixed: the positions of every `</title`,
+  every `</script` and every `>` are collected in one pass over the file at the start of the parse
+  (`CloseTags`), and the two reads binary-search that index. The scan position keeps main's exact
+  rules (a title does not move it), so the parsed result is unchanged as well as the work. The
+  fuzz test (`parse::fuzz::break_every_tag_lowercases_the_whole_file`) counts bytes examined by
+  the index and fails when a lookup begins behind an earlier one: 64 empty titles, 10,000 script
+  pairs, an unclosed script with 100 KiB behind it, mixed-case tags, 64 titles with one close at
+  the end, and 10,000 unclosed titles or scripts each stay within four times the file length.
+  `parse::fuzz::the_scanner_matches_main_for_every_input` compares the branch with a copy of
+  main's old scanner for the review's three inputs, the whole fuzz corpus, every effect file in
+  the repo and the close-tag shapes; `parse::tests::bundled_effects_parse_to_the_same_shape` pins
+  the title, property names and script count of every bundled effect.
+- **The rule:** a scan collects what every element needs in one pass, or each search starts where
+  the last one stopped. A size cap is a budget for one pass, not for one element.
+- Sibling search (#667, `crates/canvas-html/src` and `crates/canvas-daemon/src/user_effects.rs`):
+  - `parse.rs` `MetaTag::attr` and `tag_name`: a `find` and a `to_ascii_lowercase` over one tag's
+    own bytes, with a fixed number of lookups per tag: linear in the tag. Left.
+  - `parse.rs` `find_tag_end`, `parse_attrs` and `find_sub` (comments): one scan over one tag or
+    one comment, and the outer loop resumes past it: linear in the file. Left.
+  - `parse.rs` `read_text_until` and `skip_past_close`: the bug; fixed as above, with the close
+    positions indexed once and searched by binary search.
+  - `lib.rs` `property_kind`'s per-attribute `to_ascii_lowercase` and `split`: one pass over one
+    attribute: linear in the tag. Left.
+  - `lib.rs` `thumbnail_recipe`: `properties.iter().find` for each `key=value` pair in the
+    thumbnail's `props` attribute was properties × pairs. Fixed here with a map built once
+    (the first property of a repeated key wins, as before).
+  - `user_effects.rs`: the `to_lowercase` and `find` calls there are one per effect name or one
+    per lookup (sorting, reserved names, a file name in a directory listing), not inside the tag
+    or property loops: linear in the effect list. Left.
 
 ### `cause:react-lifecycle`: an effect restarts because a parent re-rendered
 An effect lists a callback or object that a parent creates inline. The shell re-renders every

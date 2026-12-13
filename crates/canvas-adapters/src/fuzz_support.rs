@@ -62,6 +62,23 @@ pub fn probe(seed: u64, input: &[u8], case: impl FnOnce(&[u8])) {
     }
 }
 
+/// [`probe`] with the case index: a failure names the seed and the case, so the replay is exact
+/// even when a test runs many cases from one seed. The index counts from 0 in the calling test.
+pub fn probe_case(seed: u64, case: usize, input: &[u8], f: impl FnOnce(&[u8])) {
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(input))) {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic with no text".into());
+        panic!(
+            "fuzz case panicked: seed {seed:#x}, case {case}, {} bytes: {message}\ninput: {}",
+            input.len(),
+            hex(input)
+        );
+    }
+}
+
 /// The input as hex, bounded so a long case does not print megabytes.
 pub fn hex(bytes: &[u8]) -> String {
     let shown: Vec<String> = bytes.iter().take(256).map(|b| format!("{b:02x}")).collect();
