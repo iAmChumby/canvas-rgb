@@ -214,8 +214,11 @@ An effect's script may hold 256 MB. The cap leaves room for the largest canvas (
 past the limit is stopped:
 
 - at load, the effect is refused with a script error that says "out of memory";
-- in a frame, the frame is dropped, the last good picture stays on the lights, and the
-  effect is reported as failed.
+- in a frame, the frame stops where it is, what the canvas already holds stays on the
+  lights, and the effect is reported as failed.
+
+A single string has its own cap of 1 GB: a script that builds a longer one is stopped
+with "string too long" before the memory limit is reached.
 
 This is what stops `const a = []; for (;;) a.push(new Array(1e5).fill(1));` from
 growing the daemon until Windows ends it.

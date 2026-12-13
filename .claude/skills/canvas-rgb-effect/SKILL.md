@@ -57,6 +57,8 @@ one of:
 - the file does not parse: the message is the parser's own, and it names the problem
 - the script threw: the error is named, with the line in the script
 - the script ran over its deadline: the message says how long it had
+- the script allocated past its 256 MB: the error says "out of memory" (or "string too
+  long" for one string over 1 GB)
 - every frame is the same: the effect does not move
 - the picture is one flat colour: nothing is being drawn
 - the file is over 1048576 bytes: the message is `{file} is over 1048576 bytes, more than an
