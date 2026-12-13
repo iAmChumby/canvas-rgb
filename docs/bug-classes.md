@@ -610,7 +610,8 @@ or acts as if a step worked without checking that it did.
   recorded in `snapshot-skips.json`, and a restore leaves a recorded file exactly as it is
   instead of deleting or replacing it. A file the import will write that cannot be snapshotted
   refuses the import before it changes anything, as a conflict that names the file and the
-  reason.
+  reason. Snapshot folders are created new (`<stamp>-<label>`, then `-2`, `-3`, ...), so two
+  imports in one second never share, reuse or delete each other's folder.
   A crash between two renames of phase two
   still leaves a mixed set: this is failure-atomic, not crash-atomic, and no journal is added;
   a leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
@@ -622,10 +623,12 @@ or acts as if a step worked without checking that it did.
   `a_chain_plan_writes_scenes_lights_and_zones_as_a_set`,
   `an_import_that_fails_on_its_third_file_leaves_every_file_as_it_was` and its first/last
   variants, `an_import_puts_every_file_back_when_a_rename_fails`,
+  `an_import_names_the_files_that_stay_new_when_putting_them_back_fails`,
   `an_import_refuses_before_writing_when_the_snapshot_cannot_be_written`,
   `an_oversized_peripherals_file_does_not_refuse_the_import`,
   `a_locked_layouts_file_does_not_refuse_the_import`,
   `an_import_conflicts_when_a_file_it_writes_cannot_be_snapshotted`,
+  `a_snapshot_at_the_same_second_uses_a_new_folder_and_leaves_the_first_alone`,
   `a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore`; red on the sequential
   writes and the all-required snapshot, green after. **Sibling search:** the remaining
   multi-file actions outside `storage.rs`

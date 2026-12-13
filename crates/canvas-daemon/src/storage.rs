@@ -879,12 +879,28 @@ fn snapshot_at(
 
 /// Creates a snapshot folder that is new to this call. `<stamp>-<label>` is used when it is free;
 /// otherwise `-2`, `-3`, ... A folder this call did not create is never reused or removed.
+/// Creates a snapshot folder that is new to this call. `<stamp>-<label>` is used when it is free;
+/// otherwise `-2`, `-3`, ... A folder this call did not create is never reused or removed, so two
+/// imports in the same second keep their own snapshots.
 fn create_snapshot_dir(home: &Path, label: &str, stamp: &str) -> std::io::Result<PathBuf> {
     let backups = paths::backups_dir_in(home);
     std::fs::create_dir_all(&backups)?;
-    let dir = backups.join(format!("{stamp}-{label}"));
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
+    for attempt in 0..10_000u32 {
+        let name = if attempt == 0 {
+            format!("{stamp}-{label}")
+        } else {
+            format!("{stamp}-{label}-{attempt}")
+        };
+        let dir = backups.join(name);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other(format!(
+        "no free snapshot folder name for {stamp}-{label}"
+    )))
 }
 
 /// Keeps the newest [`paths::SNAPSHOTS_KEPT`] snapshot folders.
@@ -4097,6 +4113,72 @@ power = "running"
             "the partial snapshot folder is removed"
         );
         assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632 review: a file the import writes that cannot be snapshotted refuses before writing;
+    /// the snapshot copies, the nine temps and the rollback of `config.toml` are the writes. When
+    /// the rollback itself fails, the error names the failed rename and the file that stays new.
+    #[test]
+    fn an_import_names_the_files_that_stay_new_when_putting_them_back_fails() {
+        let (dir, _) = import_home("import-rollback-fails");
+        let before = bytes_of(&dir, &IMPORT_SET);
+        let bundle = import_bundle_for_test();
+        let keep = [
+            CONFIG_FILE,
+            LAYOUTS_FILE,
+            ZONES_FILE,
+            EFFECTS_FILE,
+            LIGHTS_FILE,
+            SCENES_FILE,
+            canvas_proto::stack::STACKS_FILE,
+            canvas_proto::pattern::PATTERNS_FILE,
+            DISPLAYS_FILE,
+            PERIPHERALS_FILE,
+            FANS_LAST_FILE,
+        ];
+        let snapshot_writes = keep.iter().filter(|name| dir.join(name).exists()).count();
+
+        let gate = write_gate_in(&dir);
+        gate.fail_rename_of(dir.join(ZONES_FILE));
+        // The snapshot copies, then the nine temp writes, then `config.toml`'s rollback.
+        gate.fail_write_at(snapshot_writes + 10);
+        let error = import_into(&dir, &bundle).expect_err("the rename fails and so does the rollback");
+
+        let text = error.to_string();
+        assert!(text.contains(ZONES_FILE), "the error names the rename that failed: {text}");
+        assert!(text.contains(CONFIG_FILE), "the error names the file that stays new: {text}");
+        assert!(text.contains("hold the new bytes"), "the error says the file is new: {text}");
+        assert_ne!(
+            std::fs::read(dir.join(CONFIG_FILE)).unwrap(),
+            before[0].1,
+            "config.toml holds the imported bytes, as the error says"
+        );
+        assert_all_old(&dir, &before[1..], "the files after the failed rename are old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632 review: two snapshots in the same second must not reuse or remove each other's folder.
+    #[test]
+    fn a_snapshot_at_the_same_second_uses_a_new_folder_and_leaves_the_first_alone() {
+        let dir = temp_home("snapshot-same-second");
+        std::fs::write(dir.join(CONFIG_FILE), b"old config").unwrap();
+
+        let first = snapshot_at(&dir, "pre-import", "20260101T120000", &IMPORT_FILES).unwrap();
+        std::fs::write(first.join(CONFIG_FILE), b"first snapshot").unwrap();
+        let second = snapshot_at(&dir, "pre-import", "20260101T120000", &IMPORT_FILES).unwrap();
+
+        assert_ne!(first, second, "the second snapshot is a folder of its own");
+        assert_eq!(
+            std::fs::read(first.join(CONFIG_FILE)).unwrap(),
+            b"first snapshot",
+            "the first folder is neither reused nor removed"
+        );
+        assert_eq!(
+            std::fs::read(second.join(CONFIG_FILE)).unwrap(),
+            b"old config",
+            "the second folder holds its own copy"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
