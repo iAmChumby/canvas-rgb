@@ -1007,10 +1007,17 @@ pub fn read_file(home: &Path) -> StackFile {
     }
 }
 
+/// The bytes a `stacks.json` carrying these stacks has, for a set write that lands several files
+/// together.
+pub fn file_bytes(stacks: &[Stack]) -> std::io::Result<Vec<u8>> {
+    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: stacks.to_vec() };
+    serde_json::to_vec_pretty(&file)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
 /// Writes a stack file into `home`; `None` for the schema version of the file's own.
 pub fn write_file(home: &Path, stacks: &[Stack]) -> std::io::Result<()> {
-    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: stacks.to_vec() };
-    crate::storage::write_json(&home.join(STACKS_FILE), &file)
+    crate::storage::write_atomic(&home.join(STACKS_FILE), &file_bytes(stacks)?)
 }
 
 /// The instant a just-started store measures a hold against, for the tests that move a clock.

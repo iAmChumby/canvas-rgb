@@ -77,6 +77,22 @@ pub fn delete_intent(home: &Path) {
 /// The files a chain commit may change, and nothing besides.
 const COMMITTED_FILES: &[&str] = &[LIGHTS_FILE, SCENES_FILE, ZONES_FILE];
 
+/// The files a snapshot recorded that it could not capture. A restore leaves each one as it is:
+/// the file is absent from the folder because it was unreadable, not because it was absent then.
+fn snapshot_skips(from: &Path) -> io::Result<std::collections::BTreeSet<String>> {
+    let Some(bytes) = paths::read_checked(&from.join(storage::SNAPSHOT_SKIPS_FILE))? else {
+        return Ok(std::collections::BTreeSet::new());
+    };
+    let record: std::collections::BTreeMap<String, String> = serde_json::from_slice(&bytes)
+        .map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} does not parse: {e}", storage::SNAPSHOT_SKIPS_FILE),
+            )
+        })?;
+    Ok(record.into_keys().collect())
+}
+
 /// Copies `lights.json`, `scenes.json` and `zones.json` back from the snapshot folder; other
 /// files are untouched. `snapshot` is the folder name [`storage::snapshot`] returned, and the
 /// copies are read from under `backups\` in `home`, where it put them.
@@ -84,9 +100,19 @@ const COMMITTED_FILES: &[&str] = &[LIGHTS_FILE, SCENES_FILE, ZONES_FILE];
 /// A file the snapshot does not hold is removed from `home`: the folder is the whole truth of
 /// those three files, so a file that appeared after the snapshot was taken (for example a
 /// `zones.json` the interrupted commit had just written) goes, and `home` ends as it was then.
+/// A file the snapshot recorded as skipped is the exception: it is left exactly as it is, because
+/// the folder's lack of it means "could not be read", not "was not there".
 pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()> {
     let from = paths::backups_dir_in(home).join(snapshot);
+    let skipped = snapshot_skips(&from)?;
     for name in COMMITTED_FILES {
+        if skipped.contains(*name) {
+            tracing::warn!(
+                file = name,
+                "the snapshot did not capture it; it is left as it is"
+            );
+            continue;
+        }
         let source = from.join(name);
         let target = home.join(name);
         if source.exists() {
@@ -320,5 +346,38 @@ mod tests {
         restore_files_from_snapshot(&home, &name).unwrap();
         assert!(!home.join(ZONES_FILE).exists(), "the file is gone again, as it was");
         assert_eq!(std::fs::read(home.join(LIGHTS_FILE)).unwrap(), lights);
+    }
+
+    /// #632 review: a file the snapshot recorded as skipped (it could not be read) is left as it
+    /// is by a restore, never deleted or replaced with an empty one.
+    #[test]
+    fn a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore() {
+        let home = temp_home("restore-skipped");
+        let lights = br#"{"schema_version":1,"lights":[]}"#;
+        std::fs::write(home.join(LIGHTS_FILE), lights).unwrap();
+        let dir = storage::snapshot(&home, "before-chain-commit").unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+
+        // The snapshot says it could not capture lights.json, so the copy is not there.
+        std::fs::remove_file(dir.join(LIGHTS_FILE)).unwrap();
+        let skips = std::collections::BTreeMap::from([(LIGHTS_FILE.to_string(), "held".to_string())]);
+        std::fs::write(dir.join(storage::SNAPSHOT_SKIPS_FILE), serde_json::to_vec(&skips).unwrap())
+            .unwrap();
+
+        // A newer save is on disk, and a zones.json appeared after the snapshot.
+        let newer = br#"{"schema_version":1,"lights":[{"id":"newer"}]}"#;
+        std::fs::write(home.join(LIGHTS_FILE), newer).unwrap();
+        std::fs::write(home.join(ZONES_FILE), b"appeared after the snapshot").unwrap();
+
+        restore_files_from_snapshot(&home, &name).unwrap();
+        assert_eq!(
+            std::fs::read(home.join(LIGHTS_FILE)).unwrap(),
+            newer,
+            "the skipped file is left exactly as it is"
+        );
+        assert!(
+            !home.join(ZONES_FILE).exists(),
+            "a file that was not skipped and is absent from the snapshot is still removed"
+        );
     }
 }

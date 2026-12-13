@@ -610,6 +610,55 @@ or acts as if a step worked without checking that it did.
   `a_parse_error_is_copied_aside_and_crash_loop_protection_returns_638` and
   `a_corrupt_state_file_is_copied_aside_and_the_tray_carries_on_638`; red on the old swallow,
   green after. **The rule:** a read error is never "no file".
+- [#632](https://github.com/iAmChumby/canvas-rgb/issues/632): a save that writes several files
+  wrote them one after another, so a write error or a full disk left a mixed set no version of
+  the app ever made: a new `config.toml` beside an old `effects.json`. Fixed:
+  `storage::write_set` writes a set in two phases - every file to its `.<name>.set.tmp` and
+  synced to disk, then the temps renamed into place in order - and a reported error leaves every
+  file as it was. A rename that fails puts back the files already renamed; the error names the
+  file that failed and any file that could not be put back. Before putting a file back, the
+  rollback reads it and leaves it alone, naming it as "changed by another save, left as is", when
+  a single-file save or another program wrote newer bytes there; `write_atomic` takes the same
+  set-writer lock, so an in-process single-file save cannot land between the set's renames. The
+  old bytes are held in memory,
+  because a rename over the target never leaves it missing, while a `.old` sibling leaves it
+  absent between its two renames. `Store::save_all`, the first-run scenes migration, a chain
+  commit and the leftover-light cleanup go through it, and so does the config import: its nine
+  files (the store files, `stacks.json`, `patterns.json` and `fans.last.toml`) land together or
+  not at all. The pre-import snapshot is required for exactly those nine files; every other file
+  on the snapshot's keep list is best effort: a file that cannot be read is skipped, logged and
+  recorded in `snapshot-skips.json`, and a restore leaves a recorded file exactly as it is
+  instead of deleting or replacing it. A file the import will write that cannot be snapshotted
+  refuses the import before it changes anything, as a conflict that names the file and the
+  reason. Snapshot folders are created new (`<stamp>-<label>`, then `-1`, `-2`, ...), so two
+  imports in one second never share, reuse or delete each other's folder.
+  A crash between two renames of phase two
+  still leaves a mixed set: this is failure-atomic, not crash-atomic, and no journal is added;
+  a leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
+  Tests: `a_save_that_fails_on_its_third_file_leaves_every_file_as_it_was` and the first/last
+  variants, `a_save_puts_every_file_back_when_a_rename_fails`,
+  `a_save_names_the_files_that_stay_new_when_putting_them_back_fails`,
+  `a_rollback_leaves_a_file_another_save_changed_alone`,
+  `the_first_device_list_writes_lights_and_scenes_as_a_set`,
+  `a_chain_plan_writes_scenes_lights_and_zones_as_a_set`,
+  `an_import_that_fails_on_its_third_file_leaves_every_file_as_it_was` and its first/last
+  variants, `an_import_puts_every_file_back_when_a_rename_fails`,
+  `an_import_names_the_files_that_stay_new_when_putting_them_back_fails`,
+  `an_import_refuses_before_writing_when_the_snapshot_cannot_be_written`,
+  `an_oversized_peripherals_file_does_not_refuse_the_import`,
+  `a_locked_layouts_file_does_not_refuse_the_import`,
+  `an_import_conflicts_when_a_file_it_writes_cannot_be_snapshotted`,
+  `a_snapshot_at_the_same_second_uses_a_new_folder_and_leaves_the_first_alone`,
+  `a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore`; red on the sequential
+  writes and the all-required snapshot, green after. **Sibling search:** the remaining
+  multi-file actions outside `storage.rs`
+  are listed on #681 for follow-up: the light delete (`api/lights.rs`: `lights.json` then
+  `scenes.json`, with a best-effort rollback), the pattern and stack delete
+  (`patterns.json`/`stacks.json` then the favourite in `effects.json`), the chain records
+  (`write_restore` then `write_intent`), the chain rollback's snapshot restore (three files), the
+  first run's zone sizes and scenes, the effect import's file and the favourite, and the service's
+  settings and token. Each has its own snapshot or record, or one file. **The rule:** files that
+  must agree are written as one set through `storage::write_set`, never one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 
@@ -1892,7 +1941,7 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   other readers take only the store lock. The same class holds for every other write an async
   handler makes, and each runs on `spawn_blocking`, never under a store guard: the snapshots and
   the chain records (`chain_records::*_async`, used by every `api/chains.rs` call), the pattern
-  and stack `put`s and deletes, the config import's three writes and its read-back, the first
+  and stack `put`s and deletes, the config import's set write and its read-back, the first
   run's zone sizes, the peripheral hub's kept values (`save_kept`, serialised by the hub's `kept_writer`: it takes
   the mutex first, builds the snapshot of the values after that, and writes in a spawned task that
   owns the guard, so a dropped caller cannot free the mutex mid-write, two writes never overlap and

@@ -431,27 +431,31 @@ pub async fn config_import(
     }
 
     let home = app.store.read().await.home.clone();
-    // The three writes run on a blocking thread, in the order they always had: each syncs to disk,
-    // so on a stalled disk they must not hold a runtime worker (#241).
+    // The whole import runs on a blocking thread, because every write syncs to disk and the set
+    // must not hold a runtime worker (#241).
     let written = {
         let (home, bundle, devices) = (home.clone(), bundle.clone(), devices.clone());
         let (stacks, patterns) = (stacks.clone(), patterns.clone());
         tokio::task::spawn_blocking(move || -> Result<(), ApiFailure> {
-            crate::storage::import_bundle_rated(&home, &bundle, &devices, rated_cpu, rated_gpu)
-                .map_err(|e| match &e {
-                    // A file this machine cannot read refuses the import (nothing was written),
-                    // and a scene that cannot be made valid is the bundle's fault: both are the
-                    // caller's to fix, not an internal failure.
-                    crate::storage::ImportError::Blocked(_) => ApiFailure::conflict(e.to_string()),
-                    crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
-                    _ => ApiFailure::internal(format!("could not import the config: {e}")),
-                })?;
-            crate::stacks::write_file(&home, &stacks)
-                .map_err(|e| ApiFailure::internal(format!("could not save the stacks: {e}")))?;
-            // A bundle from before patterns has none, and importing it replaces the saved
-            // patterns with none, as it does the stacks.
-            crate::patterns::write_file(&home, &patterns)
-                .map_err(|e| ApiFailure::internal(format!("could not save the patterns: {e}")))?;
+            crate::storage::import_bundle_with_saved(
+                &home,
+                &bundle,
+                &devices,
+                rated_cpu,
+                rated_gpu,
+                &stacks,
+                &patterns,
+            )
+            .map_err(|e| match &e {
+                // A file this machine cannot read refuses the import (nothing was written),
+                // and a scene that cannot be made valid is the bundle's fault: both are the
+                // caller's to fix, not an internal failure. A file the import writes that could
+                // not be snapshotted is the same blocked-store state, so it is a conflict too.
+                crate::storage::ImportError::Blocked(_) => ApiFailure::conflict(e.to_string()),
+                crate::storage::ImportError::Snapshot(_) => ApiFailure::conflict(e.to_string()),
+                crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
+                _ => ApiFailure::internal(format!("could not import the config: {e}")),
+            })?;
             Ok(())
         })
         .await
