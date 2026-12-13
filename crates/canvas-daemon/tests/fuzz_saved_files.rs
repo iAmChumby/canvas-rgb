@@ -14,21 +14,27 @@
 //! *did* parse may be repaired in place (scenes, lights); that is the only rewrite allowed.
 
 use canvas_daemon::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
-use canvas_daemon::displays::{DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
+use canvas_daemon::patterns::Patterns;
 use canvas_daemon::peripherals::{PeripheralsFile, PERIPHERALS_FILE, PERIPHERALS_SCHEMA};
 use canvas_daemon::scenes::{default_scenes, empty_lights, repair};
-use canvas_daemon::storage::{clamp_settings, Store};
+use canvas_daemon::stacks::{KnownEffects, Stacks};
+use canvas_daemon::storage::{clamp_settings, read_bundle, Store};
 use canvas_proto::config::{
-    ConfigFile, EffectsFile, LayoutsFile, ZonesFile, CONFIG_FILE, CONFIG_SCHEMA, EFFECTS_FILE,
-    EFFECTS_SCHEMA, LAYOUTS_FILE, LAYOUTS_SCHEMA, ZONES_FILE, ZONES_SCHEMA,
+    ConfigFile, EffectsFile, ExportBundle, LayoutsFile, Settings, ZonesFile, CONFIG_FILE,
+    CONFIG_SCHEMA, EFFECTS_FILE, EFFECTS_SCHEMA, EXPORT_SCHEMA, LAYOUTS_FILE, LAYOUTS_SCHEMA,
+    ZONES_FILE, ZONES_SCHEMA,
 };
-use canvas_proto::pattern::{validate_pattern, PatternsFile, PATTERNS_FILE, PATTERNS_SCHEMA};
+use canvas_proto::pattern::{
+    validate_pattern, BuiltOn, Frame, Motion, Pattern, PatternsFile, PATTERNS_FILE, PATTERNS_SCHEMA,
+};
 use canvas_proto::scene::{
-    LightsFile, ScenesFile, LIGHTS_FILE, LIGHTS_SCHEMA, SCENES_FILE, SCENES_SCHEMA,
+    Arrangement, LightsFile, ScenesFile, LIGHTS_FILE, LIGHTS_SCHEMA, SCENES_FILE, SCENES_SCHEMA,
 };
 use canvas_proto::stack::{StackFile, STACKS_FILE, STACKS_SCHEMA};
+use canvas_proto::Rgb8;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+
 // --------------------------------------------------------------------------------- the generator
 
 const SEEDS: [u64; 4] = [0x0643_3001, 0x0643_3002, 0x0643_3003, 0x0643_3004];
@@ -568,4 +574,141 @@ fn json_shapes(base: &[u8]) -> Vec<Vec<u8>> {
     .into_iter()
     .map(String::into_bytes)
     .collect()
+}
+
+// ------------------------------------------------------------------- stacks, patterns, bundles
+
+/// The stack and pattern stores: reload never panics and never moves a file it did not quarantine.
+#[test]
+fn stack_and_pattern_reload_never_panic_or_overwrite() {
+    let mut cases = Cases::new("stores");
+    let stack = json(&StackFile { schema_version: STACKS_SCHEMA, stacks: Vec::new() });
+    let pattern = json(&PatternsFile {
+        schema_version: PATTERNS_SCHEMA,
+        patterns: vec![Pattern {
+            id: "pattern:Solid".into(),
+            rev: 0,
+            built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None },
+            frames: vec![Frame {
+                colors: vec![Rgb8 { r: 1, g: 2, b: 3 }; 4],
+                hold: 0,
+                transition: None,
+                extra: Default::default(),
+            }],
+            motion: Motion::none(),
+            playback: None,
+            extra: Default::default(),
+        }],
+        extra: Default::default(),
+    });
+    for (file, base) in [(STACKS_FILE, stack), (PATTERNS_FILE, pattern)] {
+        let cap = base.len().max(1);
+        let mut writer = Writer::new(cases.home.path().join(file), cap);
+        let mut run = |bytes: &[u8]| {
+            writer.put(bytes);
+            probe(0x6430_4001, bytes, |_| match file {
+                STACKS_FILE => Stacks::new(cases.home.path()).reload_with(&KnownEffects::default()),
+                PATTERNS_FILE => Patterns::new(cases.home.path()).reload(),
+                other => panic!("no store for {other}"),
+            });
+            if !cases.home.path().join(file).exists() {
+                assert!(
+                    kept_aside(cases.home.path(), file),
+                    "{file}: a load moved a file it did not quarantine"
+                );
+            }
+            cases.cases += 1;
+            if cases.cases.is_multiple_of(64) {
+                purge_copies(cases.home.path());
+            }
+        };
+        sampled(&base, 1, 16, &mut run);
+        for seed in SEEDS {
+            let mut rng = Rng::new(seed);
+            for _ in 0..10 {
+                let len = rng.len().min(cap);
+                let bytes = rng.bytes(len);
+                run(&bytes);
+            }
+        }
+    }
+    println!("stack/pattern load cases: {}", cases.cases);
+    assert!(cases.cases > 200, "{} store cases ran", cases.cases);
+}
+
+/// The config import reader: `read_bundle` parses a JSON file and validates every part.
+#[test]
+fn bundle_import_reader_never_panics() {
+    let home = Home::new("bundle");
+    let path = home.path().join("bundle.json");
+    let base = serde_json::to_vec(&ExportBundle {
+        schema_version: EXPORT_SCHEMA,
+        exported_at: "2026-01-01T00:00:00Z".into(),
+        app_version: "0.21.2".into(),
+        settings: Settings::default(),
+        layouts: LayoutsFile {
+            schema_version: LAYOUTS_SCHEMA,
+            active: "default".into(),
+            layouts: Vec::new(),
+        },
+        zones: ZonesFile { schema_version: ZONES_SCHEMA, ..Default::default() },
+        effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
+        fans: canvas_proto::config::FansFile::default(),
+        displays: Vec::new(),
+        stacks: Vec::new(),
+        lights: None,
+        scenes: None,
+        patterns: Vec::new(),
+    })
+    .unwrap();
+    let mut writer = Writer::new(path.clone(), base.len().max(4096));
+    let cases = std::cell::Cell::new(0usize);
+    let mut run = |bytes: &[u8]| {
+        writer.put(bytes);
+        probe(0x6430_4002, bytes, |_| {
+            let _ = read_bundle(&path);
+        });
+        cases.set(cases.get() + 1);
+    };
+    // Every fourth truncation, flips every 64th byte, random bytes: the component files are
+    // fuzzed on their own, this is the reader over them.
+    sampled(&base, 4, 64, &mut |input| run(input));
+    for seed in SEEDS {
+        let mut rng = Rng::new(seed);
+        for _ in 0..10 {
+            let len = rng.len().min(base.len());
+            let bytes = rng.bytes(len);
+            run(&bytes);
+        }
+    }
+    // Every part at the wrong type, one at a time.
+    let valid: serde_json::Value = serde_json::from_slice(&base).unwrap();
+    for (key, value) in [
+        ("schema_version", serde_json::json!(2)),
+        ("settings", serde_json::json!(null)),
+        ("fans", serde_json::json!([])),
+        ("layouts", serde_json::json!("x")),
+        ("zones", serde_json::json!({})),
+        ("effects", serde_json::json!([])),
+        ("lights", serde_json::json!({})),
+        ("scenes", serde_json::json!({"schema_version":1,"active":"x","scenes":[]})),
+        ("patterns", serde_json::json!({})),
+        ("displays", serde_json::json!([1,2])),
+        ("stacks", serde_json::json!([1])),
+    ] {
+        let mut changed = valid.clone();
+        changed[key] = value;
+        run(&serde_json::to_vec(&changed).unwrap());
+    }
+    // One-megabyte strings and layers of nesting in parts the reader validates.
+    for shape in [
+        format!("{{\"schema_version\":1,\"exported_at\":\"{}\"}}", "x".repeat(1_000_000)),
+        format!("{{\"schema_version\":1,\"future\":{}}}", "[".repeat(10_000)),
+    ] {
+        std::fs::write(&path, &shape).unwrap();
+        probe(0x6430_4003, shape.as_bytes(), |_| {
+            let _ = read_bundle(&path);
+        });
+    }
+    println!("bundle cases: {}", cases.get());
 }
