@@ -447,12 +447,15 @@ pub async fn size_headers(
     // The sized zone sizes, the lights that come of them and the first-run scene that takes them
     // are one set (#681): a failure leaves `zones.json`, `lights.json` and `scenes.json` exactly
     // as they were, so sizes from the first run never sit beside scenes from before them. The
-    // store's memory is published only once the set landed (`store_save`); the shared zone map
-    // is put back when it did not.
+    // build and the write run on the snapshot; `store_save_rolled` publishes the store only when
+    // the set landed, so a failed set leaves the zone sizes, lights, scenes and held migration as
+    // they were, and the shared zone map is put back too. A file the store could not read at load
+    // is never written over (#626): `may_write_scenes_files`, the guard the single-file saves use,
+    // keeps `lights.json` and `scenes.json` out of the set, exactly when main refused them.
     let for_store = devices.to_vec();
-    let saved = crate::store_io::store_save(
+    let saved = crate::store_io::store_save_rolled(
         app,
-        |_store| Ok(()),
+        |_store| Ok(((), ())),
         move |store| {
             store.zones.sizes = zones.clone();
             // The lights that come of the sizing join the hardware map, and the first-run scene
@@ -466,51 +469,57 @@ pub async fn size_headers(
             // runs now, with the devices the sizing left. It is built here and written below.
             let migrated = store.prepare_finish_scenes(&for_store);
             if migrated.is_some() {
-                // On the snapshot only: `store_save` publishes this store only when the set
-                // landed, so a failed set leaves the migration pending, as it was.
+                // On the snapshot only: `store_save_rolled` publishes this store only when the
+                // set landed, so a failed set leaves the migration pending, as it was.
                 store.scenes_pending = None;
             }
             let refreshed = store.refresh_first_run_scene();
             if refreshed {
                 tracing::info!("the first run's scene holds every light");
             }
-            let written = (|| -> std::io::Result<()> {
-                let mut files = Vec::new();
-                if zones_writable {
-                    files.push((
-                        home.join(canvas_proto::config::ZONES_FILE),
-                        crate::storage::json_bytes(canvas_proto::config::ZONES_FILE, &store.zones)?,
-                    ));
-                }
-                // While the first device list still owes `lights.json` and `scenes.json`, neither
-                // is written: `save_lights` and `save_scenes` refused the same way before #681.
-                if store.scenes_pending.is_none() {
-                    if migrated.is_some() || refreshed {
-                        files.push((
-                            home.join(canvas_proto::scene::SCENES_FILE),
-                            crate::storage::json_bytes(canvas_proto::scene::SCENES_FILE, &store.scenes)?,
-                        ));
-                    }
-                    if migrated.is_some() || added > 0 {
-                        files.push((
-                            home.join(canvas_proto::scene::LIGHTS_FILE),
-                            crate::storage::json_bytes(canvas_proto::scene::LIGHTS_FILE, &store.lights)?,
-                        ));
-                    }
-                }
-                crate::storage::write_set(&files)
-            })();
-            written.map_err(|e| {
-                crate::api::ApiFailure::internal(format!(
-                    "the first run's files could not be written as one set: {e}"
-                ))
-            })?;
+            // The same guards `save_lights` and `save_scenes` apply (#626), so the first run
+            // writes each file exactly when main did: a file that could not be read at load is
+            // left alone, and neither is written while the migration waits for the device list.
+            let lights_writable = store
+                .may_write_scenes_files(
+                    canvas_proto::scene::LIGHTS_FILE,
+                    store.lights_blocked || store.scenes_blocked,
+                )
+                .is_ok();
+            let scenes_writable = store
+                .may_write_scenes_files(canvas_proto::scene::SCENES_FILE, store.scenes_blocked)
+                .is_ok();
+            let mut files = Vec::new();
+            if zones_writable {
+                files.push((
+                    home.join(canvas_proto::config::ZONES_FILE),
+                    crate::storage::json_bytes(canvas_proto::config::ZONES_FILE, &store.zones)?,
+                ));
+            }
+            if scenes_writable && (migrated.is_some() || refreshed) {
+                files.push((
+                    home.join(canvas_proto::scene::SCENES_FILE),
+                    crate::storage::json_bytes(canvas_proto::scene::SCENES_FILE, &store.scenes)?,
+                ));
+            }
+            if lights_writable && (migrated.is_some() || added > 0) {
+                files.push((
+                    home.join(canvas_proto::scene::LIGHTS_FILE),
+                    crate::storage::json_bytes(canvas_proto::scene::LIGHTS_FILE, &store.lights)?,
+                ));
+            }
+            crate::storage::write_set(&files)?;
             if added > 0 {
                 // `sync_lights_from` cleared this once its `lights.json` save worked; the lights
                 // are saved by the set above, so the once-only warning starts over.
                 store.lights_save_warned = false;
             }
             Ok(())
+        },
+        |_value: (), _store, error, _context: &()| {
+            crate::api::ApiFailure::internal(format!(
+                "the first run's files could not be written as one set: {error}"
+            ))
         },
     )
     .await;

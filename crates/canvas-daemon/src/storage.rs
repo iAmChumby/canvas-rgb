@@ -1634,7 +1634,12 @@ impl Store {
         self.may_write_scenes_files(SCENES_FILE, self.scenes_blocked)
     }
 
-    fn may_write_scenes_files(&self, name: &str, blocked: bool) -> std::io::Result<()> {
+    /// The guard [`Store::save_lights`], [`Store::save_scenes`] and [`Store::save_lights_and_scenes`]
+    /// use: a file the store could not read at load (or the file it belongs with) is never written
+    /// over, and neither is written while the held migration has not landed (#626). `pub(crate)`
+    /// so the first run, which lands the files in a set of its own (#681), applies the same guard
+    /// instead of its own copy.
+    pub(crate) fn may_write_scenes_files(&self, name: &str, blocked: bool) -> std::io::Result<()> {
         if blocked {
             return Err(std::io::Error::other(format!(
                 "{name} (or the scenes it belongs with) could not be read at start, so it is not written"

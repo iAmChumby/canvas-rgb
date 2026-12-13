@@ -1081,6 +1081,11 @@ fn twelve_leds() -> canvas_daemon::first_run::JargbCounts {
 /// sizes in `app.zones` the way start-up loads them, and a fake adapter holding `header`.
 async fn first_run_app(home: &TempHome, header: &DeviceInfo) -> Arc<App> {
     let store = canvas_daemon::storage::Store::load_from(&home.path);
+    app_with_store(store, header).await
+}
+
+/// The App around an already loaded `store`, for a test that loads while a file is held.
+async fn app_with_store(store: canvas_daemon::storage::Store, header: &DeviceInfo) -> Arc<App> {
     let zones = store.zones.sizes.clone();
     let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {
         fps: 30,
@@ -1121,6 +1126,35 @@ fn write_empty_zones(home: &TempHome) -> Vec<u8> {
     bytes
 }
 
+/// #681 review: a reported failure publishes nothing to memory. The store's zone sizes, lights,
+/// scenes and held migration are what they were before the call.
+async fn assert_memory_as_before(
+    app: &Arc<App>,
+    before: &canvas_daemon::storage::Store,
+    what: &str,
+) {
+    let after = app.store.read().await.clone();
+    assert_eq!(
+        after.zones.sizes, before.zones.sizes,
+        "{what}: the zone sizes are in memory"
+    );
+    assert_eq!(
+        serde_json::to_value(&after.lights).unwrap(),
+        serde_json::to_value(&before.lights).unwrap(),
+        "{what}: the lights are in memory"
+    );
+    assert_eq!(
+        serde_json::to_value(&after.scenes).unwrap(),
+        serde_json::to_value(&before.scenes).unwrap(),
+        "{what}: the scenes are in memory"
+    );
+    assert_eq!(
+        after.scenes_pending.is_some(),
+        before.scenes_pending.is_some(),
+        "{what}: the held migration is not still pending"
+    );
+}
+
 /// #681: the first run writes `zones.json` (the sized JARGB headers) and then the lights and
 /// scenes it made. When the second write fails, the old code left the new zone sizes beside
 /// scenes from before the sizing, so the files disagreed until they were repaired by hand. The
@@ -1132,8 +1166,9 @@ async fn a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were()
     let header = jargb_header();
     let old_zones = write_empty_zones(&home);
     let app = first_run_app(&home, &header).await;
+    let before = app.store.read().await.clone();
     assert!(
-        app.store.read().await.scenes_pending.is_some(),
+        before.scenes_pending.is_some(),
         "the migration is held: the first device list has not written lights and scenes yet"
     );
     let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
@@ -1152,6 +1187,7 @@ async fn a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were()
     );
     assert!(!lights_path.exists(), "lights.json did not exist before and does not after");
     assert!(!scenes_path.exists(), "scenes.json did not exist before and does not after");
+    assert_memory_as_before(&app, &before, "the failed set").await;
 }
 
 /// #681: the same action on a home whose first device list already wrote the first-run scene:
@@ -1168,10 +1204,11 @@ async fn a_failed_first_run_save_leaves_lights_and_scenes_as_they_were() {
     drop(seed);
 
     let app = first_run_app(&home, &header).await;
+    let memory_before = app.store.read().await.clone();
     let zones_path = home.path.join(canvas_proto::config::ZONES_FILE);
     let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
     let scenes_path = home.path.join(canvas_proto::scene::SCENES_FILE);
-    let before: Vec<Vec<u8>> = [&zones_path, &lights_path, &scenes_path]
+    let files_before: Vec<Vec<u8>> = [&zones_path, &lights_path, &scenes_path]
         .iter()
         .map(|path| std::fs::read(path).expect("the files from before the sizing are on disk"))
         .collect();
@@ -1181,7 +1218,7 @@ async fn a_failed_first_run_save_leaves_lights_and_scenes_as_they_were() {
     let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
     assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
 
-    for (path, old) in [(&zones_path, &before[0]), (&lights_path, &before[1]), (&scenes_path, &before[2])] {
+    for (path, old) in [(&zones_path, &files_before[0]), (&lights_path, &files_before[1]), (&scenes_path, &files_before[2])] {
         assert_eq!(
             &std::fs::read(path).expect("the file is still there"),
             old,
@@ -1189,6 +1226,105 @@ async fn a_failed_first_run_save_leaves_lights_and_scenes_as_they_were() {
             path.file_name().unwrap_or_default().to_string_lossy()
         );
     }
+    assert_memory_as_before(&app, &memory_before, "the failed set").await;
+}
+
+/// #681 review: a `scenes.json` the store could not read at load is never written over by the
+/// first run (#626). main still wrote `zones.json` on that input and refused both lights and
+/// scenes; the block stands until the daemon restarts.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_first_run_leaves_an_unreadable_scenes_file_alone() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TempHome::new();
+    let header = jargb_header();
+    let scenes_path = home.path.join(canvas_proto::scene::SCENES_FILE);
+    let owner_scenes = b"the owner's scenes, which no version of the app wrote".to_vec();
+    std::fs::write(&scenes_path, &owner_scenes).expect("the owner's scenes file is written");
+    // The file cannot be read at load, so the store holds it as blocked.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&scenes_path)
+        .expect("the file is held");
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(store.scenes_blocked, "the file that could not be read is held as blocked");
+    drop(held);
+    let app = app_with_store(store, &header).await;
+    let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
+
+    let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
+    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+
+    assert_eq!(
+        std::fs::read(&scenes_path).expect("scenes.json is still there"),
+        owner_scenes,
+        "scenes.json holds its old bytes"
+    );
+    assert!(!lights_path.exists(), "lights.json is not written: main refused it too");
+    let store = app.store.read().await;
+    assert!(store.scenes_blocked, "the block stands until the daemon restarts");
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_proto::config::ZONES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.zones).unwrap(),
+        "zones.json is written as main wrote it"
+    );
+}
+
+/// #681 review: a `lights.json` the store could not read at load is never written over by the
+/// first run (#626). main still wrote `zones.json` and, because the scenes file read fine and the
+/// first-run scene changed, `scenes.json`; it refused `lights.json`.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TempHome::new();
+    let header = jargb_header();
+    // The scenes file reads fine and is the first-run scene, holding a light that is not here:
+    // the refresh changes it, so main wrote scenes.json.
+    let scenes = canvas_daemon::scenes::default_scenes(&LightsFile {
+        chains: Vec::new(),
+        schema_version: LIGHTS_SCHEMA,
+        lights: vec![light("fake:other")],
+    });
+    std::fs::write(
+        home.path.join(canvas_proto::scene::SCENES_FILE),
+        serde_json::to_vec_pretty(&scenes).expect("the scenes file serialises"),
+    )
+    .expect("scenes.json is written");
+    let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
+    let owner_lights = b"the owner's lights, which no version of the app wrote".to_vec();
+    std::fs::write(&lights_path, &owner_lights).expect("the owner's lights file is written");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&lights_path)
+        .expect("the file is held");
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(store.lights_blocked, "the file that could not be read is held as blocked");
+    assert!(!store.scenes_blocked, "the scenes file read fine");
+    drop(held);
+    let app = app_with_store(store, &header).await;
+
+    let sized = canvas_daemon::first_run::size_headers(&app, std::slice::from_ref(&header), &twelve_leds()).await;
+    assert_eq!(sized[0].zones[0].led_count, 12, "the header was sized in memory");
+
+    assert_eq!(
+        std::fs::read(&lights_path).expect("lights.json is still there"),
+        owner_lights,
+        "lights.json holds its old bytes"
+    );
+    let store = app.store.read().await;
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_proto::config::ZONES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.zones).unwrap(),
+        "zones.json is written as main wrote it"
+    );
+    assert_eq!(
+        std::fs::read(home.path.join(canvas_proto::scene::SCENES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.scenes).unwrap(),
+        "scenes.json is written as main wrote it"
+    );
 }
 
 /// #681: a first run that succeeds writes exactly what the stores hold, the way main's

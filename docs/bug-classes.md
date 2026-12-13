@@ -693,10 +693,15 @@ or acts as if a step worked without checking that it did.
   and the 500, green after.
   The first run's zone sizes, lights and scenes are one set through
   `Store::prepare_finish_scenes` (the build half of `Store::finish_scenes_at`, split out so the
-  held migration is written with the sizing instead of before it) and `write_set`; tests:
-  `a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were`,
-  `a_failed_first_run_save_leaves_lights_and_scenes_as_they_were` and
-  `the_first_run_writes_what_the_stores_hold` (`crates/canvas-daemon/tests/scenes.rs`).
+  held migration is written with the sizing instead of before it) and `write_set`, published
+  through `store_save_rolled` so a failed set leaves the store's zone sizes, lights, scenes and
+  held migration as they were; each file keeps the `may_write_scenes_files` guard the single-file
+  saves use, so a `lights.json` or `scenes.json` the store could not read at load is never written
+  over (#626). Tests: `a_failed_first_run_save_leaves_the_zone_sizes_and_scenes_as_they_were`,
+  `a_failed_first_run_save_leaves_lights_and_scenes_as_they_were`,
+  `the_first_run_writes_what_the_stores_hold`, `the_first_run_leaves_an_unreadable_scenes_file_alone`
+  and `the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_scenes`
+  (`crates/canvas-daemon/tests/scenes.rs`).
   **Sibling search:** the chain records (`write_restore` then `write_intent`) and the effect
   import's file and favourite are left as they are: #681 fixes the actions above, and these are
   the follow-ups it lists. The service's settings and token are one file each and stay out.
