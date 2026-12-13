@@ -1012,6 +1012,57 @@ async fn a_stack_delete_writes_what_the_stores_hold() {
     );
 }
 
+/// #681 review: a stack another request deleted between the route's read and the set write is a
+/// 404, as the two-write delete answered, never a 500. The save is driven with the stack the route
+/// read while the store no longer has it; nothing is written and the presets and favourite are
+/// rolled back in memory.
+#[tokio::test]
+async fn a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing() {
+    let harness = build("t-delete-681-gone");
+    let stack = stack("stack:Doomed", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+    {
+        let mut store = harness.app.store.write().await;
+        store.effects.presets.insert("stack:Doomed".into(), Vec::new());
+        store.effects.favorites.push("stack:Doomed".into());
+        store.effects.favorites.sort();
+        store.save_effects().expect("effects.json is written");
+    }
+    let effects_path = harness.home.path.join(EFFECTS_FILE);
+    let effects_before = std::fs::read(&effects_path).expect("effects.json is on disk");
+    // The other request: the stack is gone from the store before the set write.
+    harness.app.stacks.delete("stack:Doomed").expect("the other request deleted it");
+
+    let failure = match canvas_daemon::api::stacks::finish_stack_delete(
+        harness.app.clone(),
+        "stack:Doomed".to_string(),
+        stack,
+        Vec::new(),
+    )
+    .await
+    {
+        Ok(_) => panic!("the stack is gone, so the delete cannot succeed"),
+        Err(failure) => failure,
+    };
+    assert_eq!(failure.status, StatusCode::NOT_FOUND);
+    assert!(
+        failure.message.contains("stack:Doomed") && failure.message.contains("no stack"),
+        "the 404 names it as main did: {}",
+        failure.message
+    );
+    assert_eq!(
+        std::fs::read(&effects_path).expect("effects.json is still there"),
+        effects_before,
+        "effects.json is byte for byte what it was"
+    );
+    let store = harness.app.store.read().await;
+    assert!(store.effects.presets.contains_key("stack:Doomed"), "its presets are back in memory");
+    assert!(
+        store.effects.favorites.iter().any(|favorite| favorite == "stack:Doomed"),
+        "its favourite is back in memory"
+    );
+}
+
 // ================================================================ test 2
 
 /// A stack body as JSON, so a test can write a value serde would refuse (an opacity of -1).

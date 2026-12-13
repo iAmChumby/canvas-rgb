@@ -674,7 +674,10 @@ or acts as if a step worked without checking that it did.
   `storage.rs`: the light delete (`lights.json` and `scenes.json`),
   the pattern and stack delete (`effects.json` with `patterns.json`/`stacks.json`), and the chain
   rollback's snapshot restore (three files) are one set each, with the same set writer; the
-  rollback's compare-read is capped (see above). Tests: `a_failed_light_delete_leaves_lights_and_scenes_as_they_were`,
+  rollback's compare-read is capped (see above), and a file the snapshot lacks is removed only
+  after the set landed (a removal that fails is named and the set stays). A pattern or stack that
+  another request removed before the set write still answers 404, not 500. Tests:
+  `a_failed_light_delete_leaves_lights_and_scenes_as_they_were`,
   `a_light_delete_writes_what_the_store_holds`,
   `a_failed_pattern_delete_leaves_effects_and_patterns_as_they_were`,
   `a_pattern_delete_writes_what_the_stores_hold`,
@@ -682,7 +685,12 @@ or acts as if a step worked without checking that it did.
   `a_stack_delete_writes_what_the_stores_hold`,
   `a_restore_that_fails_on_its_third_file_puts_none_of_them_back` and
   `the_import_set_and_import_files_name_the_same_files` (the import's write list and
-  `IMPORT_FILES` name the same nine files); red on the sequential writes, green after.
+  `IMPORT_FILES` name the same nine files),
+  `a_restore_that_fails_before_its_set_keeps_the_extra_file_and_a_skipped_file`,
+  `a_removal_that_fails_after_the_set_names_the_file_and_keeps_the_set`,
+  `a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing` and
+  `a_stack_gone_before_the_set_write_is_a_404_and_writes_nothing`; red on the sequential writes
+  and the 500, green after.
   **Sibling search:** the first run's zone sizes and scenes are still written one after the other,
   and the chain records (`write_restore` then `write_intent`) and the effect import's file and
   favourite are left as they are: #681 fixes the actions above, and these are the follow-ups it

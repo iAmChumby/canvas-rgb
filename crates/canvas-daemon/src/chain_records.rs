@@ -97,11 +97,14 @@ fn snapshot_skips(from: &Path) -> io::Result<std::collections::BTreeSet<String>>
 /// files are untouched. `snapshot` is the folder name [`storage::snapshot`] returned, and the
 /// copies are read from under `backups\` in `home`, where it put them.
 ///
-/// A file the snapshot does not hold is removed from `home`: the folder is the whole truth of
-/// those three files, so a file that appeared after the snapshot was taken (for example a
-/// `zones.json` the interrupted commit had just written) goes, and `home` ends as it was then.
-/// A file the snapshot recorded as skipped is the exception: it is left exactly as it is, because
-/// the folder's lack of it means "could not be read", not "was not there".
+/// A file the snapshot does not hold is removed from `home` once the copies have landed: the
+/// folder is the whole truth of those three files, so a file that appeared after the snapshot was
+/// taken (for example a `zones.json` the interrupted commit had just written) goes, and `home`
+/// ends as it was then. The set writer has no removal step, so the removal runs after the set: a
+/// failed set never deletes a file it would not also have replaced, and a removal that fails is
+/// reported by name with the restored set left in place. A file the snapshot recorded as skipped
+/// is the exception: it is left exactly as it is, because the folder's lack of it means "could not
+/// be read", not "was not there".
 pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()> {
     let from = paths::backups_dir_in(home).join(snapshot);
     let skipped = snapshot_skips(&from)?;
@@ -125,17 +128,39 @@ pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()
             })?;
             restores.push((target, bytes));
         } else if target.exists() {
-            // A file the snapshot lacks was not there when it was taken: it goes, and it goes
-            // before the set write, so a refused restore never leaves it in place (#681).
+            // A file the snapshot lacks was not there when it was taken: it goes once the
+            // restores land, never before them (#681).
             removals.push(target);
         }
     }
-    for target in removals {
-        std::fs::remove_file(&target)?;
-    }
     // The three files come back as one set (#681): a reported error leaves every one of them as
     // it was, never one or two of the three put back.
-    storage::write_set(&restores)
+    storage::write_set(&restores)?;
+    let mut not_removed: Vec<(std::path::PathBuf, io::Error)> = Vec::new();
+    for target in removals {
+        if let Err(error) = std::fs::remove_file(&target) {
+            // A file another program removed first is already in the state the snapshot holds.
+            if error.kind() != io::ErrorKind::NotFound {
+                not_removed.push((target, error));
+            }
+        }
+    }
+    if not_removed.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = not_removed
+        .iter()
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    let reasons: Vec<String> = not_removed
+        .iter()
+        .map(|(path, error)| format!("{}: {error}", path.display()))
+        .collect();
+    Err(io::Error::other(format!(
+        "the files were put back, but {} could not be removed ({})",
+        names.join(", "),
+        reasons.join("; ")
+    )))
 }
 
 /// The files half of undoing an interrupted commit: puts `lights.json`, `scenes.json` and
@@ -354,6 +379,116 @@ mod tests {
             "zones.json keeps the interrupted commit's bytes too"
         );
         assert!(error.to_string().contains(ZONES_FILE), "the error names the file: {error}");
+    }
+
+    /// #681 review: a file the snapshot lacks (the interrupted commit created it) is removed only
+    /// after the restores land. A failed set used to remove it first and leave the mixed state
+    /// this issue prevents. A file the snapshot recorded as skipped stays untouched.
+    #[test]
+    fn a_restore_that_fails_before_its_set_keeps_the_extra_file_and_a_skipped_file() {
+        let home = temp_home("restore-set-removal");
+        let lights = br#"{"schema_version":1,"lights":[]}"#;
+        let scenes = br#"{"schema_version":1,"active":"default","scenes":[]}"#;
+        std::fs::write(home.join(LIGHTS_FILE), lights).unwrap();
+        std::fs::write(home.join(SCENES_FILE), scenes).unwrap();
+        let dir = storage::snapshot(&home, "before-chain-commit").unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+        // The snapshot could not capture scenes.json: it is a file a restore leaves alone.
+        std::fs::remove_file(dir.join(SCENES_FILE)).unwrap();
+        let skips =
+            std::collections::BTreeMap::from([(SCENES_FILE.to_string(), "held".to_string())]);
+        std::fs::write(
+            dir.join(storage::SNAPSHOT_SKIPS_FILE),
+            serde_json::to_vec(&skips).unwrap(),
+        )
+        .unwrap();
+
+        // The interrupted commit: new lights and scenes, and a zones.json it created.
+        let changed_lights = br#"{"schema_version":1,"lights":[{"id":"chain"}]}"#;
+        let changed_scenes = br#"{"schema_version":1,"active":"chain","scenes":[]}"#;
+        let changed_zones = br#"{"schema_version":1,"sizes":{"openrgb:mb":{"0":30}}}"#;
+        std::fs::write(home.join(LIGHTS_FILE), changed_lights).unwrap();
+        std::fs::write(home.join(SCENES_FILE), changed_scenes).unwrap();
+        std::fs::write(home.join(ZONES_FILE), changed_zones).unwrap();
+
+        let gate = storage::write_gate_in(&home);
+        gate.fail_write_of(home.join(LIGHTS_FILE));
+        let error =
+            restore_files_from_snapshot(&home, &name).expect_err("the lights write fails");
+
+        assert_eq!(
+            std::fs::read(home.join(LIGHTS_FILE)).unwrap(),
+            changed_lights,
+            "lights.json keeps the interrupted commit's bytes"
+        );
+        assert_eq!(
+            std::fs::read(home.join(SCENES_FILE)).unwrap(),
+            changed_scenes,
+            "the skipped file is left exactly as it is"
+        );
+        assert_eq!(
+            std::fs::read(home.join(ZONES_FILE)).expect("zones.json still exists"),
+            changed_zones,
+            "a file the failed set never put back is not removed"
+        );
+        assert!(
+            home.join(ZONES_FILE).exists(),
+            "zones.json was not removed before the set write"
+        );
+        assert!(error.to_string().contains(LIGHTS_FILE), "the error names the file: {error}");
+    }
+
+    /// #681 review: when a removal fails after the restores landed, the error names the file and
+    /// the restored set stays; the rollback is not undone.
+    #[cfg(windows)]
+    #[test]
+    fn a_removal_that_fails_after_the_set_names_the_file_and_keeps_the_set() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let home = temp_home("restore-set-removal-fails");
+        let lights = br#"{"schema_version":1,"lights":[]}"#;
+        let scenes = br#"{"schema_version":1,"active":"default","scenes":[]}"#;
+        std::fs::write(home.join(LIGHTS_FILE), lights).unwrap();
+        std::fs::write(home.join(SCENES_FILE), scenes).unwrap();
+        let dir = storage::snapshot(&home, "before-chain-commit").unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+        let changed_lights = br#"{"schema_version":1,"lights":[{"id":"chain"}]}"#;
+        let changed_scenes = br#"{"schema_version":1,"active":"chain","scenes":[]}"#;
+        let changed_zones = br#"{"schema_version":1,"sizes":{"openrgb:mb":{"0":30}}}"#;
+        std::fs::write(home.join(LIGHTS_FILE), changed_lights).unwrap();
+        std::fs::write(home.join(SCENES_FILE), changed_scenes).unwrap();
+        let zones_path = home.join(ZONES_FILE);
+        std::fs::write(&zones_path, changed_zones).unwrap();
+        // A held file cannot be deleted.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&zones_path)
+            .expect("the file is held");
+
+        let error = restore_files_from_snapshot(&home, &name)
+            .expect_err("the removal of zones.json fails");
+        let text = error.to_string();
+        assert!(text.contains(ZONES_FILE), "the error names the file it could not remove: {text}");
+        assert_eq!(
+            std::fs::read(home.join(LIGHTS_FILE)).unwrap(),
+            lights,
+            "the set landed: lights.json is back"
+        );
+        assert_eq!(
+            std::fs::read(home.join(SCENES_FILE)).unwrap(),
+            scenes,
+            "the set landed: scenes.json is back"
+        );
+        assert!(
+            zones_path.exists(),
+            "the file that could not be removed is still there"
+        );
+        drop(held);
+        assert_eq!(
+            std::fs::read(&zones_path).unwrap(),
+            changed_zones,
+            "the file that could not be removed keeps its bytes"
+        );
     }
 
     #[test]

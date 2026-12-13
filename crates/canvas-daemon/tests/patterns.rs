@@ -848,6 +848,51 @@ async fn a_pattern_delete_writes_what_the_stores_hold() {
     );
 }
 
+/// #681 review: a pattern another request deleted between the route's read and the set write is a
+/// 404, as the two-write delete answered, never a 500. The save is driven with the pattern the
+/// route read while the store no longer has it; nothing is written and the favourite is rolled
+/// back in memory.
+#[tokio::test]
+async fn a_pattern_gone_before_the_set_write_is_a_404_and_writes_nothing() {
+    let rig = rig().await;
+    let body = serde_json::json!({ "favorite": true });
+    let (status, answer) =
+        send(&rig, "PUT", &route(routes::EFFECT_FAVORITE, &[("id", INTAKE)]), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let effects_path = rig.home.path.join(canvas_proto::config::EFFECTS_FILE);
+    let effects_before = std::fs::read(&effects_path).expect("effects.json is on disk");
+    let read = pattern("Intake");
+    // The other request: the pattern is gone from the store before the set write.
+    rig.app.patterns.delete(INTAKE).expect("the other request deleted it");
+
+    let failure = match canvas_daemon::api::patterns::finish_pattern_delete(
+        rig.app.clone(),
+        INTAKE.to_string(),
+        read,
+        Vec::new(),
+    )
+    .await
+    {
+        Ok(_) => panic!("the pattern is gone, so the delete cannot succeed"),
+        Err(failure) => failure,
+    };
+    assert_eq!(failure.status, StatusCode::NOT_FOUND);
+    assert!(
+        failure.message.contains(INTAKE) && failure.message.contains("no pattern"),
+        "the 404 names it as main did: {}",
+        failure.message
+    );
+    assert_eq!(
+        std::fs::read(&effects_path).expect("effects.json is still there"),
+        effects_before,
+        "effects.json is byte for byte what it was"
+    );
+    assert!(
+        rig.app.store.read().await.effects.favorites.iter().any(|f| f == INTAKE),
+        "the favourite is back in memory"
+    );
+}
+
 #[tokio::test]
 async fn a_forced_delete_of_a_played_pattern_darkens_that_group_only() {
     let rig = rig().await;

@@ -150,9 +150,23 @@ async fn delete_the_pattern(
     // Its favourite is keyed by the id and would be unreachable with it gone. It leaves in the
     // same set write as the pattern: a failed write puts both files back, so the favourite never
     // points at a pattern that is gone (#681).
+    finish_pattern_delete(Arc::clone(&app), id, pattern, named_by).await
+}
+
+/// The write and the rest of a pattern delete, for a pattern the route read a moment ago.
+///
+/// Public so a test can drive the delete with a pattern another request removed before the set
+/// write: that is a 404, as the two-write delete answered, never a 500 (#681).
+pub async fn finish_pattern_delete(
+    app: Arc<App>,
+    requested: String,
+    pattern: Pattern,
+    named_by: Vec<(String, String)>,
+) -> ApiResult<Json<DeletePatternResponse>> {
     let pid = pattern.id.clone();
     let patterns = Arc::clone(&app.patterns);
     let save_pid = pid.clone();
+    let missing_id = requested.clone();
     let favorite_removed = crate::store_io::store_save_rolled(
         &app,
         |store| {
@@ -175,8 +189,11 @@ async fn delete_the_pattern(
                 Err(e) => Err(std::io::Error::other(e.to_string())),
             }
         },
-        |before, store, e, _| {
+        move |before, store, e, _| {
             store.effects = before;
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return ApiFailure::not_found(format!("no pattern with the id or name {missing_id}"));
+            }
             ApiFailure::internal(format!("the pattern was left as it was: {e}"))
         },
     )

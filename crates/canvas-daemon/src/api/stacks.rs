@@ -250,9 +250,23 @@ async fn delete_the_stack(
     // Its presets and its favourite are keyed by the id and would be unreachable with it gone.
     // They leave in the same set write as the stack: a failed write puts both files back, so a
     // preset or favourite never points at a stack that is gone (#681).
+    finish_stack_delete(Arc::clone(&app), id, stack, named_by).await
+}
+
+/// The write and the rest of a stack delete, for a stack the route read a moment ago.
+///
+/// Public so a test can drive the delete with a stack another request removed before the set
+/// write: that is a 404, as the two-write delete answered, never a 500 (#681).
+pub async fn finish_stack_delete(
+    app: Arc<App>,
+    requested: String,
+    stack: Stack,
+    named_by: Vec<(String, String)>,
+) -> ApiResult<Json<DeleteStackResponse>> {
     let sid = stack.id.clone();
     let stacks = Arc::clone(&app.stacks);
     let save_sid = sid.clone();
+    let missing_id = requested.clone();
     let (taken_presets, favorite_removed) = crate::store_io::store_save_rolled(
         &app,
         |store| {
@@ -276,8 +290,11 @@ async fn delete_the_stack(
                 Err(e) => Err(std::io::Error::other(e.to_string())),
             }
         },
-        |before, store, e, _| {
+        move |before, store, e, _| {
             store.effects = before;
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return ApiFailure::not_found(format!("no stack with the id or name {missing_id}"));
+            }
             ApiFailure::internal(format!("the stack and its presets were left as they were: {e}"))
         },
     )
