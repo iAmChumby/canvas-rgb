@@ -605,20 +605,30 @@ or acts as if a step worked without checking that it did.
   absent between its two renames. `Store::save_all`, the first-run scenes migration, a chain
   commit and the leftover-light cleanup go through it, and so does the config import: its nine
   files (the store files, `stacks.json`, `patterns.json` and `fans.last.toml`) land together or
-  not at all. The pre-import snapshot is required, not best effort: an import whose snapshot
-  cannot be written refuses before changing anything and removes the partial snapshot folder.
+  not at all. The pre-import snapshot is required for exactly those nine files; every other file
+  on the snapshot's keep list is best effort: a file that cannot be read is skipped, logged and
+  recorded in `snapshot-skips.json`, and a restore leaves a recorded file exactly as it is
+  instead of deleting or replacing it. A file the import will write that cannot be snapshotted
+  refuses the import before it changes anything, as a conflict that names the file and the
+  reason.
   A crash between two renames of phase two
   still leaves a mixed set: this is failure-atomic, not crash-atomic, and no journal is added;
   a leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
   Tests: `a_save_that_fails_on_its_third_file_leaves_every_file_as_it_was` and the first/last
   variants, `a_save_puts_every_file_back_when_a_rename_fails`,
   `a_save_names_the_files_that_stay_new_when_putting_them_back_fails`,
+  `a_rollback_leaves_a_file_another_save_changed_alone`,
   `the_first_device_list_writes_lights_and_scenes_as_a_set`,
   `a_chain_plan_writes_scenes_lights_and_zones_as_a_set`,
   `an_import_that_fails_on_its_third_file_leaves_every_file_as_it_was` and its first/last
-  variants, `an_import_puts_every_file_back_when_a_rename_fails` and
-  `an_import_refuses_before_writing_when_the_snapshot_cannot_be_written`; red on the sequential
-  writes, green after. **Sibling search:** the remaining multi-file actions outside `storage.rs`
+  variants, `an_import_puts_every_file_back_when_a_rename_fails`,
+  `an_import_refuses_before_writing_when_the_snapshot_cannot_be_written`,
+  `an_oversized_peripherals_file_does_not_refuse_the_import`,
+  `a_locked_layouts_file_does_not_refuse_the_import`,
+  `an_import_conflicts_when_a_file_it_writes_cannot_be_snapshotted`,
+  `a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore`; red on the sequential
+  writes and the all-required snapshot, green after. **Sibling search:** the remaining
+  multi-file actions outside `storage.rs`
   are listed on #632 for follow-up: the light delete (`api/lights.rs`: `lights.json` then
   `scenes.json`, with a best-effort rollback), the pattern and stack delete
   (`patterns.json`/`stacks.json` then the favourite in `effects.json`), the chain records

@@ -449,8 +449,10 @@ pub async fn config_import(
             .map_err(|e| match &e {
                 // A file this machine cannot read refuses the import (nothing was written),
                 // and a scene that cannot be made valid is the bundle's fault: both are the
-                // caller's to fix, not an internal failure.
+                // caller's to fix, not an internal failure. A file the import writes that could
+                // not be snapshotted is the same blocked-store state, so it is a conflict too.
                 crate::storage::ImportError::Blocked(_) => ApiFailure::conflict(e.to_string()),
+                crate::storage::ImportError::Snapshot(_) => ApiFailure::conflict(e.to_string()),
                 crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
                 _ => ApiFailure::internal(format!("could not import the config: {e}")),
             })?;

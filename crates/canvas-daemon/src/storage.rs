@@ -763,47 +763,127 @@ pub fn timestamp() -> String {
     canvas_diag::paths::timestamp()
 }
 
+/// The record a snapshot keeps of files it could not capture. A restore reads it and leaves each
+/// named file as it is, so a skipped file is never deleted or replaced with an empty one.
+pub const SNAPSHOT_SKIPS_FILE: &str = "snapshot-skips.json";
+
+/// Every file a snapshot of the user directory copies.
+const SNAPSHOT_KEEP: [&str; 11] = [
+    "config.toml",
+    "layouts.json",
+    "zones.json",
+    "effects.json",
+    // The scenes files (§ review 323 B1): an import writes both, so a bundle that lacks a
+    // split light or carries damaged scenes must leave the old ones recoverable.
+    LIGHTS_FILE,
+    SCENES_FILE,
+    canvas_proto::stack::STACKS_FILE,
+    // The patterns travel with the bundle too (0.16.0): an import replaces them, so the ones
+    // this machine had must stay recoverable.
+    canvas_proto::pattern::PATTERNS_FILE,
+    DISPLAYS_FILE,
+    PERIPHERALS_FILE,
+    FANS_LAST_FILE,
+];
+
+/// The files a config import writes. Its snapshot must capture every one of these; the other
+/// files on [`SNAPSHOT_KEEP`] are best effort.
+pub const IMPORT_FILES: [&str; 9] = [
+    LIGHTS_FILE,
+    SCENES_FILE,
+    CONFIG_FILE,
+    ZONES_FILE,
+    EFFECTS_FILE,
+    DISPLAYS_FILE,
+    canvas_proto::stack::STACKS_FILE,
+    canvas_proto::pattern::PATTERNS_FILE,
+    FANS_LAST_FILE,
+];
+
 /// The daemon's whole user directory, as a snapshot folder under `backups\`.
 ///
-/// The snapshot is all of the files or none: a copy that fails removes the folder it was making
-/// and returns the error, so a caller that needs the snapshot (a config import) refuses before it
-/// changes anything. The copies go through [`write_atomic`], so the writer gate sees them too.
+/// Every file on [`SNAPSHOT_KEEP`] is required: a copy that fails removes the folder it was making
+/// and returns the error, so a caller that needs the snapshot refuses before it changes anything.
+/// The copies go through [`write_atomic`], so the writer gate sees them too.
 pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
-    let dir = paths::backups_dir_in(home).join(format!("{}-{}", timestamp(), label));
-    std::fs::create_dir_all(&dir)?;
-    let keep: &[&str] = &[
-        "config.toml",
-        "layouts.json",
-        "zones.json",
-        "effects.json",
-        // The scenes files (§ review 323 B1): an import writes both, so a bundle that lacks a
-        // split light or carries damaged scenes must leave the old ones recoverable.
-        LIGHTS_FILE,
-        SCENES_FILE,
-        canvas_proto::stack::STACKS_FILE,
-        // The patterns travel with the bundle too (0.16.0): an import replaces them, so the ones
-        // this machine had must stay recoverable.
-        canvas_proto::pattern::PATTERNS_FILE,
-        DISPLAYS_FILE,
-        PERIPHERALS_FILE,
-        FANS_LAST_FILE,
-    ];
+    snapshot_at(home, label, &timestamp(), &SNAPSHOT_KEEP)
+}
+
+/// The snapshot before a config import: required for exactly the files the import writes, best
+/// effort for the rest of [`SNAPSHOT_KEEP`].
+///
+/// A file the import will write that cannot be read or copied refuses the snapshot, with the file
+/// named. A file the import does not write that cannot be read is skipped, logged once, and
+/// recorded in [`SNAPSHOT_SKIPS_FILE`], so the import is not refused by a file it was never going
+/// to touch (#635's left-alone state, or a file another program holds).
+pub fn snapshot_for_import(home: &Path) -> std::io::Result<PathBuf> {
+    snapshot_at(home, "pre-import", &timestamp(), &IMPORT_FILES)
+}
+
+/// [`snapshot`] with the moment and the required files passed in, so a test drives both.
+fn snapshot_at(
+    home: &Path,
+    label: &str,
+    stamp: &str,
+    required: &[&str],
+) -> std::io::Result<PathBuf> {
+    let dir = create_snapshot_dir(home, label, stamp)?;
+    let mut skipped: BTreeMap<String, String> = BTreeMap::new();
     let copied = (|| -> std::io::Result<()> {
-        for name in keep {
+        for name in SNAPSHOT_KEEP {
             let src = home.join(name);
-            let Some(bytes) = paths::read_checked(&src)? else {
-                continue;
+            let needed = required.contains(&name);
+            let failure = match paths::read_checked(&src) {
+                Ok(Some(bytes)) => write_atomic(&dir.join(name), &bytes).err(),
+                Ok(None) => None,
+                Err(e) => Some(e),
             };
-            write_atomic(&dir.join(name), &bytes)?;
+            if let Some(e) = failure {
+                if needed {
+                    return Err(named_file_error(
+                        &src,
+                        "could not be copied into the snapshot;",
+                        e,
+                    ));
+                }
+                tracing::warn!(
+                    file = name,
+                    error = %e,
+                    "a file the import does not write is not in its snapshot; it is left as it is"
+                );
+                skipped.insert(name.to_string(), e.to_string());
+            }
         }
         Ok(())
     })();
     if let Err(e) = copied {
-        // A partial folder is not a snapshot: the import that needed it must not see one.
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
     }
+    if !skipped.is_empty() {
+        let written = serde_json::to_vec_pretty(&skipped)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+            .and_then(|bytes| write_atomic(&dir.join(SNAPSHOT_SKIPS_FILE), &bytes));
+        if let Err(e) = written {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(named_file_error(
+                &dir.join(SNAPSHOT_SKIPS_FILE),
+                "could not be written;",
+                e,
+            ));
+        }
+    }
     prune_snapshots_in(&paths::backups_dir_in(home));
+    Ok(dir)
+}
+
+/// Creates a snapshot folder that is new to this call. `<stamp>-<label>` is used when it is free;
+/// otherwise `-2`, `-3`, ... A folder this call did not create is never reused or removed.
+fn create_snapshot_dir(home: &Path, label: &str, stamp: &str) -> std::io::Result<PathBuf> {
+    let backups = paths::backups_dir_in(home);
+    std::fs::create_dir_all(&backups)?;
+    let dir = backups.join(format!("{stamp}-{label}"));
+    std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
 
@@ -1831,18 +1911,7 @@ fn prepared_scenes(
 /// import writes them all. The check reads nothing and moves nothing; it only asks whether each
 /// file can be read.
 fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
-    let written = [
-        LIGHTS_FILE,
-        SCENES_FILE,
-        CONFIG_FILE,
-        ZONES_FILE,
-        EFFECTS_FILE,
-        DISPLAYS_FILE,
-        canvas_proto::stack::STACKS_FILE,
-        canvas_proto::pattern::PATTERNS_FILE,
-        FANS_LAST_FILE,
-    ];
-    for name in written {
+    for name in IMPORT_FILES {
         match paths::read_checked(&home.join(name)) {
             Err(e) => return Err(ImportError::Blocked(format!("{name} could not be read ({e})"))),
             // A file that is there but does not parse is one the load could not move aside
@@ -1920,7 +1989,7 @@ pub fn import_bundle_with_saved(
     validate_bundle_rated(bundle, devices, rated_cpu_max_c, rated_gpu_max_c)?;
     // The snapshot is required: without a complete copy of what is there now, an import that goes
     // wrong could not be recovered, so it refuses before writing anything (G10, #632).
-    snapshot(home, "pre-import").map_err(|e| ImportError::Snapshot(e.to_string()))?;
+    snapshot_for_import(home).map_err(|e| ImportError::Snapshot(e.to_string()))?;
 
     // Endpoint ids are machine-specific: an import keeps this machine's
     // current audio_source, whatever the bundle came from (#166).
