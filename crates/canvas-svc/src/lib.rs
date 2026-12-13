@@ -14,6 +14,7 @@ pub mod fans;
 pub mod gpu_fans;
 pub mod hardware;
 pub mod logging;
+mod nvml_load;
 pub mod openrgb;
 pub mod paths;
 pub mod pawnio;

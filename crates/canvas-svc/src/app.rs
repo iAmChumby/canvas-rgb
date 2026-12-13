@@ -231,6 +231,12 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         if l.untrusted_state {
             tracing::error!(path = %safe_start::safe_start_path(home).display(), "safe-start.json is not trusted; reading streak 0 and leaving it alone");
         }
+        if l.blocked_state {
+            tracing::error!(path = %safe_start::safe_start_path(home).display(), "safe-start.json could not be read; running from defaults in memory and leaving it alone");
+        }
+        if let Some(copy) = &l.parked_state {
+            tracing::error!(path = %safe_start::safe_start_path(home).display(), copy = %copy.display(), "safe-start.json could not be used; copied it aside and running from defaults");
+        }
         l
     } else {
         safe_start::Loaded::default()
