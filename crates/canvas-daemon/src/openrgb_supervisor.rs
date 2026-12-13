@@ -566,7 +566,11 @@ async fn current_sizes(
 
 /// Re-reads the device list on a live connection. A saved zone size that the device doesn't
 /// have yet (a device that appeared since connect) is applied, then the list is read again.
-async fn refresh_devices(
+///
+/// Public because the first run applies the sizes it just saved with the same body the
+/// supervisor's 5 s refresh runs (#692): a zone already at its size is skipped and a refused
+/// resize is logged for the next refresh, so the two paths cannot drift.
+pub async fn refresh_devices(
     adapter: &mut dyn DeviceAdapter,
     zone_sizes: &std::collections::BTreeMap<String, std::collections::BTreeMap<u32, u32>>,
 ) -> Result<Vec<DeviceInfo>, String> {
