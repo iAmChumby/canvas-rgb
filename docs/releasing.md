@@ -63,9 +63,10 @@ push and the release workflow runs it before it builds.
 ## Cutting a release
 
 1. Make sure `main` is green in CI.
-2. Refresh the dependency ledger and commit it with the release:
-   `powershell -NoProfile -File tools/generate-dependency-ledger.ps1`.
-3. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`.
+2. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`.
+3. Refresh the dependency ledger and commit it with the release:
+   `powershell -NoProfile -File tools/generate-dependency-ledger.ps1`. Run it after the version is set: the
+   ledger lists the workspace crates with their version.
 4. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.1.1] - YYYY-MM-DD`, add a fresh empty
    `## [Unreleased]` above it, and update the compare links at the bottom.
 5. Commit: `Release: 0.1.1`.

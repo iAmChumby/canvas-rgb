@@ -6,6 +6,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-13
+
 ### Fixed
 
 - Daemon: a first-run setup whose sized ARGB headers and first-run scene cannot be saved is no longer marked done, and the headers are resized only after that save lands, so a failed save leaves the store, the files and the lights agreeing and the next start sizes the headers again, instead of a header that stays dark after the restart with no message. A header the device reports as not resizable is left out of the sizing, and a header already at its saved size is not resized again. (#692)
@@ -577,7 +579,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.3...HEAD
+[0.21.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.20.0...v0.21.0
