@@ -10,6 +10,78 @@ use canvas_proto::pipe::{
     decode, decode_body, decode_len, encode, FrameError, PipeRequest, PipeResponse, MAX_FRAME,
 };
 
+// ------------------------------------------------- an allocation watch for the hostile lengths
+//
+// A 4 GiB prefix is harmless only while nothing sizes work from it. A byte count cannot prove
+// that, so this binary watches the allocator itself: the largest single request made by this
+// thread while a decode runs must stay small. The watch is thread-local because cargo runs the
+// other tests in this binary in parallel, and they allocate freely (one builds a 4 MiB string).
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct Counting;
+
+thread_local! {
+    static WATCHING: Cell<bool> = const { Cell::new(false) };
+    static LARGEST: Cell<usize> = const { Cell::new(0) };
+}
+
+impl Counting {
+    fn note(size: usize) {
+        if WATCHING.try_with(Cell::get).unwrap_or(false) {
+            let _ = LARGEST.try_with(|largest| largest.set(largest.get().max(size)));
+        }
+    }
+}
+
+// The allocator records the request and hands it to the system allocator unchanged: it changes
+// no behaviour, it only counts.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        Self::note(layout.size());
+        System.alloc(layout)
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        Self::note(layout.size());
+        System.alloc_zeroed(layout)
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        Self::note(new_size);
+        System.realloc(ptr, layout, new_size)
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        System.dealloc(ptr, layout)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+struct Watch;
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = WATCHING.try_with(|watching| watching.set(false));
+    }
+}
+
+/// The largest single allocation this thread made while `case` ran.
+fn largest_during(case: impl FnOnce()) -> usize {
+    LARGEST.with(|largest| largest.set(0));
+    WATCHING.with(|watching| watching.set(true));
+    let watch = Watch;
+    case();
+    drop(watch);
+    LARGEST.with(Cell::get)
+}
+
+/// A decode may not ask for a kilobyte of memory more than a small frame needs.
+const ALLOCATION_BOUND: usize = 1024 * 1024;
+
 /// SplitMix64, the generator every fuzz test in this file shares, from a fixed seed.
 struct Rng(u64);
 
@@ -158,6 +230,54 @@ fn a_length_prefix_is_refused_above_the_frame_limit_and_never_sized_from() {
         }
     }
     println!("length prefix cases: {}", 8 + 4 * 1000);
+}
+
+/// The extreme prefixes go through the whole `decode`, not just `decode_len`. Each is refused by
+/// the length rule before the body is read (`pipe.rs:139-143`), and the allocator watch proves no
+/// capacity is taken from the untrusted number first: if `decode` reserved from the prefix ahead
+/// of the limit check, one of these cases asks for gigabytes and this test goes red.
+#[test]
+fn every_extreme_length_prefix_is_refused_without_allocating_for_it() {
+    let mut cases = 0usize;
+    for prefix in [u32::MAX, u32::MAX - 1, MAX_FRAME + 1, MAX_FRAME] {
+        for body in [&b""[..], &b"{}"[..], br#"{"op":"heartbeat"}"#] {
+            let mut frame = prefix.to_le_bytes().to_vec();
+            frame.extend_from_slice(body);
+            let largest = largest_during(|| {
+                let _ = decode::<PipeRequest>(&frame);
+                let _ = decode::<PipeResponse>(&frame);
+            });
+            assert!(
+                largest < ALLOCATION_BOUND,
+                "a {prefix}-byte prefix over {} body bytes made a {largest}-byte allocation",
+                body.len()
+            );
+            let refused = decode::<PipeRequest>(&frame);
+            if prefix > MAX_FRAME {
+                assert!(
+                    matches!(refused, Err(FrameError::TooLarge(len)) if len == prefix),
+                    "prefix {prefix} must be TooLarge, got {refused:?}"
+                );
+            } else {
+                assert!(
+                    matches!(refused, Err(FrameError::Truncated)),
+                    "prefix {prefix} over a short body must be Truncated, got {refused:?}"
+                );
+            }
+            cases += 1;
+        }
+    }
+    // The same lengths through `decode_body` directly: no prefix, so it is a parse error and
+    // never a read of the number.
+    for prefix in [u32::MAX, MAX_FRAME] {
+        let bytes = prefix.to_le_bytes().to_vec();
+        let largest = largest_during(|| {
+            let _ = decode_body::<PipeRequest>(&bytes);
+        });
+        assert!(largest < ALLOCATION_BOUND, "decode_body made a {largest}-byte allocation");
+        cases += 1;
+    }
+    println!("extreme prefix decode cases: {cases}");
 }
 
 #[test]
