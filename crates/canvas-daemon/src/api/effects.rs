@@ -867,19 +867,30 @@ pub fn saved_presets(store: &crate::storage::Store) -> BTreeMap<String, Vec<canv
     store.effects.presets.clone()
 }
 
+/// Past this many UTF-16 units, a final path plus `temp_path`'s overhead can pass Windows'
+/// 260-unit limit, so an os error 3 or 206 there is the length.
+const LONG_PATH_UNITS: usize = 248;
+
 /// The refusal an import's file write gets.
 ///
-/// Windows refuses a path that is too long or not a legal name with `ERROR_INVALID_NAME`
-/// (123), `ERROR_FILENAME_EXCED_RANGE` (206) or `ERROR_PATH_NOT_FOUND` (3, what a path over
-/// `MAX_PATH` answers when long paths are off). That path is the person's file name or
-/// effects folder, not a daemon fault, so those codes are a validation error that states the
-/// path's length and the way out. Any other write failure stays an internal error.
+/// Windows refuses a path that is too long with `ERROR_FILENAME_EXCED_RANGE` (206) or
+/// `ERROR_PATH_NOT_FOUND` (3, what a path over `MAX_PATH` answers when long paths are off),
+/// and an illegal name with `ERROR_INVALID_NAME` (123). Those codes are only the length when
+/// the name or the path is in fact long; on a short legal name the same code is a real write
+/// failure and stays internal. A long path is the person's file name or effects folder, so it
+/// becomes a validation error that states both lengths.
 fn import_write_failure(path: &std::path::Path, e: std::io::Error) -> ApiFailure {
     let length = path.as_os_str().to_string_lossy().encode_utf16().count();
+    let name_length = path
+        .file_name()
+        .map(|name| name.to_string_lossy().encode_utf16().count())
+        .unwrap_or(0);
+    let long = length >= LONG_PATH_UNITS || name_length > crate::user_effects::MAX_FILE_NAME_UNITS;
     match e.raw_os_error() {
-        Some(123) | Some(206) | Some(3) => ApiFailure::validation(format!(
-            "the effect's path cannot be written: it is {length} UTF-16 units, and Windows takes \
-             under 260 without long-path support; give the file a shorter name or move the \
+        Some(123) | Some(206) | Some(3) if long => ApiFailure::validation(format!(
+            "the effect's path cannot be written: the name is {name_length} UTF-16 units and the \
+             full path is {length}; the file system allows 255 per name and Windows takes under \
+             260 per path without long-path support. Give the file a shorter name or move the \
              effects folder (the system said: {e})"
         )),
         _ => ApiFailure::internal(format!("could not write the effect file: {e}")),
@@ -909,8 +920,9 @@ pub async fn import_effect(
     let request: ImportEffect = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
 
-    // The file name is checked before anything else.
-    crate::user_effects::check_file_name(&request.file_name).map_err(ApiFailure::validation)?;
+    // The file name's safety is checked below, once it is known whether the name is new:
+    // a new name gets the new-name length rule, an existing one only the safety rules.
+    // Neither check joins the request to a path before it passes.
 
     if request.html.len() > canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES {
         return Err(ApiFailure::validation(format!(
@@ -926,13 +938,22 @@ pub async fn import_effect(
 
     // The file that is already there, if any. The names are compared without regard to
     // case: on NTFS two names that differ only in case are the same file, and the
-    // clash must be found the same way on every file system.
+    // clash must be found the same way on every file system. The comparison is on the
+    // name alone, so no request text reaches a path.
     let existing = crate::user_effects::existing_file(&app.effects_dir, &request.file_name);
     if existing.is_some() && !request.replace {
         return Err(ApiFailure::conflict(format!(
             "{} is already installed; ask for a replace to overwrite it",
             request.file_name
         )));
+    }
+    // The length rule is for a NEW name only. A file already in the folder may have a
+    // longer name (it imported before the rule), and replacing it must keep working.
+    if existing.is_none() {
+        crate::user_effects::check_new_file_name(&request.file_name)
+            .map_err(ApiFailure::validation)?;
+    } else {
+        crate::user_effects::check_file_name(&request.file_name).map_err(ApiFailure::validation)?;
     }
     // The file that is really written: the one that is there, or the one that is asked
     // for.
@@ -1217,33 +1238,56 @@ mod tests {
     use super::*;
     use canvas_proto::props::PropValue;
 
-    /// The three codes Windows uses for a path it cannot create are a validation error that
-    /// states the path's length; any other write failure is still the daemon's own.
+    /// The three codes Windows uses for a path it cannot create are a validation error only
+    /// when the name or the full path is in fact long; on a short legal name they stay the
+    /// daemon's own error, with the OS text.
     #[test]
-    fn a_path_windows_refuses_is_a_validation_failure_that_names_its_length() {
-        let path = std::path::Path::new("effects").join("a".repeat(220));
-        let units = path.as_os_str().to_string_lossy().encode_utf16().count();
+    fn a_path_windows_refuses_is_a_validation_failure_only_when_it_is_long() {
+        let short = std::path::Path::new("effects").join("short.html");
         for code in [123, 206, 3] {
-            let failure = import_write_failure(&path, std::io::Error::from_raw_os_error(code));
+            let failure = import_write_failure(&short, std::io::Error::from_raw_os_error(code));
             assert_eq!(
                 failure.status,
-                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-                "os error {code}"
-            );
-            assert_eq!(failure.code, canvas_proto::api::error_codes::VALIDATION, "os error {code}");
-            assert!(
-                failure.message.contains(&units.to_string()),
-                "os error {code} names the path length: {}",
-                failure.message
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "os error {code} on a short name"
             );
             assert!(
-                failure.message.contains("260"),
-                "os error {code} names the limit: {}",
+                failure.message.contains("could not write the effect file"),
+                "os error {code} keeps the OS text: {}",
                 failure.message
             );
         }
+
+        // A name over the new-name limit, in a short folder.
+        let long_name = std::path::Path::new("effects").join(format!("{}.html", "a".repeat(224)));
+        // A short name under a folder deep enough that the final path is over 248 units.
+        let long_path = std::path::Path::new("effects")
+            .join("a".repeat(240))
+            .join("short.html");
+        for path in [&long_name, &long_path] {
+            let length = path.as_os_str().to_string_lossy().encode_utf16().count();
+            assert!(length >= LONG_PATH_UNITS || path.file_name().unwrap().len() > 219);
+            for code in [123, 206, 3] {
+                let failure = import_write_failure(path, std::io::Error::from_raw_os_error(code));
+                assert_eq!(
+                    failure.status,
+                    axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                    "os error {code} on a long path"
+                );
+                assert_eq!(
+                    failure.code,
+                    canvas_proto::api::error_codes::VALIDATION,
+                    "os error {code} on a long path"
+                );
+                assert!(
+                    failure.message.contains("260"),
+                    "os error {code} names the limit: {}",
+                    failure.message
+                );
+            }
+        }
         // A real write failure (access denied) stays an internal error.
-        let failure = import_write_failure(&path, std::io::Error::from_raw_os_error(5));
+        let failure = import_write_failure(&short, std::io::Error::from_raw_os_error(5));
         assert_eq!(failure.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(failure.code, canvas_proto::api::error_codes::INTERNAL);
     }

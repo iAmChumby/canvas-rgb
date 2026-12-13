@@ -1103,6 +1103,111 @@ async fn an_effect_path_over_the_windows_path_limit_is_not_a_500() {
     }
 }
 
+/// A 230-unit effect file name: over the new-name limit (219), under the file system's 255.
+fn long_effect_name() -> String {
+    format!("{}.html", "a".repeat(225))
+}
+
+/// The id a `long_effect_name` file carries.
+fn long_effect_id() -> String {
+    format!("html:{}", "a".repeat(225))
+}
+
+/// A temporary home with the router built, for the 230-unit existing-file tests.
+struct LongHome {
+    _tree: TempTree,
+    _env: HomeEnv,
+    home: PathBuf,
+    router: axum::Router,
+}
+
+impl LongHome {
+    fn new() -> Self {
+        let tree = TempTree::new();
+        let home = tree.home();
+        std::fs::create_dir_all(&home).expect("the temporary home is created");
+        let env = HomeEnv::set(&home);
+        let (router, _app, _quit_rx) = build(&home);
+        Self { _tree: tree, _env: env, home, router }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.home.join("effects").join(name)
+    }
+}
+
+/// A 230-unit effect that imported before the length rule still deletes.
+#[tokio::test]
+async fn deleting_an_existing_long_named_effect_succeeds() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let h = LongHome::new();
+    let path = h.path(&long_effect_name());
+    std::fs::write(&path, "existing").expect("the existing file is written");
+    let uri = routes::EFFECT.replace("{id}", &pct(&long_effect_id()));
+    let answer = perform(&h.router, request("DELETE", &uri, None)).await;
+    assert_eq!(answer.status, Some(StatusCode::OK), "{}", body_text(&answer.body));
+    assert!(!path.exists(), "the file is gone");
+}
+
+/// A 230-unit effect that imported before the length rule still opens in the editor, including
+/// the fallback for a file that does not parse.
+#[tokio::test]
+async fn the_editor_opens_an_existing_long_named_effect_that_does_not_parse() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let h = LongHome::new();
+    let path = h.path(&long_effect_name());
+    let uri = routes::EFFECT_SOURCE.replace("{id}", &pct(&long_effect_id()));
+    let original = "<html><body>existing</body></html>";
+    std::fs::write(&path, original).expect("the existing file is written");
+    let answer = perform(&h.router, request("GET", &uri, None)).await;
+    assert_eq!(answer.status, Some(StatusCode::OK), "{}", body_text(&answer.body));
+    let source: serde_json::Value = serde_json::from_slice(&answer.body).expect("json");
+    assert_eq!(source["source"], original);
+
+    // It does not parse: the fallback still returns the raw text so the person can fix it.
+    let broken = "<html><body>broken";
+    std::fs::write(&path, broken).expect("the broken file is written");
+    let answer = perform(&h.router, request("GET", &uri, None)).await;
+    assert_eq!(answer.status, Some(StatusCode::OK), "{}", body_text(&answer.body));
+    let source: serde_json::Value = serde_json::from_slice(&answer.body).expect("json");
+    assert_eq!(source["source"], broken);
+}
+
+/// Import with replace over a 230-unit existing file still works: its temp name fits.
+#[tokio::test]
+async fn import_with_replace_over_an_existing_long_named_effect_succeeds() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let h = LongHome::new();
+    let path = h.path(&long_effect_name());
+    std::fs::write(&path, "old").expect("the existing file is written");
+    let replaced = "<html><body>replaced</body></html>";
+    let body = serde_json::json!({ "file_name": long_effect_name(), "html": replaced, "replace": true });
+    let answer =
+        perform(&h.router, request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string())))).await;
+    assert_eq!(answer.status, Some(StatusCode::OK), "{}", body_text(&answer.body));
+    assert_eq!(std::fs::read_to_string(&path).expect("the file is on disk"), replaced);
+}
+
+/// A NEW import of a 230-unit name is still refused, and states the new-name limit.
+#[tokio::test]
+async fn a_new_import_of_a_long_name_is_still_refused() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let h = LongHome::new();
+    let body = serde_json::json!({ "file_name": long_effect_name(), "html": "<html></html>", "replace": false });
+    let answer =
+        perform(&h.router, request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string())))).await;
+    assert_eq!(
+        answer.status,
+        Some(StatusCode::UNPROCESSABLE_ENTITY),
+        "{}",
+        body_text(&answer.body)
+    );
+    let text = String::from_utf8_lossy(&answer.body);
+    assert!(text.contains("too long"), "{text}");
+    assert!(text.contains(&canvas_daemon::user_effects::MAX_FILE_NAME_UNITS.to_string()), "{text}");
+    assert!(!h.path(&long_effect_name()).exists(), "nothing is written for it");
+}
+
 /// The table above covers every method registration in the router. A route added without a row
 /// fails here, so it cannot be added without fuzz coverage.
 #[test]

@@ -906,14 +906,16 @@ const fn decimal_digits(mut n: u64) -> usize {
 const TEMP_NAME_OVERHEAD_UNITS: usize =
     1 + ".tmp".len() + decimal_digits(u32::MAX as u64) + 1 + decimal_digits(u64::MAX);
 
-/// The longest file name an import accepts, in UTF-16 units, the unit NTFS counts.
+/// The longest file name a NEW effect may take, in UTF-16 units, the unit NTFS counts.
 ///
-/// The write goes through a temp file named `.{name}.tmp{pid}-{counter}`, so the temp
-/// name is the longest component the write makes. This is [`MAX_COMPONENT_UNITS`] less
-/// [`TEMP_NAME_OVERHEAD_UNITS`], so every accepted name has a valid temp name for every
-/// process id and counter. The final name is shorter than the temp name, so it fits too.
-/// The full path can still be over Windows' 260-unit limit in a deep effects folder; the
-/// import route answers that case with a validation error as well.
+/// This is a rule for new names only: a file already in the folder may have a longer name
+/// (up to the file system's component limit) and must still open, play and delete. The
+/// write goes through a temp file named `.{name}.tmp{pid}-{counter}`, so the temp name is
+/// the longest component a new write makes. This is [`MAX_COMPONENT_UNITS`] less
+/// [`TEMP_NAME_OVERHEAD_UNITS`], so every accepted new name has a valid temp name for
+/// every process id and counter. The final name is shorter than the temp name, so it fits
+/// too. The full path can still be over Windows' 260-unit limit in a deep effects folder;
+/// the import route answers that case with a validation error as well.
 pub const MAX_FILE_NAME_UNITS: usize = MAX_COMPONENT_UNITS - TEMP_NAME_OVERHEAD_UNITS;
 
 /// True when `base` is one of the names Windows reserves, ignoring ASCII case. The caller passes
@@ -925,12 +927,14 @@ pub fn is_reserved_name(base: &str) -> bool {
     RESERVED_NAMES.contains(&base.to_ascii_lowercase().as_str())
 }
 
-/// Checks a file name for an effect and returns the id the file will carry.
+/// Checks a file name for an effect and returns the id the file carries.
 ///
-/// The name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
-/// `.html`. A folder, a `..`, a reserved Windows name, a name that would carry a
-/// built-in effect's id, and a name over [`MAX_FILE_NAME_UNITS`] are all refused. The
-/// error message says why.
+/// This is the safety check every route uses, for a new name and for a file that is already
+/// there: the name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
+/// `.html`. A folder, a `..`, a reserved Windows name and a name that would carry a
+/// built-in effect's id are all refused. Length is not checked here: an existing file may
+/// be longer than a new name may be, and it must still open, play and delete. Use
+/// [`check_new_file_name`] where a name is created.
 pub fn check_file_name(file_name: &str) -> Result<String, String> {
     let trimmed = file_name.trim();
     if trimmed.is_empty() {
@@ -938,16 +942,6 @@ pub fn check_file_name(file_name: &str) -> Result<String, String> {
     }
     if trimmed != file_name {
         return Err(format!("{file_name:?} has a space at either end"));
-    }
-    // The length is checked before the characters, in the units the file system stores:
-    // a name over the limit is too long whatever characters it holds.
-    let units = trimmed.encode_utf16().count();
-    if units > MAX_FILE_NAME_UNITS {
-        return Err(format!(
-            "the file name is too long: {units} UTF-16 units; the limit is {MAX_FILE_NAME_UNITS}. \
-             The file system allows {MAX_COMPONENT_UNITS} per file name, and an import writes \
-             through a temporary name longer than the file's"
-        ));
     }
     for c in trimmed.chars() {
         if !(c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.') {
@@ -980,6 +974,26 @@ pub fn check_file_name(file_name: &str) -> Result<String, String> {
         ));
     }
     Ok(format!("{USER_EFFECT_PREFIX}{stem}"))
+}
+
+/// Checks a file name for an effect that does not exist yet, and returns the id it will carry.
+///
+/// This is the length rule a NEW name must keep, [`MAX_FILE_NAME_UNITS`] UTF-16 units measured
+/// in the units the file system stores, plus [`check_file_name`]. The length is measured first,
+/// so a name over the limit says so whatever characters it holds. Use it only where a name is
+/// created (a first import, Save as, a rename or duplicate target). A route that addresses a
+/// file already in the folder uses [`check_file_name`] alone, so an existing file with a longer
+/// name still opens and deletes.
+pub fn check_new_file_name(file_name: &str) -> Result<String, String> {
+    let units = file_name.encode_utf16().count();
+    if units > MAX_FILE_NAME_UNITS {
+        return Err(format!(
+            "the file name is too long: {units} UTF-16 units; the limit for a new effect is \
+             {MAX_FILE_NAME_UNITS}. The file system allows {MAX_COMPONENT_UNITS} per file name, \
+             and an import writes through a temporary name longer than the file's"
+        ));
+    }
+    check_file_name(file_name)
 }
 
 /// The file in `dir` whose name is `file_name`, compared without regard to case.
@@ -1849,7 +1863,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_name_at_the_length_limit_is_accepted_and_one_more_is_refused() {
+    fn a_new_file_name_at_the_length_limit_is_accepted_and_one_more_is_refused() {
         // The write goes through `.{name}.tmp{pid}-{counter}`, so the temp name is the
         // longest component the write can make. The file system allows 255 UTF-16 units in
         // one name; the limit leaves room for the widest process id (`u32`) and counter
@@ -1864,32 +1878,36 @@ mod tests {
         let longest = format!("{}.html", "a".repeat(limit - ".html".len()));
         assert_eq!(longest.encode_utf16().count(), limit);
         assert_eq!(
-            check_file_name(&longest).unwrap(),
+            check_new_file_name(&longest).unwrap(),
             format!("html:{}", &longest[..limit - ".html".len()])
         );
 
         let one_more = format!("{}.html", "a".repeat(limit - ".html".len() + 1));
-        let error = check_file_name(&one_more).expect_err("one unit over the limit is refused");
+        let error =
+            check_new_file_name(&one_more).expect_err("one unit over the new-name limit is refused");
         assert!(error.contains("too long"), "the error says the name is too long: {error}");
         assert!(error.contains(&limit.to_string()), "the error states the limit: {error}");
+        // The safety check every route uses still accepts it: an existing file with this
+        // name must open and delete.
+        assert!(check_file_name(&one_more).is_ok(), "the safety check has no length rule");
     }
 
     #[test]
     fn a_multi_byte_file_name_is_measured_in_utf16_units() {
         // NTFS stores at most 255 UTF-16 units in one name. 110 emoji are 110 chars and 440
-        // bytes, but 220 UTF-16 units, so the length rule, not the character rule, refuses
-        // them: a limit counted in chars or bytes would judge this name wrong.
+        // bytes, but 220 UTF-16 units, so the new-name length rule, not the character rule,
+        // refuses them: a limit counted in chars or bytes would judge this name wrong.
         let name = format!("{}.html", "\u{1f600}".repeat(110));
         assert_eq!(name.chars().count(), 115);
         assert_eq!(name.encode_utf16().count(), 225);
-        let error = check_file_name(&name).expect_err("over the limit in UTF-16 units");
+        let error = check_new_file_name(&name).expect_err("over the limit in UTF-16 units");
         assert!(error.contains("too long"), "the error says the name is too long: {error}");
 
         // 100 emoji are 205 UTF-16 units, inside the limit: the name is refused for its
         // characters alone, not for its length.
         let inside = format!("{}.html", "\u{1f600}".repeat(100));
         assert_eq!(inside.encode_utf16().count(), 205);
-        let error = check_file_name(&inside).expect_err("only ASCII characters are allowed");
+        let error = check_new_file_name(&inside).expect_err("only ASCII characters are allowed");
         assert!(!error.contains("too long"), "the length is not the reason: {error}");
     }
 
