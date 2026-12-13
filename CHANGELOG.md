@@ -8,6 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
+- Daemon: a chain commit now writes its setup's restore record and its intent as one set, so a failed write leaves the record the setup wrote and no new intent, instead of a new intent beside a record the set could not replace. (#681)
 - Daemon: deleting a light, deleting a saved pattern or stack with its presets and favourite, and recovering the files of an interrupted chain setup now write every file they change as one set, so a failed write leaves the previous files in place instead of a scene, preset or favourite that names something that is gone. (#681)
 - Peripherals: saving Read or Change is limited to a 256-byte device id and 128 saved devices, so a script with the API token can no longer grow `peripherals.json` until the daemon cannot read it and every saved mouse and controller permission is ignored; a file that already holds more entries or a longer id still loads, and each of its devices can still be changed and switched off. (#684)
 - Daemon: two config imports in the same second now keep separate pre-import snapshots; the second no longer reuses or deletes the first, so both recoveries stay available. (#632)

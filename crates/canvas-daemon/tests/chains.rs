@@ -1429,6 +1429,242 @@ async fn a_failed_store_write_resizes_back_and_leaves_the_files() {
     assert_eq!(zone_parts(&read_lights(&rig.home), 0).len(), 7);
 }
 
+/// #681: the commit writes the setup's restore record and its intent as one set. Failing the
+/// intent leaves the record the setup wrote and no intent; failing the restore is seen too, so
+/// the commit changes nothing. On the old code the commit wrote only the intent, so the second
+/// failure was invisible and the commit completed over a record it could not write.
+#[tokio::test]
+async fn a_commit_that_cannot_write_its_records_changes_nothing() {
+    let rig = rig("commit-records-set", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    save_rig_files(&rig).await;
+    let lights_before = std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json");
+    let scenes_before = std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json");
+    let zones_before = std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json");
+    let setup = started(&rig, 0).await;
+    assert!(wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(300)).await);
+    let restore_before =
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record");
+    let gate = canvas_daemon::storage::write_gate_in(&rig.home);
+
+    // The second file of the pair: the commit's new intent.
+    gate.fail_write_of(rig.home.join(CHAIN_INTENT_FILE));
+    let (status, body) = commit(&rig, 0, &setup.session, &seven_parts()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record"),
+        restore_before,
+        "the restore record holds the bytes the setup wrote"
+    );
+    assert!(
+        !rig.home.join(CHAIN_INTENT_FILE).exists(),
+        "no intent exists after the failed second write"
+    );
+    assert_eq!(std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json"), lights_before);
+    assert_eq!(std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json"), scenes_before);
+    assert_eq!(std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json"), zones_before);
+
+    // The first file of the pair: the commit publishes the setup's record with the intent.
+    gate.fail_write_of(rig.home.join(CHAIN_RESTORE_FILE));
+    let (status, body) = commit(&rig, 0, &setup.session, &seven_parts()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record"),
+        restore_before,
+        "the restore record is as the setup wrote it"
+    );
+    assert!(
+        !rig.home.join(CHAIN_INTENT_FILE).exists(),
+        "no intent exists after the failed first write"
+    );
+    assert_eq!(std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json"), lights_before);
+    assert_eq!(std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json"), scenes_before);
+    assert_eq!(std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json"), zones_before);
+    assert_eq!(rig.server.zone_leds(0, 0), Some(300), "the header is still raised for the setup");
+    assert_eq!(
+        rig.app.identify.setup_session().as_deref(),
+        Some(setup.session.as_str()),
+        "the session stays open for a retry"
+    );
+}
+
+/// #681: a commit that succeeds leaves no record, and the three files hold exactly what the
+/// stores hold, byte for byte the way main's commit wrote them. The commit's first rename (the
+/// setup's restore record in the set) rewrites the bytes that were already there, so a stop
+/// between the set's two renames leaves main's "restore record only" state.
+#[tokio::test]
+async fn a_commit_writes_what_the_stores_hold_and_leaves_no_records() {
+    let rig = rig("commit-records-ok", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    save_rig_files(&rig).await;
+    let setup = started(&rig, 0).await;
+    assert!(wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(300)).await);
+    let restore_before =
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the setup's restore record");
+
+    // Hold the commit's resize reply: the set has written both records and the cleanup has not
+    // run yet, so the restore record the set wrote can be read and compared.
+    let held_before = rig.server.held_replies();
+    rig.server.hold_replies(true);
+    let router = rig.router.clone();
+    let path = commit_path(0);
+    let body = serde_json::to_string(&SetupCommit {
+        session: setup.session.clone(),
+        parts: seven_parts(),
+    })
+    .expect("a commit body");
+    let pending =
+        tokio::spawn(async move { router.oneshot(request("POST", &path, Some(&body))).await });
+    assert!(
+        wait_until(Duration::from_secs(30), || rig.home.join(CHAIN_INTENT_FILE).exists()).await,
+        "the commit never wrote its intent"
+    );
+    assert!(
+        wait_until(Duration::from_secs(30), || rig.server.held_replies() > held_before).await,
+        "the commit never waited on the device, so its records could not be read before the cleanup"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record"),
+        restore_before,
+        "the commit rewrites the setup's restore record byte for byte"
+    );
+    rig.server.hold_replies(false);
+    rig.server.release_replies();
+    let response = tokio::time::timeout(Duration::from_secs(60), pending)
+        .await
+        .expect("the commit answers")
+        .expect("the request task ends")
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body reads");
+    let answer: SetupCommitted = serde_json::from_slice(&bytes).expect("a commit answer");
+    assert_eq!(answer.final_leds, FINAL);
+
+    assert!(!rig.home.join(CHAIN_RESTORE_FILE).exists(), "the restore record is deleted");
+    assert!(!rig.home.join(CHAIN_INTENT_FILE).exists(), "the intent record is deleted");
+    let store = rig.app.store.read().await;
+    assert_eq!(
+        std::fs::read(rig.home.join(LIGHTS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.lights).unwrap(),
+        "lights.json is the store's lights file"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(SCENES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.scenes).unwrap(),
+        "scenes.json is the store's scenes file"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(ZONES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.zones).unwrap(),
+        "zones.json is the store's zones file"
+    );
+}
+
+/// #681 review: after a successful commit, a restore record that cannot be deleted is left the
+/// way main left it: the intent is deleted, the restore record stays, and the commit answers what
+/// it answered before. A start-up replay then puts only the header back and leaves the three
+/// files the commit wrote byte for byte.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_restore_record_that_cannot_be_deleted_after_a_commit_leaves_the_files_alone() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let rig = rig("commit-records-held", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    save_rig_files(&rig).await;
+    let setup = started(&rig, 0).await;
+    assert!(wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(300)).await);
+    let restore_before =
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the setup's restore record");
+
+    // Hold the commit's resize reply: the set has written its records and the cleanup has not
+    // run, so the restore record can be held open for the rest of the commit.
+    let held_before = rig.server.held_replies();
+    rig.server.hold_replies(true);
+    let router = rig.router.clone();
+    let path = commit_path(0);
+    let body = serde_json::to_string(&SetupCommit {
+        session: setup.session.clone(),
+        parts: seven_parts(),
+    })
+    .expect("a commit body");
+    let pending =
+        tokio::spawn(async move { router.oneshot(request("POST", &path, Some(&body))).await });
+    assert!(
+        wait_until(Duration::from_secs(30), || rig.home.join(CHAIN_INTENT_FILE).exists()).await,
+        "the commit never wrote its intent"
+    );
+    assert!(
+        wait_until(Duration::from_secs(30), || rig.server.held_replies() > held_before).await,
+        "the commit never waited on the device, so its records could not be held before the cleanup"
+    );
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(rig.home.join(CHAIN_RESTORE_FILE))
+        .expect("the restore record is held");
+
+    rig.server.hold_replies(false);
+    rig.server.release_replies();
+    let response = tokio::time::timeout(Duration::from_secs(60), pending)
+        .await
+        .expect("the commit answers")
+        .expect("the request task ends")
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body reads");
+    let answer: SetupCommitted = serde_json::from_slice(&bytes).expect("a commit answer");
+    assert_eq!(answer.final_leds, FINAL);
+    assert_eq!(answer.lights.len(), 7, "the commit's answer names its seven parts");
+
+    assert!(
+        !rig.home.join(CHAIN_INTENT_FILE).exists(),
+        "the intent is deleted, as main did"
+    );
+    assert!(
+        rig.home.join(CHAIN_RESTORE_FILE).exists(),
+        "the restore record that could not be deleted stays"
+    );
+    drop(held);
+    assert_eq!(
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record stays"),
+        restore_before,
+        "the restore record keeps the setup's bytes"
+    );
+
+    let lights_after = std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json");
+    let scenes_after = std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json");
+    let zones_after = std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json");
+
+    // The next start's replay finds only the restore record: main's start-up puts the header
+    // back and keeps the files the commit wrote.
+    canvas_daemon::api::chains::replay_leftovers(&rig.app).await;
+    assert!(
+        wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(EARLIER)).await,
+        "the replay never put the header back: {:?}",
+        rig.server.zone_leds(0, 0)
+    );
+    assert!(!rig.home.join(CHAIN_RESTORE_FILE).exists(), "the replay deletes the record");
+    assert_eq!(
+        std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json"),
+        lights_after,
+        "lights.json is exactly what the commit wrote"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json"),
+        scenes_after,
+        "scenes.json is exactly what the commit wrote"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json"),
+        zones_after,
+        "zones.json is exactly what the commit wrote"
+    );
+}
+
 /// When the rollback itself fails, both records stay for the next start to replay; nothing here
 /// pretends the rollback happened.
 #[tokio::test]

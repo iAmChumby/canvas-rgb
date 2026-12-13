@@ -317,11 +317,12 @@ async fn cancel_the_setup(
 /// final length, all or nothing.
 ///
 /// The order is the spec's "Commit order": check the session, take the scene order and the draft
-/// gate, and plan (422 when the rows break a rule); snapshot the three files and write the intent
-/// that names the snapshot; resize to the parts' sum (the second and last resize of the setup);
-/// write `scenes.json`, `lights.json` and `zones.json` in one store call; re-discover, put the
-/// sizes the supervisor reads in step, drop the hold, end the session, delete both records, and
-/// put the scene on the new parts unless a takeover holds the lights.
+/// gate, and plan (422 when the rows break a rule); snapshot the three files and write the setup's
+/// restore record and the intent that names the snapshot as one set (#681); resize to the parts'
+/// sum (the second and last resize of the setup); write `scenes.json`, `lights.json` and
+/// `zones.json` in one store call; re-discover, put the sizes the supervisor reads in step, drop
+/// the hold, end the session, delete both records, and put the scene on the new parts unless a
+/// takeover holds the lights.
 ///
 /// The failure rules are the spec's: a resize the device refuses changes nothing, puts the header
 /// back and keeps the session (hold, record, gate session) for a retry, and the answer carries the
@@ -451,9 +452,12 @@ async fn commit_the_setup(
         final_leds: plan.final_leds,
         snapshot,
     };
-    if let Err(e) = crate::chain_records::write_intent_async(&home, &intent).await {
+    // The setup's restore record and the commit's intent are one set (#681): a failed write
+    // leaves the record the setup wrote and no intent, never a new intent beside another setup's
+    // restore record.
+    if let Err(e) = crate::chain_records::write_records_async(&home, &restore, &intent).await {
         return Err(ApiFailure::internal(format!(
-            "could not write the commit's intent record: {e}"
+            "could not write the commit's records: {e}"
         )));
     }
 
