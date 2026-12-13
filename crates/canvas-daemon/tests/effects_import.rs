@@ -216,6 +216,38 @@ async fn an_imported_effect_lands_in_the_folder_and_in_the_library() {
     assert_eq!(built.schema().id, "html:spark");
 }
 
+/// #681: the import route writes one file, the effect, and never `effects.json`. There is no
+/// file-then-favourite pair on this path to make a set. This pins that: if an import ever starts
+/// writing the favourite, it meets this test as a failed request and has to write both as one
+/// set.
+#[tokio::test]
+async fn an_import_writes_only_the_effect_file_and_never_effects_json() {
+    let (router, _app, home, folder) = build();
+    let effects_path = home.path.join(canvas_proto::config::EFFECTS_FILE);
+    assert!(!effects_path.exists(), "the store starts with no effects.json on disk");
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    gate.fail_write_of(effects_path.clone());
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "POST",
+            routes::EFFECTS_IMPORT,
+            &import_body("spark.html", VALID, false),
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(folder.join("spark.html").exists(), "the effect file is written");
+    assert!(
+        !effects_path.exists(),
+        "the import wrote effects.json; a favourite must land with the file as one set"
+    );
+    // The armed failure is still there: spend it here so it cannot meet a later write in a test
+    // that reuses this folder.
+    let _ = canvas_daemon::storage::write_atomic(&effects_path, b"{}");
+}
+
 #[tokio::test]
 async fn a_file_name_with_a_separator_is_refused() {
     let (router, _app, _home, folder) = build();

@@ -1429,6 +1429,97 @@ async fn a_failed_store_write_resizes_back_and_leaves_the_files() {
     assert_eq!(zone_parts(&read_lights(&rig.home), 0).len(), 7);
 }
 
+/// #681: the commit writes the setup's restore record and its intent as one set. Failing the
+/// intent leaves the record the setup wrote and no intent; failing the restore is seen too, so
+/// the commit changes nothing. On the old code the commit wrote only the intent, so the second
+/// failure was invisible and the commit completed over a record it could not write.
+#[tokio::test]
+async fn a_commit_that_cannot_write_its_records_changes_nothing() {
+    let rig = rig("commit-records-set", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    save_rig_files(&rig).await;
+    let lights_before = std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json");
+    let scenes_before = std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json");
+    let zones_before = std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json");
+    let setup = started(&rig, 0).await;
+    assert!(wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(300)).await);
+    let restore_before =
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record");
+    let gate = canvas_daemon::storage::write_gate_in(&rig.home);
+
+    // The second file of the pair: the commit's new intent.
+    gate.fail_write_of(rig.home.join(CHAIN_INTENT_FILE));
+    let (status, body) = commit(&rig, 0, &setup.session, &seven_parts()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record"),
+        restore_before,
+        "the restore record holds the bytes the setup wrote"
+    );
+    assert!(
+        !rig.home.join(CHAIN_INTENT_FILE).exists(),
+        "no intent exists after the failed second write"
+    );
+    assert_eq!(std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json"), lights_before);
+    assert_eq!(std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json"), scenes_before);
+    assert_eq!(std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json"), zones_before);
+
+    // The first file of the pair: the commit publishes the setup's record with the intent.
+    gate.fail_write_of(rig.home.join(CHAIN_RESTORE_FILE));
+    let (status, body) = commit(&rig, 0, &setup.session, &seven_parts()).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        std::fs::read(rig.home.join(CHAIN_RESTORE_FILE)).expect("the restore record"),
+        restore_before,
+        "the restore record is as the setup wrote it"
+    );
+    assert!(
+        !rig.home.join(CHAIN_INTENT_FILE).exists(),
+        "no intent exists after the failed first write"
+    );
+    assert_eq!(std::fs::read(rig.home.join(LIGHTS_FILE)).expect("lights.json"), lights_before);
+    assert_eq!(std::fs::read(rig.home.join(SCENES_FILE)).expect("scenes.json"), scenes_before);
+    assert_eq!(std::fs::read(rig.home.join(ZONES_FILE)).expect("zones.json"), zones_before);
+    assert_eq!(rig.server.zone_leds(0, 0), Some(300), "the header is still raised for the setup");
+    assert_eq!(
+        rig.app.identify.setup_session().as_deref(),
+        Some(setup.session.as_str()),
+        "the session stays open for a retry"
+    );
+}
+
+/// #681: a commit that succeeds settles both records and leaves the three files the stores hold,
+/// byte for byte the way main's commit wrote them.
+#[tokio::test]
+async fn a_commit_writes_what_the_stores_hold_and_settles_both_records() {
+    let rig = rig("commit-records-ok", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    save_rig_files(&rig).await;
+    let setup = started(&rig, 0).await;
+    assert!(wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(300)).await);
+
+    let answer = committed(&rig, 0, &setup.session, &seven_parts()).await;
+    assert_eq!(answer.final_leds, FINAL);
+    assert!(!rig.home.join(CHAIN_RESTORE_FILE).exists(), "the restore record is settled");
+    assert!(!rig.home.join(CHAIN_INTENT_FILE).exists(), "the intent record is settled");
+    let store = rig.app.store.read().await;
+    assert_eq!(
+        std::fs::read(rig.home.join(LIGHTS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.lights).unwrap(),
+        "lights.json is the store's lights file"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(SCENES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.scenes).unwrap(),
+        "scenes.json is the store's scenes file"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(ZONES_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.zones).unwrap(),
+        "zones.json is the store's zones file"
+    );
+}
+
 /// When the rollback itself fails, both records stay for the next start to replay; nothing here
 /// pretends the rollback happened.
 #[tokio::test]
