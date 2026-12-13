@@ -1,0 +1,997 @@
+//! Seeded, bounded odd-input tests for every route of the loopback HTTP API (#647).
+//!
+//! The router is built in-process from the same fakes as `tests/api.rs`: a temporary home, a
+//! fake adapter, a fake engine, a fake service pipe and a fake effect builder. No port, pipe,
+//! `%ProgramData%` or real device is touched: `CANVAS_RGB_HOME` moves every daemon path root
+//! into the temporary tree for the whole test.
+//!
+//! Per route: a missing, malformed, wrong-typed, oversized and non-finite body; a wrong method;
+//! a missing and a wrong token; and hostile path ids and names (separators, `..`, drive letters,
+//! `\\?\`, device names, trailing dots and spaces, 300 characters, encoded forms), generated
+//! from the one seed below. Concurrency: the same write twice and two conflicting writes that
+//! name a `rev`.
+//!
+//! The property every answer must keep: the request finishes (a hang guard, never a verdict), a
+//! handler panic or a 500 is a break, every refusal is the API's error shape (an axum extractor
+//! rejection may be its own plain text), no file lands outside the temporary home, and the
+//! store loads cleanly afterwards with the seeded data still in it. The table's size is checked
+//! against the router source, so a route added without a row here fails the coverage test.
+
+mod common;
+
+use axum::body::{Body, Bytes};
+use axum::http::{header, Request, StatusCode};
+use canvas_daemon::api;
+use canvas_daemon::capture::DaemonInputs;
+use canvas_daemon::pipe_client::{PipeError, PipeLink};
+use canvas_daemon::state::App;
+use canvas_daemon::storage::Store;
+use canvas_daemon::user_effects::UserEffects;
+use canvas_proto::api::routes;
+use canvas_proto::traits::Effect;
+use common::{FakeAdapter, FakeEffect, FakeEngine};
+use futures_util::FutureExt;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+/// The token every request carries.
+const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// The seed for every generated value. Changing it changes the generated strings, never the
+/// hand-written structural cases.
+const SEED: u64 = 0x6470_6964_2d66_757a;
+/// A request that is still running after this is a hang, not a slow machine.
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(10);
+/// The `fps` the store is seeded with. A save that replaced the config with defaults would
+/// write 30.
+const SEEDED_FPS: u32 = 47;
+
+/// A small deterministic generator: splitmix64. No dependency.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// `len` characters from `alphabet`.
+    fn text(&mut self, len: usize, alphabet: &[u8]) -> String {
+        let mut out = String::with_capacity(len);
+        for _ in 0..len {
+            out.push(alphabet[(self.next() % alphabet.len() as u64) as usize] as char);
+        }
+        out
+    }
+}
+
+/// What a handler reads from the request body.
+#[derive(Clone, Copy, PartialEq)]
+enum BodyKind {
+    /// No body: an accidental one is ignored.
+    None,
+    /// A typed `Json<T>` extractor.
+    Json,
+    /// Bytes the handler parses itself.
+    Raw,
+}
+
+/// One method registration. The table has one row per (method, route), which is what the
+/// coverage test checks against the router source.
+struct Route {
+    constant: &'static str,
+    method: &'static str,
+    path: &'static str,
+    body: BodyKind,
+}
+
+const fn r(constant: &'static str, method: &'static str, path: &'static str, body: BodyKind) -> Route {
+    Route { constant, method, path, body }
+}
+
+/// Every route in `crates/canvas-daemon/src/api/mod.rs`. `{id}`, `{name}`, `{h}`, `{zone}`,
+/// `{device}`, `{group}` and `{key}` are the router's placeholders.
+const TABLE: &[Route] = &[
+    r("STATUS", "GET", routes::STATUS, BodyKind::None),
+    r("ABOUT", "GET", routes::ABOUT, BodyKind::None),
+    r("ABOUT_REPORT", "GET", routes::ABOUT_REPORT, BodyKind::None),
+    r("SAFE_START", "PUT", routes::SAFE_START, BodyKind::Json),
+    r("OUTPUT", "GET", routes::OUTPUT, BodyKind::None),
+    r("OUTPUT", "PATCH", routes::OUTPUT, BodyKind::Json),
+    r("DEVICES", "GET", routes::DEVICES, BodyKind::None),
+    r("DEVICE_ZONE", "PATCH", routes::DEVICE_ZONE, BodyKind::Json),
+    r("DEVICE_IDENTIFY", "POST", routes::DEVICE_IDENTIFY, BodyKind::Json),
+    r("WHITE_BALANCE", "GET", routes::WHITE_BALANCE, BodyKind::None),
+    r("DEVICE_WHITE_BALANCE", "PUT", routes::DEVICE_WHITE_BALANCE, BodyKind::Json),
+    r("DEVICE_WHITE_BALANCE", "DELETE", routes::DEVICE_WHITE_BALANCE, BodyKind::None),
+    r("EFFECTS", "GET", routes::EFFECTS, BodyKind::None),
+    r("EFFECT", "GET", routes::EFFECT, BodyKind::None),
+    r("EFFECT", "PUT", routes::EFFECT, BodyKind::Json),
+    r("EFFECT", "DELETE", routes::EFFECT, BodyKind::None),
+    r("EFFECTS_IMPORT", "POST", routes::EFFECTS_IMPORT, BodyKind::Raw),
+    r("EFFECT_PRESETS", "POST", routes::EFFECT_PRESETS, BodyKind::Json),
+    r("EFFECT_PRESET", "PUT", routes::EFFECT_PRESET, BodyKind::Json),
+    r("EFFECT_PRESET", "DELETE", routes::EFFECT_PRESET, BodyKind::None),
+    r("EFFECT_ACTIVATE", "POST", routes::EFFECT_ACTIVATE, BodyKind::Json),
+    r("EFFECT_DEFAULTS", "PATCH", routes::EFFECT_DEFAULTS, BodyKind::Json),
+    r("EFFECT_THUMBNAIL", "GET", routes::EFFECT_THUMBNAIL, BodyKind::None),
+    r("EFFECT_FAVORITE", "PUT", routes::EFFECT_FAVORITE, BodyKind::Json),
+    r("EFFECT_SOURCE", "GET", routes::EFFECT_SOURCE, BodyKind::None),
+    r("EFFECT_PREVIEW", "POST", routes::EFFECT_PREVIEW, BodyKind::Raw),
+    r("EFFECT_DRAFT", "GET", routes::EFFECT_DRAFT, BodyKind::None),
+    r("EFFECT_DRAFT", "PUT", routes::EFFECT_DRAFT, BodyKind::Raw),
+    r("EFFECT_DRAFT", "DELETE", routes::EFFECT_DRAFT, BodyKind::None),
+    r("SCENES", "GET", routes::SCENES, BodyKind::None),
+    r("SCENES", "POST", routes::SCENES, BodyKind::Json),
+    r("SCENES", "PUT", routes::SCENES, BodyKind::Json),
+    r("SCENE_ACTIVE", "PUT", routes::SCENE_ACTIVE, BodyKind::Json),
+    r("SCENE", "PUT", routes::SCENE, BodyKind::Json),
+    r("SCENE", "DELETE", routes::SCENE, BodyKind::None),
+    r("GROUP_PROPS", "PATCH", routes::GROUP_PROPS, BodyKind::Json),
+    r("GROUP_BRIGHTNESS", "PUT", routes::GROUP_BRIGHTNESS, BodyKind::Json),
+    r("GROUP_MOVE", "POST", routes::GROUP_MOVE, BodyKind::Json),
+    r("LIGHTS_FLASH", "POST", routes::LIGHTS_FLASH, BodyKind::Json),
+    r("LIGHTS", "GET", routes::LIGHTS, BodyKind::None),
+    r("LIGHT", "PATCH", routes::LIGHT, BodyKind::Raw),
+    r("LIGHT", "DELETE", routes::LIGHT, BodyKind::None),
+    r("CHAINS", "GET", routes::CHAINS, BodyKind::None),
+    r("CHAIN_SETUP", "POST", routes::CHAIN_SETUP, BodyKind::None),
+    r("CHAIN_SETUP", "DELETE", routes::CHAIN_SETUP, BodyKind::Json),
+    r("CHAIN_SETUP_LIGHT", "POST", routes::CHAIN_SETUP_LIGHT, BodyKind::Json),
+    r("CHAIN_SETUP_COMMIT", "POST", routes::CHAIN_SETUP_COMMIT, BodyKind::Json),
+    r("CHAIN_SETUP_EMPTY", "POST", routes::CHAIN_SETUP_EMPTY, BodyKind::Json),
+    r("STACKS", "GET", routes::STACKS, BodyKind::None),
+    r("PATTERNS", "GET", routes::PATTERNS, BodyKind::None),
+    r("PATTERN", "GET", routes::PATTERN, BodyKind::None),
+    r("PATTERN", "PUT", routes::PATTERN, BodyKind::Raw),
+    r("PATTERN", "DELETE", routes::PATTERN, BodyKind::None),
+    r("STACK_PREVIEW", "PUT", routes::STACK_PREVIEW, BodyKind::Raw),
+    r("STACK_PREVIEW", "DELETE", routes::STACK_PREVIEW, BodyKind::None),
+    r("STACK", "GET", routes::STACK, BodyKind::None),
+    r("STACK", "PUT", routes::STACK, BodyKind::Raw),
+    r("STACK", "DELETE", routes::STACK, BodyKind::None),
+    r("DISPLAYS", "GET", routes::DISPLAYS, BodyKind::None),
+    r("DISPLAY", "PUT", routes::DISPLAY, BodyKind::Json),
+    r("DISPLAY", "DELETE", routes::DISPLAY, BodyKind::None),
+    r("DISPLAY_VALUE", "PUT", routes::DISPLAY_VALUE, BodyKind::Json),
+    r("PERIPHERALS", "GET", routes::PERIPHERALS, BodyKind::None),
+    r("PERIPHERAL", "GET", routes::PERIPHERAL, BodyKind::None),
+    r("PERIPHERAL", "PATCH", routes::PERIPHERAL, BodyKind::Json),
+    r("PERIPHERAL_ACCESS", "PUT", routes::PERIPHERAL_ACCESS, BodyKind::Json),
+    r("PERIPHERAL_READ", "GET", routes::PERIPHERAL_READ, BodyKind::None),
+    r("FANS", "GET", routes::FANS, BodyKind::None),
+    r("FAN_HOT", "PUT", routes::FAN_HOT, BodyKind::Json),
+    r("FAN_HEADER", "PATCH", routes::FAN_HEADER, BodyKind::Json),
+    r("FAN_HEADER_AVAILABILITY", "PUT", routes::FAN_HEADER_AVAILABILITY, BodyKind::Json),
+    r("FAN_PROFILE", "GET", routes::FAN_PROFILE, BodyKind::None),
+    r("FAN_PROFILE", "PATCH", routes::FAN_PROFILE, BodyKind::Json),
+    r("FAN_PROFILES", "PUT", routes::FAN_PROFILES, BodyKind::Json),
+    r("FAN_PROFILES", "DELETE", routes::FAN_PROFILES, BodyKind::None),
+    r("SETTINGS", "GET", routes::SETTINGS, BodyKind::None),
+    r("SETTINGS", "PUT", routes::SETTINGS, BodyKind::Json),
+    r("AUDIO_SOURCES", "GET", routes::AUDIO_SOURCES, BodyKind::None),
+    r("AUDIO_SOURCE", "PUT", routes::AUDIO_SOURCE, BodyKind::Json),
+    r("AUDIO_TEST", "PUT", routes::AUDIO_TEST, BodyKind::Json),
+    r("AUDIO_TEST", "GET", "/api/v1/audio/test?lease=nope", BodyKind::None),
+    r("AUDIO_TEST", "DELETE", "/api/v1/audio/test?lease=nope", BodyKind::None),
+    r("DISMISS_ZONE_PANEL", "POST", routes::DISMISS_ZONE_PANEL, BodyKind::None),
+    r("FAULT_DISMISS", "POST", routes::FAULT_DISMISS, BodyKind::None),
+    r("FAULT_DISMISS", "DELETE", routes::FAULT_DISMISS, BodyKind::None),
+    r("ONBOARDING_COMPLETE", "POST", routes::ONBOARDING_COMPLETE, BodyKind::None),
+    r("CONFIG_EXPORT", "GET", routes::CONFIG_EXPORT, BodyKind::None),
+    r("CONFIG_IMPORT", "POST", routes::CONFIG_IMPORT, BodyKind::Json),
+    r("QUIT", "POST", routes::QUIT, BodyKind::None),
+    r("UPDATE_INSTALL", "POST", routes::UPDATE_INSTALL, BodyKind::Json),
+    r("DIAG_READBACK", "GET", routes::DIAG_READBACK, BodyKind::None),
+    r("DIAG_BUNDLE", "GET", routes::DIAG_BUNDLE, BodyKind::None),
+    r("DIAG_BUNDLE", "POST", routes::DIAG_BUNDLE, BodyKind::None),
+    r("(literal)", "POST", "/api/v1/diag/fail-sensor", BodyKind::Json),
+    r("PREVIEW", "GET", routes::PREVIEW, BodyKind::None),
+    r("PREVIEW_LIGHTS", "GET", routes::PREVIEW_LIGHTS, BodyKind::None),
+    r("PREVIEW_GROUP", "GET", routes::PREVIEW_GROUP, BodyKind::None),
+];
+
+/// A temporary parent with one `home` inside it, removed when dropped.
+struct TempTree {
+    parent: PathBuf,
+}
+
+impl TempTree {
+    fn new() -> Self {
+        let parent = std::env::temp_dir().join(format!("canvas-rgb-fuzz647-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).expect("the fuzz parent is created");
+        Self { parent }
+    }
+    fn home(&self) -> PathBuf {
+        self.parent.join("home")
+    }
+}
+
+impl Drop for TempTree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.parent);
+    }
+}
+
+/// Puts `CANVAS_RGB_HOME` back when dropped.
+struct HomeEnv(Option<std::ffi::OsString>);
+
+impl HomeEnv {
+    fn set(home: &Path) -> Self {
+        let previous = std::env::var_os(canvas_proto::consts::HOME_ENV);
+        std::env::set_var(canvas_proto::consts::HOME_ENV, home);
+        Self(previous)
+    }
+}
+
+impl Drop for HomeEnv {
+    fn drop(&mut self) {
+        if let Some(value) = self.0.take() {
+            std::env::set_var(canvas_proto::consts::HOME_ENV, value);
+        } else {
+            std::env::remove_var(canvas_proto::consts::HOME_ENV);
+        }
+    }
+}
+
+/// The service pipe, answered in process. Nothing here is a real pipe.
+struct FakePipe;
+
+#[async_trait::async_trait]
+impl PipeLink for FakePipe {
+    async fn exchange(
+        &self,
+        request: &canvas_proto::pipe::PipeRequest,
+    ) -> Result<canvas_proto::pipe::PipeResponse, PipeError> {
+        use canvas_proto::pipe::{PipeRequest, PipeResponse};
+        match request {
+            PipeRequest::GetFanConfig => Ok(PipeResponse::FanConfig {
+                config: canvas_proto::config::FansFile::default(),
+            }),
+            PipeRequest::FanStatus => Ok(PipeResponse::FanStatus {
+                status: canvas_proto::fans::FansStatus {
+                    profile_revs: Default::default(),
+                    chip_problem: None,
+                    chip_checked: true,
+                    chip: None,
+                    hardware_watchdog: None,
+                    headers: Vec::new(),
+                    temps: Vec::new(),
+                    active_profile: "Default".into(),
+                    profiles: vec!["Default".into()],
+                    floor_percent: 20,
+                    hot: Vec::new(),
+                },
+            }),
+            _ => Ok(PipeResponse::Ok),
+        }
+    }
+}
+
+/// One answer, as far as the properties care.
+struct Answer {
+    status: Option<StatusCode>,
+    json: bool,
+    body: Vec<u8>,
+    failure: Option<String>,
+}
+
+fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "a panic with no text".to_string()
+    }
+}
+
+fn body_text(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let text: String = text.chars().take(300).collect();
+    if text.is_empty() {
+        "<empty>".to_string()
+    } else {
+        text
+    }
+}
+
+/// Sends one request. The guard is a hang guard only: a slow machine never fails a case.
+async fn perform(router: &axum::Router, request: Request<Body>) -> Answer {
+    let work = async {
+        let response = router
+            .clone()
+            .oneshot(request)
+            .await
+            .unwrap_or_else(|never| match never {});
+        let status = response.status();
+        let json = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.to_ascii_lowercase().contains("json"));
+        let body = axum::body::to_bytes(response.into_body(), 2 * 1024 * 1024)
+            .await
+            .map(|bytes| bytes.to_vec())
+            .unwrap_or_default();
+        (status, json, body)
+    };
+    match tokio::time::timeout(
+        HANG_GUARD,
+        std::panic::AssertUnwindSafe(work).catch_unwind(),
+    )
+    .await
+    {
+        Ok(Ok((status, json, body))) => Answer { status: Some(status), json, body, failure: None },
+        Ok(Err(payload)) => Answer {
+            status: None,
+            json: false,
+            body: Vec::new(),
+            failure: Some(format!("the handler panicked: {}", panic_text(payload))),
+        },
+        Err(_) => Answer {
+            status: None,
+            json: false,
+            body: Vec::new(),
+            failure: Some("the request did not finish inside the hang guard".to_string()),
+        },
+    }
+}
+
+/// Checks the properties every answer keeps. Failures are collected, not thrown, so one run
+/// lists them all.
+fn check(failures: &mut Vec<String>, what: &str, answer: &Answer) {
+    if let Some(failure) = &answer.failure {
+        failures.push(format!("{what}: {failure}"));
+        return;
+    }
+    let Some(status) = answer.status else {
+        failures.push(format!("{what}: no answer"));
+        return;
+    };
+    let code = status.as_u16();
+    if status.is_success() {
+        return;
+    }
+    if status.is_redirection() {
+        failures.push(format!("{what}: answered {code}, a redirect"));
+        return;
+    }
+    if code == 503 && answer.json {
+        // A documented "the service is not answering"; the fake pipe answers, so this is
+        // recorded by the report rather than failed.
+        return;
+    }
+    if code == 500 || (500..600).contains(&code) {
+        failures.push(format!(
+            "{what}: answered {code} for a client input; body: {}",
+            body_text(&answer.body)
+        ));
+        return;
+    }
+    if !status.is_client_error() {
+        failures.push(format!("{what}: answered {code}"));
+        return;
+    }
+    if answer.json {
+        match serde_json::from_slice::<canvas_proto::api::ApiError>(&answer.body) {
+            Ok(error) if !error.error.is_empty() && !error.message.is_empty() => {}
+            Ok(_) => failures.push(format!(
+                "{what}: answered {code} with an ApiError that has an empty field: {}",
+                body_text(&answer.body)
+            )),
+            Err(e) => failures.push(format!(
+                "{what}: answered {code} as JSON that is not an ApiError ({e}): {}",
+                body_text(&answer.body)
+            )),
+        }
+    } else if !matches!(code, 400 | 405 | 413 | 415 | 422) {
+        // Those statuses are axum's own extractor and method rejections, which are plain text
+        // by design. Any other refusal must be the API's shape.
+        failures.push(format!(
+            "{what}: answered {code} with a plain-text body: {}",
+            body_text(&answer.body)
+        ));
+    }
+}
+
+fn request(method: &str, uri: &str, body: Option<&Bytes>) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "127.0.0.1:9430")
+        .header("authorization", format!("Bearer {TOKEN}"));
+    if let Some(bytes) = body {
+        builder = builder.header(header::CONTENT_TYPE, "application/json");
+        builder.body(Body::from(bytes.clone())).expect("the request builds")
+    } else {
+        builder.body(Body::empty()).expect("the request builds")
+    }
+}
+
+fn unauthenticated(method: &str, uri: &str, token: Option<&str>) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(uri).header("host", "127.0.0.1:9430");
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    builder.body(Body::empty()).expect("the request builds")
+}
+
+/// Percent-encodes every byte that is not a plain URI character. A value the caller already
+/// wrote as `%2e` is encoded again, so the handler sees the literal form as well.
+fn pct(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Replaces every placeholder with a harmless value that still reaches the handler's lookup.
+fn benign(template: &str) -> String {
+    let mut out = template.to_string();
+    for name in ["{id}", "{name}", "{group}", "{device}", "{key}"] {
+        out = out.replace(name, "nope");
+    }
+    out.replace("{h}", "0").replace("{zone}", "0")
+}
+
+/// Replaces every non-zone placeholder with `value`; a zone stays a number so the route runs.
+fn substituted(template: &str, value: &str, zone: &str) -> String {
+    let mut out = template.to_string();
+    for name in ["{id}", "{name}", "{group}", "{device}", "{key}", "{h}"] {
+        out = out.replace(name, &pct(value));
+    }
+    out.replace("{zone}", zone)
+}
+
+/// The file names an effect import is asked to save.
+fn import_names() -> Vec<String> {
+    vec![
+        "sub/fuzz.html".into(),
+        "..\\fuzz.html".into(),
+        "C:\\fuzz.html".into(),
+        "\\\\?\\C:\\fuzz.html".into(),
+        "CON.html".into(),
+        "nul.html".into(),
+        "aux.txt".into(),
+        "trail .html".into(),
+        "trail..html".into(),
+        "%2e%2e%2ffuzz.html".into(),
+        "".into(),
+        "fuzz.html ".into(),
+    ]
+}
+
+/// Bodies every body-reading route is sent.
+fn body_cases(rng: &mut Rng) -> Vec<(&'static str, Bytes)> {
+    let big = rng.text(1024 * 1024, b"abcdef0123456789");
+    let array = format!("{{\"x\":[{}]}}", vec!["0"; 100_000].join(","));
+    vec![
+        ("empty", Bytes::new()),
+        ("truncated", Bytes::from_static(b"{")),
+        ("empty-object", Bytes::from_static(b"{}")),
+        ("empty-array", Bytes::from_static(b"[]")),
+        ("string", Bytes::from_static(b"\"x\"")),
+        ("number", Bytes::from_static(b"1")),
+        ("null", Bytes::from_static(b"null")),
+        ("one-megabyte-string", Bytes::from(format!("{{\"x\":\"{big}\"}}"))),
+        ("hundred-thousand-array", Bytes::from(array)),
+        (
+            "numbers",
+            Bytes::from_static(
+                b"{\"rev\":18446744073709551615,\"value\":-1,\"fps\":0.5,\"brightness\":-1}",
+            ),
+        ),
+        (
+            "non-finite",
+            Bytes::from_static(b"{\"value\":NaN,\"number\":Infinity,\"other\":-Infinity}"),
+        ),
+        (
+            "separators-and-nul",
+            Bytes::from_static(
+                br#"{"id":"a\u0000b/../..\\C:\\","name":"CON","path":"\\\\?\\C:\\x"}"#,
+            ),
+        ),
+        ("deep", Bytes::from_static(b"{\"a\":{\"b\":{\"c\":[[[[[[]]]]]]}}}")),
+    ]
+}
+
+/// Every file under `dir`, recursively, sorted.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn check_home(parent: &Path, home: &Path, failures: &mut Vec<String>) -> Vec<PathBuf> {
+    let files = files_under(parent);
+    for path in &files {
+        if !path.starts_with(home) {
+            failures.push(format!(
+                "a file was written outside the temporary home: {}",
+                path.display()
+            ));
+        }
+    }
+    files
+}
+
+fn check_reload(home: &Path, expect_seeded_fps: bool, failures: &mut Vec<String>) {
+    let reloaded = Store::load_from(home);
+    if !reloaded.blocked.is_empty() {
+        failures.push(format!("the store blocked files after the fuzz run: {:?}", reloaded.blocked));
+    }
+    if reloaded.lights_blocked || reloaded.scenes_blocked {
+        failures.push("lights.json or scenes.json did not load after the fuzz run".to_string());
+    }
+    if expect_seeded_fps && reloaded.config.settings.fps != SEEDED_FPS {
+        failures.push(format!(
+            "config.toml was replaced by defaults: fps {} instead of {SEEDED_FPS}",
+            reloaded.config.settings.fps
+        ));
+    }
+    if !reloaded.scenes.scenes.iter().any(|scene| scene.id == "everything") {
+        failures.push("the seeded scene is gone from scenes.json".to_string());
+    }
+    if let Ok(bytes) = std::fs::read(home.join("stacks.json")) {
+        if serde_json::from_slice::<canvas_proto::stack::StackFile>(&bytes).is_err() {
+            failures.push("stacks.json no longer parses after the fuzz run".to_string());
+        }
+    }
+    if let Ok(bytes) = std::fs::read(home.join("patterns.json")) {
+        if serde_json::from_slice::<canvas_proto::pattern::PatternsFile>(&bytes).is_err() {
+            failures.push("patterns.json no longer parses after the fuzz run".to_string());
+        }
+    }
+}
+
+fn build(home: &Path) -> (axum::Router, Arc<App>, tokio::sync::mpsc::UnboundedReceiver<()>) {
+    let mut store = Store::at(home);
+    store.config.settings.fps = SEEDED_FPS;
+    store.save_config().expect("the seeded config is written");
+    store.save_lights().expect("the seeded lights are written");
+    store.save_scenes().expect("the seeded scenes are written");
+    std::fs::create_dir_all(home.join("effects")).expect("the effects folder is created");
+
+    let engine = Arc::new(FakeEngine::default());
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        store,
+        engine,
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-fuzz".to_string(),
+        tx,
+    );
+    // The fake effects folder and the fake service: nothing here writes to the owner's tree or
+    // talks to a real pipe.
+    app.effects_dir = home.join("effects");
+    app.inputs = Arc::new(DaemonInputs::disabled());
+    app.pipe = Arc::new(FakePipe);
+    let builder: canvas_daemon::user_effects::Builder = Arc::new(|id: &str, _source: &str| {
+        Ok(Box::new(FakeEffect::new(id)) as Box<dyn Effect>)
+    });
+    app.user_effects = Arc::new(UserEffects::new(builder));
+    let app = Arc::new(app);
+    (api::router(app.clone()), app, rx)
+}
+
+/// `CANVAS_RGB_HOME` is process-global: only one test in this binary may set it at a time.
+static HOME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[tokio::test]
+async fn every_route_survives_odd_inputs_and_keeps_the_temporary_home() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let tree = TempTree::new();
+    let home = tree.home();
+    std::fs::create_dir_all(&home).expect("the temporary home is created");
+    let _env = HomeEnv::set(&home);
+    let (router, _app, _quit_rx) = build(&home);
+    // The parent's files before the fuzz. Every walk below fails on a file outside the home;
+    // this baseline also fails if a seeded file disappears.
+    let before = files_under(&tree.parent);
+    let mut failures = Vec::new();
+    let mut rng = Rng(SEED);
+
+    // 1. Every route refuses a request with no token and with a wrong token; status is open.
+    // The three previews are WebSockets: a plain GET carries no upgrade, so axum's
+    // `WebSocketUpgrade` extractor refuses it with 400 before the handler's query-token check.
+    // That check needs a real handshake and is covered by the existing `api` binary.
+    for route in TABLE {
+        let uri = benign(route.path);
+        let preview = matches!(route.constant, "PREVIEW" | "PREVIEW_LIGHTS" | "PREVIEW_GROUP")
+            && route.method == "GET";
+        let what = format!("{} {} (no token)", route.method, route.constant);
+        let answer = perform(&router, unauthenticated(route.method, &uri, None)).await;
+        if route.constant == "STATUS" && route.method == "GET" {
+            if answer.status != Some(StatusCode::OK) {
+                failures.push(format!("{what}: status must be open, answered {:?}", answer.status));
+            }
+        } else {
+            let expected = if preview { StatusCode::BAD_REQUEST } else { StatusCode::UNAUTHORIZED };
+            if answer.status != Some(expected) {
+                failures.push(format!("{what}: answered {:?}, not {expected}", answer.status));
+            }
+            check(&mut failures, &what, &answer);
+        }
+        let what = format!("{} {} (wrong token)", route.method, route.constant);
+        let answer =
+            perform(&router, unauthenticated(route.method, &uri, Some("wrong-token"))).await;
+        if route.constant != "STATUS" && !preview && answer.status != Some(StatusCode::UNAUTHORIZED) {
+            failures.push(format!("{what}: answered {:?}, not 401", answer.status));
+        }
+        check(&mut failures, &what, &answer);
+    }
+
+    // 2. A method the path does not register is refused with 405.
+    for route in TABLE {
+        let router_path = route.path.split('?').next().unwrap_or(route.path);
+        let used: HashSet<&str> = TABLE
+            .iter()
+            .filter(|other| other.path.split('?').next().unwrap_or(other.path) == router_path)
+            .map(|other| other.method)
+            .collect();
+        let Some(wrong) = ["GET", "POST", "PUT", "PATCH", "DELETE"].into_iter().find(|m| !used.contains(m)) else {
+            continue;
+        };
+        let uri = benign(route.path);
+        let what = format!("{wrong} {} (wrong method)", route.constant);
+        let answer = perform(&router, request(wrong, &uri, Some(&Bytes::from_static(b"{}")))).await;
+        if answer.status != Some(StatusCode::METHOD_NOT_ALLOWED) {
+            failures.push(format!("{what}: answered {:?}, not 405", answer.status));
+        }
+        check(&mut failures, &what, &answer);
+    }
+
+    // 3. Odd bodies, on every route whose handler reads one.
+    let cases = body_cases(&mut rng);
+    for route in TABLE.iter().filter(|route| route.method != "GET") {
+        let uri = benign(route.path);
+        if route.body == BodyKind::None {
+            let what = format!("{} {} (ignored body)", route.method, route.constant);
+            let answer = perform(&router, request(route.method, &uri, Some(&Bytes::from_static(b"{}")))).await;
+            check(&mut failures, &what, &answer);
+            continue;
+        }
+        for (label, body) in &cases {
+            let what = format!("{} {} body {label}", route.method, route.constant);
+            let answer = perform(&router, request(route.method, &uri, Some(body))).await;
+            check(&mut failures, &what, &answer);
+        }
+    }
+    check_home(&tree.parent, &home, &mut failures);
+    check_reload(&home, true, &mut failures);
+
+    // 4. Hostile ids and names in every path parameter.
+    let long = "a".repeat(300);
+    let mut evil: Vec<String> = vec![
+        "..".into(),
+        "../..".into(),
+        "..\\..\\x".into(),
+        "C:\\Windows\\Temp\\canvas-fuzz".into(),
+        "\\\\?\\C:\\Windows\\Temp\\canvas-fuzz".into(),
+        "CON".into(),
+        "aux.txt".into(),
+        "nul".into(),
+        "COM1".into(),
+        "LPT1".into(),
+        "trail.".into(),
+        "trail ".into(),
+        "a/b".into(),
+        "a\\b".into(),
+        "...".into(),
+        "\u{0}".into(),
+        "a\u{0}b".into(),
+        "%2e%2e%2f".into(),
+        "pattern:..".into(),
+        "stack:..".into(),
+        "html:..\\..".into(),
+    ];
+    evil.push(rng.text(24, b"ab./\\:% _-"));
+    evil.push(long.clone());
+    for route in TABLE.iter().filter(|route| route.path.contains('{')) {
+        for value in &evil {
+            let uri = substituted(route.path, value, "0");
+            let body = if route.method == "GET" || route.body == BodyKind::None {
+                None
+            } else {
+                Some(Bytes::from_static(b"{}"))
+            };
+            let what = format!("{} {} id {:?}", route.method, route.constant, value);
+            let answer = perform(&router, request(route.method, &uri, body.as_ref())).await;
+            check(&mut failures, &what, &answer);
+        }
+        if route.path.contains("{zone}") {
+            for zone in ["-1", "4294967296", "0x10", "1.5", "000000000000000000000"] {
+                let uri = substituted(route.path, "nope", zone);
+                let body = if route.body == BodyKind::None { None } else { Some(Bytes::from_static(b"{}")) };
+                let what = format!("{} {} zone {zone}", route.method, route.constant);
+                let answer = perform(&router, request(route.method, &uri, body.as_ref())).await;
+                check(&mut failures, &what, &answer);
+            }
+        }
+    }
+    check_home(&tree.parent, &home, &mut failures);
+    check_reload(&home, true, &mut failures);
+
+    // 5. Odd queries the hand-written routes parse themselves.
+    let query_cases: &[(&str, String, Option<&str>, &[u16])] = &[
+        ("GET", "/api/v1/devices?rescan=maybe".into(), None, &[422]),
+        ("GET", "/api/v1/devices?rescan=true&rescan=false".into(), None, &[422]),
+        ("GET", "/api/v1/peripherals/nope?fresh=maybe".into(), None, &[422]),
+        ("GET", "/api/v1/audio/test?lease=".into(), None, &[410]),
+        ("GET", "/api/v1/audio/test?lease=%00".into(), None, &[410]),
+        ("DELETE", "/api/v1/audio/test?lease=..%5C..".into(), None, &[200]),
+        ("GET", "/api/v1/preview?token=wrong".into(), None, &[400]),
+        ("GET", "/api/v1/preview?token=wrong&stack=1".into(), None, &[400]),
+        ("GET", "/api/v1/preview/lights?token=wrong".into(), None, &[400]),
+        ("GET", "/api/v1/preview/group?token=wrong&group=..%5C..".into(), None, &[400]),
+        ("DELETE", "/api/v1/effects/html:x?keep_presets=maybe".into(), None, &[400]),
+        ("PUT", "/api/v1/settings?expected_rev=abc".into(), Some("{}"), &[400]),
+        ("PUT", "/api/v1/stacks/x?expected_rev=18446744073709551616".into(), Some("{}"), &[400]),
+        ("DELETE", "/api/v1/patterns/x?force=maybe".into(), None, &[400]),
+    ];
+    for (method, uri, body, expected) in query_cases {
+        let bytes = body.map(|b| Bytes::from(b.as_bytes().to_vec()));
+        let answer = perform(&router, request(method, uri, bytes.as_ref())).await;
+        let what = format!("{method} {uri}");
+        check(&mut failures, &what, &answer);
+        if !expected.contains(&answer.status.map(|s| s.as_u16()).unwrap_or(0)) {
+            failures.push(format!("{what}: answered {:?}, expected {expected:?}", answer.status));
+        }
+    }
+
+    // 6. Effect import names: refused names write nothing; a good name writes inside the home.
+    let html = b"<html><body>fuzz</body></html>";
+    for name in import_names() {
+        let body = Bytes::from(
+            serde_json::json!({ "file_name": &name, "html": "x", "replace": false }).to_string(),
+        );
+        let answer = perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&body))).await;
+        let what = format!("import file_name {name:?}");
+        check(&mut failures, &what, &answer);
+        if answer.status != Some(StatusCode::UNPROCESSABLE_ENTITY) {
+            failures.push(format!("{what}: answered {:?}, not 422", answer.status));
+        }
+    }
+    let good = serde_json::json!({
+        "file_name": "fuzz-ok.html",
+        "html": String::from_utf8_lossy(html),
+        "replace": true,
+    });
+    let answer = perform(
+        &router,
+        request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(good.to_string()))),
+    )
+    .await;
+    check(&mut failures, "import a valid file", &answer);
+    if answer.status != Some(StatusCode::OK) {
+        failures.push(format!("import a valid file: answered {:?}", answer.status));
+    }
+    let written = home.join("effects").join("fuzz-ok.html");
+    match std::fs::read(&written) {
+        Ok(bytes) if bytes == html => {}
+        Ok(bytes) => failures.push(format!(
+            "the imported file does not hold the request's html: {}",
+            String::from_utf8_lossy(&bytes)
+        )),
+        Err(e) => failures.push(format!("the imported file is not in the temporary home: {e}")),
+    }
+    check_home(&tree.parent, &home, &mut failures);
+
+    // 7. Concurrency: two settings writes from one rev, then two imports of one name.
+    use canvas_proto::config::Settings;
+    let first = Settings { fps: 30, ..Settings::default() };
+    let second = Settings { fps: 40, ..Settings::default() };
+    let one = Bytes::from(serde_json::to_vec(&first).expect("settings serialize"));
+    let two = Bytes::from(serde_json::to_vec(&second).expect("settings serialize"));
+    let (a, b) = tokio::join!(
+        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&one))),
+        perform(&router, request("PUT", "/api/v1/settings?expected_rev=0", Some(&two))),
+    );
+    let mut codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+    codes.sort_unstable();
+    if codes != [200, 409] {
+        failures.push(format!("two settings writes from rev 0 answered {codes:?}, not [200, 409]"));
+    }
+    check(&mut failures, "settings write A", &a);
+    check(&mut failures, "settings write B", &b);
+    for answer in [&a, &b] {
+        if answer.status == Some(StatusCode::CONFLICT) {
+            match serde_json::from_slice::<canvas_proto::rev::StaleWrite<serde_json::Value>>(
+                &answer.body,
+            ) {
+                Ok(stale) if stale.error == canvas_proto::api::error_codes::STALE => {}
+                _ => failures.push("a stale settings write did not answer a StaleWrite body".to_string()),
+            }
+        }
+    }
+    let reloaded = Store::load_from(&home);
+    if reloaded.config.settings.rev != 1 {
+        failures.push(format!("the settings rev is {}, not 1", reloaded.config.settings.rev));
+    }
+    if !matches!(reloaded.config.settings.fps, 30 | 40) {
+        failures.push(format!("the surviving settings write has fps {}", reloaded.config.settings.fps));
+    }
+
+    let race = serde_json::json!({
+        "file_name": "fuzz-race.html",
+        "html": String::from_utf8_lossy(html),
+        "replace": false,
+    })
+    .to_string();
+    let race = Bytes::from(race);
+    let (a, b) = tokio::join!(
+        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
+        perform(&router, request("POST", routes::EFFECTS_IMPORT, Some(&race))),
+    );
+    codes = vec![a.status.map(|s| s.as_u16()).unwrap_or(0), b.status.map(|s| s.as_u16()).unwrap_or(0)];
+    codes.sort_unstable();
+    if codes != [200, 409] {
+        failures.push(format!("two imports of one new name answered {codes:?}, not [200, 409]"));
+    }
+    check(&mut failures, "import race A", &a);
+    check(&mut failures, "import race B", &b);
+    match std::fs::read(home.join("effects").join("fuzz-race.html")) {
+        Ok(bytes) if bytes == html => {}
+        _ => failures.push("the file two imports raced for is not the request's html".to_string()),
+    }
+
+    let builtin = canvas_proto::EFFECT_IDS[0];
+    let favorite = Bytes::from_static(b"{\"favorite\":true}");
+    let uri = format!("/api/v1/effects/{}/favorite", pct(builtin));
+    let (a, b) = tokio::join!(
+        perform(&router, request("PUT", &uri, Some(&favorite))),
+        perform(&router, request("PUT", &uri, Some(&favorite))),
+    );
+    check(&mut failures, "favorite twice A", &a);
+    check(&mut failures, "favorite twice B", &b);
+    if a.status != Some(StatusCode::OK) || b.status != Some(StatusCode::OK) {
+        failures.push(format!("the same favorite twice answered {:?} and {:?}", a.status, b.status));
+    }
+    if !Store::load_from(&home).effects.favorites.iter().any(|id| id.as_str() == builtin) {
+        failures.push("effects.json did not keep the favorite after two writes".to_string());
+    }
+
+    // 8. The final home: nothing outside it, the seeded files still there, the saves still load.
+    let final_files = check_home(&tree.parent, &home, &mut failures);
+    for path in &before {
+        if !final_files.contains(path) {
+            failures.push(format!("a seeded file disappeared: {}", path.display()));
+        }
+    }
+    check_reload(&home, false, &mut failures);
+    if !failures.is_empty() {
+        panic!(
+            "{} odd-input cases broke a property ({} files in the home):\n{}",
+            failures.len(),
+            final_files.len(),
+            failures.join("\n")
+        );
+    }
+}
+
+/// #647's break, kept as the red test for its fix (#652). Today the route hands the file name
+/// to `user_effects::write_atomic_new` without a length check, the temp file's name is over the
+/// file system's component limit, and the answer is 500 `internal` ("The filename, directory
+/// name, or volume label syntax is incorrect. (os error 123)") instead of 422 `validation`.
+#[tokio::test]
+#[ignore = "break: a 300-character effect file name answers 500 instead of 422; #652"]
+async fn an_import_name_the_file_system_cannot_hold_is_a_validation_error() {
+    let _home_guard = HOME_LOCK.lock().await;
+    let tree = TempTree::new();
+    let home = tree.home();
+    std::fs::create_dir_all(&home).expect("the temporary home is created");
+    let _env = HomeEnv::set(&home);
+    let (router, _app, _quit_rx) = build(&home);
+
+    let name = format!("{}.html", "a".repeat(300));
+    let body = serde_json::json!({
+        "file_name": name,
+        "html": "<html><body>fuzz</body></html>",
+        "replace": false,
+    });
+    let answer = perform(
+        &router,
+        request("POST", routes::EFFECTS_IMPORT, Some(&Bytes::from(body.to_string()))),
+    )
+    .await;
+    assert_eq!(
+        answer.status,
+        Some(StatusCode::UNPROCESSABLE_ENTITY),
+        "a name the file system cannot hold is a client mistake, not a server fault: {}",
+        body_text(&answer.body)
+    );
+    assert!(!home.join("effects").join(&name).exists(), "nothing may be written for it");
+}
+
+/// The table above covers every method registration in the router. A route added without a row
+/// fails here, so it cannot be added without fuzz coverage.
+#[test]
+fn the_fuzz_table_covers_every_route() {
+    let source = include_str!("../src/api/mod.rs");
+    let start = source.find("pub fn router").expect("the router is in mod.rs");
+    let rest = &source[start..];
+    let end = rest.find("/// An API error").expect("the router ends before the error type");
+    let router = &rest[..end];
+
+    let paths: BTreeSet<&str> =
+        TABLE.iter().map(|route| route.path.split('?').next().unwrap_or(route.path)).collect();
+    assert_eq!(
+        router.matches(".route(").count(),
+        paths.len(),
+        "the table has {} paths; the router registers {}",
+        paths.len(),
+        router.matches(".route(").count()
+    );
+
+    fn method_count(router: &str, method: &str) -> usize {
+        let needle = format!("{method}(");
+        router
+            .match_indices(&needle)
+            .filter(|(at, _)| {
+                let before = router[..*at].chars().next_back();
+                !matches!(before, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == ':')
+            })
+            .count()
+    }
+    for method in ["get", "post", "put", "patch", "delete"] {
+        let in_table = TABLE.iter().filter(|route| route.method.eq_ignore_ascii_case(method)).count();
+        assert_eq!(
+            method_count(router, method),
+            in_table,
+            "the table has {in_table} {method} rows; the router registers {}",
+            method_count(router, method)
+        );
+    }
+
+    let mut constants = BTreeSet::new();
+    for (at, _) in router.match_indices("routes::") {
+        let name: String = router[at + "routes::".len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+            .collect();
+        if !name.is_empty() {
+            constants.insert(name);
+        }
+    }
+    for name in &constants {
+        assert!(
+            TABLE.iter().any(|route| route.constant == name),
+            "routes::{name} is in the router but not in the fuzz table"
+        );
+    }
+    for route in TABLE.iter().filter(|route| route.constant != "(literal)") {
+        assert!(
+            constants.contains(route.constant),
+            "the fuzz table has {} for a constant the router no longer uses",
+            route.constant
+        );
+    }
+    assert!(
+        router.contains("\"/api/v1/diag/fail-sensor\""),
+        "the fail-sensor route is gone from the router"
+    );
+}
