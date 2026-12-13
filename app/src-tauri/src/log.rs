@@ -68,7 +68,7 @@ mod tests {
         let real = real_log();
         let before = state(&real);
 
-        // A real path that logs (#553): an unreadable prefs file, the same thing the prefs
+        // A real path that logs (#553): a damaged prefs file, the same thing the prefs
         // test writes when it loads `{ not json`.
         let dir = std::env::temp_dir().join(format!("canvas-rgb-log-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -79,7 +79,7 @@ mod tests {
 
         // The line did reach a log: the test build's own, not the person's.
         let own = std::fs::read_to_string(super::log_dir().join("tray.log")).unwrap_or_default();
-        assert!(own.contains("is unreadable"), "the test logged to its own file:\n{own}");
+        assert!(own.contains("does not parse"), "the test logged to its own file:\n{own}");
 
         let after = state(&real);
         assert_eq!(

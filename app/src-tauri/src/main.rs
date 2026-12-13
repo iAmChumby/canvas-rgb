@@ -13,6 +13,7 @@ mod elevation;
 mod log;
 mod onboard;
 mod prefs;
+mod state_file;
 mod tray;
 mod update;
 
