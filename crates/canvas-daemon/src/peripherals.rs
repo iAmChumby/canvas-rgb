@@ -216,9 +216,18 @@ impl PeripheralsFile {
         self.peripherals.get(&id.0).copied().unwrap_or_default()
     }
 
-    /// Saves the access for one device.
+    /// Saves the access for one device. Both off is what a device that is not saved already is
+    /// ([`PeripheralsFile::access`] answers both off for a missing id), so an access of both off
+    /// removes the entry instead of storing one that means nothing. Nothing reads the difference:
+    /// every reader takes a missing id as both off, and a both-off apply at start reaches no
+    /// device. A person who turns a device back off therefore leaves no trace in the file, and a
+    /// script cannot grow the file with entries that do nothing.
     pub fn set(&mut self, id: &DeviceId, access: PeripheralAccess) {
-        self.peripherals.insert(id.0.clone(), access);
+        if access.reads || access.writes {
+            self.peripherals.insert(id.0.clone(), access);
+        } else {
+            self.peripherals.remove(&id.0);
+        }
     }
 }
 
@@ -1711,6 +1720,19 @@ mod tests {
         assert_eq!(file.access(&device), PeripheralAccess { reads: true, writes: true });
         // Another device is untouched.
         assert_eq!(file.access(&DeviceId("fake:two".into())), PeripheralAccess::default());
+    }
+
+    /// A both-off access is what a device that is not in the file already has, so it stores no
+    /// entry (#684).
+    #[test]
+    fn a_both_off_access_removes_the_entry_instead_of_storing_it() {
+        let mut file = PeripheralsFile::default();
+        let device = DeviceId("fake:one".into());
+        file.set(&device, PeripheralAccess { reads: true, writes: false });
+        assert!(file.peripherals.contains_key(&device.0));
+        file.set(&device, PeripheralAccess { reads: false, writes: false });
+        assert!(!file.peripherals.contains_key(&device.0), "a both-off set leaves no entry");
+        assert_eq!(file.access(&device), PeripheralAccess::default());
     }
 
     #[test]
