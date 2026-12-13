@@ -14,7 +14,7 @@ use canvas_client::token::TokenError;
 /// The token read lives in `canvas-client`, shared by every client. It is re-exported
 /// here so existing call sites keep working; its error converts into [`ApiError`] with
 /// the same messages.
-pub use canvas_client::token::read_token;
+pub use canvas_client::token::read_token_for_base;
 
 /// Connect and read budget. The daemon is on localhost: anything slower is down.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -91,6 +91,13 @@ fn build_client(base: String) -> Client {
 }
 
 impl Client {
+    /// The API base every request goes to. The token is read only when the listener on
+    /// this same base passes the owner check, so the checked port and the connected port
+    /// are one value (#633).
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     /// `GET /api/v1/status`: the one route that needs no token.
     pub fn status(&self) -> Result<Status, ApiError> {
         self.request(Method::Get, routes::STATUS, None, false, None)
@@ -132,7 +139,7 @@ impl Client {
     ) -> Result<R, ApiError> {
         let url = format!("{}{}", self.base, path);
         let auth = if authenticated {
-            Some(format!("Bearer {}", read_token()?))
+            Some(format!("Bearer {}", read_token_for_base(&self.base)?))
         } else {
             None
         };
@@ -254,5 +261,27 @@ mod tests {
             std::net::TcpListener::bind(("127.0.0.1", closed.port)).is_err(),
             "the port is held, so no other socket can answer for it"
         );
+    }
+
+    /// #633: the listener-owner check must cover the port the client actually talks to. A debug
+    /// tray run with `CANVAS_RGB_TEST_API_PORT` set builds its client for the test port, and the
+    /// token must not leave the process unless that port's holder is our daemon. The holder here
+    /// is this test process, so the check must refuse and name the client's own port; a check of
+    /// the fixed API port refuses without naming it (or passes, and the request then reads a
+    /// token it should not have read), and the assertion below fails.
+    #[test]
+    fn the_token_check_verifies_the_port_the_client_talks_to() {
+        let closed = closed_port();
+        let client = build_client(format!("http://{}", closed.host_port()));
+        let err = client
+            .request::<serde_json::Value>(Method::Get, "/api/v1/status", None, true, None)
+            .expect_err("the token read must refuse the holder of the client's own port");
+        match err {
+            ApiError::NotTrusted(message) => assert!(
+                message.contains(&format!("port {} is held by", closed.port)),
+                "the check must name the port the client would send the token to: {message}"
+            ),
+            other => panic!("expected NotTrusted for the client's own port, got {other:?}"),
+        }
     }
 }

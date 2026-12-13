@@ -1627,6 +1627,20 @@ anywhere.
   a row per branch to the printer and run the script; a copy on the editor's side fails the
   editor's test until it follows.
 
+**A fourth mechanism, same cause: a guard wired to a fixed value while the thing it guards is built from another.**
+
+- [#633](https://github.com/iAmChumby/canvas-rgb/issues/633): the tray built its API client from
+  `consts::api_base_url()`, which honours `CANVAS_RGB_TEST_API_PORT` in a debug build, while
+  `canvas_client::token::read_token` verified the listener on the fixed `consts::API_PORT`. A
+  debug run with the test port set checked 9430 and then sent the token to the test port's holder.
+  Fixed: `read_token_for_base(base)` is the only token read, it runs `peer::check_base` on the
+  base it is given, and the tray's client passes its own base. `get_api_config` builds the base
+  and reads the token from one value, and the tray's status poll checks the same `client.base()`.
+  Tests: `the_token_check_verifies_the_port_the_client_talks_to` (tray; red on the fixed-port
+  check, green after) and `the_owner_check_verifies_the_base_the_client_talks_to`
+  (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
+  check that gates a second value takes that value from its one producer, never a constant beside it.
+
 ### `cause:regression`: one sampling rule for every effect darkens an effect it was not written for
 
 A strip LED reads a part of the effect's picture, and one rule decided which part for every
