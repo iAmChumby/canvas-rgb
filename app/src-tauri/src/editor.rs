@@ -93,12 +93,18 @@ fn with_editor_policy<'a, R: Runtime>(
         })
 }
 
-/// Turns off the WebView2 chrome the settings interface reaches: the status bar and zoom
-/// control. Context menus stay on at the webview level because the guard in `browserGuard.ts`
-/// lets only text fields keep the native Cut/Copy/Paste menu; a webview-wide switch would take
-/// that away with the rest.
+/// Turns off the WebView2 chrome the settings interface reaches: the status bar, the zoom
+/// control, and in release builds the browser's own accelerator keys, so F5, Ctrl+R, Ctrl+P,
+/// Ctrl+F and the rest do nothing even when the page guard is not listening (#697). Debug
+/// builds keep those keys because the same switch turns off F12 and Ctrl+Shift+C, and devtools
+/// stay on in a debug build (#641). Context menus stay on at the webview level because the
+/// guard in `browserGuard.ts` lets only text fields keep the native Cut/Copy/Paste menu; a
+/// webview-wide switch would take that away with the rest.
 #[cfg(windows)]
 fn harden_webview<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows::core::Interface;
+
     let result = window.with_webview(|webview| unsafe {
         let core = match webview.controller().CoreWebView2() {
             Ok(core) => core,
@@ -119,6 +125,20 @@ fn harden_webview<R: Runtime>(window: &tauri::WebviewWindow<R>) {
         }
         if let Err(e) = settings.SetIsZoomControlEnabled(false) {
             log::append(&format!("could not turn off the editor's WebView2 zoom: {e}"));
+        }
+        if !cfg!(debug_assertions) {
+            match settings.cast::<ICoreWebView2Settings3>() {
+                Ok(settings3) => {
+                    if let Err(e) = settings3.SetAreBrowserAcceleratorKeysEnabled(false) {
+                        log::append(&format!(
+                            "could not turn off the editor's WebView2 browser keys: {e}"
+                        ));
+                    }
+                }
+                Err(e) => log::append(&format!(
+                    "could not read the editor's WebView2 browser key settings: {e}"
+                )),
+            }
         }
     });
     if let Err(e) = result {
@@ -310,6 +330,7 @@ mod tests {
             ".zoom_hotkeys_enabled(false)",
             ".devtools(",
             "harden_webview(",
+            "SetAreBrowserAcceleratorKeysEnabled(false)",
         ] {
             assert!(production.contains(needle), "editor.rs no longer wires {needle}");
         }

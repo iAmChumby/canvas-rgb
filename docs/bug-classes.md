@@ -104,10 +104,14 @@ APIs, so the tests pass.
   Tests: `editor::tests` in `app/src-tauri/src/editor.rs` (own origin, an outside page, every
   refused scheme, a spoofed host, a source scan that fails when the builder stops wiring the
   policy, and a window built on the mock runtime) and
-  `app/web/src/lib/__tests__/browserGuard.test.ts`. The webview's own
-  `AreBrowserAcceleratorKeysEnabled` switch needs a direct `webview2-com` dependency, which the
-  ledger does not allow, so the browser keys are refused in the page; whether WebView2 honours
-  `preventDefault` for every accelerator key is UNKNOWN until one real press in the window.
+  `app/web/src/lib/__tests__/browserGuard.test.ts`. #697 turned the webview's own
+  `AreBrowserAcceleratorKeysEnabled` switch off in release builds through
+  `ICoreWebView2Settings3` (the direct `webview2-com` dependency is pinned to the version wry
+  resolves), so the browser keys do nothing even before the page guard is listening; the page
+  guard stays as the second layer. The switch also turns off F12 and Ctrl+Shift+C, so it is
+  applied only when `debug_assertions` is off, and a debug build keeps its devtools door.
+  Whether the switch covers the first page load, and whether the page still receives a
+  `keydown` for a key the switch turns off, are UNKNOWN until one real press in the window.
 - [#659](https://github.com/iAmChumby/canvas-rgb/issues/659): the service opened `PawnIOLib.dll`
   with `Library::new`, which applies the default load flags, so the DLL's own dependencies
   resolved through the standard search order (the program folder, System32, then PATH) in a
