@@ -31,7 +31,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Fans and settings: when the fan service takes the pipe connection and stops answering, the Fans page keeps updating and those routes answer within seconds instead of waiting for the rest of the run; the daemon closes the stalled connection and reconnects. (#628)
 - Editor: right-clicking no longer shows the browser's menu, links and images cannot be dragged out, F5, Ctrl+R, Ctrl+F, Ctrl+P and the other browser keys do nothing, and the nav, bars and buttons no longer take a text selection while text fields and copyable values still do. (#641)
 - Editor: links outside the app open in your browser instead of replacing the editor, "Open link in new window" no longer opens a bare WebView2 window, Ctrl+wheel no longer zooms the window, and release builds keep devtools off. (#641)
-- Editor: the browser's own keys (F5, Ctrl+R, Ctrl+P, Ctrl+F and the rest) are switched off at the editor's webview in release builds, so a reload, the find bar or the print dialog no longer appears even before the editor's own guard has loaded. (#697)
+- Editor: the browser's own keys (F5, Ctrl+R, Ctrl+P, Ctrl+F and the rest) are now switched off at the editor's webview as well as in the page, in release builds, as a second layer under the page's own guard. (#697)
 - Service: the PawnIO runtime DLL is loaded with its dependencies searched only in its own folder and System32, so the SYSTEM fan service can no longer load a DLL planted on a user-writable PATH folder through a dependency. (#659)
 - 8BitDo Ultimate 2: the controller's XInput library is loaded from System32 only, where Windows ships it, and no longer through the DLL search path. (#659)
 

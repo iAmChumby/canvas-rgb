@@ -94,8 +94,9 @@ fn with_editor_policy<'a, R: Runtime>(
 }
 
 /// Turns off the WebView2 chrome the settings interface reaches: the status bar, the zoom
-/// control, and in release builds the browser's own accelerator keys, so F5, Ctrl+R, Ctrl+P,
-/// Ctrl+F and the rest do nothing even when the page guard is not listening (#697). Debug
+/// control, and in release builds the browser's own accelerator keys: the switch Microsoft
+/// documents for reload, find, print, zoom and devtools keys, set under the page guard (#697).
+/// Whether it covers the first page load is unmeasured: `docs/bug-classes.md`, #641. Debug
 /// builds keep those keys because the same switch turns off F12 and Ctrl+Shift+C, and devtools
 /// stay on in a debug build (#641). Context menus stay on at the webview level because the
 /// guard in `browserGuard.ts` lets only text fields keep the native Cut/Copy/Paste menu; a
