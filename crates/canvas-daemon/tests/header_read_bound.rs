@@ -2,10 +2,17 @@
 //!
 //! These tests start the daemon's real `api::serve::serve` loop on `127.0.0.1:0` and drive it
 //! with real sockets. The in-memory harness has no listener, so it cannot prove a listener's
-//! timeout. The clock is tokio's paused clock wherever the bound has to pass: it moves only
-//! when the bound is the only pending timer left, and every wait is on a socket event
-//! (`cause:timing-test`). The outer `timeout` is a hang guard, always several times the bound,
-//! never the verdict.
+//! timeout.
+//!
+//! The clock is real whenever a request has to be served. A paused clock auto-advances to the
+//! next timer whenever the runtime is idle, and real socket IO plus the routes' blocking calls
+//! leave it idle, so a paused clock can fire a production bound under a live request (the
+//! engine's 500 ms call bound answered 503 under the first status read here; CI caught it). A
+//! test therefore runs on the real clock until nothing is left but the wait for the head bound,
+//! then freezes the clock and advances it explicitly: still open a fifth of the bound in,
+//! closed by one bound and a second. No timer can fire while real IO is in flight, and a cut
+//! before the bound fails the test (`crates/canvas-svc/tests/timing_class.rs` has no reason to
+//! allow-list any line).
 
 mod common;
 
@@ -27,13 +34,64 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 /// does not check the port it was actually bound to.
 const HOST: &str = "127.0.0.1:9430";
 
-/// A hang guard on the paused clock: six times the bound, so the bound always fires first and
-/// this only fires when the bound never does.
-const HANG_GUARD: Duration = Duration::from_secs(HEADER_READ_TIMEOUT.as_secs() * 6);
-
-/// A hang guard on the real clock, for the tests that do not need the bound to pass: a loopback
-/// answer takes milliseconds, and 10 s only fires when the loop is broken.
+/// A hang guard on the real clock: a loopback answer takes milliseconds, and 10 s only fires
+/// when the loop is broken.
 const REAL_GUARD: Duration = Duration::from_secs(10);
+
+/// The clock is real until nothing but the bound is left. Freeze it, advance a fifth of the
+/// bound, and let the server reach its timers: a connection still open here was not cut early,
+/// so a server that cut at 1 s cannot pass.
+async fn freeze_inside_the_bound() {
+    // Let the server reach its read for the next head (and arm its timer) while the clock is
+    // still real.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::pause();
+    // A fifth of the bound: a server that cut earlier than this fails the test.
+    tokio::time::advance(HEADER_READ_TIMEOUT / 5).await;
+    // `advance` does not wait for the woken tasks; give the server its polls.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The connection is open and has sent nothing: a cut at any point before the bound fails here.
+fn assert_open(stream: &mut TcpStream, what: &str) {
+    let mut byte = [0u8; 1];
+    match stream.try_read(&mut byte) {
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+        other => panic!("{what} was cut before the head bound: {other:?}"),
+    }
+}
+
+/// Moves the frozen clock past any deadline the head bound can have set by now — one bound
+/// after the freeze at most — and reads what the server sent before it ended the connection.
+/// The end must be visible in this step: a server that missed its bound fails here instead of
+/// leaning on auto-advance.
+async fn end_past_the_bound(stream: &mut TcpStream) -> Vec<u8> {
+    // A deadline is at most one bound after the freeze, and the freeze is a fifth of a bound
+    // in; one bound and a second beyond that clears every deadline.
+    tokio::time::advance(HEADER_READ_TIMEOUT + Duration::from_secs(1)).await;
+    let mut got = Vec::new();
+    let mut buf = [0u8; 256];
+    let mut idle_polls = 0;
+    loop {
+        match stream.try_read(&mut buf) {
+            Ok(0) => return got,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                // The close's FIN can land a poll after the answer's bytes; anything longer
+                // means the server has not reached the bound.
+                idle_polls += 1;
+                assert!(idle_polls <= 16, "the daemon did not cut the connection by the head bound");
+                tokio::task::yield_now().await;
+            }
+            // A reset is a cut too.
+            Err(_) => return got,
+        }
+    }
+}
 
 /// A temporary directory that is removed when it is dropped.
 struct TempHome {
@@ -87,7 +145,7 @@ async fn start(name: &str) -> Running {
         .expect("the test listener binds a free loopback port, never 9430");
     let addr = listener.local_addr().expect("the listener address");
     // The status route answers the engine's numbers from the daemon's copy; fill it once here so
-    // the route never depends on the engine call's own 500 ms bound.
+    // the route needs no engine call at all while a request is being served.
     let _ = app.status().await;
     let router = api::router(app.clone());
     let task = tokio::spawn(serve(listener, router));
@@ -137,25 +195,12 @@ fn status_of(head: &str) -> u16 {
         .expect("a status line")
 }
 
-/// Reads until the server ends the connection. A reset counts as an end. Returns what the
-/// server sent before it (the answer to a 408, or nothing).
-async fn read_until_end(stream: &mut TcpStream) -> Vec<u8> {
-    let mut got = Vec::new();
-    let mut buf = [0u8; 256];
-    loop {
-        match stream.read(&mut buf).await {
-            Ok(0) | Err(_) => return got,
-            Ok(n) => got.extend_from_slice(&buf[..n]),
-        }
-    }
-}
-
 // ---------------------------------------------------------------- the bound
 
 /// A client that sends half a request head, or no byte at all, and then nothing, is cut at the
 /// bound: its read returns an end, with no answer or with a 408. The two cases cover both
 /// timers: an HTTP/1 header (hyper's) and the protocol probe before it (the listener's).
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_head_that_never_finishes_and_a_connection_that_sends_nothing_are_cut_at_the_bound() {
     let running = start("cut").await;
 
@@ -163,19 +208,19 @@ async fn a_head_that_never_finishes_and_a_connection_that_sends_nothing_are_cut_
     half.write_all(b"GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1:9430\r\n")
         .await
         .expect("half a head is written");
-    let sent = tokio::time::timeout(HANG_GUARD, read_until_end(&mut half))
-        .await
-        .expect("the daemon cuts a half-sent head at its bound, not later");
+
+    let mut silent = connect(&running).await;
+    freeze_inside_the_bound().await;
+    assert_open(&mut half, "the half-sent head");
+    assert_open(&mut silent, "the connection that sent nothing");
+
+    let sent = end_past_the_bound(&mut half).await;
     assert!(
         sent.is_empty() || sent.starts_with(b"HTTP/1.1 408"),
         "a cut connection answers nothing or 408: {:?}",
         String::from_utf8_lossy(&sent)
     );
-
-    let mut silent = connect(&running).await;
-    let sent = tokio::time::timeout(HANG_GUARD, read_until_end(&mut silent))
-        .await
-        .expect("the daemon cuts a connection that never starts a head at its bound, not later");
+    let sent = end_past_the_bound(&mut silent).await;
     assert!(
         sent.is_empty(),
         "a head that never started gets no answer, just an end: {:?}",
@@ -187,23 +232,68 @@ async fn a_head_that_never_finishes_and_a_connection_that_sends_nothing_are_cut_
 /// once it goes idle: hyper's header timer is already waiting for the next head once a response
 /// is written (hyper-1.12.0/src/proto/h1/conn.rs:1155-1161). The editor's next request opens a
 /// new connection; this is the behaviour change #636 lists.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn one_keep_alive_connection_serves_two_requests_and_is_closed_when_it_goes_idle() {
     let running = start("keep-alive").await;
     let mut client = connect(&running).await;
     client.write_all(get(routes::STATUS, "").as_bytes()).await.expect("the first request is written");
-    let (first, _) = read_answer(&mut client).await;
-    assert_eq!(first, 200);
+    let (first, first_body) = tokio::time::timeout(REAL_GUARD, read_answer(&mut client))
+        .await
+        .expect("the first request answers");
+    assert_eq!(
+        first,
+        200,
+        "the first request answers: {}",
+        String::from_utf8_lossy(&first_body)
+    );
     client
         .write_all(get(routes::ABOUT, &format!("Authorization: Bearer {TOKEN}\r\n")).as_bytes())
         .await
         .expect("the second request is written on the same connection");
-    let (second, _) = read_answer(&mut client).await;
-    assert_eq!(second, 200, "the second request answers on the same connection");
-    let sent = tokio::time::timeout(HANG_GUARD, read_until_end(&mut client))
+    let (second, second_body) = tokio::time::timeout(REAL_GUARD, read_answer(&mut client))
         .await
-        .expect("an idle keep-alive connection is closed at the header bound");
+        .expect("the second request answers on the same connection");
+    assert_eq!(
+        second,
+        200,
+        "the second request answers on the same connection: {}",
+        String::from_utf8_lossy(&second_body)
+    );
+
+    freeze_inside_the_bound().await;
+    assert_open(&mut client, "the idle keep-alive connection");
+    let sent = end_past_the_bound(&mut client).await;
     assert!(sent.is_empty(), "an idle close sends nothing: {:?}", String::from_utf8_lossy(&sent));
+}
+
+/// A head that arrives in pieces and slowly is still a legal head: the bound covers the whole
+/// head, not the gap between its pieces, so the request is answered while every piece lands
+/// inside 10 s.
+#[tokio::test]
+async fn a_slow_head_that_arrives_in_pieces_inside_the_bound_is_answered() {
+    let running = start("slow-head").await;
+    let mut client = connect(&running).await;
+    // About three tenths of a second of pacing, far inside the bound.
+    let piece = Duration::from_millis(150);
+    client
+        .write_all(format!("GET {} HTTP/1.1\r\n", routes::ABOUT).as_bytes())
+        .await
+        .expect("the request line is written");
+    tokio::time::sleep(piece).await;
+    client
+        .write_all(format!("Host: {HOST}\r\n").as_bytes())
+        .await
+        .expect("the host header is written");
+    tokio::time::sleep(piece).await;
+    client
+        .write_all(format!("Authorization: Bearer {TOKEN}\r\n\r\n").as_bytes())
+        .await
+        .expect("the last header and the blank line are written");
+
+    let (status, body) = tokio::time::timeout(REAL_GUARD, read_answer(&mut client))
+        .await
+        .expect("the slow head is answered inside the real hang guard");
+    assert_eq!(status, 200, "the slow head is answered: {}", String::from_utf8_lossy(&body));
 }
 
 // ---------------------------------------------------------------- the loop still serves

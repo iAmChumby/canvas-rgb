@@ -204,6 +204,14 @@ mod tests {
     use axum::routing::get;
     use tokio::io::AsyncWriteExt;
 
+    /// The bound every connection gets is the 10 s #636 asks for. The integration tests drive
+    /// `serve` itself: a connection still open after a fifth of the bound and cut by one bound
+    /// and a second later only passes for this value.
+    #[test]
+    fn the_head_bound_is_ten_seconds() {
+        assert_eq!(HEADER_READ_TIMEOUT, Duration::from_secs(10));
+    }
+
     /// hyper panics when a header-read timeout is configured and the connection's builder has
     /// no timer (hyper-1.12.0/src/common/time.rs:82-85), so the timer is not optional. This is
     /// the "or it panics" half of the question the issue asks; the "or it does nothing" half is
