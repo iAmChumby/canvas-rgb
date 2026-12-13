@@ -556,6 +556,31 @@ or acts as if a step worked without checking that it did.
   `a_parse_error_is_copied_aside_and_crash_loop_protection_returns_638` and
   `a_corrupt_state_file_is_copied_aside_and_the_tray_carries_on_638`; red on the old swallow,
   green after. **The rule:** a read error is never "no file".
+- [#632](https://github.com/iAmChumby/canvas-rgb/issues/632): a save that writes several files
+  wrote them one after another, so a write error or a full disk left a mixed set no version of
+  the app ever made: a new `config.toml` beside an old `effects.json`. Fixed:
+  `storage::write_set` writes a set in two phases - every file to its `.<name>.set.tmp` and
+  synced to disk, then the temps renamed into place in order - and a reported error leaves every
+  file as it was. A rename that fails puts back the files already renamed; the error names the
+  file that failed and any file that could not be put back. The old bytes are held in memory,
+  because a rename over the target never leaves it missing, while a `.old` sibling leaves it
+  absent between its two renames. `Store::save_all`, the first-run scenes migration, a chain
+  commit and the leftover-light cleanup go through it. A crash between two renames of phase two
+  still leaves a mixed set: this is failure-atomic, not crash-atomic, and no journal is added;
+  a leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
+  Tests: `a_save_that_fails_on_its_third_file_leaves_every_file_as_it_was` and the first/last
+  variants, `a_save_puts_every_file_back_when_a_rename_fails`,
+  `a_save_names_the_files_that_stay_new_when_putting_them_back_fails`,
+  `the_first_device_list_writes_lights_and_scenes_as_a_set` and
+  `a_chain_plan_writes_scenes_lights_and_zones_as_a_set`; red on the sequential writes, green
+  after. **Sibling search:** the remaining multi-file actions outside `storage.rs` are listed on
+  #632 for follow-up: the light delete (`api/lights.rs`: `lights.json` then `scenes.json`, with a
+  best-effort rollback), the pattern and stack delete (`patterns.json`/`stacks.json` then the
+  favourite in `effects.json`), the chain records (`write_restore` then `write_intent`), the
+  chain rollback's snapshot restore (three files), the first run's zone sizes and scenes, the
+  effect import's file and the favourite, and the service's settings and token. Each has its own
+  snapshot or record, or one file. **The rule:** files that must agree are written as one set
+  through `storage::write_set`, never one after another.
 
 ### `cause:bad-file-part`: a part of an effect file that cannot be read takes the whole effect away
 

@@ -2,7 +2,11 @@
 //! snapshots (G10) and the export/import bundle.
 //!
 //! Every write goes to a temp file in the same directory and is renamed over the target,
-//! so a crash mid-write never leaves a half-written file. A file that will not parse is
+//! so a crash mid-write never leaves a half-written file. A user action that writes several
+//! files goes through [`write_set`]: every file is written to its temp and synced first, then
+//! the temps are renamed into place, and a reported error puts every file back as it was. A
+//! crash between two renames of that second phase can still leave a mixed set: the set write is
+//! failure-atomic, not crash-atomic, and there is no journal. A file that will not parse is
 //! snapshotted aside, logged at ERROR, and replaced by the default.
 
 use canvas_proto::config::{
@@ -57,6 +61,19 @@ struct WriteGateState {
     released: bool,
     /// The next write that passes the gate fails with an injected I/O error instead of writing.
     fail_next: bool,
+    /// Writes that passed the gate since this counter was reset ([`WriteGate::fail_write_at`]).
+    writes: usize,
+    /// The write with this 1-based number fails ([`WriteGate::fail_write_at`]).
+    fail_write_at: Option<usize>,
+    /// Target paths whose next write fails ([`WriteGate::fail_write_of`]).
+    fail_writes: Vec<PathBuf>,
+    /// Renames that passed the gate since this counter was reset
+    /// ([`WriteGate::fail_rename_at`]).
+    renames: usize,
+    /// The rename with this 1-based number fails ([`WriteGate::fail_rename_at`]).
+    fail_rename_at: Option<usize>,
+    /// Target paths whose next rename fails ([`WriteGate::fail_rename_of`]).
+    fail_renames: Vec<PathBuf>,
 }
 
 static WRITE_GATE: std::sync::OnceLock<WriteGate> = std::sync::OnceLock::new();
@@ -84,7 +101,7 @@ pub fn write_gate_in(dir: &Path) -> WriteGate {
 /// Passes `path` through every gate that covers it.
 fn pass_gates(path: &Path) -> std::io::Result<()> {
     if let Some(gate) = WRITE_GATE.get() {
-        gate.pass()?;
+        gate.pass(path)?;
     }
     let Some(gates) = FOLDER_GATES.get() else {
         return Ok(());
@@ -97,7 +114,29 @@ fn pass_gates(path: &Path) -> std::io::Result<()> {
         .map(|(_, gate)| gate.clone())
         .collect();
     for gate in covering {
-        gate.pass()?;
+        gate.pass(path)?;
+    }
+    Ok(())
+}
+
+/// Passes a rename of `path` through every gate that covers it. A rename is phase two of a
+/// set write ([`write_set`]), so a test can fail it the way a full or read-only disk would.
+fn pass_rename_gates(path: &Path) -> std::io::Result<()> {
+    if let Some(gate) = WRITE_GATE.get() {
+        gate.pass_rename(path)?;
+    }
+    let Some(gates) = FOLDER_GATES.get() else {
+        return Ok(());
+    };
+    let covering: Vec<WriteGate> = gates
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(folder, _)| path.starts_with(folder))
+        .map(|(_, gate)| gate.clone())
+        .collect();
+    for gate in covering {
+        gate.pass_rename(path)?;
     }
     Ok(())
 }
@@ -122,6 +161,39 @@ impl WriteGate {
     pub fn fail_next(&self) {
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         state.fail_next = true;
+    }
+
+    /// Makes the next write to exactly `path` fail with an injected I/O error. A temp file of a
+    /// set write has another path, and the snapshot writes into its own folder, so this names one
+    /// file of a user action without counting the writes before it.
+    pub fn fail_write_of(&self, path: impl Into<PathBuf>) {
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.fail_writes.push(path.into());
+    }
+
+    /// Makes the write with this 1-based number, counted from this call, fail with an injected
+    /// I/O error. Counting is how a test reaches a write the code makes only after another one
+    /// failed, such as a rollback.
+    pub fn fail_write_at(&self, number: usize) {
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.writes = 0;
+        state.fail_write_at = Some(number.max(1));
+    }
+
+    /// Makes the next rename of exactly `path` fail with an injected I/O error. A set write
+    /// renames its temp files into place in phase two ([`write_set`]); this fails that step for
+    /// one target, as a lock or a full disk can.
+    pub fn fail_rename_of(&self, path: impl Into<PathBuf>) {
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.fail_renames.push(path.into());
+    }
+
+    /// Makes the rename with this 1-based number, counted from this call, fail with an injected
+    /// I/O error.
+    pub fn fail_rename_at(&self, number: usize) {
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.renames = 0;
+        state.fail_rename_at = Some(number.max(1));
     }
 
     /// Lets a parked write finish.
@@ -149,7 +221,7 @@ impl WriteGate {
     }
 
     /// Called by [`write_atomic`] before it touches the disk. An error stops the write.
-    fn pass(&self) -> std::io::Result<()> {
+    fn pass(&self, path: &Path) -> std::io::Result<()> {
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.held && !state.released {
             self.inner.entered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -160,8 +232,32 @@ impl WriteGate {
             state.held = false;
             state.released = false;
         }
+        state.writes += 1;
+        if state.fail_write_at == Some(state.writes) {
+            state.fail_write_at = None;
+            return Err(std::io::Error::other("injected write failure"));
+        }
+        if let Some(index) = state.fail_writes.iter().position(|failed| failed == path) {
+            state.fail_writes.remove(index);
+            return Err(std::io::Error::other("injected write failure"));
+        }
         if std::mem::take(&mut state.fail_next) {
             return Err(std::io::Error::other("injected write failure"));
+        }
+        Ok(())
+    }
+
+    /// Called by [`write_set`] before it renames one temp file into place.
+    fn pass_rename(&self, path: &Path) -> std::io::Result<()> {
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.renames += 1;
+        if state.fail_rename_at == Some(state.renames) {
+            state.fail_rename_at = None;
+            return Err(std::io::Error::other("injected rename failure"));
+        }
+        if let Some(index) = state.fail_renames.iter().position(|failed| failed == path) {
+            state.fail_renames.remove(index);
+            return Err(std::io::Error::other("injected rename failure"));
         }
         Ok(())
     }
@@ -211,6 +307,185 @@ pub fn write_toml<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     let text = toml::to_string_pretty(value)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     write_atomic(path, text.as_bytes())
+}
+
+/// The error names the file it is about, so a caller that reports it names the file that failed.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn named_file_error(path: &Path, what: &str, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(error.kind(), format!("{what} {}: {error}", file_name(path)))
+}
+
+/// Serialises a JSON document for a set write.
+fn json_bytes<T: Serialize>(name: &str, value: &T) -> std::io::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(value).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("could not serialise {name}: {e}"),
+        )
+    })
+}
+
+/// Serialises a TOML document for a set write.
+fn toml_bytes<T: Serialize>(name: &str, value: &T) -> std::io::Result<Vec<u8>> {
+    toml::to_string_pretty(value).map(|text| text.into_bytes()).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("could not serialise {name}: {e}"),
+        )
+    })
+}
+
+/// One set writer at a time. Two sets never share a temp name, and the file on disk is always
+/// one whole set, never the tail of one mixed with the head of another.
+static SET_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The temp a file of a set is written to: in the same folder, so the rename that follows is on
+/// the same volume. The name is fixed, which the one-set-at-a-time lock makes safe, and a temp a
+/// crash left behind is truncated by the next set write instead of accumulating.
+fn set_temp_path(path: &Path) -> std::io::Result<PathBuf> {
+    let dir = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} has no parent", path.display()),
+        )
+    })?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("canvas-rgb");
+    Ok(dir.join(format!(".{name}.set.tmp")))
+}
+
+fn write_set_temp(path: &Path, temp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    // The gate is the storage writer's own (#241): a test parks or fails the write here, and a
+    // daemon finds no gate.
+    pass_gates(path)?;
+    let dir = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} has no parent", path.display()),
+        )
+    })?;
+    std::fs::create_dir_all(dir)?;
+    use std::io::Write as _;
+    let mut file = std::fs::File::create(temp)?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    // Rename must not expose a partially written file, so the bytes are on disk before phase two.
+    file.sync_all()?;
+    Ok(())
+}
+
+fn cleanup_temps(temps: &[PathBuf]) {
+    for temp in temps {
+        let _ = std::fs::remove_file(temp);
+    }
+}
+
+/// Puts one file of a set back to its bytes from before the set was written. A file that did not
+/// exist before is removed, so a set that fails leaves an absent file absent.
+fn restore_file(path: &Path, before: &Option<Vec<u8>>) -> std::io::Result<()> {
+    match before {
+        Some(bytes) => write_atomic(path, bytes),
+        None => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+/// The error of phase two: the rename that failed, and every file that could not be put back.
+fn rename_error(
+    failed: &Path,
+    cause: &std::io::Error,
+    not_put_back: &[(PathBuf, std::io::Error)],
+) -> std::io::Error {
+    if not_put_back.is_empty() {
+        return std::io::Error::new(
+            cause.kind(),
+            format!(
+                "could not move {} into place: {cause}; every file of the set is as it was",
+                file_name(failed)
+            ),
+        );
+    }
+    let names: Vec<String> = not_put_back.iter().map(|(path, _)| file_name(path)).collect();
+    let reasons: Vec<String> = not_put_back
+        .iter()
+        .map(|(path, error)| format!("{}: {error}", file_name(path)))
+        .collect();
+    std::io::Error::new(
+        cause.kind(),
+        format!(
+            "could not move {} into place: {cause}; {} hold the new bytes and could not be put back ({}); every other file of the set is as it was",
+            file_name(failed),
+            names.join(", "),
+            reasons.join("; ")
+        ),
+    )
+}
+
+/// Writes a set of files so that a reported error leaves every file as it was.
+///
+/// This is how a user action that saves several files stays one thing on disk: `save_all`, the
+/// first-run scenes migration, a chain commit and the config import. It has two phases.
+///
+/// 1. Every file is written to its `.<name>.set.tmp` in its own folder and synced to disk. Any
+///    failure deletes the temps written so far and returns the error; no target is touched.
+/// 2. The temps are renamed over their targets in the order given. A rename that fails puts back
+///    every file already renamed, from the bytes read before phase one, and returns an error that
+///    names the file that failed and any file that could not be put back.
+///
+/// The old bytes are held in memory, not in `.old-<n>` siblings: these are small config files,
+/// and renaming a temp over the target never leaves the target missing, while the two renames a
+/// sibling needs leave it absent between them. A crash between two renames of phase two still
+/// leaves a mixed set: this is failure-atomic, not crash-atomic, and there is no journal. A
+/// leftover `.<name>.set.tmp` is ignored by every reader and truncated by the next set write.
+pub fn write_set(files: &[(PathBuf, Vec<u8>)]) -> std::io::Result<()> {
+    let _writer = SET_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut old: Vec<Option<Vec<u8>>> = Vec::with_capacity(files.len());
+    for (path, _) in files {
+        match paths::read_checked(path) {
+            Ok(bytes) => old.push(bytes),
+            Err(e) => {
+                return Err(named_file_error(path, "could not be read before the set was written;", e))
+            }
+        }
+    }
+
+    let mut temps: Vec<PathBuf> = Vec::with_capacity(files.len());
+    for (path, bytes) in files {
+        let temp = set_temp_path(path)?;
+        match write_set_temp(path, &temp, bytes) {
+            Ok(()) => temps.push(temp),
+            Err(e) => {
+                cleanup_temps(&temps);
+                cleanup_temps(std::slice::from_ref(&temp));
+                return Err(named_file_error(path, "could not be written;", e));
+            }
+        }
+    }
+
+    for (index, ((path, _), temp)) in files.iter().zip(temps.iter()).enumerate() {
+        let renamed = pass_rename_gates(path).and_then(|()| std::fs::rename(temp, path));
+        if let Err(e) = renamed {
+            cleanup_temps(&temps[index..]);
+            let mut not_put_back: Vec<(PathBuf, std::io::Error)> = Vec::new();
+            for ((file, _), before) in files[..index].iter().zip(&old[..index]).rev() {
+                if let Err(error) = restore_file(file, before) {
+                    not_put_back.push((file.clone(), error));
+                }
+            }
+            return Err(rename_error(path, &e, &not_put_back));
+        }
+    }
+    Ok(())
 }
 
 /// Reads and parses a JSON or TOML file.
@@ -766,6 +1041,7 @@ impl Store {
         // device and zone, and which the owner has not touched. Anything else on that device is
         // the owner's, and it stays.
         let mut orphans: Vec<String> = Vec::new();
+        let mut scenes_repaired = false;
         match lights {
             Loaded::Parsed(lights) => {
                 orphans = lights
@@ -831,9 +1107,7 @@ impl Store {
                     tracing::warn!("scenes.json was repaired: {change}");
                 }
                 self.scenes = scenes;
-                if !changes.is_empty() {
-                    crate::logging::warn_if_err("the repaired scenes.json could not be saved", self.save_scenes());
-                }
+                scenes_repaired = !changes.is_empty();
             }
             Loaded::Unreadable => {
                 self.scenes_blocked = true;
@@ -874,9 +1148,25 @@ impl Store {
         }
         // The cleaned `lights.json` is written once the scenes are settled and only when the file
         // may be written at all (not blocked, no migration pending, which writes both files itself).
-        // It is written only when the snapshot is there: without it nothing is taken away.
-        if removed && !self.lights_blocked && !self.scenes_blocked && self.scenes_pending.is_none() {
-            crate::logging::warn_if_err("lights.json could not be saved without the removed lights", self.save_lights());
+        // It is written only when the snapshot is there: without it nothing is taken away. The
+        // repaired scenes and the cleaned lights are one set: a failure leaves both as they were.
+        let write_lights =
+            removed && !self.lights_blocked && !self.scenes_blocked && self.scenes_pending.is_none();
+        if write_lights || scenes_repaired {
+            let written = (|| -> std::io::Result<()> {
+                let mut files = Vec::new();
+                if scenes_repaired {
+                    files.push((self.home.join(SCENES_FILE), json_bytes(SCENES_FILE, &self.scenes)?));
+                }
+                if write_lights {
+                    files.push((self.home.join(LIGHTS_FILE), json_bytes(LIGHTS_FILE, &self.lights)?));
+                }
+                write_set(&files)
+            })();
+            crate::logging::warn_if_err(
+                "the repaired scenes.json and the cleaned lights.json could not be saved as one set",
+                written,
+            );
         }
     }
 
@@ -994,13 +1284,16 @@ impl Store {
         }
         let layouts = pending.layouts.clone();
         let (lights, scenes) = Self::build_scenes(&pending.held_lights, layouts.as_ref(), devices);
-        let wrote_lights = crate::logging::warn_if_err(
-            "lights.json could not be written",
-            write_json(&self.home.join(LIGHTS_FILE), &lights),
-        );
-        let wrote_scenes = crate::logging::warn_if_err(
-            "scenes.json could not be written",
-            write_json(&self.home.join(SCENES_FILE), &scenes),
+        let written = json_bytes(LIGHTS_FILE, &lights).and_then(|lights_bytes| {
+            let scenes_bytes = json_bytes(SCENES_FILE, &scenes)?;
+            write_set(&[
+                (self.home.join(LIGHTS_FILE), lights_bytes),
+                (self.home.join(SCENES_FILE), scenes_bytes),
+            ])
+        });
+        let wrote = crate::logging::warn_if_err(
+            "lights.json and scenes.json could not be written as one set",
+            written,
         );
         tracing::info!(
             from_layouts = layouts.as_ref().map_or(0, |l| l.layouts.len()),
@@ -1010,7 +1303,7 @@ impl Store {
         );
         self.lights = lights;
         self.scenes = scenes;
-        if wrote_lights.is_some() && wrote_scenes.is_some() {
+        if wrote.is_some() {
             self.scenes_pending = None;
             true
         } else {
@@ -1127,8 +1420,8 @@ impl Store {
         Ok(())
     }
 
-    /// Writes a chain plan's `scenes.json`, `lights.json` and then `zones.json`, through the
-    /// store's own save paths, and keeps the in-memory copies with what landed on disk (#338).
+    /// Writes a chain plan's `scenes.json`, `lights.json` and then `zones.json` as one set, and
+    /// keeps the in-memory copies with what landed on disk (#338).
     ///
     /// `zone` is the header the plan is for, with its final length; it is written to `zones.json`
     /// only when the other two files landed. `None` writes no `zones.json` at all (the empty-header
@@ -1136,15 +1429,21 @@ impl Store {
     ///
     /// The same refusals as [`Store::save_scenes`] and [`Store::save_lights`] apply: a file that
     /// could not be read at start, or scenes that only live in memory, are not written, and the
-    /// answer is that error (the route says 503). A failed write puts memory back and writes the
-    /// files that had already landed back from it, so a refusal cannot leave the three files
-    /// disagreeing about which lights exist or how long a header is. The caller's snapshot and
-    /// rollback (Task 7b) put back what a crash mid-write leaves.
+    /// answer is that error (the route says 503). A failed write puts memory back, and the three
+    /// files are written through [`write_set`], so a failure leaves all three as they were: a
+    /// refusal cannot leave the three files disagreeing about which lights exist or how long a
+    /// header is. The caller's snapshot and rollback (Task 7b) put back what a crash mid-write
+    /// leaves.
     pub fn apply_chain_plan(
         &mut self,
         plan: &crate::chain_plan::CommitPlan,
         zone: Option<(&canvas_proto::DeviceId, u32, u32)>,
     ) -> std::io::Result<()> {
+        self.scenes_writable()?;
+        self.may_write_scenes_files(LIGHTS_FILE, self.lights_blocked || self.scenes_blocked)?;
+        if zone.is_some() {
+            self.ensure_writable(ZONES_FILE)?;
+        }
         let before_lights = self.lights.clone();
         let before_scenes = self.scenes.clone();
         let before_zones = self.zones.clone();
@@ -1153,32 +1452,21 @@ impl Store {
         if let Some((device, index, leds)) = zone {
             self.zones.sizes.entry(device.0.clone()).or_default().insert(index, leds);
         }
-        if let Err(e) = self.save_scenes() {
-            self.lights = before_lights;
-            self.scenes = before_scenes;
-            self.zones = before_zones;
-            return Err(e);
-        }
-        if let Err(e) = self.save_lights() {
-            self.lights = before_lights;
-            self.scenes = before_scenes;
-            self.zones = before_zones;
-            // Put the earlier scenes back too: the lights on disk are still the earlier ones, and
-            // the two files must name the same lights. A save_scenes that refuses here is the
-            // same refusal that would have stopped the first write, so it cannot fail alone.
-            let _ = self.save_scenes();
-            return Err(e);
-        }
-        if zone.is_some() {
-            if let Err(e) = self.save_zones() {
-                self.lights = before_lights;
-                self.scenes = before_scenes;
-                self.zones = before_zones;
-                // The three files name one hardware map: the two that landed go back to it too.
-                let _ = self.save_scenes();
-                let _ = self.save_lights();
-                return Err(e);
+        let written = (|| {
+            let mut files = vec![
+                (self.home.join(SCENES_FILE), json_bytes(SCENES_FILE, &self.scenes)?),
+                (self.home.join(LIGHTS_FILE), json_bytes(LIGHTS_FILE, &self.lights)?),
+            ];
+            if zone.is_some() {
+                files.push((self.home.join(ZONES_FILE), json_bytes(ZONES_FILE, &self.zones)?));
             }
+            write_set(&files)
+        })();
+        if let Err(e) = written {
+            self.lights = before_lights;
+            self.scenes = before_scenes;
+            self.zones = before_zones;
+            return Err(e);
         }
         Ok(())
     }
@@ -1204,11 +1492,17 @@ impl Store {
     }
 
     pub fn save_all(&self) -> std::io::Result<()> {
-        self.save_config()?;
-        self.save_zones()?;
-        self.save_effects()?;
-        self.save_displays()?;
-        self.save_peripherals()
+        for name in [CONFIG_FILE, ZONES_FILE, EFFECTS_FILE, DISPLAYS_FILE, PERIPHERALS_FILE] {
+            self.ensure_writable(name)?;
+        }
+        let files = vec![
+            (self.home.join(CONFIG_FILE), toml_bytes(CONFIG_FILE, &self.config)?),
+            (self.home.join(ZONES_FILE), json_bytes(ZONES_FILE, &self.zones)?),
+            (self.home.join(EFFECTS_FILE), json_bytes(EFFECTS_FILE, &self.effects)?),
+            (self.home.join(DISPLAYS_FILE), json_bytes(DISPLAYS_FILE, &self.displays)?),
+            (self.home.join(PERIPHERALS_FILE), json_bytes(PERIPHERALS_FILE, &self.peripherals)?),
+        ];
+        write_set(&files)
     }
 }
 
@@ -3159,6 +3453,234 @@ power = "running"
         let added = store.sync_lights_from(&[bundle_board(), raw]);
         assert_eq!(added, 2, "the board's two zones, not the raw copy");
         assert!(store.lights.lights.iter().all(|l| !l.id.to_lowercase().contains("vid_3151")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The five files `save_all` writes, in the order it writes them.
+    const SAVE_ALL_SET: [&str; 5] =
+        [CONFIG_FILE, ZONES_FILE, EFFECTS_FILE, DISPLAYS_FILE, PERIPHERALS_FILE];
+
+    /// The bytes of `names` under `home`, captured before a write that may fail.
+    fn bytes_of(home: &Path, names: &[&str]) -> Vec<(String, Vec<u8>)> {
+        names
+            .iter()
+            .map(|name| {
+                let bytes = std::fs::read(home.join(name))
+                    .unwrap_or_else(|e| panic!("{name} should be on disk before the write: {e}"));
+                ((*name).to_string(), bytes)
+            })
+            .collect()
+    }
+
+    /// Every file of a set still holds the bytes it had before the failed write.
+    fn assert_all_old(home: &Path, before: &[(String, Vec<u8>)], context: &str) {
+        for (name, bytes) in before {
+            let now = std::fs::read(home.join(name))
+                .unwrap_or_else(|e| panic!("{name} should still be on disk ({context}): {e}"));
+            assert_eq!(&now, bytes, "{name} is still the old file after a failed write ({context})");
+        }
+    }
+
+    /// The temp names a failed set write leaves in `home`; a set that cleans up after itself
+    /// leaves none.
+    fn set_temp_leftovers(home: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(home)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A home whose five `save_all` files are on disk, with the store that wrote them.
+    fn store_with_all_files_saved(tag: &str) -> (PathBuf, Store) {
+        let dir = temp_home(tag);
+        let store = Store::load_from(&dir);
+        store.save_all().unwrap();
+        (dir, store)
+    }
+
+    /// Changes every value `save_all` writes, so a file written from the new value is visibly new.
+    fn make_every_saved_file_new(store: &mut Store) {
+        store.config.settings.fps = 45;
+        store
+            .zones
+            .sizes
+            .insert("openrgb:board".into(), BTreeMap::from([(0u32, 30u32)]));
+        store.effects.favorites.push("aurora".into());
+        store.displays.displays.push(crate::displays::default_config(
+            canvas_proto::DeviceId("openrgb:board".into()),
+        ));
+        store.peripherals.set(
+            &canvas_proto::DeviceId("fake:pad".into()),
+            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false },
+        );
+    }
+
+    /// #632: a save is one set. The third of the five files fails, and every file keeps its old
+    /// bytes: no `config.toml` of the new save beside an old `effects.json`.
+    #[test]
+    fn a_save_that_fails_on_its_third_file_leaves_every_file_as_it_was() {
+        let (dir, mut store) = store_with_all_files_saved("set-third");
+        let before = bytes_of(&dir, &SAVE_ALL_SET);
+        make_every_saved_file_new(&mut store);
+
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(EFFECTS_FILE));
+        let error = store.save_all().expect_err("the third file write fails");
+
+        assert_all_old(&dir, &before, "the third file failed");
+        let text = error.to_string();
+        assert!(text.contains(EFFECTS_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632: the same set with the failure on its first file.
+    #[test]
+    fn a_save_that_fails_on_its_first_file_changes_nothing() {
+        let (dir, mut store) = store_with_all_files_saved("set-first");
+        let before = bytes_of(&dir, &SAVE_ALL_SET);
+        make_every_saved_file_new(&mut store);
+
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(CONFIG_FILE));
+        let error = store.save_all().expect_err("the first file write fails");
+
+        assert_all_old(&dir, &before, "the first file failed");
+        let text = error.to_string();
+        assert!(text.contains(CONFIG_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632: the same set with the failure on its last file.
+    #[test]
+    fn a_save_that_fails_on_its_last_file_changes_nothing() {
+        let (dir, mut store) = store_with_all_files_saved("set-last");
+        let before = bytes_of(&dir, &SAVE_ALL_SET);
+        make_every_saved_file_new(&mut store);
+
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(PERIPHERALS_FILE));
+        let error = store.save_all().expect_err("the last file write fails");
+
+        assert_all_old(&dir, &before, "the last file failed");
+        let text = error.to_string();
+        assert!(text.contains(PERIPHERALS_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632, phase two: every temp wrote, then the rename of `zones.json` fails. The file already
+    /// renamed (`config.toml`) goes back to its old bytes, and the error says so.
+    #[test]
+    fn a_save_puts_every_file_back_when_a_rename_fails() {
+        let (dir, mut store) = store_with_all_files_saved("set-rename");
+        let before = bytes_of(&dir, &SAVE_ALL_SET);
+        make_every_saved_file_new(&mut store);
+
+        let gate = write_gate_in(&dir);
+        gate.fail_rename_of(dir.join(ZONES_FILE));
+        let error = store.save_all().expect_err("the second rename fails");
+
+        let text = error.to_string();
+        assert!(text.contains(ZONES_FILE), "the error names the rename that failed: {text}");
+        assert!(
+            text.contains("as it was") || text.contains("put back"),
+            "the error says the files were put back: {text}"
+        );
+        assert_all_old(&dir, &before, "a rename failed");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632, the double fault: a rename fails, and putting the already renamed `config.toml`
+    /// back fails too. Nothing is silently lost: the error names the failed rename and the file
+    /// that still holds the new bytes.
+    #[test]
+    fn a_save_names_the_files_that_stay_new_when_putting_them_back_fails() {
+        let (dir, mut store) = store_with_all_files_saved("set-rollback-fails");
+        let before = bytes_of(&dir, &SAVE_ALL_SET);
+        make_every_saved_file_new(&mut store);
+        let new_config = toml::to_string_pretty(&store.config).unwrap().into_bytes();
+        assert_ne!(new_config, before[0].1, "the test's config is a new one");
+
+        let gate = write_gate_in(&dir);
+        gate.fail_rename_of(dir.join(ZONES_FILE));
+        // The five temp writes, then the rollback's write of `config.toml`.
+        gate.fail_write_at(6);
+        let error = store.save_all().expect_err("the rename fails and so does the rollback");
+
+        let text = error.to_string();
+        assert!(text.contains(ZONES_FILE), "the error names the rename that failed: {text}");
+        assert!(text.contains(CONFIG_FILE), "the error names the file that stays new: {text}");
+        assert_eq!(
+            std::fs::read(dir.join(CONFIG_FILE)).unwrap(),
+            new_config,
+            "config.toml holds the new bytes, as the error says"
+        );
+        assert_all_old(&dir, &before[1..], "the files after the failed rename are old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632, the first-run migration: `lights.json` and `scenes.json` are one set. A failure on
+    /// `scenes.json` leaves no new `lights.json` beside it, and the migration stays pending.
+    #[test]
+    fn the_first_device_list_writes_lights_and_scenes_as_a_set() {
+        let dir = temp_home("set-finish-scenes");
+        let mut store = Store::load_from(&dir);
+        assert!(store.scenes_pending.is_some(), "an empty home holds the first-run migration");
+
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(SCENES_FILE));
+        assert!(!store.finish_scenes(&[bundle_board()]), "the set did not land");
+
+        assert!(!dir.join(LIGHTS_FILE).exists(), "lights.json is not left on disk alone");
+        assert!(!dir.join(SCENES_FILE).exists(), "scenes.json did not land either");
+        assert!(store.scenes_pending.is_some(), "the migration is still pending");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #632, a chain commit: `scenes.json`, `lights.json` and `zones.json` are one set. A failure
+    /// on `zones.json` leaves the other two old, even when the save that used to put them back
+    /// would fail too.
+    #[test]
+    fn a_chain_plan_writes_scenes_lights_and_zones_as_a_set() {
+        let dir = temp_home("set-chain-plan");
+        {
+            let mut seed = Store::load_from(&dir);
+            assert!(seed.finish_scenes(&[bundle_board()]), "the home starts with the two files");
+            seed.save_zones().unwrap();
+        }
+        let mut store = Store::load_from(&dir);
+        let names = [SCENES_FILE, LIGHTS_FILE, ZONES_FILE];
+        let before = bytes_of(&dir, &names);
+
+        let mut plan = crate::chain_plan::CommitPlan {
+            lights: store.lights.clone(),
+            scenes: store.scenes.clone(),
+            final_leds: 30,
+        };
+        plan.lights.lights[0].name = Some("Chain part".into());
+        plan.scenes.scenes[0].name = "Chain scene".into();
+
+        let device = canvas_proto::DeviceId("openrgb:board".into());
+        let gate = write_gate_in(&dir);
+        gate.fail_write_of(dir.join(ZONES_FILE));
+        // The old rollback rewrote `scenes.json` after the zones failure; this fails it too.
+        gate.fail_write_at(4);
+        let error = store
+            .apply_chain_plan(&plan, Some((&device, 0, 30)))
+            .expect_err("the third file write fails");
+
+        assert_all_old(&dir, &before, "the chain plan's set failed");
+        let text = error.to_string();
+        assert!(text.contains(ZONES_FILE), "the error names the file that failed: {text}");
+        assert_eq!(set_temp_leftovers(&dir), Vec::<String>::new(), "no temp files are left behind");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

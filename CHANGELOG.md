@@ -8,6 +8,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Fixed
 
+- Daemon: when one save writes several files, a write error now leaves every file as it was instead of a mix of the old and new save that no version of the app ever made. This covers the save-all set (config, zones, effects, displays and peripherals together), a chain commit's scenes, lights and zones, the first run's lights and scenes, and the cleanup of a leftover light. (#632)
 - Tray and service: a saved file that exists but cannot be read (another program holds it, its permissions changed, a disk error) is kept and left alone for the run, so the tray keeps the editor and update channel you chose, a pending update and the onboarding count, and the service keeps its safe-start streak and mode. A damaged file, which reads but does not parse, is copied beside itself as `*.corrupt` before defaults are used, so its bytes are never lost and the feature works again. (#638)
 - Daemon: a saved config, scenes or other data file over 8 MiB is refused before it is read: the daemon starts from defaults, leaves the file where it is, and refuses to write over it, so a file grown by a bug or a script can no longer stall the daemon at start or fill its memory. (#635)
 - Diagnostics: saving or listing the diagnostics bundle no longer slows the rest of the app while a large log is read and zipped. (#631)
