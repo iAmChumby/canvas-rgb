@@ -19,7 +19,7 @@ thiserror.workspace = true
 # `Win32_Security_Authorization` submodule supply the owner check; `Win32_Foundation`
 # supplies `LocalFree`, and `Win32_System_IO` supplies `ReadFile`. All are features of the
 # existing `windows` dependency, not new crates.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",

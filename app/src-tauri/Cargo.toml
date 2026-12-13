@@ -45,7 +45,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # cast stops compiling. `wry` 0.57.1 requires webview2-com 0.39; move this pin and wry's
 # version together on every tauri/wry bump.
 webview2-com = "=0.39.1"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
