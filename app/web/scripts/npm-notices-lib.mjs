@@ -54,8 +54,11 @@ function licenceOf(component, pkg) {
  * them stops the run: it may be a runtime package that declares `os`/`cpu`, and dropping it
  * silently would ship it without its notice. Add a family here only after checking it never
  * reaches app/web/out.
+ * @next/safe-image-optimization-: checked 2026-12-13 on next 16.5.1 with `npm ci` and
+ * `npm run build`, then a name and content search of app/web/out found no file or chunk from
+ * the family.
  */
-export const knownPlatformFamilies = [/^@img\/sharp-/, /^@next\/swc-/];
+export const knownPlatformFamilies = [/^@img\/sharp-/, /^@next\/swc-/, /^@next\/safe-image-optimization-/];
 
 export function buildNotices({ components = [], lock = {}, manifest = {}, readPackage, readLicense, accepted, generatedAt }) {
   if (!readPackage || !readLicense || !accepted) throw new Error("buildNotices needs readers and an accepted-licence set");
