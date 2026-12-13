@@ -1341,27 +1341,36 @@ happens on a thread the rest of the daemon needs.
   time bound and no concurrency cap, so a handler waiting on something that never answers, or
   a request whose body never finishes, held a connection and a task without end — enough of
   them and the editor showed "Daemon connecting" while the port still listened. Fixed in
-  `crates/canvas-daemon/src/api/bounds.rs`, one middleware inside the auth guard (so a
-  request the guard refuses never holds a slot) and inside the scrub layer (so the two new
-  answers are scrubbed and hinted like every other error): every request runs under
-  `REQUEST_TIMEOUT` (60 s, above the pipe's 10 s exchange so the user gets the pipe's own
-  error, and above every device and editor bound), and at most `MAX_CONCURRENT_REQUESTS`
-  (48) run at once, answered `daemon_busy` with `Retry-After: 1` beyond it, never queued —
-  the shape the preview routes already answer when both render slots are busy. Dropping the
-  handler future at the bound gives back its locks and its slot; work it had already put on
-  a task of its own (a chain commit, a readback) keeps running to its own end. The body
-  side of a slow sender is covered (axum runs every extractor inside the handler future);
-  the head side is not: `axum::serve` builds hyper's connection with no header-read timeout
-  and no way to set one without `hyper-util` as a direct dependency (owner decision). The
-  long-by-design routes keep no bound, because each of their waits is already bounded
-  elsewhere (the diagnostics bundle and the config import by the disk on the blocking pool,
-  the effect import by its budgets, the thumbnails by the 30 s render budget, the update
-  install by the pipe's own 110 s limit) — the exemption table is in the middleware's doc
-  comment. Tests (`crates/canvas-daemon/tests/request_bounds.rs`, paused clock): the held
-  handler answers the timeout error and releases its gate, a half-sent body is cut at the
-  bound, the stalled pipe still answers its own error, a preview socket stays open past the
-  bound, the bundle write and the config import answer past twice the default bound, and the
-  full cap answers `daemon_busy` at once and serves again after one slot frees.
+  `crates/canvas-daemon/src/api/bounds.rs`, one middleware layered so that it runs inside
+  the auth guard (a later `.layer` wraps earlier ones, so the bounds are added before the
+  guard: a request the guard refuses never holds a slot, and the bounds' own answers pass
+  back through the guard, which adds the CORS headers an allowed origin needs to read them
+  — without that, the webview blocks a 503 and the editor's client reports "unreachable"
+  and drops the token) and inside the scrub layer (so the two new answers are scrubbed and
+  hinted like every other error): every request runs under `REQUEST_TIMEOUT` (60 s, above
+  the pipe's 10 s exchange so the user gets the pipe's own error, and above every device and
+  editor bound), and at most `MAX_CONCURRENT_REQUESTS` (48) run at once, answered
+  `daemon_busy` with `Retry-After: 1` beyond it, never queued — the shape the preview routes
+  already answer when both render slots are busy. `GET /status` is outside the cap (it keeps
+  the time bound): it is the tray's health check, where any failure says the daemon is
+  offline, and the editor reads its only 503 as the render engine not answering, so a busy
+  daemon must not look like a broken engine or a dead one. Dropping the handler future at
+  the bound gives back its locks and its slot; work it had already put on a task of its own
+  (a chain commit, a readback) keeps running to its own end. The body side of a slow sender
+  is covered (axum runs every extractor inside the handler future); the head side is not:
+  `axum::serve` builds hyper's connection with no header-read timeout and no way to set one
+  without `hyper-util` as a direct dependency (owner decision). The long-by-design routes
+  keep no bound, because each of their waits is already bounded elsewhere (the diagnostics
+  bundle and the config import by the disk on the blocking pool, the effect import by its
+  budgets, the thumbnails by the 30 s render budget, the update install by the pipe's own
+  110 s limit) — the exemption table is in the middleware's doc comment. Tests
+  (`crates/canvas-daemon/tests/request_bounds.rs`, paused clock or events): the held handler
+  answers the timeout error and releases its gate, a half-sent body is cut at the bound, the
+  stalled pipe still answers its own error, a preview socket stays open past the bound, the
+  bundle write and the config import answer past twice the default bound, the full cap
+  answers `daemon_busy` at once and serves again after one slot frees, the busy and timeout
+  answers to an allowed origin carry the CORS headers, a request with no token is refused
+  401 by the guard while the cap is full, and status answers 200 while the cap is full.
 
 ### `cause:state-token`: a state token taken before an await and given back only on the happy path
 

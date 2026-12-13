@@ -16,7 +16,10 @@
 //!   request is answered at once with `daemon_busy` (`Retry-After: 1`), the way the preview
 //!   routes answer when both render slots are busy. There is no queue: a queued pile is the
 //!   bug. The cap is taken inside the auth guard, so a request the guard refuses never
-//!   holds a permit.
+//!   holds a permit, and `GET /status` is outside it: the tray's health check is that route
+//!   (any failure makes the tray say the daemon is offline) and the editor reads its only
+//!   503 as the render engine not answering (`app/web/src/lib/errors.ts`), so a busy daemon
+//!   must not look like a broken engine. The status route keeps the time bound.
 //!
 //! A WebSocket connection is one request only for its handshake: the socket's session runs
 //! in a task of its own (axum's `WebSocketUpgrade::on_upgrade` spawns it), so the
@@ -59,6 +62,8 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// about 20-27 at once. 48 leaves room for that and for the tray and the command line, and
 /// is still small enough that a pile of stalled requests hits it: with the time bound
 /// above, a stalled permit drains within about 60 s, so the daemon frees up on its own.
+/// `GET /status` (one of the load's ten) is outside the cap — see [`exempt_from_cap`] — so
+/// the health read always answers whatever the cap is doing.
 pub const MAX_CONCURRENT_REQUESTS: usize = 48;
 
 /// The error code of the time bound.
@@ -82,23 +87,27 @@ pub const BUSY_CODE: &str = "daemon_busy";
 /// it from the header (`Retry-After`).
 const BUSY_RETRY_AFTER: u64 = 1;
 
-/// The router's time bound, applied to every request the guard let through.
+/// The router's time bound and concurrency cap, applied to every request the guard let
+/// through.
 ///
 /// The cap is taken before anything runs: a request that finds the cap full is answered at
 /// once and never reaches a handler. The permit is held for as long as the handler future
 /// runs — for a WebSocket it ends with the handshake, because the socket's session is
 /// spawned by the upgrade, not run by the handler future.
 pub async fn bounds(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
-    let exempt = {
-        let method = request.method().clone();
-        let path = request.uri().path().to_owned();
-        exempt_from_timeout(&method, &path)
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let cap_exempt = exempt_from_cap(&method, &path);
+    let timeout_exempt = exempt_from_timeout(&method, &path);
+    let _permit = if cap_exempt {
+        None
+    } else {
+        match app.request_slots.try_acquire() {
+            Ok(permit) => Some(permit),
+            Err(_) => return busy_response(),
+        }
     };
-    let _permit = match app.request_slots.try_acquire() {
-        Ok(permit) => permit,
-        Err(_) => return busy_response(),
-    };
-    if exempt {
+    if timeout_exempt {
         return next.run(request).await;
     }
     match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
@@ -136,6 +145,21 @@ fn busy_response() -> Response {
         response.headers_mut().insert(header::RETRY_AFTER, value);
     }
     response
+}
+
+/// The routes the concurrency cap does not count, decided route by route through
+/// `router()`.
+///
+/// `GET /api/v1/status` is the one: it is the tray's health check
+/// (`app/src-tauri/src/tray.rs` `poll` — any failure there makes the tray say the daemon is
+/// offline) and the editor reads its only 503 as the render engine not answering
+/// (`app/web/src/lib/errors.ts` `daemonFault`), so a busy daemon must answer 200 here and
+/// look like what it is: up and busy. The route keeps its time bound. Everything else that
+/// polls with a token (the editor's every-second status and fans, the tray's effects and
+/// fans reads) is one or two requests a second and stays under the cap: a full cap means 48
+/// requests are already in flight, which no normal polling reaches.
+fn exempt_from_cap(method: &Method, path: &str) -> bool {
+    method == Method::GET && path == routes::STATUS
 }
 
 /// The routes a request time bound would cut while their work is still going, decided
@@ -202,6 +226,13 @@ mod tests {
         assert!(!get("/api/v1/effects/thumbnail"));
         // The route is a GET; a write to the same shape is not the thumbnail route.
         assert!(!post("/api/v1/effects/warm-glow/thumbnail"));
+    }
+
+    #[test]
+    fn the_status_route_is_outside_the_cap() {
+        assert!(exempt_from_cap(&Method::GET, routes::STATUS));
+        assert!(!exempt_from_cap(&Method::POST, routes::STATUS), "only the health GET");
+        assert!(!exempt_from_cap(&Method::GET, routes::ABOUT), "the status route only");
     }
 
     #[test]

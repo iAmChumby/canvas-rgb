@@ -286,12 +286,12 @@ async fn a_body_that_never_finishes_is_cut_at_the_bound() {
         .expect("the partial request is written");
     // The bound is the only pending timer left once the handler parks on the body.
     tokio::time::advance(REQUEST_TIMEOUT).await;
-    let (status, body) = tokio::time::timeout(HANG_GUARD, read_http_response(&mut stream))
+    let answer = tokio::time::timeout(HANG_GUARD, read_http_response(&mut stream))
         .await
         .expect("the half-sent request was answered at the bound, not left forever")
         .expect("the response reads");
-    assert_eq!(status, 503, "the bound answers 503");
-    assert_eq!(body.error, "request_timeout", "the body names the bound: {}", body.message);
+    assert_eq!(answer.status, 503, "the bound answers 503");
+    assert_eq!(answer.body.error, "request_timeout", "the body names the bound: {}", answer.body.message);
 }
 
 /// A pipe route whose service stalls answers the pipe's own error at the pipe's own bound,
@@ -472,43 +472,25 @@ async fn the_cap_answers_busy_at_once_and_a_freed_slot_is_served_again() {
     let server = common::serve_in_memory(router);
 
     // One parked request per slot: a body that never finishes.
-    let mut held = Vec::new();
-    for _ in 0..MAX_CONCURRENT_REQUESTS {
-        let mut stream = server.connect();
-        stream
-            .write_all(
-                b"PUT /api/v1/settings HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nAuthorization: Bearer \
-                  0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n\
-                  Content-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"fps\":40",
-            )
-            .await
-            .expect("the partial request is written");
-        held.push(stream);
-    }
-    for _ in 0..200_000 {
-        if app.request_slots.available_permits() == 0 {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(
-        app.request_slots.available_permits(),
-        0,
-        "every slot is held by a parked request"
-    );
+    let held = hold_the_cap(&server, &app, MAX_CONCURRENT_REQUESTS).await;
 
-    // The next request is answered at once with the busy answer, not queued.
+    // The next request is answered at once with the busy answer, not queued. The probe is a
+    // route the cap counts: `GET /status` is outside the cap (it is the tray's health check
+    // and the editor reads its only 503 as the render engine not answering).
     let mut busy = server.connect();
-    busy.write_all(b"GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1:9430\r\n\r\n")
-        .await
-        .expect("the request is written");
-    let (status, body) = read_http_response(&mut busy).await.expect("the busy answer reads");
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE.as_u16(), "the cap answers 503");
-    assert_eq!(body.error, "daemon_busy", "the body names the cap: {}", body.message);
-    assert!(!body.hint.unwrap_or_default().is_empty(), "the answer says what to do next");
+    busy.write_all(
+        b"GET /api/v1/devices HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nAuthorization: Bearer \
+          0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n\r\n",
+    )
+    .await
+    .expect("the request is written");
+    let answer = read_http_response(&mut busy).await.expect("the busy answer reads");
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE.as_u16(), "the cap answers 503");
+    assert_eq!(answer.body.error, "daemon_busy", "the body names the cap: {}", answer.body.message);
+    assert!(!answer.body.hint.unwrap_or_default().is_empty(), "the answer says what to do next");
 
     // One held request ends (its client goes away): a new request is served again.
-    drop(held.pop());
+    drop(held.into_iter().next());
     for _ in 0..200_000 {
         if app.request_slots.available_permits() >= 1 {
             break;
@@ -516,11 +498,234 @@ async fn the_cap_answers_busy_at_once_and_a_freed_slot_is_served_again() {
         tokio::task::yield_now().await;
     }
     let mut fresh = server.connect();
-    fresh.write_all(b"GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1:9430\r\n\r\n")
+    fresh.write_all(
+        b"GET /api/v1/devices HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nAuthorization: Bearer \
+          0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n\r\n",
+    )
+    .await
+    .expect("the request is written");
+    let answer = read_http_response(&mut fresh).await.expect("the answer reads");
+    assert_eq!(answer.status, 200, "a freed slot serves the next request");
+}
+
+// ------------------------------------------------- the cap and the guard, in their order
+
+/// A partial `PUT /settings`: head and thirty body bytes of two hundred promised. The
+/// handler parks at its body read, which is inside the handler future, so the request holds
+/// its slot for as long as the client stays.
+const PARTIAL_PUT: &str = "PUT /api/v1/settings HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nAuthorization: Bearer \
+      0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n\
+      Content-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"fps\":40";
+
+/// Parks `slots` requests at their unfinished bodies, each holding one of the cap's slots.
+/// The waits are on the slots the semaphore reports, never on a clock, and the test runs on
+/// the real clock, so the parked requests' own bounds never fire during the test.
+async fn hold_the_cap(
+    server: &common::MemoryServer,
+    app: &Arc<App>,
+    slots: usize,
+) -> Vec<tokio::io::DuplexStream> {
+    let mut held = Vec::new();
+    for _ in 0..slots {
+        let mut stream = server.connect();
+        stream.write_all(PARTIAL_PUT.as_bytes()).await.expect("the partial request is written");
+        held.push(stream);
+    }
+    for _ in 0..200_000 {
+        if app.request_slots.available_permits() == MAX_CONCURRENT_REQUESTS - slots {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        app.request_slots.available_permits(),
+        MAX_CONCURRENT_REQUESTS - slots,
+        "{slots} parked requests did not hold {slots} slots"
+    );
+    held
+}
+
+/// (1a) The busy answer to an allowed origin carries the CORS headers: the bounds run
+/// inside the guard, so the guard's answer layer sees the busy 503 and adds what the editor
+/// at `http://tauri.localhost` needs to read it. On the reverse order the bounds wrapped the
+/// guard, the answer carried no CORS header, the webview blocked it, and the editor's client
+/// reported "unreachable" and dropped the token.
+#[tokio::test]
+async fn a_busy_answer_to_an_allowed_origin_carries_the_cors_headers() {
+    let _env_guard = HOME_LOCK.lock().await;
+    let home = TempHome::new();
+    let _env = HomeEnv::set(&home.path);
+    let (router, app, _engine) = build_with(Store::at(&home.path));
+    let _home = home;
+    let server = common::serve_in_memory(router);
+    let _held = hold_the_cap(&server, &app, MAX_CONCURRENT_REQUESTS).await;
+
+    let mut busy = server.connect();
+    busy.write_all(
+        b"GET /api/v1/devices HTTP/1.1\r\nHost: 127.0.0.1:9430\r\n\
+          Origin: http://tauri.localhost\r\nAuthorization: Bearer \
+          0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n\r\n",
+    )
+    .await
+    .expect("the request is written");
+    let answer = read_http_response(&mut busy).await.expect("the busy answer reads");
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE.as_u16(), "the cap answers 503");
+    assert_eq!(answer.body.error, "daemon_busy", "{}", answer.body.message);
+    assert_eq!(
+        answer.header("access-control-allow-origin"),
+        Some("http://tauri.localhost"),
+        "the busy answer carries the CORS headers a 200 carries: {:?}",
+        answer.headers
+    );
+}
+
+/// (1c) With the cap full, a request with no token is still refused 401 by the guard, and it
+/// took no permit: the guard runs before the bounds.
+#[tokio::test]
+async fn a_refused_request_answers_401_when_the_cap_is_full() {
+    let _env_guard = HOME_LOCK.lock().await;
+    let home = TempHome::new();
+    let _env = HomeEnv::set(&home.path);
+    let (router, app, _engine) = build_with(Store::at(&home.path));
+    let _home = home;
+    let server = common::serve_in_memory(router);
+    let _held = hold_the_cap(&server, &app, MAX_CONCURRENT_REQUESTS).await;
+
+    let mut refused = server.connect();
+    refused
+        .write_all(b"GET /api/v1/devices HTTP/1.1\r\nHost: 127.0.0.1:9430\r\n\r\n")
         .await
         .expect("the request is written");
-    let (status, _body) = read_http_response(&mut fresh).await.expect("the answer reads");
-    assert_eq!(status, 200, "a freed slot serves the next request");
+    let answer = read_http_response(&mut refused).await.expect("the refusal reads");
+    assert_eq!(answer.status, 401, "the guard refuses it, not the cap: {}", answer.body.message);
+    assert_eq!(
+        app.request_slots.available_permits(),
+        0,
+        "the refused request took no permit: the cap is still full of the parked requests"
+    );
+}
+
+/// (1d) A request the guard refuses while 47 are in flight does not consume the 48th slot:
+/// after the 401 the last slot is still free, and a valid request takes it and is served.
+#[tokio::test]
+async fn a_request_the_guard_refuses_while_47_are_in_flight_takes_no_slot() {
+    let (router, app, _engine, _home) = rig_with_saved_scene().await;
+    let seam = Arc::new(ScenePutSeam::default());
+    app.set_scene_put_seam(seam.clone());
+    let server = common::serve_in_memory(router);
+    let _held = hold_the_cap(&server, &app, MAX_CONCURRENT_REQUESTS - 1).await;
+
+    // A request with a bad token: refused by the guard.
+    let mut refused = server.connect();
+    refused
+        .write_all(
+            b"GET /api/v1/devices HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nAuthorization: Bearer wrong\r\n\r\n",
+        )
+        .await
+        .expect("the request is written");
+    let answer = read_http_response(&mut refused).await.expect("the refusal reads");
+    assert_eq!(answer.status, 401, "the guard refuses it: {}", answer.body.message);
+    assert_eq!(
+        app.request_slots.available_permits(),
+        1,
+        "the refused request took no permit: the last slot is still free"
+    );
+
+    // A valid request takes that last slot and is served: it reaches the seam.
+    let scene = app.store.read().await.scenes.scenes[0].clone();
+    let put = ScenePut { scene, expected_rev: 1, dry_run: false };
+    let body = serde_json::to_string(&put).expect("the scene put serialises");
+    let raw = format!(
+        "PUT /api/v1/scenes/gaming HTTP/1.1\r\nHost: 127.0.0.1:9430\r\nAuthorization: Bearer {TOKEN}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let mut accepted = server.connect();
+    accepted.write_all(raw.as_bytes()).await.expect("the request is written");
+    tokio::time::timeout(HANG_GUARD, seam.wait_until_reached())
+        .await
+        .expect("the valid request took the last slot and was served: it reached the seam");
+    assert_eq!(
+        app.request_slots.available_permits(),
+        0,
+        "the cap is full again with the accepted request parked"
+    );
+}
+
+/// (2) The status route is outside the concurrency cap: the tray's health check is this
+/// route (any failure makes the tray say the daemon is offline) and the editor reads its
+/// only 503 as the render engine not answering, so a busy daemon must answer 200 here. It
+/// keeps its time bound, which every non-exempt route shares.
+#[tokio::test]
+async fn status_answers_200_while_the_cap_is_full() {
+    let _env_guard = HOME_LOCK.lock().await;
+    let home = TempHome::new();
+    let _env = HomeEnv::set(&home.path);
+    let (router, app, _engine) = build_with(Store::at(&home.path));
+    let _home = home;
+    let server = common::serve_in_memory(router);
+    let _held = hold_the_cap(&server, &app, MAX_CONCURRENT_REQUESTS).await;
+
+    let mut status = server.connect();
+    status.write_all(b"GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1:9430\r\n\r\n")
+        .await
+        .expect("the request is written");
+    let answer = read_http_response(&mut status).await.expect("the status answer reads");
+    assert_eq!(answer.status, 200, "the health route answers while the cap is full");
+    assert_eq!(app.request_slots.available_permits(), 0, "the cap is untouched by it");
+}
+
+/// (1b) The timeout answer to an allowed origin carries the CORS headers, like the busy
+/// answer: the bounds run inside the guard, so the guard's answer layer sees the 503 the
+/// bounds built and adds what the editor needs to read it.
+#[tokio::test(start_paused = true)]
+async fn a_timeout_answer_to_an_allowed_origin_carries_the_cors_headers() {
+    let (router, app, _engine, _home) = rig_with_saved_scene().await;
+    let seam = Arc::new(ScenePutSeam::default());
+    app.set_scene_put_seam(seam.clone());
+    let origin = "http://tauri.localhost";
+
+    let scene = app.store.read().await.scenes.scenes[0].clone();
+    let put = ScenePut { scene, expected_rev: 1, dry_run: false };
+    let body = serde_json::to_string(&put).expect("the scene put serialises");
+    let mut answer = {
+        let router = router.clone();
+        tokio::spawn(async move {
+            let request = Request::builder()
+                .method("PUT")
+                .uri(routes::SCENE.replace("{id}", "gaming"))
+                .header("host", "127.0.0.1:9430")
+                .header("origin", origin)
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .expect("the request builds");
+            router.oneshot(request).await.expect("the router answers")
+        })
+    };
+    tokio::select! {
+        biased;
+        () = seam.wait_until_reached() => {}
+        response = &mut answer => {
+            let status = response.expect("the request task finished").status();
+            panic!("the PUT answered {status} without reaching the seam");
+        }
+    }
+    tokio::time::advance(REQUEST_TIMEOUT).await;
+    let response = tokio::time::timeout(HANG_GUARD, &mut answer)
+        .await
+        .expect("the PUT answered at the bound")
+        .expect("the request task finished");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "the bound answers 503");
+    assert_eq!(
+        response.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()),
+        Some(origin),
+        "the timeout answer carries the CORS headers: {:?}",
+        response.headers()
+    );
+    let error: ApiError = serde_json::from_value(json(response).await).expect("the body is an ApiError");
+    assert_eq!(error.error, "request_timeout", "{}", error.message);
 }
 
 // ---------------------------------------------------------------- the fakes of this file
@@ -593,7 +798,25 @@ async fn read_binary_message(stream: &mut tokio::io::DuplexStream) -> Vec<u8> {
 
 /// One HTTP/1.1 answer over an in-memory connection: the status, and the JSON body parsed
 /// into the API's error shape (a success body parses the same way: `error` is absent).
-async fn read_http_response(stream: &mut tokio::io::DuplexStream) -> std::io::Result<(u16, ApiError)> {
+/// One HTTP/1.1 answer over an in-memory connection: the status, the headers and the JSON
+/// body parsed into the API's error shape (a success body parses the same way: `error` is
+/// absent).
+struct HttpAnswer {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: ApiError,
+}
+
+impl HttpAnswer {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+async fn read_http_response(stream: &mut tokio::io::DuplexStream) -> std::io::Result<HttpAnswer> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     loop {
@@ -612,18 +835,23 @@ async fn read_http_response(stream: &mut tokio::io::DuplexStream) -> std::io::Re
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("no status in {head}")))?;
-    let length = head
+    let headers: Vec<(String, String)> = head
         .lines()
-        .find_map(|line| {
+        .skip(1)
+        .filter_map(|line| {
             let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length").then(|| value.trim().to_owned())
+            Some((name.trim().to_owned(), value.trim().to_owned()))
         })
-        .and_then(|v| v.parse::<usize>().ok())
+        .collect();
+    let length = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.parse::<usize>().ok())
         .unwrap_or(0);
     let mut body = vec![0u8; length];
     if length > 0 {
         stream.read_exact(&mut body).await?;
     }
     let parsed: ApiError = serde_json::from_slice(&body).unwrap_or_default();
-    Ok((status, parsed))
+    Ok(HttpAnswer { status, headers, body: parsed })
 }
