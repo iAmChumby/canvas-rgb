@@ -38,6 +38,13 @@ updates:
       # the same PR at every tauri/wry bump.
       - dependency-name: "webview2-com"
         versions: [">=0.40.0"]
+      # ureq 3.6.0 makes aws-lc-rs the default rustls provider: the `rustls` feature then
+      # pulls in aws-lc-rs, aws-lc-sys, cmake and jobserver, a C library built with cmake
+      # (and NASM on Windows) that the lockfile never had (seen in the group bump #704).
+      # New dependencies need an audit and a yes first (docs/dependencies.md). Remove this
+      # ignore in the pull request that either accepts those crates or keeps ring.
+      - dependency-name: "ureq"
+        versions: [">=3.6.0"]
 
   # The npm projects. They do not depend on each other, so each has its own entry.
   - package-ecosystem: npm
