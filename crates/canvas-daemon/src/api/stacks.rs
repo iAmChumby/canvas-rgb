@@ -10,6 +10,7 @@ use canvas_proto::api::{
     DeleteStackQuery, DeleteStackResponse, StackDetail, StackLayerState, StackLayerStatus,
     StackSummary, StacksResponse,
 };
+use canvas_proto::config::EFFECTS_FILE;
 use canvas_proto::rev::WriteQuery;
 use canvas_proto::stack::{Stack, STACK_ID_PREFIX};
 use std::sync::Arc;
@@ -205,9 +206,9 @@ fn stack_failure(error: StacksError) -> WriteFailure {
 /// used. A forced delete removes the stack, its presets and its favourite, and the group that
 /// played it goes dark with a note (D95.1.6, D95.4.7).
 ///
-/// The whole delete runs on a task of its own, as a chain commit does: it is two writes
-/// (`effects.json`, then the stack file) and a client that goes away between them must not leave
-/// the presets gone and the stack standing.
+/// The whole delete runs on a task of its own, as a chain commit does: `effects.json` and
+/// `stacks.json` are one set write (#681), so a client that goes away or a failed write never
+/// leaves the presets and favourite gone and the stack standing.
 pub async fn delete_stack(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -247,8 +248,11 @@ async fn delete_the_stack(
     }
 
     // Its presets and its favourite are keyed by the id and would be unreachable with it gone.
-    // They go first: a failed write of effects.json puts them back and leaves the stack alone.
+    // They leave in the same set write as the stack: a failed write puts both files back, so a
+    // preset or favourite never points at a stack that is gone (#681).
     let sid = stack.id.clone();
+    let stacks = Arc::clone(&app.stacks);
+    let save_sid = sid.clone();
     let (taken_presets, favorite_removed) = crate::store_io::store_save_rolled(
         &app,
         |store| {
@@ -259,7 +263,19 @@ async fn delete_the_stack(
             let favorite_removed = store.effects.favorites.len() != before;
             Ok(((taken_presets, favorite_removed), effects_before))
         },
-        |store| store.save_effects(),
+        move |store| {
+            let files = vec![(store.home.join(EFFECTS_FILE), store.effects_set_bytes()?)];
+            match stacks.delete_with_files(&save_sid, files) {
+                Ok(true) => Ok(()),
+                // The stack vanished between the read above and the set write: nothing was
+                // written, and the rollback below puts the memory back.
+                Ok(false) => Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "the stack is gone",
+                )),
+                Err(e) => Err(std::io::Error::other(e.to_string())),
+            }
+        },
         |before, store, e, _| {
             store.effects = before;
             ApiFailure::internal(format!("the stack and its presets were left as they were: {e}"))
@@ -267,29 +283,7 @@ async fn delete_the_stack(
     )
     .await?;
     let presets_removed = taken_presets.as_ref().map_or(0, Vec::len);
-
-    // The stack file is written on a blocking thread: the write syncs to disk.
-    let stacks = Arc::clone(&app.stacks);
-    let target = stack.id.clone();
-    let deleted = tokio::task::spawn_blocking(move || stacks.delete(&target))
-        .await
-        .map_err(|e| ApiFailure::internal(format!("the stack delete did not finish: {e}")))?;
-    let removed = match deleted {
-        Ok(Some(removed)) => removed,
-        Ok(None) => {
-            restore_effects(&app, &sid, taken_presets, favorite_removed).await;
-            return Err(ApiFailure::not_found(format!(
-                "no stack with the id or name {id}"
-            )));
-        }
-        Err(e) => {
-            // The stack file was not written: put its presets and its favourite back too.
-            restore_effects(&app, &sid, taken_presets, favorite_removed).await;
-            return Err(ApiFailure::internal(format!(
-                "the stack could not be deleted, and nothing was removed: {e}"
-            )));
-        }
-    };
+    let removed = stack;
 
     // A stack a group plays ends with that group dark and a note, the ending a deleted prior
     // effect gets.
@@ -332,41 +326,4 @@ async fn delete_the_stack(
         favorite_removed,
         note,
     }))
-}
-
-/// Puts a deleted stack's presets and favourite back after the stack file could not be changed.
-///
-/// Only what the delete took goes back, read and written inside the writer-serialised section: a
-/// copy of all of `effects.json` taken before the delete would overwrite a preset or a favourite
-/// another request saved in between.
-async fn restore_effects(
-    app: &Arc<App>,
-    id: &str,
-    presets: Option<Vec<canvas_proto::props::Preset>>,
-    favorite_removed: bool,
-) {
-    if presets.is_none() && !favorite_removed {
-        return;
-    }
-    let id = id.to_string();
-    let result = crate::store_io::store_save(
-        app,
-        |store| {
-            if let Some(list) = presets {
-                store.effects.presets.insert(id.clone(), list);
-            }
-            if favorite_removed && !store.effects.favorites.contains(&id) {
-                store.effects.favorites.push(id.clone());
-                store.effects.favorites.sort();
-            }
-            Ok(())
-        },
-        |store| {
-            store
-                .save_effects()
-                .map_err(|e| ApiFailure::internal(e.to_string()))
-        },
-    )
-    .await;
-    crate::logging::warn_if_err("a stack's presets could not be put back", result.map_err(|e| e.message));
 }

@@ -332,7 +332,7 @@ fn named_file_error(path: &Path, what: &str, error: std::io::Error) -> std::io::
 }
 
 /// Serialises a JSON document for a set write.
-fn json_bytes<T: Serialize>(name: &str, value: &T) -> std::io::Result<Vec<u8>> {
+pub(crate) fn json_bytes<T: Serialize>(name: &str, value: &T) -> std::io::Result<Vec<u8>> {
     serde_json::to_vec_pretty(value).map_err(|e| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -517,20 +517,33 @@ fn write_set_with(
             for ((file, new_bytes), before) in
                 files[..index].iter().zip(&old[..index]).rev()
             {
-                match std::fs::read(file) {
+                // The compare-read is capped like every other read (#681): a file over the cap
+                // cannot hold the bytes this set wrote, so it counts as another save's and is
+                // left alone instead of being read whole.
+                match paths::read_checked(file) {
                     // Another program wrote newer bytes after this set renamed the file. Putting
                     // the old bytes back would silently erase that save, so it is left alone.
-                    Ok(current) if &current != new_bytes => left_alone.push(LeftAlone {
+                    Ok(Some(current)) if &current != new_bytes => left_alone.push(LeftAlone {
                         path: file.clone(),
                         reason: "changed by another save".to_string(),
                     }),
-                    Ok(_) => {
+                    Ok(Some(_)) => {
                         if let Err(error) = restore_file(file, before) {
                             not_put_back.push((file.clone(), error));
                         }
                     }
-                    // The file was removed or cannot be read. A restore could only guess, so it is
-                    // left alone and named.
+                    // The file was removed, or is now over the cap. A restore could only guess,
+                    // so it is left alone and named.
+                    Ok(None) => left_alone.push(LeftAlone {
+                        path: file.clone(),
+                        reason: "was removed before it could be put back".to_string(),
+                    }),
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        left_alone.push(LeftAlone {
+                            path: file.clone(),
+                            reason: "changed by another save".to_string(),
+                        })
+                    }
                     Err(error) => left_alone.push(LeftAlone {
                         path: file.clone(),
                         reason: format!("could not be read to check ({error})"),
@@ -1563,6 +1576,20 @@ impl Store {
         write_json(&self.home.join(SCENES_FILE), &self.scenes)
     }
 
+    /// Writes `lights.json` and `scenes.json` as one set (#681): a reported error leaves both as
+    /// they were, so no scene or group names a light that is gone while the file that holds it
+    /// is new.
+    ///
+    /// The same refusals as [`Store::save_lights`] and [`Store::save_scenes`] apply.
+    pub fn save_lights_and_scenes(&self) -> std::io::Result<()> {
+        self.may_write_scenes_files(LIGHTS_FILE, self.lights_blocked || self.scenes_blocked)?;
+        self.scenes_writable()?;
+        write_set(&[
+            (self.home.join(LIGHTS_FILE), json_bytes(LIGHTS_FILE, &self.lights)?),
+            (self.home.join(SCENES_FILE), json_bytes(SCENES_FILE, &self.scenes)?),
+        ])
+    }
+
     /// Whether `scenes.json` may be written now: what [`Store::save_scenes`] asks before it
     /// writes, so a dry run can refuse what the real save would refuse (#377).
     pub fn scenes_writable(&self) -> std::io::Result<()> {
@@ -1652,6 +1679,13 @@ impl Store {
     pub fn save_effects(&self) -> std::io::Result<()> {
         self.ensure_writable(EFFECTS_FILE)?;
         write_json(&self.home.join(EFFECTS_FILE), &self.effects)
+    }
+
+    /// The bytes [`Store::save_effects`] writes, after the same refusal, for a set write that
+    /// lands the effects beside another file (#681).
+    pub fn effects_set_bytes(&self) -> std::io::Result<Vec<u8>> {
+        self.ensure_writable(EFFECTS_FILE)?;
+        json_bytes(EFFECTS_FILE, &self.effects)
     }
 
     /// The five files `save_all` writes, with the bytes of this store's current values.
@@ -2086,15 +2120,39 @@ pub fn import_bundle_with_saved(
 
     // The whole import is one set (#632): the store files, the stacks and the patterns all land,
     // or a reported error leaves every one of them as it was.
-    let files = vec![
-        (home.join(CONFIG_FILE), toml_bytes(CONFIG_FILE, &config)?),
-        (home.join(ZONES_FILE), json_bytes(ZONES_FILE, &zones)?),
-        (home.join(EFFECTS_FILE), json_bytes(EFFECTS_FILE, &effects)?),
-        (home.join(DISPLAYS_FILE), json_bytes(DISPLAYS_FILE, &displays)?),
-        // The bundle's own hardware map, when it has one, or the lights the migration made from its
-        // layouts: what the next start loads is what this import wrote.
-        (home.join(LIGHTS_FILE), json_bytes(LIGHTS_FILE, &lights)?),
-        (home.join(SCENES_FILE), json_bytes(SCENES_FILE, &scenes)?),
+    write_set(&import_files(
+        home, &config, &zones, &effects, &displays, &lights, &scenes, stacks, patterns, &fans,
+    )?)?;
+    Ok(())
+}
+
+/// The files a config import writes, with their bytes, as the one set [`write_set`] lands (#632).
+///
+/// The names are the same nine as [`IMPORT_FILES`], the files the import's snapshot must capture;
+/// a test compares the two lists, so a file added to one cannot drift from the other (#681).
+// One parameter per file of the set: a struct here would only rename the same nine values.
+#[allow(clippy::too_many_arguments)]
+fn import_files(
+    home: &Path,
+    config: &ConfigFile,
+    zones: &ZonesFile,
+    effects: &EffectsFile,
+    displays: &DisplaysFile,
+    lights: &LightsFile,
+    scenes: &ScenesFile,
+    stacks: &[canvas_proto::stack::Stack],
+    patterns: &[canvas_proto::pattern::Pattern],
+    fans: &FansFile,
+) -> std::io::Result<Vec<(PathBuf, Vec<u8>)>> {
+    Ok(vec![
+        (home.join(CONFIG_FILE), toml_bytes(CONFIG_FILE, config)?),
+        (home.join(ZONES_FILE), json_bytes(ZONES_FILE, zones)?),
+        (home.join(EFFECTS_FILE), json_bytes(EFFECTS_FILE, effects)?),
+        (home.join(DISPLAYS_FILE), json_bytes(DISPLAYS_FILE, displays)?),
+        // The bundle's own hardware map, when it has one, or the lights the migration made from
+        // its layouts: what the next start loads is what this import wrote.
+        (home.join(LIGHTS_FILE), json_bytes(LIGHTS_FILE, lights)?),
+        (home.join(SCENES_FILE), json_bytes(SCENES_FILE, scenes)?),
         // The stacks replace the saved ones like the other files; a bundle from before stacks has
         // none and leaves none behind. The route validates them before it gets here.
         (home.join(canvas_proto::stack::STACKS_FILE), crate::stacks::file_bytes(stacks)?),
@@ -2102,10 +2160,8 @@ pub fn import_bundle_with_saved(
         // with none, as it does the stacks.
         (home.join(canvas_proto::pattern::PATTERNS_FILE), crate::patterns::file_bytes(patterns)?),
         // The daemon keeps its own copy so an export while the service is down still works.
-        (home.join(FANS_LAST_FILE), toml_bytes(FANS_LAST_FILE, &fans)?),
-    ];
-    write_set(&files)?;
-    Ok(())
+        (home.join(FANS_LAST_FILE), toml_bytes(FANS_LAST_FILE, fans)?),
+    ])
 }
 
 /// An ISO-8601-ish timestamp for the export bundle.
@@ -4004,6 +4060,38 @@ power = "running"
         assert_eq!(after.effects, before.effects, "effects.json and the store disagree");
         assert_eq!(after.displays, before.displays, "displays.json and the store disagree");
         assert_eq!(after.peripherals, before.peripherals, "peripherals.json and the store disagree");
+    }
+
+    /// #681: the files the config import hands to `write_set` and `IMPORT_FILES`, the files its
+    /// snapshot must capture, are the same nine: a file added to one list cannot drift from the
+    /// other.
+    #[test]
+    fn the_import_set_and_import_files_name_the_same_files() {
+        let dir = temp_home("import-names");
+        let files = import_files(
+            &dir,
+            &ConfigFile::default(),
+            &ZonesFile::default(),
+            &EffectsFile::default(),
+            &DisplaysFile::default(),
+            &crate::scenes::empty_lights(),
+            &ScenesFile {
+                schema_version: SCENES_SCHEMA,
+                active: String::new(),
+                scenes: Vec::new(),
+            },
+            &[],
+            &[],
+            &FansFile::default(),
+        )
+        .expect("the import's files");
+
+        let mut written: Vec<String> = files.iter().map(|(path, _)| file_name(path)).collect();
+        let mut declared: Vec<String> = IMPORT_FILES.iter().map(|name| name.to_string()).collect();
+        written.sort();
+        declared.sort();
+        assert_eq!(written, declared, "the import writes exactly the files its snapshot captures");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #632: the config import is one set of nine files. A failure on the third leaves every one

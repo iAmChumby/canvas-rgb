@@ -847,6 +847,42 @@ impl Stacks {
         Ok(Some(removed))
     }
 
+    /// Removes a stack and writes the new `stacks.json` with `files` as one set (#681): a reported
+    /// error leaves every file as it was, so no preset or favourite points at a stack that is gone
+    /// while the file that holds it is new.
+    ///
+    /// `files` are the other files the same user action writes, with the bytes they must hold. The
+    /// caller builds them under its own writer lock (the store's), and this holds the stacks
+    /// writer from the read to the swap, so no stack save can land between the set's files.
+    /// `Ok(false)` when there is no such stack: nothing is written, and `files` is untouched.
+    pub fn delete_with_files(
+        &self,
+        id: &str,
+        mut files: Vec<(PathBuf, Vec<u8>)>,
+    ) -> Result<bool, StacksError> {
+        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = read_recovering(&self.file).clone();
+        let Some(index) = guard
+            .stacks
+            .iter()
+            .position(|stack| stack.id.eq_ignore_ascii_case(id) || stack.name().eq_ignore_ascii_case(id))
+        else {
+            return Ok(false);
+        };
+        let mut file = guard.clone();
+        file.stacks.remove(index);
+        self.keep_aside_after_a_dropped_load()?;
+        files.push((
+            self.path(),
+            crate::storage::json_bytes(STACKS_FILE, &file)
+                .map_err(|e| StacksError::Io(e.to_string()))?,
+        ));
+        crate::storage::write_set(&files).map_err(|e| StacksError::Io(e.to_string()))?;
+        *write_recovering(&self.file) = file;
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        Ok(true)
+    }
+
     // ------------------------------------------------------------ runtime state
 
     /// The area book every stack effect resolves its layers against.

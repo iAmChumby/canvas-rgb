@@ -105,6 +105,8 @@ fn snapshot_skips(from: &Path) -> io::Result<std::collections::BTreeSet<String>>
 pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()> {
     let from = paths::backups_dir_in(home).join(snapshot);
     let skipped = snapshot_skips(&from)?;
+    let mut restores: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
+    let mut removals: Vec<std::path::PathBuf> = Vec::new();
     for name in COMMITTED_FILES {
         if skipped.contains(*name) {
             tracing::warn!(
@@ -121,12 +123,19 @@ pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()
             let bytes = paths::read_checked(&source)?.ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, format!("{} is gone", source.display()))
             })?;
-            storage::write_atomic(&target, &bytes)?;
+            restores.push((target, bytes));
         } else if target.exists() {
-            std::fs::remove_file(&target)?;
+            // A file the snapshot lacks was not there when it was taken: it goes, and it goes
+            // before the set write, so a refused restore never leaves it in place (#681).
+            removals.push(target);
         }
     }
-    Ok(())
+    for target in removals {
+        std::fs::remove_file(&target)?;
+    }
+    // The three files come back as one set (#681): a reported error leaves every one of them as
+    // it was, never one or two of the three put back.
+    storage::write_set(&restores)
 }
 
 /// The files half of undoing an interrupted commit: puts `lights.json`, `scenes.json` and
@@ -299,6 +308,52 @@ mod tests {
         assert!(!home.join(CHAIN_INTENT_FILE).exists());
         assert!(read_intent(&home).is_none());
         delete_intent(&home);
+    }
+
+    /// #681: the rollback writes `lights.json`, `scenes.json` and `zones.json` as one set. A
+    /// failure on `zones.json` used to leave the first two restored beside a zones file from the
+    /// interrupted commit; it now leaves all three as they were.
+    #[test]
+    fn a_restore_that_fails_on_its_third_file_puts_none_of_them_back() {
+        let home = temp_home("restore-set");
+        let lights = br#"{"schema_version":1,"lights":[]}"#;
+        let scenes = br#"{"schema_version":1,"active":"default","scenes":[]}"#;
+        let zones = br#"{"schema_version":1,"sizes":{}}"#;
+        std::fs::write(home.join(LIGHTS_FILE), lights).unwrap();
+        std::fs::write(home.join(SCENES_FILE), scenes).unwrap();
+        std::fs::write(home.join(ZONES_FILE), zones).unwrap();
+        let dir = storage::snapshot(&home, "before-chain-commit").unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+
+        // The interrupted commit changed all three.
+        let changed_lights = br#"{"schema_version":1,"lights":[{"id":"chain"}]}"#;
+        let changed_scenes = br#"{"schema_version":1,"active":"chain","scenes":[]}"#;
+        let changed_zones = br#"{"schema_version":1,"sizes":{"openrgb:mb":{"0":30}}}"#;
+        std::fs::write(home.join(LIGHTS_FILE), changed_lights).unwrap();
+        std::fs::write(home.join(SCENES_FILE), changed_scenes).unwrap();
+        std::fs::write(home.join(ZONES_FILE), changed_zones).unwrap();
+
+        let gate = storage::write_gate_in(&home);
+        gate.fail_write_of(home.join(ZONES_FILE));
+        let error =
+            restore_files_from_snapshot(&home, &name).expect_err("the third file write fails");
+
+        assert_eq!(
+            std::fs::read(home.join(LIGHTS_FILE)).unwrap(),
+            changed_lights,
+            "lights.json is not put back alone"
+        );
+        assert_eq!(
+            std::fs::read(home.join(SCENES_FILE)).unwrap(),
+            changed_scenes,
+            "scenes.json is not put back alone"
+        );
+        assert_eq!(
+            std::fs::read(home.join(ZONES_FILE)).unwrap(),
+            changed_zones,
+            "zones.json keeps the interrupted commit's bytes too"
+        );
+        assert!(error.to_string().contains(ZONES_FILE), "the error names the file: {error}");
     }
 
     #[test]

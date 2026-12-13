@@ -324,6 +324,41 @@ impl Patterns {
         Ok(Some(removed))
     }
 
+    /// Removes a pattern and writes the new `patterns.json` with `files` as one set (#681): a
+    /// reported error leaves every file as it was, so no favourite points at a pattern that is
+    /// gone while the file that holds the favourite is new.
+    ///
+    /// `files` are the other files the same user action writes, with the bytes they must hold. The
+    /// caller builds them under its own writer lock (the store's), and this holds the patterns
+    /// writer from the read to the swap, so no pattern save can land between the set's files.
+    /// `Ok(false)` when there is no such pattern: nothing is written, and `files` is untouched.
+    pub fn delete_with_files(
+        &self,
+        id: &str,
+        mut files: Vec<(PathBuf, Vec<u8>)>,
+    ) -> Result<bool, PatternsError> {
+        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = read_recovering(&self.file).clone();
+        let Some(index) = guard.patterns.iter().position(|pattern| {
+            pattern.id.eq_ignore_ascii_case(id) || pattern.name().eq_ignore_ascii_case(id)
+        }) else {
+            return Ok(false);
+        };
+        let mut file = guard.clone();
+        file.patterns.remove(index);
+        self.refuse_unreadable()?;
+        self.keep_aside_after_a_dropped_load()?;
+        files.push((
+            self.path(),
+            crate::storage::json_bytes(PATTERNS_FILE, &file)
+                .map_err(|e| PatternsError::Io(e.to_string()))?,
+        ));
+        crate::storage::write_set(&files).map_err(|e| PatternsError::Io(e.to_string()))?;
+        *write_recovering(&self.file) = file;
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        Ok(true)
+    }
+
     /// Refuses a write while `patterns.json` could not be read at load: the in-memory file is an
     /// empty default, and writing it would erase the patterns still on disk (#626).
     fn refuse_unreadable(&self) -> Result<(), PatternsError> {

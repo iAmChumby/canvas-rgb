@@ -774,6 +774,80 @@ async fn a_forced_delete_removes_the_pattern_and_its_favourite() {
     assert!(!list.effects.iter().any(|e| e.id == INTAKE), "and from the library");
 }
 
+/// #681: the pattern delete writes `effects.json` then `patterns.json`. When the second write
+/// fails and the favourite's rollback fails too, the old code left the pattern standing with its
+/// favourite gone. One set write leaves both files as they were.
+#[tokio::test]
+async fn a_failed_pattern_delete_leaves_effects_and_patterns_as_they_were() {
+    let rig = rig().await;
+    let body = serde_json::json!({ "favorite": true });
+    let (status, answer) =
+        send(&rig, "PUT", &route(routes::EFFECT_FAVORITE, &[("id", INTAKE)]), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let effects_path = rig.home.path.join(canvas_proto::config::EFFECTS_FILE);
+    let patterns_path = rig.home.path.join(canvas_proto::pattern::PATTERNS_FILE);
+    let effects_before = std::fs::read(&effects_path).expect("effects.json is on disk");
+    let patterns_before = std::fs::read(&patterns_path).expect("patterns.json is on disk");
+
+    let gate = canvas_daemon::storage::write_gate_in(&rig.home.path);
+    // `effects.json` is the first write and `patterns.json` the second; the old rollback of the
+    // favourite is the third, and failing it too is what left the pair mixed.
+    gate.fail_write_of(patterns_path.clone());
+    gate.fail_write_at(3);
+    let (status, answer) =
+        send(&rig, "DELETE", &format!("{}?force=true", pattern_path(INTAKE)), None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+
+    assert_eq!(
+        std::fs::read(&effects_path).expect("effects.json is still there"),
+        effects_before,
+        "effects.json holds its old bytes"
+    );
+    assert_eq!(
+        std::fs::read(&patterns_path).expect("patterns.json is still there"),
+        patterns_before,
+        "patterns.json holds its old bytes"
+    );
+    assert!(rig.app.patterns.get(INTAKE).is_some(), "the pattern is still there");
+    assert!(
+        rig.app.store.read().await.effects.favorites.iter().any(|f| f == INTAKE),
+        "the favourite is back in memory"
+    );
+    // The fixed code never reached the old rollback write: consume the armed failure it left.
+    let _ = canvas_daemon::storage::write_atomic(&rig.home.path.join("consume-681.txt"), b"x");
+}
+
+/// #681: a forced pattern delete that succeeds writes exactly what the stores hold, the way main's
+/// `save_effects` and `Patterns::delete` did, byte for byte.
+#[tokio::test]
+async fn a_pattern_delete_writes_what_the_stores_hold() {
+    let rig = rig().await;
+    let body = serde_json::json!({ "favorite": true });
+    let (status, answer) =
+        send(&rig, "PUT", &route(routes::EFFECT_FAVORITE, &[("id", INTAKE)]), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let (status, answer) =
+        send(&rig, "DELETE", &format!("{}?force=true", pattern_path(INTAKE)), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let store = rig.app.store.read().await;
+    assert_eq!(
+        std::fs::read(rig.home.path.join(canvas_proto::config::EFFECTS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&store.effects).unwrap(),
+        "effects.json is the store's effects file"
+    );
+    let patterns = canvas_proto::pattern::PatternsFile {
+        schema_version: canvas_proto::pattern::PATTERNS_SCHEMA,
+        patterns: rig.app.patterns.all(),
+        extra: serde_json::Map::new(),
+    };
+    assert_eq!(
+        std::fs::read(rig.home.path.join(canvas_proto::pattern::PATTERNS_FILE)).unwrap(),
+        serde_json::to_vec_pretty(&patterns).unwrap(),
+        "patterns.json is the patterns store's file"
+    );
+}
+
 #[tokio::test]
 async fn a_forced_delete_of_a_played_pattern_darkens_that_group_only() {
     let rig = rig().await;
