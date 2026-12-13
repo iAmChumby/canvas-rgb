@@ -19,7 +19,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Environment override for the PawnIO install directory (`PawnIOLib.dll` and `modules\`).
+/// Environment override for the PawnIO install directory (`PawnIOLib.dll` and `modules\`). An
+/// administrator sets it in the service's own environment; the loader refuses a relative value.
 pub const PAWNIO_HOME_ENV: &str = "CANVAS_RGB_PAWNIO_HOME";
 /// Default install directory. Services run as LocalSystem, so this must be admin-owned.
 pub const DEFAULT_PAWNIO_HOME: &str = r"C:\Program Files\PawnIO";
@@ -79,9 +80,9 @@ struct Runtime {
 
 impl Runtime {
     fn load(home: &Path) -> Result<Arc<Self>, PawnIoError> {
-        let path = home.join("PawnIOLib.dll");
-        // SAFETY: loading the PawnIO runtime DLL from the admin-owned install directory.
-        let library = unsafe { Library::new(&path) }.map_err(|e| io_other(format!("{}: {e}", path.display())))?;
+        // The seam owns the load flags and refuses a relative `home`; `Library::new` here
+        // would let the DLL's own dependencies resolve through the standard search path (#659).
+        let library = crate::pawnio_load::load_pawnio(home)?;
         // SAFETY: each symbol is looked up under the documented name; the copied function
         // pointers are used only while `library` is alive (it is stored in the same struct).
         let (version, open, load, execute, close) = unsafe {

@@ -108,6 +108,19 @@ APIs, so the tests pass.
   `AreBrowserAcceleratorKeysEnabled` switch needs a direct `webview2-com` dependency, which the
   ledger does not allow, so the browser keys are refused in the page; whether WebView2 honours
   `preventDefault` for every accelerator key is UNKNOWN until one real press in the window.
+- [#659](https://github.com/iAmChumby/canvas-rgb/issues/659): the service opened `PawnIOLib.dll`
+  with `Library::new`, which applies the default load flags, so the DLL's own dependencies
+  resolved through the standard search order (the program folder, System32, then PATH) in a
+  LocalSystem process. Fixed: every service DLL load goes through one of two seams that own its
+  flags. `crates/canvas-svc/src/nvml_load.rs` loads `nvml.dll` from System32 only;
+  `crates/canvas-svc/src/pawnio_load.rs` loads `PawnIOLib.dll` from its admin-owned folder with
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` and refuses a relative
+  folder before any load. `crates/canvas-svc/tests/nvml_source.rs` fails with `file:line` on
+  any library load in `crates/canvas-svc/src` outside the two seams, whatever DLL it names, and
+  keeps the workspace-wide NVML rule. Tests: the flag pair and the relative-folder refusal in
+  `pawnio_load.rs`, and the scan's own fixtures. UNKNOWN until the first hardware session:
+  whether the installed `PawnIOLib.dll` has a dependency outside its folder and System32; the
+  fix holds whichever way that answers.
 - **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is

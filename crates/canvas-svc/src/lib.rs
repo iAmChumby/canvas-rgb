@@ -18,6 +18,7 @@ mod nvml_load;
 pub mod openrgb;
 pub mod paths;
 pub mod pawnio;
+mod pawnio_load;
 pub mod pipe_server;
 pub mod process;
 pub mod safe_start;
