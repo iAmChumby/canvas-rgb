@@ -82,10 +82,11 @@ pub fn parse(html: &str) -> ParsedEffect {
 
         match lower.as_str() {
             "title" => {
-                let text = read_text_until(html, i, "title");
+                let (text, next) = read_text_until(html, i, "title");
                 if out.title.is_none() && !text.trim().is_empty() {
                     out.title = Some(text.trim().to_string());
                 }
+                i = next;
             }
             "meta" => {
                 let attrs = parse_attrs(raw);
@@ -113,11 +114,11 @@ pub fn parse(html: &str) -> ParsedEffect {
                 // Inline script only: a `src` script has no body here.
                 let attrs = parse_attrs(raw);
                 let has_src = attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("src"));
-                let body = read_text_until(html, i, "script");
+                let (body, next) = read_text_until(html, i, "script");
                 if !has_src {
                     out.scripts.push(body);
                 }
-                i = skip_past_close(html, i, "script");
+                i = next;
             }
             _ => {}
         }
@@ -126,54 +127,112 @@ pub fn parse(html: &str) -> ParsedEffect {
     out
 }
 
-/// What the scanner copies through `to_ascii_lowercase`, for the fuzz test that measures its
-/// work (#643). Test-only: the product never reads it. Two helpers read text or skip past a
-/// close tag, and each lowercases the whole file to search case-insensitively.
+/// The work the effect-file scanner does, for the tests that measure it (#643, #667).
+///
+/// Test-only: the product never reads it. A close-tag search reports every byte it examines,
+/// and a whole-file copy reports every byte it writes, so a scan that is quadratic in the file
+/// length reads as quadratic whichever step copies or re-reads.
 #[cfg(test)]
 pub(crate) mod scan_work {
     use std::cell::Cell;
 
+    /// What one measured stretch of scanning did.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Work {
+        /// Bytes examined by close-tag searches, plus bytes copied.
+        pub bytes: usize,
+        /// Searches that began behind the start of an earlier search.
+        pub backwards: usize,
+    }
+
     thread_local! {
-        static SCANNED: Cell<usize> = const { Cell::new(0) };
+        static BYTES: Cell<usize> = const { Cell::new(0) };
+        static LAST_START: Cell<usize> = const { Cell::new(usize::MAX) };
+        static BACKWARDS: Cell<usize> = const { Cell::new(0) };
     }
 
+    /// Records `bytes` of scan work: a byte position examined by a search, or a byte copied.
     pub fn add(bytes: usize) {
-        SCANNED.with(|scanned| scanned.set(scanned.get() + bytes));
+        BYTES.with(|counter| counter.set(counter.get() + bytes));
     }
 
-    /// The bytes scanned since the last call, and zero it.
-    pub fn take() -> usize {
-        SCANNED.with(|scanned| scanned.replace(0))
+    /// Records where a close-tag search began, and counts it when that is behind the last one.
+    pub fn start(at: usize) {
+        LAST_START.with(|last| {
+            let previous = last.replace(at);
+            if previous != usize::MAX && at < previous {
+                BACKWARDS.with(|backwards| backwards.set(backwards.get() + 1));
+            }
+        });
+    }
+
+    /// Takes the work measured since the last call and resets it.
+    pub fn take() -> Work {
+        LAST_START.with(|last| last.set(usize::MAX));
+        Work {
+            bytes: BYTES.with(|bytes| bytes.replace(0)),
+            backwards: BACKWARDS.with(|backwards| backwards.replace(0)),
+        }
     }
 }
 
-/// The text content of the element that starts at `from`, up to its matching close tag.
-/// The close tag is consumed; `from` points just after the opening tag.
-fn read_text_until(html: &str, from: usize, tag: &str) -> String {
-    let lower = html.to_ascii_lowercase();
+/// The text content of the element that starts at `from`, and the position just past its
+/// matching close tag (or the end of the file when the element never closes).
+///
+/// The close tag is searched once, forward from `from`, with a case-insensitive byte compare.
+/// The scanner calls this once per `<title>` or `<script>` tag, so a file of N tags costs one
+/// pass over the file instead of N passes (#667).
+fn read_text_until(html: &str, from: usize, tag: &str) -> (String, usize) {
     #[cfg(test)]
-    scan_work::add(html.len());
+    scan_work::start(from);
+    let bytes = html.as_bytes();
     let close = format!("</{tag}");
-    let Some(end) = lower[from..].find(&close) else {
-        return html[from..].to_string();
-    };
-    html[from..from + end].to_string()
+    match find_ignore_ascii_case(bytes, close.as_bytes(), from) {
+        Some(at) => {
+            let next = after_gt(bytes, at + close.len());
+            (html[from..at].to_string(), next)
+        }
+        None => (html[from..].to_string(), html.len()),
+    }
 }
 
-/// Advances `from` past the matching close tag of `tag`, if there is one.
-fn skip_past_close(html: &str, from: usize, tag: &str) -> usize {
-    let lower = html.to_ascii_lowercase();
-    #[cfg(test)]
-    scan_work::add(html.len());
-    let close = format!("</{tag}");
-    let Some(end) = lower[from..].find(&close) else {
-        return html.len();
-    };
-    let after = from + end;
-    match lower[after..].find('>') {
-        Some(gt) => after + gt + 1,
-        None => html.len(),
+/// The index just past the first `>` at or after `from`, or the end of the file.
+fn after_gt(bytes: &[u8], from: usize) -> usize {
+    match memchr(bytes, b'>', from) {
+        Some(gt) => {
+            #[cfg(test)]
+            scan_work::add(gt - from + 1);
+            gt + 1
+        }
+        None => {
+            #[cfg(test)]
+            scan_work::add(bytes.len().saturating_sub(from));
+            bytes.len()
+        }
     }
+}
+
+/// The index of the first `needle` at or after `from`, comparing ASCII letters without regard
+/// to case. Every byte position the search reads is counted in the tests (#667).
+fn find_ignore_ascii_case(bytes: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from > bytes.len() {
+        return None;
+    }
+    let last = bytes.len().checked_sub(needle.len())?;
+    let mut i = from;
+    while i <= last {
+        #[cfg(test)]
+        scan_work::add(1);
+        if bytes[i].eq_ignore_ascii_case(&needle[0]) {
+            #[cfg(test)]
+            scan_work::add(needle.len() - 1);
+            if bytes[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The tag name of a raw tag body (without the angle brackets), if it is an opening tag.
@@ -394,6 +453,83 @@ mod tests {
         let p = parse(r#"<script src="x.js"></script>"#);
         assert!(p.scripts.is_empty());
     }
+
+    /// The shape the scanner gives every effect file the repo ships, pinned (#667): the title,
+    /// the property names in order and the script count. A scanner change that alters what any
+    /// bundled effect parses to fails here. Every `.html` in the two folders needs an entry, so
+    /// a new bundled effect cannot be left out of the comparison.
+    #[test]
+    fn bundled_effects_parse_to_the_same_shape() {
+        type Golden = (&'static str, Option<&'static str>, &'static [&'static str], usize);
+        const GOLDEN: &[Golden] = &[
+            (
+                "tests/fixtures/generic.html",
+                Some("Generic Test Effect"),
+                &["speed", "showArc", "primary", "secondary"],
+                1,
+            ),
+            (
+                "tests/fixtures/lumen.html",
+                Some("Lumen"),
+                &["background", "tint1", "tint2", "tint3", "speed"],
+                1,
+            ),
+            (
+                "../canvas-daemon/stock-effects/ink-drop.html",
+                Some("Ink Drop"),
+                &["water", "ink1", "ink2", "ink3", "speed", "curl", "seed"],
+                1,
+            ),
+            (
+                "../canvas-daemon/stock-effects/palette-knife.html",
+                Some("Palette Knife"),
+                &["colour1", "colour2", "colour3", "colour4", "speed", "slabs", "seed"],
+                1,
+            ),
+            (
+                "../canvas-daemon/stock-effects/wet-smear.html",
+                Some("Wet Smear"),
+                &["ground", "paint1", "paint2", "paint3", "speed", "smear", "seed"],
+                1,
+            ),
+        ];
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (relative, title, properties, scripts) in GOLDEN {
+            let path = root.join(relative);
+            let html = match std::fs::read_to_string(&path) {
+                Ok(html) => html,
+                Err(error) => panic!("{relative}: {error}"),
+            };
+            let parsed = parse(&html);
+            let names: Vec<&str> = parsed
+                .metas
+                .iter()
+                .filter_map(|meta| meta.attr("property"))
+                .collect();
+            assert_eq!(parsed.title.as_deref(), *title, "{relative}: title");
+            assert_eq!(names, *properties, "{relative}: property names");
+            assert_eq!(parsed.scripts.len(), *scripts, "{relative}: script count");
+        }
+        for folder in ["tests/fixtures", "../canvas-daemon/stock-effects"] {
+            let entries = match std::fs::read_dir(root.join(folder)) {
+                Ok(entries) => entries,
+                Err(error) => panic!("{folder}: {error}"),
+            };
+            let mut files: Vec<String> = entries
+                .map(|entry| entry.expect("a directory entry").file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".html"))
+                .collect();
+            files.sort();
+            for name in files {
+                let relative = format!("{folder}/{name}");
+                assert!(
+                    GOLDEN.iter().any(|(known, ..)| *known == relative.as_str()),
+                    "{relative} has no golden entry; add one"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -582,31 +718,52 @@ mod fuzz {
     fn a_normal_effect_is_scanned_in_linear_work() {
         scan_work::take();
         let _ = parse(EFFECT);
-        let scanned = scan_work::take();
+        let work = scan_work::take();
         assert!(
-            scanned <= 4 * EFFECT.len(),
-            "the scanner copied {scanned} bytes for a {} byte effect",
+            work.bytes <= 4 * EFFECT.len(),
+            "the scanner examined {} bytes for a {} byte effect",
+            work.bytes,
             EFFECT.len()
         );
+        assert_eq!(work.backwards, 0, "a close-tag search restarted behind the previous one");
     }
 
-    /// BREAK: `read_text_until` and `skip_past_close` lowercase the whole file to find one close
-    /// tag, and the scanner calls them once (twice for a script) per tag. A file of N `<title>`
-    /// or `<script>` tags costs N times the file length: a 1 MiB effect file is allowed by
-    /// `EFFECT_IMPORT_MAX_BYTES`, and 1 MiB of `<script></script>` pairs scans about 128 GB.
-    /// Minimal failing input: three `<title></title>` tags (45 bytes, 90 scanned against a
-    /// linear 45). The fix caches one lowercase copy (or searches case-insensitively without one).
+    /// The close-tag search reads the file once, not once per tag (#667).
+    ///
+    /// `read_text_until` and `skip_past_close` used to lowercase the whole file for every
+    /// `<title>` and `<script>` tag, so a file of N tags cost N times its length. A fix that
+    /// still searches from the start of the file for every tag is just as quadratic, so this
+    /// counts the bytes each search examines (and any bytes copied) and asks for a small
+    /// constant times the file length. No wall clock: the count is the same on every machine.
     #[test]
-    #[ignore = "break: the scanner copies the whole file once per <title>/<script> tag; issue to be filed"]
     fn break_every_tag_lowercases_the_whole_file() {
-        let html = "<title></title>".repeat(64);
-        scan_work::take();
-        let _ = parse(&html);
-        let scanned = scan_work::take();
-        assert!(
-            scanned <= 2 * html.len(),
-            "the scanner copied {scanned} bytes for a {} byte file",
-            html.len()
+        fn check(name: &str, html: &str) {
+            scan_work::take();
+            let _ = parse(html);
+            let work = scan_work::take();
+            assert_eq!(
+                work.backwards, 0,
+                "{name}: a close-tag search began behind an earlier search"
+            );
+            assert!(
+                work.bytes <= 4 * html.len(),
+                "{name}: the scanner examined {} bytes for a {} byte file",
+                work.bytes,
+                html.len()
+            );
+        }
+
+        check("64 empty titles", &"<title></title>".repeat(64));
+        check("10,000 script pairs", &"<script></script>".repeat(10_000));
+        check(
+            "one unclosed script and 100 KiB of text",
+            &("<script>".to_string() + &"x".repeat(100 * 1024)),
+        );
+        check("mixed-case tags", &"<SCRIPT></ScRiPt>".repeat(1_000));
+        // The unclosed tag above must not make every later tag search to the end of the file.
+        check(
+            "many titles and one close at the end",
+            &("<title>".repeat(64) + "</title>"),
         );
     }
 }
