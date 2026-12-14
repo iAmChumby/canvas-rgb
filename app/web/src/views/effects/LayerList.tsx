@@ -61,7 +61,6 @@ export function LayerList({
   renameText: string;
   renameProblem: string | null;
   onPick: (id: string | null) => void;
-  onRemove: (id: string) => void;
   onGripDown: (layer: StackLayer, event: ReactPointerEvent<HTMLButtonElement>) => void;
   onGripKey: (layer: StackLayer, event: ReactKeyboardEvent<HTMLButtonElement>) => void;
   onReorder: (id: string, to: number) => void;
