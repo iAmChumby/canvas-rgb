@@ -658,7 +658,7 @@ const scrollBottom = (page) => page.evaluate(() => {
 
 /** One change that is not on the device yet: writes are allowed, then one setting is picked. */
 async function stageChange(page) {
-  await page.getByRole("switch", { name: "Change settings on the device" }).click({ timeout: 5000 });
+  await page.getByRole("switch", { name: "Change settings on this peripheral" }).click({ timeout: 5000 });
   await page.getByRole("radiogroup", { name: "Polling rate (Hz)" }).getByRole("radio", { name: "500", exact: true }).click({ timeout: 5000 });
   await scrollHome(page);
 }

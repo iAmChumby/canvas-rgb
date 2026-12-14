@@ -130,12 +130,12 @@ describe("a connection with no settings", () => {
     serve("pad:keys", async () => pad("pad:keys"));
     render(<PeripheralsView />);
     await screen.findByText(WHY);
-    const change = toggle("Change settings on the device");
+    const change = toggle("Change settings on this peripheral");
     expect(change.disabled).toBe(true);
     // The saved access says writes are on; the switch does not claim a change can be made.
     expect(change.getAttribute("aria-checked")).toBe("false");
     expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(toggle("Read settings from this device").disabled).toBe(false);
+    expect(toggle("Read settings from this peripheral").disabled).toBe(false);
     expect(api.putPeripheralAccess).not.toHaveBeenCalled();
   });
 
@@ -158,7 +158,7 @@ describe("a connection with no settings", () => {
     answer = pad(id, {}, true);
     await tick(UNREAD_POLL_MS);
     expect(screen.queryByText(WHY)).toBeNull();
-    expect(toggle("Change settings on the device").disabled).toBe(false);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(false);
     for (const call of api.peripheral.mock.calls) expect(call).toEqual([id]);
   });
 

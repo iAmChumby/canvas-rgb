@@ -15,6 +15,8 @@ import { Popover } from "@/components/Popover";
 import { Highlighted, matchEffect } from "@/components/Search";
 import { Thumb } from "@/components/Thumb";
 import { useFocusTrap } from "@/components/useFocusTrap";
+import { SkeletonLines } from "@/components/Skeleton";
+import { retryEffects, useSnap } from "@/lib/store";
 import { isHtmlEffect } from "@/views/effects/stackDraft";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
@@ -54,21 +56,27 @@ export function NameStackDialog({
         <div className="rd-picker-head">
           <div>
             <h2>Name this stack</h2>
-            <p>A name is not another effect&apos;s, and it is not shared with another stack.</p>
+            <p>
+              Up to 60 characters: letters, digits, spaces, - _ and . Use a name no other effect or stack has.
+            </p>
           </div>
           <IconButton label="Close" icon={<X size={16} />} onClick={onCancel} />
         </div>
-        <NameField
-          value={nameDraft}
-          label="Stack name"
-          placeholder="Sunset glow"
-          maxLength={60}
-          invalid={namingError !== null}
-          describedBy="stack-name-error"
-          onChange={onChange}
-          onEnter={onEnter}
-          onEscape={onEscape}
-        />
+        {/* The label stays written while typing (#744): the placeholder is only an example. */}
+        <label className="layer-field">
+          <span>Stack name</span>
+          <NameField
+            value={nameDraft}
+            label="Stack name"
+            placeholder="Sunset glow"
+            maxLength={60}
+            invalid={namingError !== null}
+            describedBy="stack-name-error"
+            onChange={onChange}
+            onEnter={onEnter}
+            onEscape={onEscape}
+          />
+        </label>
         {namingError && (
           <ErrorState compact id="stack-name-error" error={namingError} />
         )}
@@ -110,6 +118,9 @@ export function ChooseEffectPopover({
         .filter((row): row is { effect: EffectSummary; match: NonNullable<typeof row.match> } => row.match !== null),
     [effects],
   );
+  // Loading, empty and failed are three different lines in the list's own room (#734): a null
+  // list with the read's error standing is a failure with a Retry, without one it is a wait.
+  const effectsError = useSnap((snap) => snap.effectsError);
   return (
     <Popover
       anchor={anchor}
@@ -119,6 +130,23 @@ export function ChooseEffectPopover({
       className="rd-add-layer rd-choose-effect"
     >
       <div className="stack rd-add-layer-body">
+        {effects === null && effectsError !== null ? (
+          <div className="rd-choose-state">
+            <p className="dim">The effect list could not be read</p>
+            <Button size="sm" onClick={() => void retryEffects()}>
+              Retry
+            </Button>
+          </div>
+        ) : effects === null ? (
+          <div aria-busy="true">
+            <SkeletonLines rows={3} />
+            <span className="sr-only" role="status">
+              Loading effects
+            </span>
+          </div>
+        ) : chooseList.length === 0 ? (
+          <p className="dim">No effects match</p>
+        ) : (
         <ul className="rd-add-list" role="listbox" aria-label="Effects to choose">
           {chooseList.map((row) => {
             const full = html > 0 && !isHtmlEffect(pickedEffect ?? "") && isHtmlEffect(row.effect.id);
@@ -147,6 +175,7 @@ export function ChooseEffectPopover({
             );
           })}
         </ul>
+        )}
       </div>
     </Popover>
   );

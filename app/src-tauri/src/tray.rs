@@ -24,8 +24,8 @@ use crate::{api, commands, editor, log, onboard, update};
 pub const TRAY_ID: &str = "main";
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
-const TOOLTIP_OFFLINE: &str = "canvas-rgb daemon not running";
-const TOOLTIP_FAN_SERVICE_DOWN: &str = "Fan service not running: fans are on BIOS";
+const TOOLTIP_OFFLINE: &str = "Lighting stopped: canvas-rgb's background service isn't running";
+const TOOLTIP_FAN_SERVICE_DOWN: &str = "Fan control is unavailable: fans are on BIOS";
 const TOOLTIP_SIGNALRGB: &str = "SignalRGB is running";
 
 /// What the menu and tooltip show. Equal snapshots mean nothing visible changed.
@@ -54,6 +54,8 @@ pub struct Snapshot {
     pub update: Option<String>,
     /// An update whose install did not finish (shown until the next check or install).
     pub update_failed: Option<String>,
+    /// What the update check is doing, or how it ended, when no update is on offer.
+    pub update_check: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,7 @@ impl Snapshot {
             onboarding_complete: true,
             update: None,
             update_failed: None,
+            update_check: None,
         }
     }
 }
@@ -96,7 +99,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     app.manage(TrayState::default());
     let menu = build_menu(app, &Snapshot::offline())?;
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon_for(false)?)
+        .icon(icon_for(&Snapshot::offline())?)
         .tooltip(TOOLTIP_OFFLINE)
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -149,6 +152,7 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) -> bool {
     let mut snap = poll();
     snap.update = update::offered_version(app);
     snap.update_failed = update::failed_version(app);
+    snap.update_check = update::check_note(app);
     let state = app.state::<TrayState>();
     let changed = {
         let mut last = state.last.lock().unwrap_or_else(|p| p.into_inner());
@@ -259,6 +263,7 @@ fn poll() -> Snapshot {
         onboarding_complete: status.onboarding_complete,
         update: None,
         update_failed: None,
+        update_check: None,
     }
 }
 
@@ -277,9 +282,10 @@ fn apply<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) {
     if let Err(e) = tray.set_tooltip(Some(tooltip(snap))) {
         log::append(&format!("could not set the tray tooltip: {e}"));
     }
-    match icon_for(snap.fan_service_down) {
+    match icon_for(snap) {
         Ok(icon) => {
-            // The icon carries the fan-fault warning; a failed set leaves the old state on show.
+            // The icon carries the lighting state, and the fan fault when there is one; a failed
+            // set leaves the old state on show.
             if let Err(e) = tray.set_icon(Some(icon)) {
                 log::append(&format!("could not set the tray icon: {e}"));
             }
@@ -293,6 +299,12 @@ fn tooltip(snap: &Snapshot) -> String {
     // Warnings keep the front of the line; the update notes follow them.
     if let Some(version) = &snap.update_failed {
         line.push_str(&format!(" · update to {version} did not finish"));
+    }
+    // The check's own note, in the same words as its menu row. An offered update has its line.
+    if snap.update.is_none() {
+        if let Some(note) = &snap.update_check {
+            line.push_str(&format!(" · {note}"));
+        }
     }
     if let Some(version) = &snap.update {
         line.push_str(&format!(" · update {version} available"));
@@ -313,28 +325,64 @@ fn tooltip_base(snap: &Snapshot) -> String {
     }
     if warnings.is_empty() {
         if snap.running {
-            "canvas-rgb: lighting on".to_string()
+            "canvas-rgb: lights on".to_string()
         } else {
-            "canvas-rgb: lighting paused".to_string()
+            "canvas-rgb: lights paused".to_string()
         }
     } else {
         warnings.join("; ")
     }
 }
 
-fn icon_for(warning: bool) -> tauri::Result<Image<'static>> {
-    if warning {
-        Image::from_bytes(include_bytes!("../icons/tray-warning.png"))
+/// The four pictures the notification area can show. Each one is a different drawing, not one
+/// drawing in another colour, so the state reads at 16 px and without colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayIcon {
+    /// The background service is running and the lights are on.
+    Normal,
+    /// The background service is running and the lights are paused.
+    Paused,
+    /// The background service is not running, so nothing is driving the lights.
+    Offline,
+    /// A fan fault or a SignalRGB conflict: something stands in the way. Takes precedence over
+    /// the rest, because it is the state that needs the person.
+    Warning,
+}
+
+fn icon_kind(snap: &Snapshot) -> TrayIcon {
+    if snap.fan_service_down || snap.signalrgb {
+        TrayIcon::Warning
+    } else if !snap.daemon {
+        TrayIcon::Offline
+    } else if snap.running {
+        TrayIcon::Normal
     } else {
-        Image::from_bytes(include_bytes!("../icons/tray-normal.png"))
+        TrayIcon::Paused
     }
 }
 
+fn icon_bytes(kind: TrayIcon) -> &'static [u8] {
+    match kind {
+        TrayIcon::Normal => include_bytes!("../icons/tray-normal.png"),
+        TrayIcon::Paused => include_bytes!("../icons/tray-paused.png"),
+        TrayIcon::Offline => include_bytes!("../icons/tray-offline.png"),
+        TrayIcon::Warning => include_bytes!("../icons/tray-warning.png"),
+    }
+}
+
+fn icon_for(snap: &Snapshot) -> tauri::Result<Image<'static>> {
+    Image::from_bytes(icon_bytes(icon_kind(snap)))
+}
+
 fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<Menu<R>> {
-    let (power_id, power_text) = if snap.running || !snap.daemon {
-        ("power:paused", "Pause lighting")
+    // The row keeps its verb only while it can act. With the background service gone it says
+    // why it is disabled, in the row itself.
+    let (power_id, power_text) = if !snap.daemon {
+        ("power:paused", "Lighting not available — background service isn't running")
+    } else if snap.running {
+        ("power:paused", "Pause lights")
     } else {
-        ("power:running", "Resume lighting")
+        ("power:running", "Resume lights")
     };
 
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = Vec::new();
@@ -342,7 +390,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
         items.push(Box::new(MenuItem::with_id(
             app,
             "update",
-            format!("Update to {version}…"),
+            format!("Update to {version}"),
             true,
             None::<&str>,
         )?));
@@ -362,12 +410,19 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
     items.extend::<Vec<Box<dyn IsMenuItem<R>>>>(vec![
         Box::new(effects_submenu(app, snap)?),
         Box::new(fans_submenu(app, snap)?),
-        Box::new(MenuItem::with_id(app, "fans", "Fans…", true, None::<&str>)?),
+        Box::new(MenuItem::with_id(app, "fans", "Fans", true, None::<&str>)?),
         Box::new(PredefinedMenuItem::separator(app)?),
     ]);
     items.push(Box::new(MenuItem::with_id(app, "editor", "Open editor", true, None::<&str>)?));
+    items.push(Box::new(MenuItem::with_id(app, "logs", "Open logs folder", true, None::<&str>)?));
+    // The check's own row: what it is doing, or how it ended. An offered update has its row
+    // above instead, so the two never show at once.
+    if snap.update.is_none() {
+        if let Some(note) = &snap.update_check {
+            items.push(Box::new(MenuItem::with_id(app, "update-check-status", note, false, None::<&str>)?));
+        }
+    }
     items.extend::<Vec<Box<dyn IsMenuItem<R>>>>(vec![
-        Box::new(MenuItem::with_id(app, "logs", "Open logs folder", true, None::<&str>)?),
         Box::new(MenuItem::with_id(app, "update-check", "Check for updates", true, None::<&str>)?),
         Box::new(PredefinedMenuItem::separator(app)?),
         Box::new(MenuItem::with_id(app, "quit", "Quit canvas-rgb", true, None::<&str>)?),
@@ -377,10 +432,11 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
 }
 
 fn effects_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<Submenu<R>> {
+    // A disabled submenu cannot be opened, so its reason has to be in its own title, never in a
+    // child the person cannot reach.
+    let title = if snap.daemon { "Effects" } else { "Effects (background service isn't running)" };
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = Vec::new();
-    if !snap.daemon {
-        items.push(Box::new(MenuItem::with_id(app, "noop", "Daemon not running", false, None::<&str>)?));
-    } else {
+    if snap.daemon {
         match &snap.favorites {
             None => items.push(Box::new(MenuItem::with_id(app, "noop", "Effects unavailable", false, None::<&str>)?)),
             Some(favorites) if favorites.is_empty() => items.push(Box::new(MenuItem::with_id(
@@ -406,15 +462,17 @@ fn effects_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Re
         }
     }
     let refs: Vec<&dyn IsMenuItem<R>> = items.iter().map(|item| item.as_ref()).collect();
-    Submenu::with_items(app, "Effects", snap.daemon, &refs)
+    Submenu::with_items(app, title, snap.daemon, &refs)
 }
 
 fn fans_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<Submenu<R>> {
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = Vec::new();
+    // Same rule as the Effects submenu: the reason belongs in the title of a submenu that cannot
+    // be opened. "Fan control" is the name the editor uses for the fan service.
     let title = if !snap.daemon {
-        "Fan profile"
+        "Fan profile (background service isn't running)"
     } else if snap.fans.is_none() {
-        "Fan profile (service not running)"
+        "Fan profile (fan control is unavailable)"
     } else {
         "Fan profile"
     };
@@ -432,10 +490,8 @@ fn fans_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Resul
             }
         }
         Some(_) => items.push(Box::new(MenuItem::with_id(app, "noop", "No profiles", false, None::<&str>)?)),
-        None => {
-            let text = if snap.daemon { "Fan service not running" } else { "Daemon not running" };
-            items.push(Box::new(MenuItem::with_id(app, "noop", text, false, None::<&str>)?));
-        }
+        // The title already carries the reason when there is no fan answer.
+        None => {}
     }
     let refs: Vec<&dyn IsMenuItem<R>> = items.iter().map(|item| item.as_ref()).collect();
     Submenu::with_items(app, title, snap.daemon && snap.fans.is_some(), &refs)
@@ -519,7 +575,12 @@ fn quit<R: Runtime>(app: &AppHandle<R>) {
             log::append(&format!("quit: the daemon did not confirm the quit: {e}"));
         }
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || handle.exit(0));
+        // Quit ends the event loop with no close event for the editor window, so save its place
+        // here, on the thread that owns the window, before the exit.
+        let _ = app.run_on_main_thread(move || {
+            editor::save_place_now(&handle);
+            handle.exit(0);
+        });
     });
 }
 
@@ -534,9 +595,9 @@ mod tests {
     #[test]
     fn the_update_note_follows_the_tooltip_and_the_warnings() {
         let mut s = snap();
-        assert_eq!(tooltip(&s), "canvas-rgb: lighting on");
+        assert_eq!(tooltip(&s), "canvas-rgb: lights on");
         s.update = Some("0.1.1".into());
-        assert_eq!(tooltip(&s), "canvas-rgb: lighting on \u{b7} update 0.1.1 available");
+        assert_eq!(tooltip(&s), "canvas-rgb: lights on \u{b7} update 0.1.1 available");
         s.fan_service_down = true;
         assert_eq!(tooltip(&s), format!("{TOOLTIP_FAN_SERVICE_DOWN} \u{b7} update 0.1.1 available"));
         s.daemon = false;
@@ -554,7 +615,7 @@ mod tests {
     fn a_failed_install_shows_in_the_tooltip_after_the_warnings_and_before_the_offer() {
         let mut s = snap();
         s.update_failed = Some("0.1.1".into());
-        assert_eq!(tooltip(&s), "canvas-rgb: lighting on \u{b7} update to 0.1.1 did not finish");
+        assert_eq!(tooltip(&s), "canvas-rgb: lights on \u{b7} update to 0.1.1 did not finish");
         s.fan_service_down = true;
         s.update = Some("0.1.2".into());
         assert_eq!(
@@ -618,5 +679,138 @@ mod tests {
     fn a_new_update_version_changes_the_snapshot_so_the_menu_rebuilds() {
         let b = Snapshot { update: Some("0.1.1".into()), ..snap() };
         assert_ne!(snap(), b);
+    }
+
+    /// The text of one top-level menu item, by its id.
+    fn menu_item_text(snap: &Snapshot, id: &str) -> Option<String> {
+        let app = tauri::test::mock_app();
+        let menu = build_menu(app.handle(), snap).unwrap();
+        for item in menu.items().unwrap() {
+            if item.id().as_ref() != id {
+                continue;
+            }
+            if let Some(i) = item.as_menuitem() {
+                return Some(i.text().unwrap());
+            }
+            if let Some(i) = item.as_submenu() {
+                return Some(i.text().unwrap());
+            }
+            if let Some(i) = item.as_check_menuitem() {
+                return Some(i.text().unwrap());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_tray_icon_tells_the_lighting_states_apart() {
+        let running = snap();
+        let paused = Snapshot { running: false, ..snap() };
+        let offline = Snapshot { daemon: false, ..Snapshot::offline() };
+        assert_eq!(icon_kind(&running), TrayIcon::Normal);
+        assert_eq!(icon_kind(&paused), TrayIcon::Paused);
+        assert_eq!(icon_kind(&offline), TrayIcon::Offline);
+        // The three used to be one picture; they are now three.
+        assert_ne!(icon_kind(&running), icon_kind(&paused));
+        assert_ne!(icon_kind(&paused), icon_kind(&offline));
+    }
+
+    #[test]
+    fn a_fan_fault_has_its_own_shape_and_wins_over_the_lighting_state() {
+        let fault = Snapshot { fan_service_down: true, ..snap() };
+        assert_eq!(icon_kind(&fault), TrayIcon::Warning);
+        let paused_fault = Snapshot { running: false, fan_service_down: true, ..snap() };
+        assert_eq!(icon_kind(&paused_fault), TrayIcon::Warning);
+    }
+
+    #[test]
+    fn a_signalrgb_conflict_shows_the_warning_icon() {
+        let conflict = Snapshot { signalrgb: true, ..snap() };
+        assert_eq!(icon_kind(&conflict), TrayIcon::Warning);
+    }
+
+    #[test]
+    fn quitting_saves_the_editor_place_before_it_exits() {
+        let source = include_str!("tray.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let quit = &production[production.find("fn quit<").expect("quit")..];
+        let save = quit.find("editor::save_place_now(").expect("quit no longer saves the editor place");
+        let exit = quit.find(".exit(0)").expect("quit no longer exits");
+        assert!(save < exit, "the place is saved before the exit");
+    }
+
+    #[test]
+    fn every_tray_icon_is_a_different_picture_that_loads() {
+        let kinds = [TrayIcon::Normal, TrayIcon::Paused, TrayIcon::Offline, TrayIcon::Warning];
+        for (i, a) in kinds.iter().enumerate() {
+            for b in &kinds[i + 1..] {
+                assert_ne!(icon_bytes(*a), icon_bytes(*b), "{a:?} and {b:?} are the same picture");
+            }
+            assert!(Image::from_bytes(icon_bytes(*a)).is_ok(), "{a:?} does not load");
+        }
+    }
+
+    #[test]
+    fn a_stopped_background_service_says_so_in_each_row_it_disables() {
+        let offline = Snapshot { daemon: false, ..Snapshot::offline() };
+        assert_eq!(tooltip(&offline), TOOLTIP_OFFLINE);
+        assert_eq!(
+            menu_item_text(&offline, "power:paused").as_deref(),
+            Some("Lighting not available — background service isn't running")
+        );
+
+        let app = tauri::test::mock_app();
+        let effects = effects_submenu(app.handle(), &offline).unwrap();
+        assert_eq!(effects.text().unwrap(), "Effects (background service isn't running)");
+        assert!(effects.items().unwrap().is_empty(), "no reason hidden in an unreachable child");
+
+        let fans = fans_submenu(app.handle(), &offline).unwrap();
+        assert_eq!(fans.text().unwrap(), "Fan profile (background service isn't running)");
+        assert!(fans.items().unwrap().is_empty(), "no reason hidden in an unreachable child");
+    }
+
+    #[test]
+    fn fan_control_has_one_name_and_says_when_it_is_unavailable() {
+        let no_fans = Snapshot { fans: None, ..snap() };
+        let app = tauri::test::mock_app();
+        let fans = fans_submenu(app.handle(), &no_fans).unwrap();
+        assert_eq!(fans.text().unwrap(), "Fan profile (fan control is unavailable)");
+        assert!(fans.items().unwrap().is_empty());
+        let down = Snapshot { fan_service_down: true, ..snap() };
+        assert!(tooltip(&down).starts_with("Fan control is unavailable"), "{}", tooltip(&down));
+    }
+
+    #[test]
+    fn the_tray_and_the_editor_use_the_same_words_for_the_lights() {
+        assert_eq!(menu_item_text(&snap(), "power:paused").as_deref(), Some("Pause lights"));
+        let paused = Snapshot { running: false, ..snap() };
+        assert_eq!(menu_item_text(&paused, "power:running").as_deref(), Some("Resume lights"));
+    }
+
+    #[test]
+    fn items_that_only_open_a_page_have_no_ellipsis() {
+        let offered = Snapshot { update: Some("0.1.1".into()), ..snap() };
+        assert_eq!(menu_item_text(&offered, "fans").as_deref(), Some("Fans"));
+        assert_eq!(menu_item_text(&offered, "update").as_deref(), Some("Update to 0.1.1"));
+        assert_eq!(menu_item_text(&offered, "editor").as_deref(), Some("Open editor"));
+    }
+
+    #[test]
+    fn the_update_check_has_a_row_and_a_tooltip_note_until_an_update_is_offered() {
+        let checking = Snapshot { update_check: Some("Checking for updates…".into()), ..snap() };
+        assert_eq!(menu_item_text(&checking, "update-check-status").as_deref(), Some("Checking for updates…"));
+        assert_eq!(tooltip(&checking), "canvas-rgb: lights on \u{b7} Checking for updates…");
+
+        let up_to_date = Snapshot { update_check: Some("Up to date — checked just now".into()), ..snap() };
+        assert_eq!(menu_item_text(&up_to_date, "update-check-status").as_deref(), Some("Up to date — checked just now"));
+
+        // An offered update replaces the note with its own row and tooltip line.
+        let offered = Snapshot {
+            update: Some("0.1.1".into()),
+            update_check: Some("Up to date — checked just now".into()),
+            ..snap()
+        };
+        assert_eq!(menu_item_text(&offered, "update-check-status"), None);
+        assert!(!tooltip(&offered).contains("Up to date"), "{}", tooltip(&offered));
     }
 }

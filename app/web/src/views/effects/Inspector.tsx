@@ -40,6 +40,7 @@ import type { Stack } from "@/proto/Stack";
 import type { StackLayer } from "@/proto/StackLayer";
 import type { StackLayerStatus } from "@/proto/StackLayerStatus";
 import { ErrorState } from "@/components/ErrorState";
+import styles from "./Inspector.module.css";
 
 export function Inspector({
   layer,
@@ -105,6 +106,24 @@ export function Inspector({
 }) {
   const html = htmlLayers(draft.layers);
   const mask = layer.mask;
+  // What each folded heading still says (#746): the setting it holds, so checking a layer
+  // never means reopening every section on the way down.
+  const blendLabel = BLENDS.find((blend) => blend.value === layer.blend)?.label ?? "Normal";
+  const effectSummary = `${layerLabel(schemas, effects, layer.effect) ?? "Effect"} · ${blendLabel} · ${layer.opacity}%`;
+  const areaSummary = areaName(layer.area, canvas, devices);
+  const layerSchema = schemas[layer.effect];
+  const propertiesSummary =
+    layerSchema === undefined
+      ? "Loading"
+      : layerSchema === null || statuses[layer.id]?.status === "missing_effect"
+        ? "Effect gone"
+        : (() => {
+            const count = Object.keys(layerValues(layerSchema, layer.props)).length;
+            return count === 1 ? "1 setting" : `${count} settings`;
+          })();
+  const maskSummary = mask
+    ? `${layerLabel(schemas, effects, mask.effect) ?? "Effect"} · ${mask.amount}%`
+    : "No mask";
   const pane = useRef<HTMLElement>(null);
   useMoreBelow(pane, layer.id);
   return (
@@ -120,13 +139,19 @@ export function Inspector({
             </span>
           </div>
         </div>
-        <span className="layer-edit-actions">
+        <span className={`layer-edit-actions ${styles.actions}`}>
           <IconButton label={`Duplicate ${layer.name}`} icon={<CopySimple size={16} />} onClick={onDuplicate} />
-          <IconButton label={`Delete ${layer.name}`} icon={<Trash size={16} />} onClick={onRemove} />
+          <span className={styles.divider} aria-hidden="true" />
+          <IconButton
+            label={`Delete ${layer.name}`}
+            className={styles.delete}
+            icon={<Trash size={16} />}
+            onClick={onRemove}
+          />
         </span>
       </div>
 
-      <InspectorSection title="Effect and blend">
+      <InspectorSection title="Effect and blend" summary={effectSummary}>
         <div className="layer-fields">
           <div className="layer-field">
             <span>Effect</span>
@@ -195,7 +220,7 @@ export function Inspector({
         <p className="blend-note">{BLENDS.find((blend) => blend.value === layer.blend)?.note}</p>
       </InspectorSection>
 
-      <InspectorSection title="Area">
+      <InspectorSection title="Area" summary={areaSummary}>
         <div className="layer-area">
           <div className="layer-area-text">
             <Monitor size={16} aria-hidden="true" />
@@ -210,7 +235,7 @@ export function Inspector({
         </div>
       </InspectorSection>
 
-      <InspectorSection title="Properties">
+      <InspectorSection title="Properties" summary={propertiesSummary}>
         {schemas[layer.effect] === null || statuses[layer.id]?.status === "missing_effect" ? (
           <div className="rd-gone">
             <ErrorState compact message="This effect is gone. Choose another." />
@@ -256,6 +281,7 @@ export function Inspector({
           decides where the layer shows. */}
       <InspectorSection
         title="Mask"
+        summary={maskSummary}
         actions={
           mask ? (
             <Button size="sm" variant="ghost" icon={<X size={14} />} onClick={onRemoveMask}>
