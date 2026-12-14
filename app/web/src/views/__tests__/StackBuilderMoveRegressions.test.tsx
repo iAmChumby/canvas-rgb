@@ -177,7 +177,7 @@ describe("the phone sheet's back key (A5)", () => {
 });
 
 describe("the grip's key reads the live lift (sweep of the move)", () => {
-  it("ignores Alt+Arrow in the turn a Space lifted the row, as the ref-reading handler did", async () => {
+  it("ignores Ctrl+Arrow in the turn a Space lifted the row, as the ref-reading handler did", async () => {
     await open("?stack=Sunset%20glow&state=complete,stack");
     await waitFor(() => expect(layerNames()).toHaveLength(3));
     const before = layerNames();
@@ -185,7 +185,7 @@ describe("the grip's key reads the live lift (sweep of the move)", () => {
     // One turn, no render between the two keys: only the ref knows the row is lifted.
     act(() => {
       fireEvent.keyDown(grip, { key: " " });
-      fireEvent.keyDown(grip, { key: "ArrowUp", altKey: true });
+      fireEvent.keyDown(grip, { key: "ArrowUp", ctrlKey: true });
     });
     expect(layerNames()).toEqual(before);
   });
