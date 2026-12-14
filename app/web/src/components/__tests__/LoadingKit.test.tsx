@@ -280,6 +280,30 @@ describe("canvas placeholders", () => {
     expect(canvas.dataset.wait).toBeUndefined();
     expect(canvas.getAttribute("aria-busy")).toBeNull();
   });
+
+  it("LoopPreview paused keeps one frame and runs no loop (#729)", () => {
+    const put = vi.fn();
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: put,
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      const thumb = { w: 1, h: 1, frames: 3, data: new Uint8Array(9) };
+      const { rerender } = render(<LoopPreview thumb={thumb} label="Preview of Comet" />);
+      const before = put.mock.calls.length;
+      advance(1000 / 12);
+      expect(put.mock.calls.length).toBeGreaterThan(before);
+
+      rerender(<LoopPreview thumb={thumb} label="Preview of Comet" paused />);
+      const stopped = put.mock.calls.length;
+      advance(1000 / 12);
+      advance(1000 / 12);
+      expect(put.mock.calls.length).toBe(stopped);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = original;
+    }
+  });
 });
 
 describe("the kit's styles", () => {

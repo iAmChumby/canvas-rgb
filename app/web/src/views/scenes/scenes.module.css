@@ -806,9 +806,10 @@
   width: 100%;
 }
 
-/* The key that goes on to the next step: a key, not a bar across the sheet. */
+/* The key that goes on to the next step: a key, not a bar across the sheet. It sits at the
+   sheet's right edge, where a dialog's commit row belongs (PW32, #749). */
 .sheetNext {
-  align-self: flex-start;
+  align-self: flex-end;
 }
 
 .sheetLead {
@@ -1374,6 +1375,20 @@
   gap: 2px;
   color: var(--ink);
   font-size: var(--t14);
+}
+
+/* A device's name wraps to two lines instead of being cut: "ASUS TUF Gaming · Graphics
+   Card" read "ASUS TUF Gaming · Graphi…" at 1440 (AK-51, #755). Two lines, then a cut,
+   so a long name never makes the row grow without end. */
+.memberName :global(.one-line) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow: hidden;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 .memberLeds {

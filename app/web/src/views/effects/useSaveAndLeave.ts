@@ -63,7 +63,7 @@ export function useSaveAndLeave({
   setBase: (stack: Stack | null) => void;
   resetDraft: (next: Stack) => void;
   /** A draft change that keeps its step, so a Revert can be undone. */
-  setDraft: (next: Stack) => void;
+  setDraft: (next: Stack, run?: string, hold?: boolean, label?: string) => void;
   pick: (id: string | null) => void;
   count: number;
   dirty: boolean;
@@ -447,10 +447,10 @@ export function useSaveAndLeave({
     // ER4: a Revert throws away every unsaved change, so it is a step of its own that Undo brings
     // back, not a history reset.
     if (base) {
-      setDraft({ id: base.id, layers: base.layers });
+      setDraft({ id: base.id, layers: base.layers }, undefined, false, "revert to the saved stack");
       pick(base.layers[base.layers.length - 1]?.id ?? null);
     } else {
-      setDraft({ id: "stack:", layers: [] });
+      setDraft({ id: "stack:", layers: [] }, undefined, false, "empty the stack");
       setNameDraft("");
       pick(null);
     }

@@ -258,6 +258,40 @@ describe("deleting a layer offers Undo where it happened (#737)", () => {
   });
 });
 
+describe("a layer change names its undo step (#737)", () => {
+  it("names an area change, an opacity change and a delete", () => {
+    const heat = layer("l1", "Heat");
+    const draft = { id: "stack:Test", name: "Test", layers: [heat] } as never;
+    const setDraft = vi.fn((update: unknown, run?: string, hold?: boolean, label?: string) => {
+      void update;
+      void run;
+      void hold;
+      void label;
+      return 1;
+    });
+    const { result } = renderHook(() =>
+      useStackEdits({
+        draft,
+        picked: "l1",
+        canvas: null,
+        draftRef: new DraftMirror(draft),
+        mounted: { current: true },
+        historyMoves: { current: 0 },
+        setDraft: setDraft as never,
+        pick: vi.fn(),
+        setSheetOpen: vi.fn(),
+        setSchemas: vi.fn(),
+      }),
+    );
+    act(() => result.current.patch("l1", { area: { kind: "canvas" } }));
+    expect(setDraft.mock.calls.at(-1)![3]).toBe("area change on Heat");
+    act(() => result.current.patch("l1", { opacity: 40 }));
+    expect(setDraft.mock.calls.at(-1)![3]).toBe("opacity of Heat");
+    act(() => result.current.remove("l1"));
+    expect(setDraft.mock.calls.at(-1)![3]).toBe("delete Heat");
+  });
+});
+
 describe("the library search names its scope and carries its glyph (#746)", () => {
   it("says Search effects on Effects and Search masks on Masks, icon first", () => {
     const { container } = render(
@@ -299,6 +333,10 @@ describe("the name dialog states its rule and keeps its label (#732, #744, #745)
     const label = container.querySelector("label");
     expect(label?.textContent).toContain("Stack name");
     expect(label?.querySelector("input")).toBeTruthy();
+    // The commit row puts the affirmative key first, as Windows dialogs do (PW31, #749).
+    const foot = container.querySelector(".rd-picker-foot") as HTMLElement;
+    const keys = Array.from(foot.querySelectorAll("button")).map((key) => key.textContent?.trim());
+    expect(keys).toEqual(["Save", "Cancel"]);
   });
 
   it("the preset name box keeps its label while typing", () => {
@@ -406,6 +444,10 @@ describe("the area picker answers the desk in any mode (#742)", () => {
     expect(screen.getByRole("radio", { name: "Rectangle" }).getAttribute("aria-checked")).toBe("true");
     expect(container.textContent).toContain("Rectangle 60 × 40");
     expect(screen.getByRole("button", { name: /Use this area/ })).toBeTruthy();
+    // The commit row puts the affirmative key first, as Windows dialogs do (PW31, #749).
+    const foot = container.querySelector(".rd-picker-foot") as HTMLElement;
+    const keys = Array.from(foot.querySelectorAll("button")).map((key) => key.textContent?.trim());
+    expect(keys).toEqual(["Use this area", "Cancel"]);
   });
 
   it("a plain click on a device in Whole canvas mode picks that device", () => {
