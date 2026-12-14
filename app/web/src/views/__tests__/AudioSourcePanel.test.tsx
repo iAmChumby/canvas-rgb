@@ -324,6 +324,20 @@ describe("AudioSourcePanel (#166)", () => {
   });
 });
 
+describe("the waiting state (#734)", () => {
+  it("shows the waiting words visibly, not only to a screen reader", async () => {
+    mocks.getAudioTest.mockResolvedValue(state({ status: "waiting" }));
+    const { container } = render(<AudioSourcePanel />);
+    await screen.findByRole("combobox", { name: /^Audio source/ });
+    await waitFor(() => expect(container.querySelector(".audio-state")?.textContent).toContain("Waiting for the device"));
+    const line = container.querySelector(".audio-state")!;
+    const visibleWords = Array.from(line.childNodes).some(
+      (n) => n.nodeType === 3 && n.textContent === "Waiting for the device",
+    );
+    expect(visibleWords, "the words are on screen, outside the sr-only span").toBe(true);
+  });
+});
+
 describe("audioStatusWords (#166)", () => {
   const cases: Array<[AudioTestState["status"], Partial<AudioTestState>, string]> = [
     ["off", {}, "Live while this panel is open"],
