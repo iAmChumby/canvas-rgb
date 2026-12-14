@@ -21,7 +21,11 @@ export type RovingAxis = "horizontal" | "vertical" | "grid";
 export interface RovingListOptions {
   /** The box the items are in: it holds the key handler and it is where the items are found. */
   container: RefObject<HTMLElement | null>;
-  /** How many items the list has. */
+  /**
+   * How many items the list has. The stop itself is clamped to the items as rendered when
+   * the tab indices are laid out, so a count that runs ahead of the rendered list (a filter
+   * narrowed it) can never strand the Tab stop past the last item.
+   */
   count: number;
   /** The item that holds the Tab stop until the keyboard moves inside the list (the picked one). */
   active?: number;
@@ -77,10 +81,15 @@ export function useRovingList({
 
   const stopAt = (index: number) => setMoved(index);
 
-  // One Tab stop: the item the keyboard is on holds 0, every other item holds -1.
+  // One Tab stop: the item the keyboard is on holds 0, every other item holds -1. The stop is
+  // clamped to the items as they are rendered, not to the count the owner named: a list that
+  // shrank under the keyboard (a search narrowed it, a stack filled) must still hold its one
+  // stop, or Tab would skip the list entirely. No items rendered, no stop needed.
   useLayoutEffect(() => {
-    itemsOf(container.current, item).forEach((el, i) => {
-      el.tabIndex = i === stop ? 0 : -1;
+    const items = itemsOf(container.current, item);
+    const at = Math.min(stop, items.length - 1);
+    items.forEach((el, i) => {
+      el.tabIndex = i === at ? 0 : -1;
     });
   });
 

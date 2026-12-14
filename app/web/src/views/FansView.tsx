@@ -45,6 +45,7 @@ import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 import sheetS from "@/views/FansView.module.css";
+import { useRovingList } from "@/lib/useRovingList";
 
 const MAX_POINTS = 8;
 const MIN_POINTS = 2;
@@ -253,6 +254,19 @@ export function FansView() {
     if (id) document.querySelector<HTMLElement>(`.fan-cards [data-header-id="${id}"]`)?.focus();
   }, [sheetOpen, selected?.id]);
   const headers = fans?.headers ?? [];
+  /**
+   * The header rows are one Tab stop (#723): Tab enters the table once, ArrowUp and
+   * ArrowDown move between rows, and looking around opens nothing in the editor. Each
+   * row's tick box stays in the Tab order of its own, and Space on the row still ticks it.
+   */
+  const rowsRef = useRef<HTMLTableSectionElement | null>(null);
+  const selectedAt = headers.findIndex((h) => h.id === selectedId);
+  const roving = useRovingList({
+    container: rowsRef,
+    count: headers.length,
+    axis: "vertical",
+    active: selectedAt < 0 ? 0 : selectedAt,
+  });
   const checked = headers.filter((h) => canDrive(h) && ticked.includes(h.id));
   const drivable = headers.filter(canDrive);
   /** Ticks or unticks a header; with shift, every header between the last tick and this one. */
@@ -446,7 +460,7 @@ export function FansView() {
                     <th scope="col" className="rd-history hist-head">Last 60 s</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody ref={rowsRef} onKeyDown={roving.onKeyDown}>
                   {headers.map((h) => (
                     <FanRow
                       key={h.id}
@@ -523,7 +537,7 @@ function FanRow({
     <tr
       aria-selected={selected}
       className={unavailable ? "fan-unavailable" : undefined}
-      tabIndex={0}
+      data-roving-item=""
       onClick={onSelect}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
