@@ -1061,7 +1061,7 @@
   width: 100%;
   height: 32px;
   padding: 0 var(--s2) 0 30px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
   background: var(--sunk);
   color: var(--ink);
@@ -1146,6 +1146,13 @@
   transition: background var(--dur-fast) var(--ease);
 }
 
+/* The keyboard's focus on a tile (#718): the tile's open button fills the card, and the card
+   clips its overflow, so the button's own outline is invisible. The card draws it instead. */
+.effect-card:has(.effect-card-open:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
 .effect-card:hover .effect-card-open {
   background: var(--hover);
 }
@@ -1158,7 +1165,8 @@
   overflow: hidden;
 }
 
-/* A pattern's kind ("ring of 12"), printed on its dots like a label on a panel. */
+/* A pattern's kind ("ring of 12"), printed on its dots like a label on a panel. Its 12 px label
+   takes the mid ink rather than the muted one: 7.5:1 on the well in the light theme (#726). */
 .effect-card-kind {
   position: absolute;
   left: 8px;
@@ -1170,7 +1178,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--sunk);
-  color: var(--mute);
+  color: var(--dim);
   pointer-events: none;
 }
 
@@ -1254,7 +1262,17 @@
 
 .effect-card-fav {
   background: var(--panel);
-  border-color: var(--line-2);
+  border-color: var(--control-line);
+}
+
+/* The favorited star keeps its own opaque plate (#726): the shared pressed-icon rule paints a
+   translucent --live-soft, which lets dark thumbnail pixels decide the star's contrast. The
+   plate is the same 14% mix over the panel, and the star takes the fixed accent, which holds
+   above 3:1 on that plate in both themes whatever hue the lights are running. */
+.effect-card-fav[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--a1) 14%, var(--panel));
+  border-color: var(--control-line);
+  color: var(--a1);
 }
 
 /* The live preview in the detail pane. */
@@ -1638,7 +1656,7 @@
   flex: none;
   width: 18px;
   height: 18px;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: 5px;
   background: var(--sunk);
   color: var(--on-accent);

@@ -31,9 +31,9 @@
 .btn.btn-primary[aria-busy="true"]:hover,
 .btn.btn-primary[aria-busy="true"]:active {
   border-color: transparent;
-  color: var(--on-live);
-  background-color: var(--live);
-  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--live) 55%, black);
+  color: var(--on-accent);
+  background-color: var(--a1);
+  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--a1) 55%, black);
 }
 
 .btn.btn-ghost[aria-busy="true"],
