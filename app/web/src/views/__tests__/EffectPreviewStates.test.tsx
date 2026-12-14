@@ -55,7 +55,7 @@ async function openEditor() {
       <EffectsView />
     </>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open Sample HTML" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
   await screen.findByRole("heading", { name: "Sample HTML" });
   fireEvent.click(screen.getByRole("button", { name: "Edit code" }));
   await screen.findByTestId("effect-code");

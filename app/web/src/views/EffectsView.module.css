@@ -14,3 +14,38 @@
   display: inline-flex;
   transform: translateY(-50%);
 }
+
+/* The tile's state word while the lights are paused (#741): the strip's own swatch is dimmed
+   in the same way, so the badge and its dot take the muted colour instead of the live green. */
+.effectCardBadge[data-paused="true"] {
+  color: var(--mute);
+}
+
+.effectCardBadge[data-paused="true"] :global(.effect-card-badge-dot) {
+  background: var(--mute);
+}
+
+/* The starting-values autosave beside the line it belongs to (#740). */
+.saveState {
+  color: var(--mute);
+}
+
+.saveState[data-state="saved"] {
+  color: var(--ok);
+}
+
+.saveState[data-state="failed"] {
+  color: var(--down);
+}
+
+/* The delete key's own group, away from the edit key (#757). */
+.effectDeleteRow {
+  margin-top: var(--s2);
+}
+
+/* One file that did not load: its words, then what can be done about it (#735). */
+.failedItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}

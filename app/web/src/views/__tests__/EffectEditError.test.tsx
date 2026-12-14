@@ -51,11 +51,11 @@ async function mount() {
       <EffectsView />
     </>,
   );
-  await screen.findByRole("button", { name: "Open Solid" });
+  await screen.findByRole("button", { name: "Solid" });
 }
 
 async function open(name: "Sample HTML" | "Ink Drop") {
-  fireEvent.click(screen.getByRole("button", { name: `Open ${name}` }));
+  fireEvent.click(screen.getByRole("button", { name }));
   await screen.findByRole("heading", { name });
 }
 
@@ -67,7 +67,7 @@ describe("a source that cannot be read", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit code" }));
     expect(await screen.findByText("The code could not be read")).toBeTruthy();
     // The gallery is not inert here: this is the error pane, not the editor.
-    fireEvent.click(screen.getByRole("button", { name: "Open Ink Drop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ink Drop" }));
     await screen.findByRole("heading", { name: "Ink Drop" });
     await waitFor(() => expect(screen.queryByText("The code could not be read")).toBeNull());
     // And the effect it was about opens when the file can be read again.

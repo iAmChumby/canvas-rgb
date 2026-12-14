@@ -299,7 +299,7 @@ describe("opening the pattern page by a client-side push", () => {
         <EffectsView />
       </StripSlotsProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Edit the pattern Intake" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Intake, edit pattern" }));
     fireEvent.click(within(await screen.findByLabelText(/, a pattern$/)).getByRole("button", { name: "Fill all" }));
     await waitForPatternGuard();
     await settled(["/effects/?state=patterns", "/effects/?state=patterns" + GUARD]);
@@ -333,7 +333,7 @@ describe("leaving the pattern panel in the effects view", () => {
       </>,
     );
     // The inspector's own key opens the pattern's editor.
-    fireEvent.click(await screen.findByRole("button", { name: "Edit the pattern Intake" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Intake, edit pattern" }));
     return screen.findByLabelText(/, a pattern$/);
   }
 
@@ -401,7 +401,7 @@ describe("leaving the pattern panel on the narrow sheet", () => {
         </StripSlotsProvider>
       </>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Edit the pattern Intake" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Intake, edit pattern" }));
     const editor = await screen.findByLabelText(/, a pattern$/);
     fireEvent.click(within(editor).getByRole("button", { name: "Fill all" }));
     await waitFor(() => expect(screen.getByText("Unsaved changes")).toBeTruthy());
@@ -438,7 +438,7 @@ describe("leaving the pattern panel on the narrow sheet", () => {
         </StripSlotsProvider>
       </>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Edit the pattern Intake" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Intake, edit pattern" }));
     await screen.findByLabelText(/, a pattern$/);
     fireEvent.click(screen.getByRole("button", { name: "Back to the effects" }));
     await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
@@ -666,7 +666,7 @@ describe.each(SHAPES.filter((shape) => shape.name !== "opened from Effects"))(
           </StripSlotsProvider>
         </>,
       );
-      fireEvent.click(await screen.findByRole("button", { name: "Edit the pattern Intake" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Intake, edit pattern" }));
       const editor = await screen.findByLabelText(/, a pattern$/);
       fireEvent.click(within(editor).getByRole("button", { name: "Fill all" }));
       await waitFor(() => expect(screen.getByText("Unsaved changes")).toBeTruthy());
