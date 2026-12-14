@@ -18,6 +18,7 @@ import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetN
 import { StripSlot } from "@/shell/PageHeader";
 import { fitBar } from "@/shell/barFit";
 import { pageHasBarActions } from "@/shell/pagePaths";
+import styles from "@/shell/StatusStrip.module.css";
 
 /** What the strip says when nothing is wrong: the links are the whole claim (#741). */
 const ALL_GOOD = "All links connected";
@@ -327,7 +328,7 @@ export function StatusStrip({
         open={detailsOpen}
         onClose={() => onDetailsOpen(false)}
         label="Status details"
-        className="strip-details"
+        className={`strip-details ${styles.panel}`}
       >
         <div className="strip-details-head">Details</div>
         <dl className="strip-details-list">
