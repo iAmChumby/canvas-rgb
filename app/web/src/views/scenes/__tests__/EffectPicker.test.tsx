@@ -162,6 +162,16 @@ const EFFECTS: EffectSummary[] = [
   },
 ];
 
+/** A stack the picker must count by its HTML slots, not as one effect. */
+const HEAVY: EffectSummary = {
+  id: "stack:Heavy",
+  name: "Heavy",
+  description: "",
+  needs: { screen: false, audio: false },
+  favorite: false,
+  kind: "canvas",
+};
+
 /** A light as the daemon lists it: `leds` LEDs of a device, in `arrangement`. */
 function light(id: string, label: string, leds: number, arrangement: LightView["light"]["arrangement"]): LightView {
   return {
@@ -401,6 +411,23 @@ describe("the effect picker", () => {
     await waitFor(() => expect(html.getAttribute("aria-disabled")).toBe("true"));
     expect(within(html).getByText("2 HTML already").getAttribute("title")).toBe(
       htmlLimitSentence(SCENE_HTML_MAX + 1),
+    );
+  });
+
+  it("a stack that takes two runtimes is counted as two, and blocked like an HTML effect", async () => {
+    // One other group plays an HTML effect, so one runtime is taken; this stack would take the
+    // second and a third. It is refused in the picker, not only at save.
+    patchSnap({ scenes: answer(1), effects: [...EFFECTS, HEAVY] });
+    api.scenes.list.mockResolvedValue(answer(1));
+    api.stacks.mockResolvedValue({
+      stacks: [{ id: "stack:Heavy", name: "Heavy", layers: 2, html_layers: 2, missing: [] }],
+    });
+    render(<Harness groupId="g-one" />);
+    const heavy = await screen.findByRole("button", { name: /Heavy/ });
+    await waitFor(() => expect(heavy.getAttribute("aria-disabled")).toBe("true"));
+    // The sentence counts every slot it would take, not "one more".
+    expect(within(heavy).getByText("1 HTML already").getAttribute("title")).toBe(
+      htmlLimitSentence(3),
     );
   });
 

@@ -10,8 +10,8 @@
 //
 // An HTML effect is the engine's own runtime, and a scene may hold `SCENE_HTML_MAX` of them at a
 // time (two, #370). A stack counts one for each of its HTML layers and masks. When the scene's
-// runtimes are already spoken for by other groups, the HTML effects are shown and say why they
-// cannot be chosen; they are not offered.
+// runtimes are already spoken for by other groups, the HTML effects and the stacks that carry
+// HTML are shown and say why they cannot be chosen; they are not offered.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DotsNine, Moon } from "@phosphor-icons/react";
@@ -215,22 +215,29 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
       0,
     );
   }, [scene, groupId, runtimesOf]);
-  /** This group already starts an HTML runtime: choosing another HTML effect replaces its own. */
-  const groupIsHtml = group?.plays.type === "effect" && runtimesOf(group.plays.effect) > 0;
+  /** The HTML runtimes this group already starts: the slot a swap replaces. */
+  const ownSlots = group?.plays.type === "effect" ? runtimesOf(group.plays.effect) : 0;
   /**
-   * The rule itself: the scene's count with this choice, which is this group's own runtime added
-   * to the other groups' runtimes, against the limit. A group that already plays HTML keeps its
-   * slot when it swaps one HTML effect for another, so its count does not change: in a scene that
-   * is already over the limit its rows stay open in the picker, and the daemon's refusal on save
-   * is what the owner sees.
+   * The rule itself, per row: the scene's count with this choice, which is the other groups'
+   * runtimes plus what this effect starts, against the limit. A stack takes what its HTML
+   * layers and masks take, as the daemon counts them, so a two-runtime stack is two. A group
+   * that already plays HTML swaps its own runtime, so a choice that keeps or lowers the count
+   * stays open even in a scene already over the limit: the daemon's refusal on save is what
+   * the owner sees then.
    */
-  const htmlBlocked = !groupIsHtml && otherHtml + 1 > SCENE_HTML_MAX;
-  /** Why a blocked row is blocked: the daemon's sentence, with this group's own runtime counted. */
-  const blockedWords = htmlLimitSentence(otherHtml + 1);
+  const htmlBlocked = (id: string) => {
+    const slots = runtimesOf(id);
+    if (slots === 0) return false;
+    const next = otherHtml + slots;
+    return next > SCENE_HTML_MAX && next > otherHtml + ownSlots;
+  };
   /** What a blocked row itself says: short enough to be read whole beside the picture. */
   const blockedNote = `${otherHtml} HTML already`;
-  /** A blocked row is pointed at or focused: the line under the list says why, in full. */
-  const [asksWhy, setAsksWhy] = useState(false);
+  /**
+   * A blocked row is pointed at or focused: the line under the list says why, in full. It holds
+   * the scene's count with that row's effect, so a stack's sentence counts every slot it takes.
+   */
+  const [asksWhy, setAsksWhy] = useState<number | null>(null);
   /**
    * The keyboard previews on focus only when the owner asked for it (#723): Tabbing down the
    * list must never change the lights. A pointer still previews by hovering, which is what it
@@ -388,13 +395,13 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                   className={s.pickRow}
                   aria-pressed={current === OFF}
                   onPointerEnter={() => {
-                    setAsksWhy(false);
+                    setAsksWhy(null);
                     onHighlight(OFF);
                   }}
                   onFocus={() => {
                     // Focus alone writes nothing: the lights change on a pointer, a choice, or
                     // the keyboard preview the owner turned on (#723).
-                    setAsksWhy(false);
+                    setAsksWhy(null);
                     if (follow) onHighlight(OFF);
                   }}
                   onClick={() => choose(OFF)}
@@ -417,7 +424,10 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
             <h3 className={s.pickerHeading}>{section.title}</h3>
             <div className={s.pickerRows}>
               {list.map((effect) => {
-                const blocked = htmlBlocked && isHtmlEffect(effect.id);
+                const slots = runtimesOf(effect.id);
+                const blocked = htmlBlocked(effect.id);
+                /** The scene's count with this row chosen: what its why says, in full. */
+                const why = htmlLimitSentence(otherHtml + slots);
                 const held = current === effect.id;
                 // A pattern says what it was built on and how it lands on this group; a canvas
                 // effect says neither.
@@ -433,16 +443,16 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                     aria-pressed={held}
                     aria-disabled={blocked || undefined}
                     onPointerEnter={() => {
-                      setAsksWhy(blocked);
+                      setAsksWhy(blocked ? otherHtml + slots : null);
                       if (!blocked) onHighlight(effect.id);
                     }}
-                    onPointerLeave={() => blocked && setAsksWhy(false)}
+                    onPointerLeave={() => blocked && setAsksWhy(null)}
                     onFocus={() => {
-                      setAsksWhy(blocked);
+                      setAsksWhy(blocked ? otherHtml + slots : null);
                       // A blocked row is not previewed, and no row is previewed on focus alone.
                       if (!blocked && follow) onHighlight(effect.id);
                     }}
-                    onBlur={() => blocked && setAsksWhy(false)}
+                    onBlur={() => blocked && setAsksWhy(null)}
                     onClick={() => !blocked && choose(effect.id)}
                   >
                     <span className={s.pickStrip} aria-hidden="true">
@@ -463,7 +473,7 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                         // A few words that fit the row whole, so it keeps its height (#367). The
                         // daemon's sentence is the note's tooltip, and the line under the list
                         // says it in full while this row is pointed at or focused.
-                        <span className={s.pickNote} title={blockedWords}>
+                        <span className={s.pickNote} title={why}>
                           {blockedNote}
                         </span>
                       )}
@@ -486,9 +496,9 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
           </section>
         );
       })}
-      <p className={s.pickerHint} data-why={asksWhy || undefined}>
-        {asksWhy
-          ? blockedWords
+      <p className={s.pickerHint} data-why={asksWhy !== null || undefined}>
+        {asksWhy !== null
+          ? htmlLimitSentence(asksWhy)
           : shown
           ? `The lights show ${shown.name}.`
           : highlight === OFF

@@ -132,8 +132,8 @@ describe("the Scenes effect picker keeps one width (#367)", () => {
       expect(decl(r, "height")).toBeUndefined();
     }
     const picker = read("src/views/scenes/EffectPicker.tsx");
-    expect(picker).toContain("<span className={s.pickNote} title={blockedWords}>");
-    expect(picker).toContain("<p className={s.pickerHint} data-why={asksWhy || undefined}>");
+    expect(picker).toContain("<span className={s.pickNote} title={why}>");
+    expect(picker).toContain("<p className={s.pickerHint} data-why={asksWhy !== null || undefined}>");
   });
 
   it("the menu is as wide as the design says, not as wide as its content", () => {

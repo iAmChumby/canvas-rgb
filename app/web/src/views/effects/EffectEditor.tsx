@@ -990,7 +990,7 @@ export function EffectEditor({
   // a Back while the code layer is up must not ask a question behind it.
   const leavePrompt = (
     <div className="eff-leave" role="alertdialog" aria-label="Unsaved changes" ref={leaveRef}>
-      <span>Save your changes before leaving?</span>
+      <span>Save your changes?</span>
       <div className={`row-wrap ${styles.leaveActions}`}>
         <Button
           size="sm"

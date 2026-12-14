@@ -5,11 +5,13 @@
 // answers 404), so only `html:` effects are offered. Reading a copy's source has its own wait and
 // its own error.
 
+import { useRef } from "react";
 import { CaretLeft, CopySimple, FilePlus } from "@phosphor-icons/react";
 import { BusyIcon, Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Panel } from "@/components/Panel";
 import { Thumb } from "@/components/Thumb";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import { ErrorState } from "@/components/ErrorState";
 import type { Failure } from "@/lib/errors";
@@ -33,6 +35,10 @@ export function NewEffectChooser({
   onCancel: () => void;
 }) {
   const html = effects.filter((effect) => effect.id.startsWith("html:"));
+  // The phone's code chooser is a dialog over the editor (#722): the keyboard goes into it when
+  // it opens, Tab stays inside, Escape goes back, and it gives the keyboard back when it goes.
+  const layer = useRef<HTMLDivElement>(null);
+  useFocusTrap({ panelRef: layer, capture: false, enabled: narrow, onEscape: onCancel });
   const body = (
     <div className="eff-choose" data-testid="new-effect">
       <div className="eff-choose-head">
@@ -99,7 +105,7 @@ export function NewEffectChooser({
 
   if (!narrow) return body;
   return (
-    <div className="eff-layer" role="dialog" aria-label="New HTML effect">
+    <div className="eff-layer" role="dialog" aria-label="New HTML effect" ref={layer} tabIndex={-1}>
       <div className="eff-layer-body eff-layer-chooser">{body}</div>
     </div>
   );
