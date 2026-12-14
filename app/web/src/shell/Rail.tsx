@@ -38,7 +38,7 @@ const PAGES: NavItem[] = [
 const SETTINGS: NavItem = { href: "/settings/", label: "Settings", icon: Gear };
 
 /** The help row, beside Settings: one click from any page, and in the palette for every width. */
-export const HELP: NavItem = { href: "/help/", label: "Help & About", icon: Question };
+export const HELP: NavItem = { href: "/help/", label: "Help and About", icon: Question };
 
 /** Every page, in the order the command palette offers them. */
 export const NAV: NavItem[] = [...PAGES, SETTINGS, HELP];
@@ -173,7 +173,7 @@ export function Rail({ pathname }: { pathname: string }) {
   const engine = status
     ? "engine"
     : statusFault === "engine"
-      ? "engine down"
+      ? "not answering"
       : statusFault === "down"
         ? "offline"
         : "connecting";

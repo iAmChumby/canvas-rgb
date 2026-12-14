@@ -24,7 +24,7 @@ export function DaemonDown({
     <StatePage
       icon={<CloudSlash size={26} />}
       title="canvas-rgb is not answering"
-      lead="canvas-rgb draws the lights on 127.0.0.1:9430. It may still be starting, or it may have stopped. If it keeps stopping, save diagnostics and report the problem."
+      lead="canvas-rgb's background service is not answering. It may still be starting, or it may have stopped. If it keeps stopping, save diagnostics and report the problem."
       keeps={[]}
       onRetry={onRetry}
       lastTryAt={lastTryAt}
@@ -32,7 +32,7 @@ export function DaemonDown({
       keys={
         <RecoveryKeys
           title="canvas-rgb is not answering"
-          detail="The daemon did not answer. It may be stopping or restarting."
+          detail="canvas-rgb's background service did not answer. It may be stopping or restarting."
         />
       }
     />
