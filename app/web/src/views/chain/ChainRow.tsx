@@ -100,6 +100,7 @@ function PartRow({ view, index }: { view: LightView; index: number }) {
             disabled={busy}
             onChange={setName}
             onEnter={() => void commitName()}
+            onBlur={() => void commitName()}
             onEscape={() => {
               setName(view.label);
               setEditing(false);
@@ -175,9 +176,9 @@ export function ChainRow({ chain, lead, deviceState }: { chain: ChainView; lead?
   const repeats = chain.parts.length === 1 ? (chain.parts[0]?.light.copies ?? 1) : 1;
   const leds = `${chain.leds} ${chain.leds === 1 ? "LED" : "LEDs"}`;
   // A size without a chain record is unverified: the daemon may have re-applied a saved size at
-  // start-up. The count cell already shows the LEDs, so the state cell only names what is unknown,
-  // in short words that keep clear of the Set up key (#470).
-  const sizedWithoutRecord = state === "not_set_up" && chain.leds > 0;
+  // start-up. The count cell already shows the LEDs; the state cell says the one thing that is
+  // unknown, in the same words as a header with no size at all, so the reader is not asked to
+  // decode two app words side by side (#470, UN20). The Set up key beside it is the action.
   const words =
     state === "set_up"
       ? repeats > 1
@@ -185,9 +186,7 @@ export function ChainRow({ chain, lead, deviceState }: { chain: ChainView; lead?
         : `${count} ${count === 1 ? "device" : "devices"} · ${leds}`
       : state === "empty"
         ? "Empty"
-        : sizedWithoutRecord
-          ? "Not checked"
-          : "Not set up";
+        : "Not set up";
   const tone = state === "set_up" ? "ok" : state === "empty" ? "mute" : "warn";
   const key = state === "set_up" ? "Set up again" : "Set up";
 

@@ -1,0 +1,21 @@
+/* The switch and its state word. The word keeps a fixed slot, so "On" and "Off" never move the
+   controls around them. */
+.wrap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.word {
+  min-width: 3ch;
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  line-height: 1;
+  transition: color var(--dur) var(--ease);
+}
+
+.word[data-on="true"] {
+  color: var(--dim);
+}

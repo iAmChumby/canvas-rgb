@@ -36,6 +36,7 @@ export function useSaveAndLeave({
   base,
   setBase,
   resetDraft,
+  setDraft,
   pick,
   count,
   dirty,
@@ -61,6 +62,8 @@ export function useSaveAndLeave({
   base: Stack | null;
   setBase: (stack: Stack | null) => void;
   resetDraft: (next: Stack) => void;
+  /** A draft change that keeps its step, so a Revert can be undone. */
+  setDraft: (next: Stack, run?: string, hold?: boolean, label?: string) => void;
   pick: (id: string | null) => void;
   count: number;
   dirty: boolean;
@@ -77,6 +80,9 @@ export function useSaveAndLeave({
 }) {
   const [saveState, setSaveState] = useState<"idle" | "saving">("idle");
   const [saveError, setSaveError] = useState<Failure | null>(null);
+  /** The stack last saved and started on the lights: what the lights show now, named in the foot
+   *  instead of "Preview only" (ST-45). */
+  const [onLights, setOnLights] = useState<string | null>(null);
   /** The stack is saved but would not start: the id that was saved and the daemon's reason. Not a
    *  save error, so the banner says "Saved" and offers Start again, not a second write. */
   const [startFailure, setStartFailure] = useState<{ id: string; error: Failure } | null>(null);
@@ -198,7 +204,7 @@ export function useSaveAndLeave({
     else onClose();
   };
 
-  /** The library's "New from code" tile: the code flow, once a dirty builder has left. */
+  /** The library's "New HTML effect" tile: the code flow, once a dirty builder has left. */
   const writeCode = () => {
     if (dirty) {
       pendingCode.current = true;
@@ -333,6 +339,7 @@ export function useSaveAndLeave({
     endDraft();
     setBase(saved);
     resetDraft({ id: saved.id, layers: saved.layers });
+    setOnLights(null);
     if (isNew) {
       // A replace keeps the other stack's own name, so the strip and the URL take the name
       // that was stored, not the spelling the prompt collected.
@@ -353,17 +360,22 @@ export function useSaveAndLeave({
     );
     void refreshAll();
     loadPresets(saved.id);
-    // The stack is saved. Nothing on screen says so on a phone (the Unsaved mark is a desktop
-    // key), so the note is the confirmation there.
-    notify(`${nameOf(saved.id)} is saved`);
+    // The stack is saved and started on the lights. Nothing on screen says so on a phone (the
+    // Unsaved mark is a desktop key), so the note is the confirmation there, and it names the
+    // outcome the person cares about: the lights are running this stack now (ST-45).
+    const savedName = nameOf(saved.id);
     try {
       await api.activateEffect(saved.id, { props: {}, preset: null });
       await refreshAll();
+      setOnLights(savedName);
+      notify(`${savedName} is saved and running on your lights`);
     } catch (e) {
       setStartFailure({ id: saved.id, error: caught(e) });
-      // Save and leave: the builder closes, and its banner with it, so the note says what the banner
-      // would have said. It stays until it is dismissed.
-      if (then) notify(toastText(e, `${nameOf(saved.id)} is saved, but it did not start:`), "warn");
+      setOnLights(null);
+      // Save and leave: the builder closes, and its banner with it, so the note says what the
+      // banner would have said. It stays until it is dismissed.
+      if (then) notify(toastText(e, `${savedName} is saved, but it did not start:`), "warn");
+      else notify(`${savedName} is saved`);
     }
     then?.();
   };
@@ -432,11 +444,13 @@ export function useSaveAndLeave({
   const escapeNaming = () => setNaming(false);
 
   const revert = () => {
+    // ER4: a Revert throws away every unsaved change, so it is a step of its own that Undo brings
+    // back, not a history reset.
     if (base) {
-      resetDraft({ id: base.id, layers: base.layers });
+      setDraft({ id: base.id, layers: base.layers }, undefined, false, "revert to the saved stack");
       pick(base.layers[base.layers.length - 1]?.id ?? null);
     } else {
-      resetDraft({ id: "stack:", layers: [] });
+      setDraft({ id: "stack:", layers: [] }, undefined, false, "empty the stack");
       setNameDraft("");
       pick(null);
     }
@@ -489,6 +503,8 @@ export function useSaveAndLeave({
     saveState,
     saveError,
     setSaveError,
+    /** The stack running on the lights after a Save: the foot names it (ST-45). */
+    onLights,
     // Hidden, not dropped, while the draft has unsaved edits: Start again would run the saved stack,
     // not what is on screen. Undo back to the saved stack and it is offered again; Save starts the edit.
     // And only for the stack it was about: the builder can load another stack while mounted.

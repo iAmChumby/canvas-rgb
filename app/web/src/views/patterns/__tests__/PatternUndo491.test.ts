@@ -60,18 +60,18 @@ async function drain(): Promise<void> {
 describe("the pattern editor's undo window (#491)", () => {
   it("A: an edit during the undo's light write leaves the light with the pattern's shape", async () => {
     let land: () => void = () => {};
-    const write = vi.fn((_id: string, arrangement: Arrangement) =>
-      arrangement === "ring"
+    const write = vi.fn((_id: string, fields: { arrangement?: Arrangement }) =>
+      fields.arrangement === "ring"
         ? new Promise<void>((resolve) => {
             land = resolve;
           })
         : Promise.resolve(),
     );
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     act(() =>
-      result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }),
+      result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }),
     );
     expect(result.current.builtOn.arrangement).toBe("strip");
 
@@ -88,8 +88,8 @@ describe("the pattern editor's undo window (#491)", () => {
     });
 
     // The light went back to a ring for the step, then forward to the strip the pattern kept.
-    expect(write).toHaveBeenCalledWith("L", "ring");
-    expect(write).toHaveBeenLastCalledWith("L", "strip");
+    expect(write).toHaveBeenCalledWith("L", { arrangement: "ring" });
+    expect(write).toHaveBeenLastCalledWith("L", { arrangement: "strip" });
     expect(result.current.builtOn.arrangement).toBe("strip");
   });
 
@@ -102,16 +102,16 @@ describe("the pattern editor's undo window (#491)", () => {
         }),
     );
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     const before = [...colours(result.current.pattern)];
     act(() =>
-      result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }),
+      result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }),
     );
     act(() => result.current.stroke([1]));
     const painted = [...colours(result.current.pattern)];
     act(() =>
-      result.current.setShape("ring", undefined, { light: "L", from: "strip", to: "ring" }),
+      result.current.setShape("ring", undefined, { light: "L", from: { arrangement: "strip" }, to: { arrangement: "ring" } }),
     );
 
     // Two presses, back to back, each held at its light write.
@@ -155,13 +155,13 @@ describe("the pattern editor's undo window (#491)", () => {
     const { result } = renderHook(() =>
       usePatternEditor(ring({ 0: RED }), {
         onDraft: () => {},
-        onShapeLight: write,
-        getShapeLight: () => current,
-        onShapeSkipped: skipped,
+        onLightWrite: write,
+        getLight: () => ({ arrangement: current }),
+        onLightSkipped: skipped,
       }),
     );
     act(() =>
-      result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }),
+      result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }),
     );
     // Devices changed the light back to a ring after this editor made it a strip.
     current = "ring";
@@ -171,7 +171,7 @@ describe("the pattern editor's undo window (#491)", () => {
     });
 
     expect(write).not.toHaveBeenCalled();
-    expect(skipped).toHaveBeenCalledWith(expect.objectContaining({ light: "L" }), "strip", "ring");
+    expect(skipped).toHaveBeenCalledWith({ arrangement: "strip" }, { arrangement: "ring" });
     // The step and the shape stay, so the note row can name the conflict.
     expect(result.current.builtOn.arrangement).toBe("strip");
     expect(result.current.canUndo).toBe(true);
@@ -191,7 +191,7 @@ describe("the pattern editor's undo window (#491)", () => {
   it("C: undoing a motion change never writes a light", async () => {
     const write = vi.fn(async () => {});
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     act(() =>
       result.current.setMotion({ type: "spin", turns_per_s: 0.25 } as Pattern["motion"]),
@@ -207,10 +207,10 @@ describe("the pattern editor's undo window (#491)", () => {
   it("D: a new edit after undoing a shape change clears the redo stack", async () => {
     const write = vi.fn(async () => {});
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     act(() =>
-      result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }),
+      result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }),
     );
     await act(async () => {
       result.current.undo();
@@ -231,10 +231,10 @@ describe("the pattern editor's undo window (#491)", () => {
         }),
     );
     const { result, unmount } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: draft, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: draft, onLightWrite: write }),
     );
     act(() =>
-      result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }),
+      result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }),
     );
     act(() => {
       result.current.undo();
@@ -251,16 +251,16 @@ describe("the pattern editor's undo window (#491)", () => {
   it("F: three shape changes and three undos keep the light and the pattern in step", async () => {
     const write = vi.fn(async () => {});
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     act(() =>
-      result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }),
+      result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }),
     );
     act(() =>
-      result.current.setShape("ring", undefined, { light: "L", from: "strip", to: "ring" }),
+      result.current.setShape("ring", undefined, { light: "L", from: { arrangement: "strip" }, to: { arrangement: "ring" } }),
     );
     act(() =>
-      result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }),
+      result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }),
     );
     expect(result.current.builtOn.arrangement).toBe("strip");
 
@@ -269,7 +269,7 @@ describe("the pattern editor's undo window (#491)", () => {
         result.current.undo();
         await drain();
       });
-      expect(write).toHaveBeenLastCalledWith("L", arrangement);
+      expect(write).toHaveBeenLastCalledWith("L", { arrangement });
       expect(result.current.builtOn.arrangement).toBe(arrangement);
     }
   });

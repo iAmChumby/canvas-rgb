@@ -140,7 +140,7 @@ describe("one read per press", () => {
     api.putPeripheralAccess.mockResolvedValue({ reads: true, writes: true });
     open();
     await screen.findByRole("button", { name: "Read again" });
-    fireEvent.click(await screen.findByRole("switch", { name: "Change settings on the device" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Change settings on this peripheral" }));
     await waitFor(() => expect(api.putPeripheralAccess).toHaveBeenCalled());
     await waitFor(() => expect(api.peripheral).toHaveBeenCalledTimes(2));
     expect(api.peripheral).toHaveBeenLastCalledWith("x6:one");

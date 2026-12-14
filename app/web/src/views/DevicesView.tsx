@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import {
   ArrowClockwise,
+  CaretDown,
   Cpu,
   GraphicsCard,
   Keyboard,
@@ -32,6 +33,7 @@ import { DeviceListShape } from "@/components/LoadShapes";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure, toastText } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshLights, refreshStatus, retryDevices, useSnap } from "@/lib/store";
+import type { Arrangement } from "@/proto/Arrangement";
 import type { LightPatch } from "@/proto/LightPatch";
 import type { LightView } from "@/proto/LightView";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
@@ -44,6 +46,7 @@ import { ChainRow } from "@/views/chain/ChainRow";
 import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
+import s from "@/views/DevicesView.module.css";
 
 const KIND_ICON: Record<DeviceKind, Icon> = {
   motherboard: Cpu,
@@ -94,9 +97,9 @@ function zoneShape(z: ZoneInfo): string {
   return "single";
 }
 
-/** The count cell, in the same place on every row: a zone with no LEDs is "Not sized", never "0 LEDs". */
+/** The count cell, in the same place on every row: a zone with no LEDs says the size is unknown, never "0 LEDs". */
 function ZoneCount({ zone }: { zone: ZoneInfo }) {
-  if (zone.led_count === 0) return <span className="mute">Not sized</span>;
+  if (zone.led_count === 0) return <span className="mute">Size unknown</span>;
   return (
     <>
       <AnimatedNumber value={zone.led_count} /> {zone.led_count === 1 ? "LED" : "LEDs"}
@@ -132,7 +135,7 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
       }
     }
     return (
-      <svg className="zone-strip-svg" viewBox={`0 0 ${cols} ${rows}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${cols} by ${rows} matrix`}>
+      <svg className={`zone-strip-svg ${s.strip}`} viewBox={`0 0 ${cols} ${rows}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${cols} by ${rows} matrix`}>
         {cells}
       </svg>
     );
@@ -145,7 +148,7 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
   const n = Math.max(0, Math.min(zone.led_count, 240));
   if (n === 0) {
     return (
-      <svg className="zone-strip-svg" viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: no LEDs yet`}>
+      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: no LEDs yet`}>
         <line x1="40" y1="11" x2="160" y2="11" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 4" opacity="0.45" />
       </svg>
     );
@@ -155,7 +158,7 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
   // drawn as the lit bar it is, the way it looks on the desk.
   if (n > 24) {
     return (
-      <svg className="zone-strip-svg" viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} LEDs`}>
+      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} LEDs`}>
         <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
         <rect x="0" y="6.5" width="200" height="9" rx="4.5" fill="currentColor" opacity="0.5" />
         <rect x="0" y="9.5" width="200" height="3" rx="1.5" fill="currentColor" />
@@ -168,7 +171,7 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
     dots.push(<circle key={i} cx={(i + 0.5) * step} cy={11} r={r} fill="currentColor" />);
   }
   return (
-    <svg className="zone-strip-svg" viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} LEDs`}>
+    <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} LEDs`}>
       <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
       {dots}
     </svg>
@@ -176,6 +179,9 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
 }
 
 const NEUTRAL: WhiteBalance = { red: 1, green: 1, blue: 1 };
+
+/** How often the white-on-the-lights flash is renewed: the daemon's identify watchdog is 4 s. */
+const WHITE_RENEW_MS = 2000;
 
 const CHANNELS = [
   { key: "red", label: "Red" },
@@ -195,8 +201,12 @@ function isNeutral(wb: WhiteBalance): boolean {
 }
 
 /**
- * One device's white balance (#50), opened under its row from the row's Balance key: one gain
- * per LED channel, shown as 0..100 %. Reset is there only while the device is not neutral.
+ * One device's white balance (#50), opened under its row from the row's White balance key: one
+ * gain per LED channel, shown as 0..100 %. Reset is there only while the device is not neutral.
+ *
+ * The tracks write while they are dragged (the page throttles them) and again when they settle;
+ * the key only closes. White on the lights is offered here, so the instruction is carried out
+ * from the panel that gives it, and it is turned off again when the panel closes.
  */
 function WhiteBalanceSection({
   device,
@@ -204,7 +214,9 @@ function WhiteBalanceSection({
   shown,
   saved,
   known,
+  allLights,
   onDraft,
+  onLive,
   onPut,
   onReset,
   onClose,
@@ -218,7 +230,11 @@ function WhiteBalanceSection({
   /** The daemon has answered with this device's gains. False: they are being read, and the rows
    *  are placeholders, never the neutral values standing in for them. */
   known: boolean;
+  /** Every light the editor knows: the set that goes white while the panel compares. */
+  allLights: string[];
   onDraft: (deviceId: string, wb: WhiteBalance) => void;
+  /** A track moved: the page writes it at most every 60 ms, quietly. */
+  onLive: (deviceId: string, wb: WhiteBalance) => void;
   onPut: (deviceId: string, wb: WhiteBalance) => Promise<void>;
   onReset: (deviceId: string) => Promise<void>;
   onClose: () => void;
@@ -228,11 +244,56 @@ function WhiteBalanceSection({
 }) {
   // The read failed and nothing is known: an error and a way to ask again, never a skeleton for ever.
   const readFailed = !known && error !== null;
+  // White on the lights while the panel is open, so the channel is lowered against white and not
+  // against whatever effect is playing. It is the reader's choice, and it ends with the panel.
+  // The daemon's identify override stops itself after 4 seconds (its watchdog), so the flash is
+  // renewed well inside that while the key is on, and stopped the moment it is off.
+  const [white, setWhite] = useState(false);
+  const lightIds = useRef(allLights);
+  useEffect(() => {
+    lightIds.current = allLights;
+  });
+  // Every flash request goes out after the one before it has landed: a renew still on its way
+  // when the key goes off would otherwise reach the daemon after the stop and turn white back on.
+  // With nothing on its way, a request goes out at once.
+  const flashQueue = useRef<Promise<unknown> | null>(null);
+  const sendFlash = useCallback((stop: boolean) => {
+    const send = () => api.lights.flash({ lights: lightIds.current, stop });
+    const sent = flashQueue.current ? flashQueue.current.then(send) : send();
+    const settled = sent.catch(() => undefined).then(() => {
+      if (flashQueue.current === settled) flashQueue.current = null;
+    });
+    flashQueue.current = settled;
+    return sent;
+  }, []);
+  useEffect(() => {
+    if (!white) return;
+    const every = setInterval(() => {
+      void sendFlash(false).catch(() => undefined);
+    }, WHITE_RENEW_MS);
+    return () => {
+      clearInterval(every);
+      // Off, closed or unmounted: white ends here instead of with the watchdog.
+      void sendFlash(true).catch(() => undefined);
+    };
+  }, [white, sendFlash]);
+  const toggleWhite = () => {
+    const next = !white;
+    setWhite(next);
+    if (next) {
+      void sendFlash(false).catch(() => {
+        // The lights did not change: the key goes back, and the tracks still work.
+        setWhite(false);
+      });
+    }
+  };
   const commit = (channel: Channel) => (pct: number) => {
     void onPut(device.id, { ...shown, [channel]: pct / 100 });
   };
   const drag = (channel: Channel) => (pct: number) => {
-    onDraft(device.id, { ...shown, [channel]: pct / 100 });
+    const next = { ...shown, [channel]: pct / 100 };
+    onDraft(device.id, next);
+    onLive(device.id, next);
   };
 
   return (
@@ -246,15 +307,25 @@ function WhiteBalanceSection({
         />
         <span className="rd-wb-title">White balance</span>
         <span className="mute rd-wb-hint">
-          Show White on every light, then lower the channel this one has too much of until it matches.
+          Show white on the lights, then lower the channel this light has too much of until it
+          matches. Changing a track saves it at once.
         </span>
         {known && !isNeutral(saved) && (
           <Button size="sm" variant="ghost" onClick={() => void onReset(device.id)}>
             Reset
           </Button>
         )}
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-pressed={white}
+          disabled={allLights.length === 0}
+          onClick={toggleWhite}
+        >
+          Show white on the lights
+        </Button>
         <Button size="sm" onClick={onClose}>
-          Done
+          Close
         </Button>
       </div>
       <div className="rd-wb-rows" aria-busy={known || readFailed ? undefined : true}>
@@ -307,6 +378,11 @@ function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
   const [name, setName] = useState(view.label);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
+  // A key paints its pressed value at once, before the write and the list read that confirm it
+  // (FB8): the echo holds until the answer lands, and a failed write puts the old value back.
+  const [pressedTurn, setPressedTurn] = useState<boolean | null>(null);
+  const [pressedShape, setPressedShape] = useState<Arrangement | null>(null);
+  const reversed = pressedTurn ?? light.reversed;
 
   const patch = async (body: LightPatch) => {
     setBusy(true);
@@ -324,7 +400,7 @@ function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
 
   // The first LED in force (a reversed light with none starts on its last LED), the way the lights
   // read it. Identify addresses the zone, so the light's slice start is added to it.
-  const first = effectiveFirstLed(light.first_led, light.reversed, view.led_count);
+  const first = effectiveFirstLed(light.first_led, reversed, view.led_count);
   const identifyFirst = (led: number) =>
     void api
       .identify(light.device_id, {
@@ -334,8 +410,12 @@ function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
         stop: false,
       })
       .catch(() => undefined);
-  const turn = (next: boolean) =>
-    void patch(directionPatch(next, light.first_led, light.reversed, view.led_count)).catch(() => undefined);
+  const turn = (next: boolean) => {
+    setPressedTurn(next);
+    void patch(directionPatch(next, light.first_led, reversed, view.led_count))
+      .catch(() => undefined)
+      .finally(() => setPressedTurn(null));
+  };
 
   const commitName = () => {
     const next = name.trim();
@@ -347,6 +427,8 @@ function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
   // The shapes this zone may be laid out as (a line, a ring, and a grid where the zone is one).
   // A single-LED zone offers none, a matrix also offers Grid (#471 fix pass).
   const shapes = shapesFor(zone.kind.type);
+  // One LED has no order to re-index and no direction to reverse: neither control has a job there.
+  const orderable = view.led_count > 1 && zone.kind.type !== "single";
 
   return (
     <div className="rd-light-row" data-testid="light-row" data-busy={busy ? "true" : undefined}>
@@ -362,6 +444,7 @@ function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
             disabled={busy}
             onChange={setName}
             onEnter={commitName}
+            onBlur={commitName}
             onEscape={() => {
               setName(view.label);
               setEditing(false);
@@ -387,39 +470,47 @@ function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
       <span className="rd-shape" data-testid="light-shape">
         <ShapePicker
           label={`What ${view.label} is`}
-          value={light.arrangement}
+          value={pressedShape ?? light.arrangement}
           shapes={shapes}
           disabled={busy}
-          onChange={(next) => void patch({ arrangement: next }).catch(() => undefined)}
-        />
-      </span>
-
-      <span className="rd-led-order" data-testid="light-led-order">
-        <LedOrderControl
-          ledCount={view.led_count}
-          firstLed={first}
-          reversed={light.reversed}
-          ring={light.arrangement === "ring"}
-          label={`LED order of ${view.label}`}
-          onFirstLed={(led) => {
-            void patch({ first_led: led })
-              .then(() => identifyFirst(led))
-              .catch(() => undefined);
+          onChange={(next) => {
+            setPressedShape(next);
+            void patch({ arrangement: next })
+              .catch(() => undefined)
+              .finally(() => setPressedShape(null));
           }}
-          onReversed={turn}
-          onIdentify={() => identifyFirst(first)}
         />
       </span>
 
-      <span className="rd-light-turn">
-        <span className="mute">Runs the other way</span>
-        <Toggle
-          label="Runs the other way"
-          checked={light.reversed}
-          disabled={busy}
-          onChange={turn}
-        />
-      </span>
+      {orderable && (
+        <span className="rd-led-order" data-testid="light-led-order">
+          <LedOrderControl
+            ledCount={view.led_count}
+            firstLed={first}
+            reversed={reversed}
+            ring={light.arrangement === "ring"}
+            label={`LED order of ${view.label}`}
+            onFirstLed={(led) => {
+              void patch({ first_led: led })
+                .then(() => identifyFirst(led))
+                .catch(() => undefined);
+            }}
+            onIdentify={() => identifyFirst(first)}
+          />
+        </span>
+      )}
+
+      {orderable && (
+        <span className="rd-light-turn">
+          <span className="mute">Runs the other way</span>
+          <Toggle
+            label="Runs the other way"
+            checked={reversed}
+            disabled={busy}
+            onChange={turn}
+          />
+        </span>
+      )}
       {error && <ErrorState error={error} className="rd-light-error" />}
     </div>
   );
@@ -462,6 +553,8 @@ export function DevicesView() {
 
   // The white balances, read once when the view mounts (#50); a device not listed is neutral.
   const [whiteBalances, setWhiteBalances] = useState<WhiteBalances | null>(null);
+  // Every light's id: the set that goes white while a white-balance panel is comparing.
+  const allLights = (lights ?? []).map((l) => l.light.id);
   const [wbDrafts, setWbDrafts] = useState<Record<string, WhiteBalance>>({});
   const [wbError, setWbError] = useState<Failure | null>(null);
   // The one device whose white balance is open under its row, if any.
@@ -495,7 +588,47 @@ export function DevicesView() {
   const wbDraft = (deviceId: string, wb: WhiteBalance) =>
     setWbDrafts((d) => ({ ...d, [deviceId]: wb }));
 
+  // Live writes while a track is dragged: at most one every 60 ms (the pace the header setup
+  // uses), always the newest value. A failed live write stays quiet: the release commits the
+  // final value and reports a failure there.
+  const live = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    next: { id: string; wb: WhiteBalance } | null;
+    inflight: Promise<unknown> | null;
+  }>({ timer: null, next: null, inflight: null });
+  const cancelLive = useCallback(() => {
+    if (live.current.timer !== null) {
+      clearTimeout(live.current.timer);
+      live.current.timer = null;
+    }
+    live.current.next = null;
+  }, []);
+  // The panel closed, or another device took its place: nothing throttled goes out for it.
+  useEffect(() => {
+    if (wbOpen === null) return;
+    return cancelLive;
+  }, [wbOpen, cancelLive]);
+  const wbLive = (deviceId: string, wb: WhiteBalance) => {
+    live.current.next = { id: deviceId, wb };
+    if (live.current.timer !== null) return;
+    live.current.timer = setTimeout(() => {
+      live.current.timer = null;
+      const next = live.current.next;
+      live.current.next = null;
+      if (!next) return;
+      const sent = api.putWhiteBalance(next.id, next.wb).catch(() => undefined);
+      live.current.inflight = sent;
+      void sent.finally(() => {
+        if (live.current.inflight === sent) live.current.inflight = null;
+      });
+    }, 60);
+  };
+
   const wbPut = async (deviceId: string, wb: WhiteBalance) => {
+    // The release is the last word: nothing throttled goes out after it, and a live write
+    // already on its way finishes first, so the released value is the one the device keeps.
+    cancelLive();
+    if (live.current.inflight) await live.current.inflight;
     try {
       setWhiteBalances(await api.putWhiteBalance(deviceId, wb));
       // A drag that started while this PUT was out keeps its draft: only the draft this PUT
@@ -533,6 +666,27 @@ export function DevicesView() {
     }
   };
 
+  // A device that answered again after being away is marked for the one list read after it, so
+  // the row says "Back just now" instead of turning from disconnected to connected in silence.
+  const wasConnected = useRef<Record<string, boolean>>({});
+  const [cameBack, setCameBack] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!devices) return;
+    const before = wasConnected.current;
+    const after: Record<string, boolean> = {};
+    const back: Record<string, boolean> = {};
+    for (const d of devices) {
+      after[d.id] = d.connected;
+      if (before[d.id] === false && d.connected) back[d.id] = true;
+    }
+    wasConnected.current = after;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCameBack((cur) => {
+      const same = Object.keys(back).length === Object.keys(cur).length && Object.keys(back).every((id) => cur[id]);
+      return same ? cur : back;
+    });
+  }, [devices]);
+
   // The list in the order it is read: what is not there first, then by kind.
   const sorted = [...(devices ?? [])].sort((a, b) => {
     if (a.connected !== b.connected) return a.connected ? 1 : -1;
@@ -546,7 +700,7 @@ export function DevicesView() {
     .reduce((sum, d) => sum + d.zones.reduce((s, z) => s + z.led_count, 0), 0);
 
   return (
-    <div className="rd-page rd-devices">
+    <div className={`rd-page rd-devices ${s.devices}`}>
       <PageTitle
         title="Devices"
         contextBusy={devices === null && !devicesError}
@@ -585,7 +739,7 @@ export function DevicesView() {
           tone="down"
           action={<DismissFault busy={dismissing} onDismiss={() => void dismiss()} />}
         >
-          <ButtonLink href="/help/" size="sm" variant="ghost">
+          <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
             Why isn&apos;t my device here?
           </ButtonLink>
         </FaultNote>
@@ -636,15 +790,15 @@ export function DevicesView() {
               }
             >
               OpenRGB reports no lights.{" "}
-              <ButtonLink href="/help/" size="sm" variant="ghost">
-                Why isn&apos;t my device here?
+              <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
+                Open the checklist
               </ButtonLink>{" "}
               Then try again.
             </EmptyState>
           </Panel>
         }
       >
-        <div className="rd-dev-list panel">
+        <div className={`rd-dev-list panel ${s.list}`}>
           {sorted.map((d) => {
             const Glyph = KIND_ICON[d.kind];
             const accent = ACCENTS[sorted.indexOf(d) % ACCENTS.length];
@@ -652,7 +806,10 @@ export function DevicesView() {
             const sameName = (devices ?? []).filter((x) => x.name === d.name).length > 1;
             // The name the row shows, so two devices of one model get two different labels.
             const shownName = `${d.name}${sameName && tag ? ` ${tag}` : ""}`;
-            const sub = `${KIND_LABEL[d.kind]} · ${d.vendor} · ${d.adapter} #${d.adapter_index}${tag ? ` · ${tag}` : ""}`;
+            // The kind and the vendor are what a person can match to the hardware in the case;
+            // the adapter's id and index are the app's own bookkeeping. The address stays in the
+            // tooltip, and in the name above when two devices answer to the same name.
+            const sub = `${KIND_LABEL[d.kind]} · ${d.vendor}`;
             // The zones of a device that has one are the device's own row; a device with
             // several gets a row of its own and a row for each of its zones.
             const one = d.zones.length === 1 ? d.zones[0] : null;
@@ -696,8 +853,15 @@ export function DevicesView() {
                       }
                       onClick={() => setWbOpen(open ? null : d.id)}
                     >
-                      <span className="wb-key-text">Balance</span>
+                      <span className="wb-key-text">White balance</span>
                       <SlidersHorizontal size={14} className="wb-key-glyph" aria-hidden="true" />
+                      <CaretDown
+                        size={12}
+                        weight="bold"
+                        className={s.chevron}
+                        data-open={open ? "true" : "false"}
+                        aria-hidden="true"
+                      />
                     </Button>
                   );
                   const connected = (
@@ -706,6 +870,15 @@ export function DevicesView() {
                       {d.connected ? "connected" : "disconnected"}
                     </span>
                   );
+                  // The one-poll marks sit on their own full-width line under the row, lined up
+                  // with the name, so the status column stays one word wide.
+                  const notice = !d.connected ? (
+                    <span className={s.notice}>
+                      Not answering. Check it is plugged in; the app looks again every {SLOW_POLL_MS / 1000} seconds.
+                    </span>
+                  ) : cameBack[d.id] ? (
+                    <span className={s.notice}>Back just now</span>
+                  ) : null;
                   const deviceLead = (
                     <>
                       <span className="device-kind" aria-hidden="true">
@@ -713,7 +886,7 @@ export function DevicesView() {
                       </span>
                       <span className="rd-dev-who">
                         <span className="one-line rd-dev-name">{shownName}</span>
-                        <span className="row-sub fig one-line rd-dev-sub" title={sub}>
+                        <span className="row-sub fig one-line rd-dev-sub" title={sameName && tag ? `${sub} · ${tag}` : sub}>
                           {sub}
                         </span>
                       </span>
@@ -753,6 +926,7 @@ export function DevicesView() {
                           {deviceLead}
                           {connected}
                           <span aria-hidden="true" />
+                          {notice}
                         </div>
                       )}
 
@@ -786,6 +960,7 @@ export function DevicesView() {
                                 {zoneLead(z)}
                                 {connected}
                                 <span aria-hidden="true" />
+                                {notice}
                               </div>
                             )}
                             {!chainOf(z.index) && lightOf(z.index) && (
@@ -804,7 +979,9 @@ export function DevicesView() {
                     shown={wbDrafts[d.id] ?? whiteBalances?.devices[d.id] ?? NEUTRAL}
                     saved={whiteBalances?.devices[d.id] ?? NEUTRAL}
                     known={whiteBalances !== null}
+                    allLights={allLights}
                     onDraft={wbDraft}
+                    onLive={wbLive}
                     onPut={wbPut}
                     onReset={wbReset}
                     onClose={() => setWbOpen(null)}

@@ -228,18 +228,27 @@
     order: 2;
   }
 
+  /* The key stays on the row, right after the state (#754 note): the strip, the count and
+     the Balance key take the line under it, each a full gap from its neighbour. */
   .key {
-    order: 7;
-  }
-
-  .partTurn {
+    order: 3;
     margin-left: 0;
   }
 
-  /* The words of the switch would crowd the keys: the switch keeps its accessible name. */
-  .partTurn > :global(.mute) {
-    display: none;
+  .head.gridHead :global(.rd-dev-who) {
+    flex: 1 1 96px;
   }
+
+  .head.gridHead :global(.wb-key) {
+    order: 6;
+  }
+
+  .partTurn {
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+
+  /* The words stay: a switch with no visible label is a bare switch (CT-11). The row wraps instead. */
 }
 
 /* A desktop shell can have a page box this narrow while the window is over 720 px: the row must
@@ -257,8 +266,19 @@
     order: 2;
   }
 
+  /* The key stays on the row, right after the state (#754 note): the strip, the count and
+     the Balance key take the line under it, each a full gap from its neighbour. */
   .key {
-    order: 7;
+    order: 3;
+    margin-left: 0;
+  }
+
+  .head.gridHead :global(.rd-dev-who) {
+    flex: 1 1 96px;
+  }
+
+  .head.gridHead :global(.wb-key) {
+    order: 6;
   }
 }
 

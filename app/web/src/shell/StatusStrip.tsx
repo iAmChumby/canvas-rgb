@@ -18,9 +18,10 @@ import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetN
 import { StripSlot } from "@/shell/PageHeader";
 import { fitBar } from "@/shell/barFit";
 import { pageHasBarActions } from "@/shell/pagePaths";
+import styles from "@/shell/StatusStrip.module.css";
 
-/** What the strip says when nothing is wrong. */
-const ALL_GOOD = "All connected";
+/** What the strip says when nothing is wrong: the links are the whole claim (#741). */
+const ALL_GOOD = "All links connected";
 
 /** The icon of the mark: a tick when all is well, a warning when it is not. */
 function markIcon(tone: Tone) {
@@ -61,6 +62,7 @@ export function StatusStrip({
   const statusError = useSnap((s) => s.statusError);
   const statusFault = useSnap((s) => s.statusFault);
   const effects = useSnap((s) => s.effects);
+  const devices = useSnap((s) => s.devices);
   const scenesAnswer = useSnap((s) => s.scenes);
   const scenesError = useSnap((s) => s.scenesError);
   const [busy, setBusy] = useState(false);
@@ -178,7 +180,7 @@ export function StatusStrip({
   const nowName = status
     ? now.name
     : statusFault === "engine"
-      ? "Engine down"
+      ? "Engine not answering"
       : offline
         ? "Offline"
         : "Connecting";
@@ -188,6 +190,12 @@ export function StatusStrip({
   // With a count the mark is a summary, so the panel has to carry every problem including the
   // first; without one the mark already says the first problem and the panel adds the rest.
   const shownProblems = warnings > 0 ? list : list.slice(1);
+  // #741: the away entry is the mark's own words, and the popover names the devices behind
+  // the count when the device list has arrived.
+  const awayNames = (devices ?? []).filter((d) => !d.connected).map((d) => d.name);
+  const popoverProblems = [...shownProblems, ...(list[0]?.devices ? [list[0]] : [])].filter(
+    (p, i, all) => all.indexOf(p) === i,
+  );
 
   const showAgain = async (key: string) => {
     try {
@@ -320,7 +328,7 @@ export function StatusStrip({
         open={detailsOpen}
         onClose={() => onDetailsOpen(false)}
         label="Status details"
-        className="strip-details"
+        className={`strip-details ${styles.panel}`}
       >
         <div className="strip-details-head">Details</div>
         <dl className="strip-details-list">
@@ -330,7 +338,7 @@ export function StatusStrip({
           <Detail label="Frame rate" value={status ? <><AnimatedNumber value={status.fps_measured} decimals={1} /> / <AnimatedNumber value={status.fps_target} /> fps</> : "—"} />
           <Detail label="Frame time" value={status ? <><AnimatedNumber value={status.frame_time_ms} decimals={1} /> ms</> : "—"} />
           <Detail label="Lights" value={status ? (paused ? "paused" : status.parked ? "idle" : "running") : "—"} />
-          <Detail label="Devices" value={status ? <><AnimatedNumber value={status.devices_connected} /> connected</> : "—"} />
+          <Detail label="Devices" value={status ? <><AnimatedNumber value={status.devices_connected} /> connected{(status.devices_total ?? 0) > status.devices_connected ? <> of <AnimatedNumber value={status.devices_total ?? 0} /></> : null}</> : "—"} />
         </dl>
         {/* Each link and what it is doing, so "connecting" is never a mystery. */}
         <ul className="strip-details-links">
@@ -341,11 +349,12 @@ export function StatusStrip({
             </li>
           ))}
         </ul>
-        {shownProblems.length > 0 && (
+        {popoverProblems.length > 0 && (
           <ul className="strip-details-problems">
-            {shownProblems.map((p) => (
+            {popoverProblems.map((p) => (
               <li key={`${p.text}:${p.key ?? ""}`} data-tone={p.tone} data-dismissed={p.dismissed ? "true" : undefined}>
                 <span>{p.text}</span>
+                {p.devices && awayNames.length > 0 ? <span>: {awayNames.join(", ")}</span> : null}
                 {p.dismissed && p.key && (
                   <Button size="sm" variant="ghost" onClick={() => void showAgain(p.key as string)}>
                     Show again

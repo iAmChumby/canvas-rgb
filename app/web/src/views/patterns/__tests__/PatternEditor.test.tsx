@@ -203,6 +203,8 @@ describe("the pattern editor", () => {
     fireEvent.pointerUp(canvas, { pointerId: 1 });
     await frames();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    // Save settles the light's writes first, so the document it hands up is the light's.
+    await settle();
 
     expect(onSave).toHaveBeenCalledTimes(1);
     const saved = onSave.mock.calls[0]![0] as unknown as Record<string, unknown>;

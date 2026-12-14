@@ -56,11 +56,11 @@ const mount = async () => {
 describe("the delete question", () => {
   it("names the effect and says what deleting it loses", async () => {
     const view = await mount();
-    fireEvent.click(await view.findByRole("button", { name: "Open Ink Drop" }));
+    fireEvent.click(await view.findByRole("button", { name: "Ink Drop" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
     expect(
       await screen.findByText(
-        "Delete Ink Drop? Its file is removed from the effects folder and this cannot be undone.",
+        "Delete Ink Drop? Its file is removed from the effects folder; the message after it offers Undo.",
       ),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Delete Ink Drop" })).toBeTruthy();

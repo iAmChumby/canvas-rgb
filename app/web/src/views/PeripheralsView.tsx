@@ -35,7 +35,6 @@ import {
   type PadMapRow,
 } from "@/lib/padInput";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
-import { notify } from "@/components/Notify";
 import { UnreadValue } from "@/components/UnreadValue";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
@@ -62,6 +61,7 @@ import type { Props } from "@/proto/props";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
 import { Tooltip } from "@/components/Tooltip";
 import { ErrorState } from "@/components/ErrorState";
+import w from "@/views/PeripheralsView.module.css";
 
 /** The icon each kind of peripheral wears. */
 const KIND_GLYPH = {
@@ -277,6 +277,8 @@ export function PeripheralsView() {
   }, []);
   const [pickedStage, setPickedStage] = useState<number | null>(null);
   const [pickedButton, setPickedButton] = useState<string | null>(null);
+  // The device key a write just landed on: the head says so until the next read replaces it.
+  const [written, setWritten] = useState<{ key: string } | null>(null);
 
   // The first device is open already: the keys are the way to the others.
   const selectedId = pickedId ?? (list?.[0]?.id ?? null);
@@ -388,6 +390,9 @@ export function PeripheralsView() {
       if (n !== detailRequest.current) return;
       remember(id, d);
       setLoaded({ id, key: cacheKey(id, d.info), detail: d });
+      // A read that lands replaces the write note, whatever connection it carries: the read
+      // time is the newer truth.
+      setWritten(null);
       dropUnreadEdits(id, d);
       if (!keepsStaged(id)) setStagedFor(id, {});
       // Read again is the user's own new action on this device: it clears the device's failed
@@ -480,6 +485,8 @@ export function PeripheralsView() {
         setReloadingId(null);
         remember(id, d);
         setLoaded({ id, key: cacheKey(id, d.info), detail: d });
+        // Any read of this device replaces the write note, whatever its connection key.
+        setWritten(null);
         dropUnreadEdits(id, d);
         if (!keepsStaged(id)) setStagedFor(id, {});
         setDetailError(null);
@@ -519,6 +526,7 @@ export function PeripheralsView() {
           if (stop || waitingFor(d) === awaiting) return;
           remember(id, d);
           setLoaded({ id, key: cacheKey(id, d.info), detail: d });
+          setWritten(null);
           dropUnreadEdits(id, d);
           setDetailError(null);
         })
@@ -595,7 +603,9 @@ export function PeripheralsView() {
     });
     // The read that follows only refreshes the page: when it fails, the change is still saved.
     await loadDetail(id, true);
-    notify("The settings are on the device");
+    // The confirmation stays at the device head (FB39), in the read-time slot: a toast is gone
+    // in three seconds and leaves nothing to check the write against.
+    setWritten({ key: cacheKey(id, detail.info) });
     setSaving(false);
   };
 
@@ -637,17 +647,17 @@ export function PeripheralsView() {
     <LoadFrame
       state={detailState}
       shape={<PeripheralDetailShape kind={pickedKind} />}
-      stage={reading ? readStage(progress, selectedId ? noun : "device") : null}
+      stage={reading ? readStage(progress, selectedId ? noun : "peripheral") : null}
       refreshing={detail !== null && reading}
-      label="Reading the device"
+      label="Reading the peripheral"
       error={
         <ErrorPanel
-          title="The device could not be read"
+          title="The peripheral could not be read"
           summary={
             changeSaved
-              ? // The change is on the device; only the page could not be refreshed.
+              ? // The change is on the peripheral; only the page could not be refreshed.
                 "The change was saved, but the page could not be refreshed."
-              : "canvas-rgb could not read that device. Nothing was changed."
+              : "canvas-rgb could not read that peripheral. Nothing was changed."
           }
           error={detailError}
           onRetry={() => {
@@ -663,6 +673,7 @@ export function PeripheralsView() {
         <PeripheralDetail
           detail={detail}
           values={values}
+          written={written !== null && written.key === cacheKey(detail.info.id, detail.info)}
           pickedStage={pickedStage}
           pickedButton={pickedButton}
           onPickStage={setPickedStage}
@@ -689,13 +700,13 @@ export function PeripheralsView() {
           <>
             <span
               className="warn-text fig rd-peri-pending"
-              aria-label={`${changedCount} change${changedCount === 1 ? "" : "s"} not sent`}
-              title={`${changedCount} change${changedCount === 1 ? "" : "s"} not sent`}
+              aria-label={`${changedCount} edit${changedCount === 1 ? "" : "s"} not sent`}
+              title={`${changedCount} edit${changedCount === 1 ? "" : "s"} not sent`}
               data-count={changedCount}
             >
               <Warning size={14} weight="fill" aria-hidden="true" />
               <span className="rd-peri-pending-text">
-                {changedCount} change{changedCount === 1 ? "" : "s"} not sent
+                {changedCount} edit{changedCount === 1 ? "" : "s"} not sent
               </span>
             </span>
             <Button
@@ -729,7 +740,7 @@ export function PeripheralsView() {
           className="load-col"
           state={listState}
           shape={<PeripheralListShape />}
-          label="Looking for devices"
+          label="Looking for peripherals"
           error={
             <ErrorPanel
               title="The peripherals could not be listed"
@@ -739,7 +750,7 @@ export function PeripheralsView() {
             />
           }
           empty={
-            <Panel title="No device found">
+            <Panel title="No peripheral found">
               <p className="mute">None that canvas-rgb can configure is plugged in.</p>
             </Panel>
           }
@@ -763,6 +774,9 @@ export function PeripheralsView() {
                   // one that was on screen.
                   setPickedStage(null);
                   setPickedButton(null);
+                  // Another device is another object: the write note belongs to the one it was
+                  // made on.
+                  setWritten(null);
                   setSelectedId(p.id);
                 }}
               >
@@ -804,6 +818,7 @@ export function PeripheralsView() {
 function PeripheralDetail({
   detail,
   values,
+  written,
   pickedStage,
   pickedButton,
   onPickStage,
@@ -817,6 +832,8 @@ function PeripheralDetail({
   onReadAgain: () => void;
   detail: PeripheralDetail;
   values: Values;
+  /** A write just landed on this device: the head says so until a read replaces it. */
+  written: boolean;
   pickedStage: number | null;
   pickedButton: string | null;
   onPickStage: (n: number | null) => void;
@@ -951,21 +968,31 @@ function PeripheralDetail({
             <span
               className="rd-peri-readat"
               data-role="read-at"
-              data-stale={!noSettings && reads && ago?.stale ? "true" : "false"}
-              data-empty={!noSettings && reads && (ago || unread) ? "false" : "true"}
+              data-stale={!noSettings && reads && !written && ago?.stale ? "true" : "false"}
+              data-empty={!noSettings && reads && (written || ago || unread) ? "false" : "true"}
             >
-              {/* The third wording is never shown: it holds the width of the longest one. */}
-              <Swap
-                labels={["Not read yet", "Read 3 min ago", "Read 59 min ago"]}
-                at={reads && ago ? 1 : 0}
-                shown={reads && ago ? ago.text : undefined}
-              />
+              {written ? (
+                // A write just landed: a quiet, persistent line where the read time stands,
+                // until the next read replaces it (FB39: the confirmation is at the object).
+                <span className={w.written}>Settings on the {noun} · written just now</span>
+              ) : (
+                <>
+                  {/* The third wording is never shown: it holds the width of the longest one. */}
+                  <Swap
+                    labels={["Not read yet", "Read 3 min ago", "Read 59 min ago"]}
+                    at={reads && ago ? 1 : 0}
+                    shown={reads && ago ? ago.text : undefined}
+                  />
+                </>
+              )}
             </span>
             <Tooltip label={readWords} className="rd-peri-tip">
               <span className="rd-peri-toggle">
-                <span className="rd-peri-toggle-label">Read</span>
+                {/* The state's own name: "Read again" beside it is the action, and two keys in
+                    one row must not start alike. */}
+                <span className="rd-peri-toggle-label">Reading</span>
                 <Toggle
-                  label="Read settings from this device"
+                  label="Read settings from this peripheral"
                   checked={reads}
                   onChange={onReadToggle}
                 />
@@ -1009,7 +1036,7 @@ function PeripheralDetail({
               <span className="rd-peri-toggle">
                 <span className="rd-peri-toggle-label">Change</span>
                 <Toggle
-                  label="Change settings on the device"
+                  label="Change settings on this peripheral"
                   checked={!noSettings && writes}
                   disabled={noSettings || !reads}
                   onChange={(v) => onAccess({ writes: v })}
@@ -1045,7 +1072,7 @@ function PeripheralDetail({
             }}
           >
             <ButtonLink href="/help/" size="sm" variant="ghost">
-              Why isn&apos;t my device here?
+              Why isn&apos;t my peripheral here?
             </ButtonLink>
           </FaultNote>
         </div>

@@ -132,14 +132,14 @@ async function press(name: string): Promise<void> {
   });
 }
 
-/** Walks the flow from the introduction to the save, and closes it with Done. */
+/** Walks the flow from the introduction to the save, and closes it with Close. */
 async function finish(): Promise<void> {
   await press("Start");
   await press("Next");
   await press("Next");
   await press("Next");
-  await press("Yes, save these devices");
-  await press("Done");
+  await press("Save");
+  await press("Close");
 }
 
 /**

@@ -274,8 +274,11 @@ describe("#491 the unmount guard", () => {
       for (let i = 0; i < 40; i++) await Promise.resolve();
     });
     await frames();
-    // The queued second undo must not write the light after the editor is gone.
-    expect(api.lights.patch.mock.calls.length).toBe(patchesBefore);
+    // The queued second undo must not write the light after the editor is gone. The one write
+    // that does follow is the leave's restore, which puts the light back to the shape it had
+    // before the editor changed it (#740).
+    expect(api.lights.patch.mock.calls.length).toBe(patchesBefore + 1);
+    expect(api.lights.patch).toHaveBeenLastCalledWith("fake:a#z0", { arrangement: "strip" });
   });
 
   it("U3: the shape choice's PATCH in flight: the editor closes, and the pattern does not change", async () => {

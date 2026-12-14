@@ -40,13 +40,14 @@ export function LitCountStep({
 }) {
   const [refusal, setRefusal] = useState<string | null>(null);
 
-  const commit = (n: number) => {
+  const commit = (n: number): boolean => {
     if (n > COPIES_MAX) {
       setRefusal(`The app counts up to ${COPIES_MAX}. Count again, or choose Later.`);
-      return;
+      return false;
     }
     setRefusal(null);
     onCopies(n);
+    return true;
   };
 
   return (

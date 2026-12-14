@@ -4,14 +4,14 @@
 //
 // The screen is a small flat instrument on the case: a printed bar, the labelled steps, the reason
 // the flow exists in a recess, one stage of fixed height that holds whichever screen is on, and a
-// foot whose three slots (Back, Later, the primary key) keep their places on every screen. A slot
-// with no key stays empty, so the keys never move when the screen changes. Everything it shows and
-// every value it edits comes from `useChainSetup`; this file only draws it and decides what a key
-// does.
+// foot whose slots (Later and the primary key) keep their places on every screen. A slot with no
+// key stays empty, so the keys never move when the screen changes. Back sits in the bar's
+// upper-left from the second question on (PW46). Everything it shows and every value it edits
+// comes from `useChainSetup`; this file only draws it and decides what a key does.
 //
-// Leaving is the hook's business: Back from the first question and Later both end the session, so
-// the header goes back to the length it had, and then this screen closes. Done closes it after the
-// commit has already ended the session.
+// Leaving is the hook's business: Later ends the session, so the header goes back to the length
+// it had, and then this screen closes. Close closes it after the commit has already ended the
+// session.
 
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -33,33 +33,34 @@ import { useChainSetup, type ChainStep, type IntroKind } from "@/views/chain/use
 import s from "@/views/chain/chain.module.css";
 import { ErrorState } from "@/components/ErrorState";
 
-/** The labels under the bar: a series counts devices, a mirror does not. */
-const SERIES_STEPS = ["Length", "Count", "Check"] as const;
-const MIRROR_STEPS = ["Length", "Check"] as const;
+/** The labels under the bar. A mirror skips the Count step, but the row keeps all three, so the
+ * number of steps never shrinks under the owner and Check stays the third (PW45). */
+const STEPS = ["Length", "Count", "Check"] as const;
+
+/** What one step of the row is doing now. */
+type StepState = "done" | "now" | "next" | "skipped";
 
 /**
- * How many labels are lit for a screen. Nothing is lit before the first question, the first label
- * is lit while the lights are counted and slid, and all of them are lit when the flow is done.
+ * The state of every step for a screen. The Count step is marked skipped (not dropped) when the
+ * devices mirror each other. Nothing is marked before the first question.
  */
-function litLabels(step: ChainStep, mirror: boolean, last: number): number {
-  switch (step) {
-    case "intro":
-    case "starting":
-      return 0;
-    case "lit":
-    case "length":
-    case "nothing":
-    case "blind":
-      return 1;
-    case "count":
-      return 2;
-    case "check":
-      return mirror ? 2 : 3;
-    case "done":
-      return last;
-    case "error":
-      return 0;
-  }
+function stepStates(step: ChainStep, mirror: boolean): StepState[] {
+  const at =
+    step === "intro" || step === "starting" || step === "error"
+      ? -1
+      : step === "count"
+        ? 1
+        : step === "check"
+          ? 2
+          : step === "done"
+            ? STEPS.length
+            : 0;
+  return STEPS.map((_, i) => {
+    if (mirror && i === 1) return "skipped";
+    if (at < 0 || i > at) return "next";
+    if (i === at) return "now";
+    return "done";
+  });
 }
 
 export interface ChainSetupProps {
@@ -100,8 +101,9 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
   const [retrying, setRetrying] = useState(false);
   const retryingNow = useRef(false);
   const zone = chain.zone_name;
-  const labels = setup.mirror ? MIRROR_STEPS : SERIES_STEPS;
-  const lit = litLabels(setup.step, setup.mirror, labels.length);
+  /** The lights the header has now: what a mark-empty gives up. */
+  const lightCount = chain.parts.length;
+  const states = stepStates(setup.step, setup.mirror);
 
   // A setup that is on screen is that header's one offer, wherever it was opened from: the
   // takeover, or a device's own row. Without the mark a header put off from its row would be
@@ -172,11 +174,9 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
     onClose();
   };
 
-  /** Back from the first question leaves the flow; on the later screens it keeps what was entered. */
+  /** Back keeps what was entered; the first question has no Back (Later is the way out). */
   const back = () => {
-    const leaving = setup.step === "lit";
     setup.back();
-    if (leaving) onClose();
   };
 
   const screen = (): ReactNode => {
@@ -186,6 +186,7 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
           <IntroStep
             kind={intro === "next" ? "next" : "full"}
             zone={zone}
+            lightCount={lightCount}
             previousEmpty={previousEmpty}
             onEmpty={setup.startEmpty}
           />
@@ -245,6 +246,7 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
         return (
           <NothingLitPanel
             zone={zone}
+            lightCount={lightCount}
             busy={marking}
             onBlind={setup.cantSee}
             onEmpty={() => void markEmpty()}
@@ -269,22 +271,16 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
     }
   };
 
-  /** The foot: which key sits in each of its three slots on this screen. */
-  const foot = (): { back: ReactNode; later: ReactNode; primary: ReactNode } => {
+  /** The foot: Later and the primary key on the right. Back lives in the bar above (PW46). */
+  const foot = (): { later: ReactNode; primary: ReactNode } => {
     const laterKey = (
       <Button variant="ghost" onClick={later}>
         Later
       </Button>
     );
-    const backKey = (
-      <Button variant="ghost" icon={<CaretLeft size={16} aria-hidden="true" />} onClick={back}>
-        Back
-      </Button>
-    );
     switch (setup.step) {
       case "intro":
         return {
-          back: null,
           later: laterKey,
           primary: (
             <Button variant="primary" onClick={setup.start}>
@@ -293,12 +289,11 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
           ),
         };
       case "starting":
-        return { back: null, later: laterKey, primary: null };
+        return { later: laterKey, primary: null };
       case "lit":
       case "length":
       case "count":
         return {
-          back: backKey,
           later: laterKey,
           primary: (
             <Button variant="primary" icon={<CaretRight size={16} aria-hidden="true" />} onClick={setup.next}>
@@ -308,7 +303,6 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
         };
       case "check":
         return {
-          back: backKey,
           later: laterKey,
           primary: (
             <Button
@@ -317,14 +311,13 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
               busy={finishing}
               onClick={() => void finish()}
             >
-              {setup.mirror ? "Save" : "Yes, save these devices"}
+              Save
             </Button>
           ),
         };
       case "nothing":
       case "blind":
         return {
-          back: null,
           later: laterKey,
           primary: (
             <Button variant="primary" onClick={setup.tryAgain}>
@@ -334,17 +327,15 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
         };
       case "done":
         return {
-          back: null,
           later: null,
           primary: (
             <Button variant="primary" onClick={onClose}>
-              Done
+              Close
             </Button>
           ),
         };
       case "error":
         return {
-          back: null,
           later: laterKey,
           primary: (
             <Button variant="primary" busy={retrying} onClick={() => void retry()}>
@@ -356,6 +347,11 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
   };
 
   const keys = foot();
+  /**
+   * Back is offered from the second question on. On the first question of a row-launched flow it
+   * would read as a cancel, and Later is the way out there (PW46).
+   */
+  const showBack = setup.step === "length" || setup.step === "count" || setup.step === "check";
 
   return (
     <div
@@ -368,6 +364,18 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
     >
       <div className={s.frame}>
         <header className={s.bar}>
+          <div className={s.barBack}>
+            {showBack ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<CaretLeft size={16} aria-hidden="true" />}
+                onClick={back}
+              >
+                Back
+              </Button>
+            ) : null}
+          </div>
           <div className={s.who}>
             <span className={s.kicker}>Light setup</span>
             <span className={s.zone}>
@@ -376,26 +384,40 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
           </div>
         </header>
         <ol className={s.steps} aria-label="Steps">
-          {labels.map((label, i) => (
-            <li
-              key={label}
-              className={s.stepLabel}
-              data-on={i < lit ? "true" : "false"}
-              data-now={i === lit - 1 ? "true" : "false"}
-              aria-current={i === lit - 1 ? "step" : undefined}
-            >
-              <span className={s.stepDot} aria-hidden="true" />
-              {label}
-            </li>
-          ))}
+          {STEPS.map((label, i) => {
+            const state = states[i] ?? "next";
+            const done = state === "done";
+            const now = state === "now";
+            const skipped = state === "skipped";
+            return (
+              <li
+                key={label}
+                className={s.stepLabel}
+                data-on={done || now ? "true" : "false"}
+                data-now={now ? "true" : "false"}
+                data-done={done ? "true" : "false"}
+                data-skip={skipped ? "true" : "false"}
+                aria-current={now ? "step" : undefined}
+              >
+                {done ? (
+                  <Check size={11} weight="bold" className={s.stepCheck} aria-hidden="true" />
+                ) : (
+                  <span className={s.stepDot} aria-hidden="true" />
+                )}
+                {label}
+                {skipped ? <span className={s.stepSkipWord}>{" (skipped)"}</span> : null}
+              </li>
+            );
+          })}
         </ol>
         <p className={s.why}>The app cannot see what is plugged into this ARGB header.</p>
         <div className={s.chainStage}>
           {setup.error !== null && setup.step !== "error" ? (
             <ErrorState
               className={s.error}
+              message={setup.failureKind === "commit" ? "Couldn't save these devices." : undefined}
               error={setup.error}
-              onRetry={() => void retry()}
+              onRetry={setup.failureKind === "commit" ? undefined : () => void retry()}
               retryLabel="Retry"
               busy={retrying}
             />
@@ -403,7 +425,6 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
           {screen()}
         </div>
         <footer className={s.foot}>
-          <div className={s.footBack}>{keys.back}</div>
           <div className={s.footLater}>{keys.later}</div>
           <div className={s.footPrimary} data-setup-primary>
             {keys.primary}

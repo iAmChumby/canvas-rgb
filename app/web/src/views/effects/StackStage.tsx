@@ -3,8 +3,9 @@
 // The builder's stage panel (#257 phase 4): the picture, its tools, the foot that starts a draft
 // or says what the preview is doing. Moved out of StackBuilder.tsx unchanged.
 
-import { Lightbulb, Play } from "@phosphor-icons/react";
-import { Button } from "@/components/Button";
+import { useState } from "react";
+import { Lightbulb, Play, X } from "@phosphor-icons/react";
+import { Button, IconButton } from "@/components/Button";
 import { Panel } from "@/components/Panel";
 import { Stage, StageTools } from "@/views/effects/Stage";
 import type { DraftState } from "@/views/effects/useDraftOnLights";
@@ -18,6 +19,7 @@ import type { Stack } from "@/proto/Stack";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
 import type { Failure } from "@/lib/errors";
+import s from "./StackStage.module.css";
 
 export function StackStage({
   draft,
@@ -30,9 +32,12 @@ export function StackStage({
   canRedo,
   onUndo,
   onRedo,
+  undoLabel,
+  redoLabel,
   onSelect,
   onAreaChange,
   onAreaChangeEnd,
+  onAreaCancel,
   onDragActive,
   onDelete,
   onDuplicate,
@@ -45,6 +50,10 @@ export function StackStage({
   previewError,
   draftError,
   feedProblem,
+  previewTaken,
+  onRetakePreview,
+  onDismissPreviewTaken,
+  onRetryPreview,
   count,
   fpsTarget,
   htmlBudget,
@@ -53,9 +62,7 @@ export function StackStage({
   expiresIn,
   startDraft,
   stopDraft,
-  save,
-  saveState,
-  leaving,
+  onLights,
 }: {
   draft: Stack;
   canvas: GroupCanvas | null;
@@ -67,9 +74,12 @@ export function StackStage({
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  undoLabel?: string;
+  redoLabel?: string;
   onSelect: (id: string | null) => void;
   onAreaChange: (area: LayerArea, run: string, hold: boolean) => void;
   onAreaChangeEnd: () => void;
+  onAreaCancel?: () => void;
   onDragActive: (active: boolean) => void;
   onDelete: (id: string) => void;
   onDuplicate: (id: string) => void;
@@ -82,6 +92,11 @@ export function StackStage({
   previewError: Failure | null;
   draftError: Failure | null;
   feedProblem: string | null;
+  /** Another window took the preview: the picture no longer follows the edits. */
+  previewTaken: boolean;
+  onRetakePreview: () => void;
+  onDismissPreviewTaken: () => void;
+  onRetryPreview: () => void;
   count: number;
   fpsTarget: number;
   htmlBudget: number;
@@ -90,10 +105,12 @@ export function StackStage({
   expiresIn: number;
   startDraft: () => void;
   stopDraft: () => void;
-  save: (then?: () => void, replacing?: boolean, replaceId?: string) => Promise<void>;
-  saveState: "idle" | "saving";
-  leaving: boolean | string;
+  /** The stack last saved and started on the lights: the foot says so instead of "preview only". */
+  onLights: string | null;
 }) {
+  // AK-56: the picture loops at 15 fps beside the inspector and the code, so it always has a
+  // visible stop. The state lives here; the frames are gated in Stage.
+  const [paused, setPaused] = useState(false);
   return (
     <Panel
       className="rd-stack-stage"
@@ -104,8 +121,12 @@ export function StackStage({
           canRedo={canRedo}
           onUndo={onUndo}
           onRedo={onRedo}
+          undoLabel={undoLabel}
+          redoLabel={redoLabel}
           parts={parts}
           onParts={onParts}
+          paused={paused}
+          onPause={() => setPaused((current) => !current)}
         />
       }
     >
@@ -119,6 +140,7 @@ export function StackStage({
         onSelect={onSelect}
         onAreaChange={onAreaChange}
         onAreaChangeEnd={onAreaChangeEnd}
+        onAreaCancel={onAreaCancel}
         onDragActive={onDragActive}
         onDelete={onDelete}
         onDuplicate={onDuplicate}
@@ -132,23 +154,30 @@ export function StackStage({
         schema={pickedLayer ? schema : null}
         onPropChange={onPropChange}
         onPropChangeEnd={onPropChangeEnd}
+        paused={paused}
       />
       {draftState === "off" ? (
         <div className="rd-stage-foot">
           {previewError || draftError || feedProblem ? (
             <ErrorState
               compact
-              className="note"
               context={
                 previewError ? "The preview stopped:" : draftError ? "Try on the lights failed:" : "The preview is not showing:"
               }
               error={previewError ?? draftError ?? feedProblem}
+              next={
+                !previewError && !draftError && feedProblem
+                  ? "Close the other window to see it again."
+                  : undefined
+              }
             />
           ) : (
             <span className="note">
               {count === 0
                 ? "An empty stack runs nothing; the lights keep their effect."
-                : "Preview only — nothing is on the lights."}
+                : onLights
+                  ? `On the lights: ${onLights}.`
+                  : "Preview only — nothing is on the lights."}
             </span>
           )}
           <span className="row-wrap">
@@ -158,15 +187,21 @@ export function StackStage({
                 held.
               </span>
             )}
+            {previewError && (
+              <Button size="sm" variant="ghost" onClick={onRetryPreview}>
+                Try the preview again
+              </Button>
+            )}
             <Button
               size="sm"
               icon={<Play size={15} />}
               aria-label="Try on the lights"
               disabled={count === 0}
-              title={count === 0 ? "Add a layer first" : undefined}
+              title={count === 0 ? "Add a layer first" : "Try on the lights"}
               onClick={startDraft}
             >
               <span className="rd-btn-text">Try on the lights</span>
+              <span className={s.short}>Try</span>
             </Button>
           </span>
         </div>
@@ -175,11 +210,11 @@ export function StackStage({
           <span className="eff-draft-mark" data-state={draftState} aria-hidden="true" />
           <span className="note">
             {draftState === "starting"
-              ? "Starting the draft"
+              ? "Trying on the lights"
               : draftState === "running"
-                ? "Draft on the lights"
+                ? "On the lights"
                 : draftState === "expiring"
-                  ? `Draft on the lights, expiring in ${expiresIn}s`
+                  ? `On the lights, expiring in ${expiresIn}s`
                   : draftState === "restoring"
                     ? "Restoring the previous effect"
                     : "The previous effect could not be restored."}
@@ -190,21 +225,26 @@ export function StackStage({
                 Retry
               </Button>
             ) : (
-              <>
-                <Button size="sm" variant="ghost" busy={draftState === "restoring"} onClick={stopDraft}>
-                  Stop
-                </Button>
-                <Button
-                  size="sm"
-                  variant={leaving ? "default" : "primary"}
-                  busy={saveState === "saving"}
-                  disabled={count === 0}
-                  onClick={() => void save()}
-                >
-                  Save
-                </Button>
-              </>
+              <Button size="sm" variant="ghost" busy={draftState === "restoring"} onClick={stopDraft}>
+                Stop
+              </Button>
             )}
+          </span>
+        </div>
+      )}
+      {previewTaken && (
+        <div className="rd-preview-taken" role="status">
+          <span className="eff-note">This preview stopped following your changes; another window has it.</span>
+          <span className="row-wrap">
+            <Button size="sm" variant="ghost" onClick={onRetakePreview}>
+              Take the preview back
+            </Button>
+            <IconButton
+              label="Dismiss the note"
+              size="sm"
+              icon={<X size={14} />}
+              onClick={onDismissPreviewTaken}
+            />
           </span>
         </div>
       )}

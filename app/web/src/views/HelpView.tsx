@@ -74,7 +74,7 @@ function IdentityRow({ label, children }: { label: string; children: ReactNode }
 }
 
 /**
- * `Help & About` (#574). The identity and the receipt sit on the left, the keys on the right at
+ * `Help and About` (#574). The identity and the receipt sit on the left, the keys on the right at
  * 1440; at phone width the keys become full-width rows and the receipt wraps. Everything that can
  * arrive late reserves its room, so a status poll never moves a row.
  */
@@ -183,7 +183,7 @@ export function HelpView() {
 
   return (
     <div className="rd-page rd-help">
-      <PageTitle title="Help & About" />
+      <PageTitle title="Help and About" />
       <div className="help-scroll">
         <div className="help-grid">
           <div className="help-main">

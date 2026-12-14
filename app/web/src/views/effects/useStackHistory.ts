@@ -53,12 +53,12 @@ export function useStackHistory(initial: Stack, blocked: () => boolean) {
     return at;
   };
 
-  const setDraft = (update: Stack | ((current: Stack) => Stack), run?: string, hold = false): number =>
+  const setDraft = (update: Stack | ((current: Stack) => Stack), run?: string, hold = false, label?: string): number =>
     setEdit((history) =>
       record(
         history,
         typeof update === "function" ? update(history.draft) : update,
-        run === undefined ? {} : { run, hold },
+        { ...(run === undefined ? {} : { run, hold }), ...(label ? { label } : {}) },
       ),
     );
 
@@ -99,5 +99,9 @@ export function useStackHistory(initial: Stack, blocked: () => boolean) {
     redoNow,
     canUndo: canUndo(edit),
     canRedo: canRedo(edit),
+    /** What the next Undo takes back ("delete Sparkles"), or null with nothing to undo. */
+    undoLabel: edit.pastLabels[edit.pastLabels.length - 1] || null,
+    /** What the next Redo puts back ("opacity of Heat"), or null with nothing to redo. */
+    redoLabel: edit.futureLabels[0] || null,
   };
 }
