@@ -203,7 +203,7 @@ describe("five people meet the header setup", () => {
     ]);
     expect(runs.at(-1)).toEqual([{ start: 0, count: 8, color: WHITE }]);
 
-    await press("Done");
+    await press("Close");
     expect(screen.queryByRole("region", SETUP)).toBeNull();
   });
 

@@ -315,7 +315,7 @@ describe("the header setup screens", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("the last header marked empty says so and waits for Done", async () => {
+  it("the last header marked empty says so and waits for Close", async () => {
     const { onClose } = await show(notSetUp(), { intro: "full", more: false });
 
     await press("Nothing is plugged in here");
@@ -324,7 +324,7 @@ describe("the header setup screens", () => {
       screen.getByText("Marked empty. Set it up again from Devices, then add its lights to your scenes."),
     ).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
-    await press("Done");
+    await press("Close");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -744,15 +744,16 @@ describe("the header setup screens", () => {
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
   });
 
-  it("Done closes", async () => {
+  it("Close closes", async () => {
     const { onClose } = await show();
     await toCheck(36, 3);
     await press("Yes, save these devices");
 
-    await press("Done");
+    await press("Close");
 
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    // The saved screen has nothing left to save: its one key only closes.
+    expect(screen.queryByRole("button", { name: "Yes, save these devices" })).toBeNull();
   });
 
   // ---- the ways out ---------------------------------------------------------------------
@@ -791,7 +792,7 @@ describe("the header setup screens", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("Mark this header empty on the last header says so and waits for Done", async () => {
+  it("Mark this header empty on the last header says so and waits for Close", async () => {
     const { onClose } = await show();
     await press("Nothing lit up");
 
@@ -1127,6 +1128,6 @@ describe("the header setup screens", () => {
     await press("Next");
     expect(slots()).toEqual([["Back"], ["Later"], ["Yes, save these devices"]]);
     await press("Yes, save these devices");
-    expect(slots()).toEqual([[""], [""], ["Done"]]);
+    expect(slots()).toEqual([[""], [""], ["Close"]]);
   });
 });
