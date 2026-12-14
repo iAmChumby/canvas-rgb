@@ -5,7 +5,7 @@
 // are unchanged. The unsaved-changes prompt is shared with the pattern editor and lives in
 // `components/LeavePrompt.tsx`.
 
-import { useMemo, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { DotsSixVertical, X } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
@@ -14,6 +14,7 @@ import { OptionRow } from "@/components/OptionRow";
 import { Popover } from "@/components/Popover";
 import { Highlighted, matchEffect } from "@/components/Search";
 import { Thumb } from "@/components/Thumb";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import { isHtmlEffect } from "@/views/effects/stackDraft";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
@@ -35,9 +36,21 @@ export function NameStackDialog({
   onEscape: () => void;
   onCancel: () => void;
 }) {
+  const panel = useRef<HTMLDivElement>(null);
+  // A modal dialog owns the keyboard while it is open (#722): the name field takes it (the
+  // hook leaves a child's own focus alone), Tab stays inside, Escape closes from any control,
+  // not only the field, and closing gives the keyboard back to Save.
+  useFocusTrap({ panelRef: panel, onEscape });
   return (
     <div className="rd-scrim" role="presentation">
-      <div className="rd-picker rd-naming" role="dialog" aria-modal="true" aria-label="Name the stack">
+      <div
+        ref={panel}
+        className="rd-picker rd-naming"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Name the stack"
+        tabIndex={-1}
+      >
         <div className="rd-picker-head">
           <div>
             <h2>Name this stack</h2>
