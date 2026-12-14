@@ -1078,57 +1078,67 @@ export function EffectEditor({
             )}
             <div className={styles.actionRows}>
               {/* What changes the view or the lights, on its own row. */}
-              <div className={`row-wrap ${styles.keyRow}`}>
-                {(draftState === "off" || draftState === "starting") && (
+              <div className={styles.group}>
+                <div className={`row-wrap ${styles.keyRow}`} data-testid="editor-keys">
+                  {(draftState === "off" || draftState === "starting") && (
+                    <Button
+                      size="sm"
+                      icon={<Lightbulb size={15} />}
+                      busy={draftState === "starting"}
+                      onClick={() => void startDraft()}
+                    >
+                      Try on the lights
+                    </Button>
+                  )}
                   <Button
                     size="sm"
-                    icon={<Lightbulb size={15} />}
-                    busy={draftState === "starting"}
-                    onClick={() => void startDraft()}
+                    variant="ghost"
+                    icon={<Code size={15} />}
+                    aria-pressed={showCode}
+                    onClick={() => setCodeVisible(!showCode)}
                   >
-                    Try on the lights
+                    {showCode ? "Hide code" : "Show code"}
                   </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Code size={15} />}
-                  aria-pressed={showCode}
-                  onClick={() => setCodeVisible(!showCode)}
-                >
-                  {showCode ? "Hide code" : "Show code"}
-                </Button>
-                {!narrow && (
-                  <Button size="sm" variant="ghost" icon={<X size={15} />} onClick={askLeave}>
-                    Close
-                  </Button>
-                )}
+                </div>
               </div>
-              {/* The two ways to keep the work, together, with what they do to the lights
-                  directly under them. */}
-              <div className={styles.saveRow}>
-                <Button
-                  size="sm"
-                  className={styles.saveKey}
-                  variant={leaving ? "default" : "primary"}
-                  icon={<FloppyDisk size={15} />}
-                  busy={saving}
-                  disabled={!canSave && !saving}
-                  onClick={() => void save()}
-                >
-                  Save
-                </Button>
-                <Button
-                  size="sm"
-                  className={styles.saveKey}
-                  variant="ghost"
-                  busy={saving}
-                  disabled={!canSave && !saving}
-                  title="Writes the file and its values; the lights keep what they have"
-                  onClick={() => void save(false, false)}
-                >
-                  Save without playing
-                </Button>
+              {/* The two ways to keep the work and the way out, together, with what the saves
+                  do to the lights directly under them. */}
+              <div className={styles.group}>
+                <div className={`row-wrap ${styles.saveRow}`} data-testid="editor-saves">
+                  <Button
+                    size="sm"
+                    className={styles.saveKey}
+                    variant={leaving ? "default" : "primary"}
+                    icon={<FloppyDisk size={15} />}
+                    busy={saving}
+                    disabled={!canSave && !saving}
+                    onClick={() => void save()}
+                  >
+                    Save
+                  </Button>
+                  <Button
+                    size="sm"
+                    className={styles.saveKey}
+                    variant="ghost"
+                    busy={saving}
+                    disabled={!canSave && !saving}
+                    title="Writes the file and its values; the lights keep what they have"
+                    onClick={() => void save(false, false)}
+                  >
+                    Save without playing
+                  </Button>
+                  {!narrow && (
+                    <Button
+                      size="sm"
+                      className={styles.saveKey}
+                      variant="ghost"
+                      icon={<X size={15} />}
+                      onClick={askLeave}
+                    >
+                      Close
+                    </Button>
+                  )}
+                </div>
               </div>
               <p className={styles.saveNote}>{saveScope}</p>
             </div>

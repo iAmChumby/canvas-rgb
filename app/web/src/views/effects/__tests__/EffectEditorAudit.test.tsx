@@ -124,6 +124,21 @@ describe("the effect editor after the audit", () => {
     expect(within(banner).getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
+  it("keeps the trial and view keys in one group and the saves with Close in another (#756)", async () => {
+    await openEditor();
+    const keys = screen.getByTestId("editor-keys");
+    const saves = screen.getByTestId("editor-saves");
+    for (const name of ["Try on the lights", "Hide code"]) {
+      expect(within(keys).getByRole("button", { name })).toBeTruthy();
+    }
+    for (const name of ["Save", "Save without playing", "Close"]) {
+      expect(within(saves).getByRole("button", { name })).toBeTruthy();
+    }
+    // The groups are the two deliberate rows: no key is loose between them.
+    expect(keys.contains(saves)).toBe(false);
+    expect(saves.contains(keys)).toBe(false);
+  });
+
   it("calls the lights preview by the action's name, not a draft (#731)", async () => {
     await openEditor();
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
