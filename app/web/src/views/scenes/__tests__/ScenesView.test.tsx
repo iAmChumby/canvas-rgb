@@ -567,12 +567,13 @@ describe("the Scenes page", () => {
     expect(document.body.textContent).not.toMatch(/layout/i);
   });
 
-  it("the last scene's Delete is disabled", () => {
+  it("the last scene's Delete is disabled, and says why", () => {
     const one = clone(DEMO_SCENES.scenes[0] as Scene);
     mount(fake({ scene: one, scenes: [one] }));
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
     const del = screen.getByRole("button", { name: "Delete" });
     expect((del as HTMLButtonElement).disabled).toBe(true);
+    expect(del.getAttribute("title")).toBe("The last scene is kept.");
   });
 
   it("a scene that is not the last one can be deleted", () => {
@@ -580,6 +581,80 @@ describe("the Scenes page", () => {
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
     const del = screen.getByRole("button", { name: "Delete" });
     expect((del as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("Undo names the step it will take back, and its key is in the tooltip", () => {
+    mount(fake({ canUndo: true, undoLabel: "Delete the scene" }));
+    const key = screen.getByRole("button", { name: "Undo Delete the scene" });
+    expect(key.closest(".tip")?.querySelector(".tip-bubble")?.textContent).toBe(
+      "Undo Delete the scene (Ctrl+Z)",
+    );
+    // With nothing on the stack it is the bare word.
+    cleanup();
+    mount(fake());
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
+  it("the scene menu sets Delete apart from the move items, in the danger ink", () => {
+    mount(fake());
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    const del = screen.getByRole("button", { name: "Delete" });
+    expect(del.className).toContain("btn-danger");
+    expect(del.previousElementSibling?.tagName).toBe("HR");
+  });
+
+  it("deleting the scene says so, names the scene that plays next, and offers Undo", () => {
+    const use = fake();
+    mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(use.calls.remove).toEqual([["gaming"]]);
+    const call = notified.mock.calls.find((c) => c[0] === "Gaming deleted. Focus is playing now.") as unknown[];
+    expect(call?.[1]).toBe("warn");
+    expect(call?.[2]).toMatchObject({ label: "Undo" });
+    const action = notified.mock.calls.at(-1)?.[2] as { onClick: () => void };
+    action.onClick();
+    expect(use.calls.undo).toEqual([[]]);
+  });
+
+  it("the toast of a delete takes nothing back once another change came after it", () => {
+    const use = fake();
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const action = (notified.mock.calls.at(-1) as [string, string, { onClick: () => void }])[2];
+    // The delete's step is the top one, as the hook publishes it after the delete.
+    use.undoLabel = "Delete the scene";
+    view.rerender(tree());
+    // A brightness change comes after it: the toast's Undo would take that back instead.
+    use.undoLabel = "Set the brightness";
+    view.rerender(tree());
+    action.onClick();
+    expect(use.calls.undo).toBeUndefined();
+  });
+
+  it("a refused write names the scene and says it was not saved", () => {
+    mount(fake({ error: "Changed in another window" }));
+    expect(notified).toHaveBeenCalledWith("Gaming was not saved: Changed in another window", "down");
+  });
+
+  it("on a narrow page the sharing mode keeps a short word beside its icon", () => {
+    const mm = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("520"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      mount(fake());
+    } finally {
+      window.matchMedia = mm;
+    }
+    const row = rows()[0] as HTMLElement;
+    expect(within(row).getByText("Across")).toBeTruthy();
+    // The full phrase is the tooltip.
+    expect(within(row).getByTitle("flow across")).toBeTruthy();
   });
 
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {
@@ -960,26 +1035,25 @@ describe("the Scenes page beside the strip (#586 B11)", () => {
     delete document.documentElement.dataset.barSecondary;
   });
 
-  it("leaves the name to the strip or the body line while one of them says it", async () => {
+  it("the header line carries the numbers and leaves the scene's name to the strip and the rail", async () => {
     const use = fake();
     playing((use.scene as Scene).name);
     mount(use);
     const name = (use.scene as Scene).name;
-    await flag("nowWhere", "rail");
-    expect(mirror()).toContain(name);
-    await flag("nowWhere", "strip");
-    expect(mirror()).not.toContain(name);
-    expect(mirror()).toMatch(/groups/);
-    await flag("nowWhere", "body");
-    expect(mirror()).not.toContain(name);
+    for (const where of ["rail", "strip", "body"]) {
+      await flag("nowWhere", where);
+      expect(mirror()).not.toContain(name);
+      expect(mirror()).toMatch(/groups/);
+    }
   });
 
-  it("keeps the name of a scene that is not the one playing", async () => {
+  it("does not name the scene even when another one plays", async () => {
     const use = fake();
     playing("Another scene");
     mount(use);
     await flag("nowWhere", "strip");
-    expect(mirror()).toContain((use.scene as Scene).name);
+    expect(mirror()).not.toContain((use.scene as Scene).name);
+    expect(mirror()).toMatch(/groups/);
   });
 
   it("keeps Undo and Redo in the scene's menu when the bar cannot hold them", async () => {
@@ -988,10 +1062,19 @@ describe("the Scenes page beside the strip (#586 B11)", () => {
     await flag("barSecondary", "menu");
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
     const menu = screen.getByRole("dialog", { name: "More about this scene" });
-    fireEvent.click(within(menu).getByRole("button", { name: "Undo" }));
+    fireEvent.click(within(menu).getByRole("button", { name: /^Undo/ }));
     expect(use.calls.undo).toEqual([[]]);
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "More about this scene" })).getByRole("button", { name: "Redo" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "More about this scene" })).getByRole("button", { name: /^Redo/ }));
     expect(use.calls.redo).toEqual([[]]);
+  });
+
+  it("the menu's Undo and Redo carry their keys", async () => {
+    mount(fake({ canUndo: true, canRedo: true, undoLabel: "Rename the group" }));
+    await flag("barSecondary", "menu");
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    const menu = screen.getByRole("dialog", { name: "More about this scene" });
+    expect(within(menu).getByRole("button", { name: /^Undo Rename the group/ }).textContent).toContain("Ctrl+Z");
+    expect(within(menu).getByRole("button", { name: /^Redo/ }).textContent).toContain("Ctrl+Shift+Z");
   });
 });

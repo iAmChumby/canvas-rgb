@@ -14,7 +14,7 @@
 // Revert.
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleDashed, CirclesThree, CopySimple, DotsThree, LineSegment, Moon, PencilSimple, Plus, Sparkle, Trash, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CaretRight, CircleDashed, CirclesThree, CopySimple, DotsThree, LineSegment, Moon, PencilSimple, Plus, Sparkle, Trash, X } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { useMediaQuery } from "@/components/MediaQuery";
@@ -75,6 +75,11 @@ export interface GroupSheetProps {
   onClose: () => void;
   /** The sheet opens on this step: the group, its name, the effect or the devices. */
   initial?: "group" | "name" | "effect" | "devices";
+  /**
+   * The group was deleted: the page offers it back, while its undo step is still the top one.
+   * The sheet is closing, so the offer lives where the page does.
+   */
+  onDeleted?: (name: string) => void;
 }
 
 /**
@@ -126,7 +131,7 @@ export function Sheet({
 /** The sheet's own step: the group, its name, the effect, the devices or the move. */
 type Step = "group" | "name" | "effect" | "devices" | "move";
 
-export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupSheetProps) {
+export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }: GroupSheetProps) {
   const { edit, setProps, setBrightness, undo } = use;
   const effects = useSnap((st) => st.effects);
   const phone = useMediaQuery("(max-width: 720px)");
@@ -202,13 +207,15 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
     [edit, group?.name, groupId, setRenaming],
   );
 
-  /** The group goes: the scene keeps its other groups. */
+  /** The group goes: the scene keeps its other groups. The page offers it back. */
   const deleteGroup = useCallback(() => {
+    const gone = group?.name;
     edit((draft) => {
       draft.groups = draft.groups.filter((g) => g.id !== groupId);
     }, "Delete the group");
     onClose();
-  }, [edit, groupId, onClose]);
+    onDeleted?.(gone ?? "the group");
+  }, [edit, group?.name, groupId, onClose, onDeleted]);
 
   /** The groups of the scene, in their order, and where this one is in it. */
   const groupIds = (scene?.groups ?? []).map((g) => g.id);
@@ -371,8 +378,9 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
             >
               Move down
             </Button>
+            <hr className={s.menuDivider} aria-hidden="true" />
             <Button
-              variant="ghost"
+              variant="danger"
               size="sm"
               icon={<Trash size={16} />}
               onClick={() => {
@@ -424,6 +432,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
               >
                 <span className="one-line">{effectName}</span>
                 {pattern && <Chip>Pattern</Chip>}
+                <CaretRight className={s.caret} size={14} aria-hidden="true" />
               </Button>
               {!pattern && (
                 <Segmented<GroupMode>

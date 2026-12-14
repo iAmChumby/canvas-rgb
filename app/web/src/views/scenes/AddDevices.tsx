@@ -219,19 +219,19 @@ export function AddDevices({ groupId, lights, use, onClose, onPicked, onEmptied 
         <h3 className={s.pickerHeading}>In other groups</h3>
         <ul className={s.addRows}>
           {others.length === 0 ? (
-            <li className={s.addEmpty}>Every other device is in no group.</li>
+            <li className={s.addEmpty}>Every other device is unassigned.</li>
           ) : (
             others.map((l) => row(l, `In ${groupOf(scene, l.light.id)?.name ?? ""}`, false))
           )}
         </ul>
       </section>
-      <section className={s.addSection} aria-label="In no group">
-        <h3 className={s.pickerHeading}>In no group</h3>
+      <section className={s.addSection} aria-label="Unassigned devices">
+        <h3 className={s.pickerHeading}>Unassigned devices</h3>
         <ul className={s.addRows}>
           {free.length === 0 ? (
             <li className={s.addEmpty}>Every device is in a group.</li>
           ) : (
-            free.map((l) => row(l, "In no group", false))
+            free.map((l) => row(l, "Unassigned", false))
           )}
         </ul>
       </section>

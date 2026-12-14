@@ -258,7 +258,7 @@ export function SceneStrip({
         {fresh > 0 && (
           <Button
             className={s.newKey}
-            title={`${fresh} new ${fresh === 1 ? "light" : "lights"} in no group: go to the notice`}
+            title={`${fresh} new ${fresh === 1 ? "light" : "lights"} unassigned: go to the notice`}
             aria-label={`${fresh} new ${fresh === 1 ? "light" : "lights"}, go to the notice`}
             onClick={onJumpToNew}
           >
