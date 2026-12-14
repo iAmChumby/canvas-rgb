@@ -322,6 +322,17 @@ describe("the deck with groups playing different effects", () => {
     );
   });
 
+  it("carries no Pause key of its own: the top bar owns that one control (#739, #756)", () => {
+    show(
+      [group("g1", ["a"], "rain"), group("g2", ["b"], "rain")],
+      [lightView("a", 4), lightView("b", 4)],
+    );
+    render(<RailDeck />);
+    expect(screen.queryByRole("button", { name: /^(Pause|Resume)$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Next effect" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Previous effect" })).toBeTruthy();
+  });
+
   it("keeps the effect steps when every group plays the same effect", () => {
     show(
       [group("g1", ["a"], "rain"), group("g2", ["b"], "rain")],
