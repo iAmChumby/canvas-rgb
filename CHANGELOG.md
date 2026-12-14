@@ -25,6 +25,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
+- The stack builder's Try states use one name: "Trying on the lights" and "On the lights" (#731).
+- The stack builder's Save says it puts the stack on the lights, and the stage foot names what is running there (#740).
 
 ### Fixed
 
@@ -112,6 +114,17 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A device that drops off says what to check, and its return is marked "Back just now". (#741)
 - "Why isn't my device here?" opens the checklist itself. (#748)
 - The setup flow's last key is called Close. (#733)
+- A stack is defined where it first appears: "A stack is a set of effect layers that play together." (#731).
+- The taken-name notice starts with a capital: "Name exists" (#732).
+- A failed stack save explains the problem in plain words instead of a file name and an OS error (#730).
+- The stack preview has a Pause/Play key, and it honours reduced motion (#729).
+- A stopped preview is drawn as an error and offers "Try the preview again" (#735).
+- The Try key keeps a short visible label on narrow screens and says what it does when enabled (#743).
+- The stack builder has one Save; the draft foot keeps Stop (#756).
+- The Undo key names the deleted layer, and the Layers panel shows "Layer X deleted · Undo" (#737).
+- Escape abandons a stage drag or resize, a handle drag, or a rectangle being drawn (#724).
+- When another window takes the preview, the builder says so and offers to take it back (#741).
+- Revert in the stack builder can be undone with Ctrl+Z (#737).
 
 ## [0.21.3] - 2026-12-13
 
