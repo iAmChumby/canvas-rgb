@@ -19,6 +19,7 @@ export function LoopPreview({
   className,
   label,
   failed = false,
+  paused = false,
 }: {
   thumb: Thumb | null;
   className?: string;
@@ -26,6 +27,8 @@ export function LoopPreview({
   label: string;
   /** The preview errored and no picture is coming: the wait is over, the box stands still. */
   failed?: boolean;
+  /** The person asked the loop to stop: one frame stays drawn, and no timer runs. */
+  paused?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const motionOff = useMotionOff();
@@ -41,13 +44,13 @@ export function LoopPreview({
     let frame = 0;
     const draw = () => blit(surface, thumb.data, frame * frameBytes, thumb.w, thumb.h);
     draw();
-    if (motionOff || !visible) return;
+    if (motionOff || !visible || paused) return;
     const timer = setInterval(() => {
       frame = (frame + 1) % thumb.frames;
       draw();
     }, 1000 / LOOP_FPS);
     return () => clearInterval(timer);
-  }, [thumb, motionOff, visible]);
+  }, [thumb, motionOff, visible, paused]);
 
   return (
     <canvas
