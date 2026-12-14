@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowsLeftRight, Crosshair, FloppyDisk, X } from "@phosphor-icons/react";
-import { Button } from "@/components/Button";
+import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { LedOrderControl } from "@/components/LedOrderControl";
 import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
@@ -663,9 +663,13 @@ export function PatternEditor({
                 them, which wait for Save (#740). While a leave puts the light back or a save
                 settles it, they wait. */}
             {order.restoring ? (
-              <span className={s.note}>Putting the light back…</span>
+              <span className={s.note}>
+                <WaitMark busy label="Putting the light back" /> Putting the light back
+              </span>
             ) : saving ? (
-              <span className={s.note}>Saving the pattern…</span>
+              <span className={s.note}>
+                <WaitMark busy label="Saving the pattern" /> Saving the pattern
+              </span>
             ) : (
               light !== null && <span className={s.note}>Shape and LED order change the light at once.</span>
             )}
