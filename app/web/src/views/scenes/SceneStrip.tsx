@@ -50,7 +50,8 @@ export function revealKey(strip: HTMLElement, key: HTMLElement): void {
 
 /**
  * The scene keys: one key per scene, the active one latched with its LED lit, then a "+" key
- * that makes a copy of the active scene. It stays above the group rows while they scroll. A key
+ * that makes a new empty scene, as its name says (#751); copying the active scene is the scene
+ * menu's Duplicate. It stays above the group rows while they scroll. A key
  * sets the scene on one press and never changes size: the LED sits in the key whether it is lit
  * or not. When the keys outrun the window the strip scrolls sideways, and a fade on each edge
  * that has more behind it says so. At the strip's right end a slot of fixed size holds the "N new"
@@ -68,7 +69,7 @@ export function SceneStrip({
   scenes,
   active,
   loading = false,
-  canCopy = true,
+  canNew = true,
   fresh = 0,
   onSet,
   onNew,
@@ -80,8 +81,8 @@ export function SceneStrip({
   active: string | null;
   /** The scenes are being read: three placeholder keys hold the strip's room. */
   loading?: boolean;
-  /** The "+" key has a scene to copy. False while the scenes are read, and when they failed to read. */
-  canCopy?: boolean;
+  /** The "+" key can make a scene. False while the scenes are read, and when they failed to read. */
+  canNew?: boolean;
   /** How many lights were just detected and are in no group. */
   fresh?: number;
   onSet: (id: string) => void;
@@ -234,8 +235,8 @@ export function SceneStrip({
             <Button
               className={s.plusKey}
               aria-label="New scene"
-              title={canCopy ? "New scene (a copy of this one)" : "There is no scene to copy yet"}
-              disabled={!canCopy || active === null}
+              title={canNew ? "New scene" : "The scenes are not read yet"}
+              disabled={!canNew || active === null}
               onClick={onNew}
             >
               <Plus size={16} weight="bold" />

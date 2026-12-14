@@ -5,10 +5,10 @@
 // The sheet is drawn over the page, so opening it moves nothing under the pointer. On a phone it
 // is the whole window, with a back key; on a wide window it is a panel at the right edge.
 //
-// It has four steps. The group itself: the live lights, the effect it plays (and the effect's
-// own controls, the same component the Effects page uses), the mode, the brightness, its presets
-// and its devices. The name: what a group that was just made is called. The effect: the picker.
-// The devices: every light the editor knows, grouped by where it is now.
+// It has three steps after the group itself. The effect: the picker. The devices: every light
+// the editor knows, grouped by where it is now. The move: the group into another scene, or a
+// copy of it there. A group that was just made is named on the one-page New group instead
+// (#751), so no step here creates anything: Back from any step returns to the group.
 //
 // Every change reaches the lights at once and is on the undo stack; there is no Save and no
 // Revert.
@@ -73,8 +73,8 @@ export interface GroupSheetProps {
   lights: LightView[];
   /** The sheet closed. */
   onClose: () => void;
-  /** The sheet opens on this step: the group, its name, the effect or the devices. */
-  initial?: "group" | "name" | "effect" | "devices";
+  /** The sheet opens on this step: the group, the effect or the devices. */
+  initial?: "group" | "effect" | "devices";
   /**
    * The group was deleted: the page offers it back, while its undo step is still the top one.
    * The sheet is closing, so the offer lives where the page does.
@@ -128,8 +128,8 @@ export function Sheet({
   );
 }
 
-/** The sheet's own step: the group, its name, the effect, the devices or the move. */
-type Step = "group" | "name" | "effect" | "devices" | "move";
+/** The sheet's own step: the group, the effect, the devices or the move. */
+type Step = "group" | "effect" | "devices" | "move";
 
 export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }: GroupSheetProps) {
   const { edit, setProps, setBrightness, undo } = use;
@@ -450,38 +450,6 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
             </GroupStage>
           )}
           <div className={s.sheetScroll} data-testid="sheet-scroll">
-            {step === "name" && (
-              <div className={s.sheetStep}>
-                <div className={s.sheetRun}>
-                  <LedRun lights={members} label={runLabel(group.name, members)} />
-                </div>
-                <p className={s.sheetLead}>What is this group called?</p>
-                <NameField
-                  value={name}
-                  label="The name of this group"
-                  caption="Group name"
-                  placeholder="Group name"
-                  onChange={setName}
-                  onEnter={() => {
-                    commitName(name);
-                    setStep("effect");
-                  }}
-                  onEscape={() => setStep("group")}
-                />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  className={s.sheetNext}
-                  onClick={() => {
-                    commitName(name);
-                    setStep("effect");
-                  }}
-                >
-                  Next
-                </Button>
-              </div>
-            )}
-
             {step === "effect" && (
               <div className={s.sheetStep}>
                 <EffectPicker groupId={groupId} use={use} onClose={() => setStep("group")} />

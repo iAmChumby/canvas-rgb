@@ -1078,3 +1078,73 @@ describe("the Scenes page beside the strip (#586 B11)", () => {
     expect(within(menu).getByRole("button", { name: /^Redo/ }).textContent).toContain("Ctrl+Shift+Z");
   });
 });
+
+describe("the New group page and the + key (#751)", () => {
+  /** A device row in the picker, by the light it names. */
+  const pickRow = (id: string): HTMLElement => {
+    const el = document.querySelector<HTMLElement>(`[data-light="${id}"]`);
+    if (!el) throw new Error(`no row for ${id}`);
+    return el;
+  };
+
+  it("the + key makes a new empty scene, as its name says (#751)", () => {
+    const use = fake();
+    mount(use);
+    const plus = screen.getByRole("button", { name: "New scene" });
+    expect(plus.getAttribute("title")).toBe("New scene");
+    fireEvent.click(plus);
+    // Empty: one argument, no scene copied.
+    expect(use.calls.create).toEqual([["New scene"]]);
+  });
+
+  it("New group is one page: devices, name and Create together, and nothing is written before Create (#751)", () => {
+    const use = fake();
+    mount(use);
+    fireEvent.click(screen.getByTestId("new-group"));
+    const dialog = screen.getByRole("dialog", { name: "New group" });
+    expect(within(dialog).getByText("Which devices go in it?")).toBeTruthy();
+    expect(within(dialog).getByRole("textbox", { name: "Group name" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Create group" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    // No wizard steps any more.
+    expect(within(dialog).queryByText("What is this group called?")).toBeNull();
+
+    fireEvent.click(pickRow(DEMO_LIGHTS[0]?.light.id ?? ""));
+    fireEvent.click(pickRow(DEMO_LIGHTS[1]?.light.id ?? ""));
+    // Picking creates and moves nothing yet.
+    expect(use.calls.edit).toBeUndefined();
+    expect(within(dialog).getByText("2 selected")).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create group" }));
+    const edits = use.calls.edit ?? [];
+    expect(edits).toHaveLength(1);
+    const [draft, label] = edits[0] as [Scene, string];
+    expect(label).toBe("Make a group");
+    const made = draft.groups.at(-1);
+    expect(made?.name).toBe("Group 5");
+    expect(made?.members).toEqual([DEMO_LIGHTS[0]?.light.id, DEMO_LIGHTS[1]?.light.id]);
+    expect(made?.plays).toEqual({ type: "off" });
+  });
+
+  it("Create with no device picked answers in words and moves focus to the list, writing nothing (#751)", () => {
+    const use = fake();
+    mount(use);
+    fireEvent.click(screen.getByTestId("new-group"));
+    const dialog = screen.getByRole("dialog", { name: "New group" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create group" }));
+    expect(within(dialog).getByText("Choose at least one device")).toBeTruthy();
+    expect(use.calls.edit).toBeUndefined();
+    expect(document.activeElement).toBe(screen.getByTestId("new-group-devices"));
+  });
+
+  it("Cancel on the New group page leaves nothing half-made (#751)", () => {
+    const use = fake();
+    mount(use);
+    fireEvent.click(screen.getByTestId("new-group"));
+    fireEvent.click(pickRow(DEMO_LIGHTS[0]?.light.id ?? ""));
+    const dialog = screen.getByRole("dialog", { name: "New group" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(use.calls.edit).toBeUndefined();
+    expect(screen.queryByRole("dialog", { name: "New group" })).toBeNull();
+  });
+});

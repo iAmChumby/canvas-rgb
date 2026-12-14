@@ -15,7 +15,7 @@ import { Popover } from "@/components/Popover";
 import { PageActions, PageTitle, useBarFlag, useContextInBody } from "@/shell/PageHeader";
 import { effectMissing, effectNameOf } from "@/lib/status";
 import { getSnap, retryScenes, useSnap } from "@/lib/store";
-import { AddDevices } from "@/views/scenes/AddDevices";
+import { NewGroup } from "@/views/scenes/NewGroup";
 import { GroupRow, UnassignedRow, type LightsState } from "@/views/scenes/GroupRow";
 import { GroupSheet, Sheet } from "@/views/scenes/GroupSheet";
 import { LightFeedContext } from "@/views/scenes/LedRun";
@@ -97,6 +97,8 @@ export function ScenesView() {
     };
   }, [safe]);
   const effects = useSnap((st) => st.effects);
+  /** What is playing now: the New group page preselects its first effect (#751). */
+  const status = useSnap((st) => st.status);
   const lights = useSnap((st) => st.lights);
   const lightsError = useSnap((st) => st.lightsError);
   const answered = useSnap((st) => st.scenes);
@@ -106,7 +108,6 @@ export function ScenesView() {
   const [openId, setOpenId] = useState<string | null>(null);
   // The first run's hello (#310): the page behind it is Scenes, so the greeting lives here.
   const [hello, setHello] = useState(() => shouldOpen(getSnap().status));
-  const [sheetStep, setSheetStep] = useState<"group" | "name" | "effect">("group");
   const [making, setMaking] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [sceneName, setSceneName] = useState("");
@@ -222,7 +223,7 @@ export function ScenesView() {
     el.focus({ preventScroll: true });
   };
 
-  /** A new scene is a copy of the one that plays, and it plays at once. */
+  /** A new scene from the menu or the "+" key, empty or a copy; it plays at once. */
   const newScene = (empty: boolean) => {
     if (!scene) return;
     setNewSceneName(true);
@@ -393,28 +394,40 @@ export function ScenesView() {
     [moveGroup],
   );
 
-  /** A device was picked for the group being made: the group exists and plays from now on. */
-  const onPicked = (lightId: string) => {    const id = freshGroupId();
-    const name = `Group ${(scene?.groups.length ?? 0) + 1}`;
-    let emptied: string[] = [];
+  /** The next free "Group N": the New group page's prefilled name (#751). */
+  const defaultGroupName = ((): string => {
+    const names = new Set((scene?.groups ?? []).map((g) => g.name));
+    let n = (scene?.groups.length ?? 0) + 1;
+    while (names.has(`Group ${n}`)) n += 1;
+    return `Group ${n}`;
+  })();
+
+  /**
+   * Create was pressed on the one-page New group (#751): every picked device moves into the
+   * new group in this one change, and the group plays what the page chose. Until this ran,
+   * nothing was written, so Cancel and closing the sheet left the scene exactly as it was.
+   */
+  const onCreateGroup = (input: { name: string; members: string[]; plays: Group["plays"] }) => {
+    const id = freshGroupId();
+    const emptied: string[] = [];
     use.edit((draft) => {
       // A light is in one group: the group it was in lets it go, and goes with it when it was
       // the last device.
-      emptied = moveLight(draft, lightId, null);
+      for (const lightId of input.members) emptied.push(...moveLight(draft, lightId, null));
       draft.groups.push({
         id,
-        name,
-        members: [lightId],
-        plays: { type: "off" },
+        name: input.name,
+        members: [...input.members],
+        plays: input.plays,
         mode: "flow_across",
         brightness: 100,
       });
     }, "Make a group");
-    if (emptied.length > 0) {
-      notify(groupGoneMessage(emptied), "warn", { label: "Undo", onClick: () => use.undo() });
+    const gone = [...new Set(emptied)];
+    if (gone.length > 0) {
+      notify(groupGoneMessage(gone), "warn", { label: "Undo", onClick: () => use.undo() });
     }
     setMaking(false);
-    setSheetStep("name");
     setOpenId(id);
   };
 
@@ -662,10 +675,10 @@ export function ScenesView() {
         scenes={use.scenes}
         active={scene?.id ?? null}
         loading={state === "loading"}
-        canCopy={state === "ready"}
+        canNew={state === "ready"}
         fresh={scene ? fresh.length : 0}
         onSet={use.setActive}
-        onNew={() => newScene(false)}
+        onNew={() => newScene(true)}
         onJumpToNew={jumpToNotice}
         onReorder={(order, options) => use.reorderScenes(order, options)}
         failure={error}
@@ -715,7 +728,6 @@ export function ScenesView() {
                   open={openId === g.id}
                   use={use}
                   onOpen={(id) => {
-                    setSheetStep("group");
                     setOpenId((cur) => (cur === id ? null : id));
                   }}
                   onBrightness={use.setBrightness}
@@ -791,20 +803,19 @@ export function ScenesView() {
             groupId={openId}
             use={use}
             lights={lights ?? []}
-            initial={sheetStep}
             onClose={() => setOpenId(null)}
             onDeleted={(name) => offerDelete(`Deleted ${name}.`, "Delete the group")}
           />
         )}
         {making && (
           <Sheet title="New group" onClose={() => setMaking(false)}>
-            <p className={s.sheetLead}>Which devices go in it?</p>
-            <AddDevices
-              groupId="new"
+            <NewGroup
               lights={lights ?? []}
               use={use}
+              defaultName={defaultGroupName}
+              activeEffectId={status?.active_effects?.[0] ?? null}
               onClose={() => setMaking(false)}
-              onPicked={onPicked}
+              onCreateGroup={onCreateGroup}
             />
           </Sheet>
         )}

@@ -295,10 +295,11 @@ Unassigned  ▯▯▯▯                 1 device     dark
 4. **Change the members.** In the open group, drag members to reorder; the lights follow as you
    drag. "Add devices" lists every light with its current group; hovering a light flashes it on
    the hardware. Removing a member sends it to Unassigned.
-5. **Make a group.** "New group" asks for devices first (same list, same flash), then a name,
-   then an effect. It starts playing as soon as it has one member.
-6. **Make a scene.** "+" on the strip duplicates the active scene under a new name. An empty
-   scene is one more step from there, and duplicating is the common case.
+5. **Make a group.** "New group" is one page: devices first (same list, same flash), then a
+   name prefilled "Group N", then an effect preselected to the one playing. Nothing is written
+   before Create, and Create makes the group playing that effect with every picked device.
+6. **Make a scene.** "+" on the strip makes a new empty scene. Duplicating the active scene
+   under a new name is the scene menu's Duplicate.
 7. **Set a scene.** One press on the strip.
 
 Every change reaches the lights at once and is saved at once. Undo and redo cover every change

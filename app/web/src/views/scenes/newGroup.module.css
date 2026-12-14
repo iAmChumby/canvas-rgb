@@ -1,0 +1,74 @@
+/* The one-page New group (#751, settled design T5): devices, then the name, then what it
+   plays, then the summary and the keys. Nothing is written before Create, so the page is a
+   form over the sheet's own scroll pane; the rows and tiles are the app's existing ones. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+/* The live count of picked devices (#751): it keeps the room of its longest words, so the
+   heading beside it never moves as picks change. */
+.count {
+  flex: none;
+  min-width: 9ch;
+  color: var(--mute);
+  font-size: var(--t14);
+  text-align: right;
+}
+
+/* The list the Create key's refusal moves focus to: the landing place, not a control. */
+.listFocus {
+  min-width: 0;
+}
+
+.listFocus:focus {
+  outline: none;
+}
+
+/* The summary line: what Create will do, in the words the owner chose. Two lines are reserved
+   and the rest is cut, so the line never grows the page when a name or an effect changes. */
+.summary {
+  display: -webkit-box;
+  min-height: 2.6em;
+  margin: 0;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: var(--t14);
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.summary[data-error="true"] {
+  color: var(--error-ink);
+}
+
+/* Cancel beside Create, at the sheet's right edge where a dialog's commit row belongs. */
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
