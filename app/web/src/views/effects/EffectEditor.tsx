@@ -942,6 +942,7 @@ export function EffectEditor({
               <NameField
                 value={fileName}
                 label="File name"
+                caption="File name"
                 placeholder="my-effect.html"
                 maxLength={120}
                 autoFocus={false}

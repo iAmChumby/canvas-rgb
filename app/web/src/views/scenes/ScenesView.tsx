@@ -410,6 +410,7 @@ export function ScenesView() {
               <NameField
                 value={sceneName}
                 label="The name of this scene"
+                caption="Scene name"
                 placeholder="Scene name"
                 onChange={setSceneName}
                 onEnter={() => commitSceneName(sceneName)}
@@ -438,6 +439,7 @@ export function ScenesView() {
             <NameField
               value={sceneName}
               label="The name of this scene"
+              caption="Scene name"
               placeholder="Scene name"
               onChange={setSceneName}
               onEnter={() => commitSceneName(sceneName)}
