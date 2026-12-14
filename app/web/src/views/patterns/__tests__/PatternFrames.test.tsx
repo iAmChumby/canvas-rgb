@@ -176,8 +176,8 @@ describe("the frame strip", () => {
     expect(key(1).getAttribute("aria-pressed")).toBe("true");
     expect(key(2).getAttribute("aria-pressed")).toBe("false");
     expect(key(2).getAttribute("aria-label")).toBe("Frame 2 of 3, holds 250 milliseconds");
-    expect(screen.getByText("100ms")).toBeTruthy();
-    expect(screen.getByText("1200ms")).toBeTruthy();
+    expect(screen.getByText("100 ms")).toBeTruthy();
+    expect(screen.getByText("1200 ms")).toBeTruthy();
   });
 
   it("adds a blank frame after the selected one and selects it; undo takes it away", async () => {
@@ -189,11 +189,11 @@ describe("the frame strip", () => {
     expect(sent().frames).toHaveLength(3);
     expect(heads()).toEqual([RED, OFF, GREEN]);
     expect(key(2).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(heads()).toEqual([RED, GREEN]);
     expect(keys()).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Redo/ }));
     await frames();
     expect(heads()).toEqual([RED, OFF, GREEN]);
   });
@@ -208,7 +208,7 @@ describe("the frame strip", () => {
     expect(heads()).toEqual([RED, GREEN, GREEN]);
     expect(holds()).toEqual([100, 700, 700]);
     expect(key(3).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(heads()).toEqual([RED, GREEN]);
   });
@@ -222,7 +222,7 @@ describe("the frame strip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete frame" }));
     await frames();
     expect(heads()).toEqual([RED, BLUE]);
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(heads()).toEqual([RED, GREEN, BLUE]);
     // One frame left: nothing to delete.
@@ -249,7 +249,7 @@ describe("the frame strip", () => {
     fireEvent.keyDown(key(3), { key: "ArrowRight" });
     expect(document.body.textContent).toContain("Frame 3 is already last.");
     expect(heads()).toEqual([GREEN, BLUE, RED]);
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(heads()).toEqual([GREEN, RED, BLUE]);
   });
@@ -306,7 +306,7 @@ describe("the frame strip", () => {
     expect(second!.colors[0]).toBe(GREEN);
     expect(second!.colors[3]).not.toBe(OFF);
     // Painting is one undo step and undo puts the selected frame back, not another one.
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(sent().frames[1]!.colors[3]).toBe(OFF);
     expect(key(2).getAttribute("aria-pressed")).toBe("true");
@@ -358,16 +358,16 @@ describe("transitions", () => {
     fireEvent.focus(field);
     fireEvent.change(field, { target: { value: "750" } });
     fireEvent.blur(field);
-    fireEvent.click(screen.getByRole("radio", { name: "Out" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Slow end" }));
     await frames();
     expect(sent().frames[0]!.transition).toEqual({ kind: "fade", ms: 750, easing: "ease_out" });
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(sent().frames[0]!.transition).toEqual({ kind: "fade", ms: 750, easing: "linear" });
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(sent().frames[0]!.transition).toEqual({ kind: "fade", ms: 400, easing: "linear" });
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(sent().frames[0]!.transition).toBeUndefined();
   });
@@ -425,7 +425,7 @@ describe("transitions", () => {
     await settle();
     fireEvent.click(screen.getByRole("button", { name: /^Frame 1 to 2:/ }));
     const panel = screen.getByRole("dialog", { name: "Transition after frame 1" });
-    for (const word of ["Change", "Duration", "Pace"]) expect(within(panel).getByText(word)).toBeTruthy();
+    for (const word of ["Change", "Duration", "Fade pace"]) expect(within(panel).getByText(word)).toBeTruthy();
   });
 
   it("a frame a later version wrote keeps every field it carries through a transition edit", async () => {
@@ -455,7 +455,7 @@ describe("timing", () => {
     fireEvent.blur(field);
     await frames();
     expect(holds()).toEqual([100, 640]);
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(holds()).toEqual([100, 200]);
   });
@@ -476,7 +476,7 @@ describe("timing", () => {
     expect(sent().frames.every((f) => f.transition === undefined)).toBe(true);
     expect(JSON.stringify(sent())).not.toMatch(/fps/);
     // One history step restores the holds and the fade.
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(holds()).toEqual([100, 900, 40]);
     expect(sent().frames[0]!.transition).toEqual({ kind: "fade", ms: 300, easing: "ease_in" });

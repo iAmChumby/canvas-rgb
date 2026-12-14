@@ -262,7 +262,7 @@ describe("undoing a shape change", () => {
   /** The arrangement the store holds for the light these tests write to. */
   const stored = (): string | undefined => getSnap().lights?.find((l) => l.light.id === "fake:a#z0")?.light.arrangement;
   /** Clicks a key and lets the light write, the refresh and the draft's frame settle. */
-  const click = async (role: "radio" | "button", name: string) => {
+  const click = async (role: "radio" | "button", name: string | RegExp) => {
     await act(async () => {
       fireEvent.click(screen.getByRole(role, { name }));
     });
@@ -287,7 +287,7 @@ describe("undoing a shape change", () => {
     // Undo: the light goes back to the line it was, and the pattern's shape with it.
     api.lights.patch.mockClear();
     lightAs("strip");
-    await click("button", "Undo");
+    await click("button", /^Undo/);
     expect(api.lights.patch).toHaveBeenCalledWith("fake:a#z0", { arrangement: "strip" });
     expect(stored()).toBe("strip");
     expect(screen.getByText("strip of 8")).toBeTruthy();
@@ -295,7 +295,7 @@ describe("undoing a shape change", () => {
     // Redo: the ring is written to the same light again.
     api.lights.patch.mockClear();
     lightAs("ring");
-    await click("button", "Redo");
+    await click("button", /^Redo/);
     expect(api.lights.patch).toHaveBeenCalledWith("fake:a#z0", { arrangement: "ring" });
     expect(stored()).toBe("ring");
     expect(screen.getByText("ring of 8")).toBeTruthy();
@@ -310,14 +310,14 @@ describe("undoing a shape change", () => {
     expect(screen.getByText("ring of 8")).toBeTruthy();
 
     api.lights.patch.mockRejectedValue(new Error("the light file could not be saved"));
-    await click("button", "Undo");
+    await click("button", /^Undo/);
     expect(api.lights.patch).toHaveBeenCalledWith("fake:a#z0", { arrangement: "strip" });
     // The editor keeps the ring it shows, because the light was not written; the step is still
     // there to undo, and the row says why.
     expect(screen.getByText("ring of 8")).toBeTruthy();
     expect(screen.getByText("the light file could not be saved")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByRole("button", { name: "Redo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Redo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -343,7 +343,7 @@ describe("the Gradient tool", () => {
     fireEvent.click(screen.getByRole("button", { name: "Wrap" }));
     await frames();
     expect(draft().frames[0]!.colors).not.toEqual(wrapped);
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(draft().frames[0]!.colors).toEqual(wrapped);
   });
@@ -375,10 +375,10 @@ describe("the Gradient tool", () => {
     const afterTwo = draft().frames[0]!.colors;
     expect(afterTwo).not.toEqual(afterOne);
 
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(draft().frames[0]!.colors).toEqual(afterOne);
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(draft().frames[0]!.colors).toEqual(before);
   });
@@ -460,7 +460,7 @@ describe("the Spin control", () => {
     });
     await frames();
     expect(draft().motion).toEqual({ type: "spin", turns_per_s: 0.25 });
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(false);
 
     await act(async () => {
       fireEvent.click(screen.getByRole("radio", { name: "Off" }));
@@ -470,12 +470,12 @@ describe("the Spin control", () => {
 
     // One press puts the spin back; the next press takes it away again.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual({ type: "spin", turns_per_s: 0.25 });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual({ type: "none" });
@@ -503,7 +503,7 @@ describe("the Spin control", () => {
     );
     api.lights.list.mockResolvedValue({ lights: [fanLight("strip")] });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     view.unmount();
     await settle();
@@ -545,12 +545,12 @@ describe("the Spin control", () => {
 
     // One press undoes the whole held key, and the fill is still undoable behind it.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(started);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().frames[0]!.colors).not.toEqual(filled);
@@ -574,11 +574,11 @@ describe("the Spin control", () => {
     expect(dragged.type).toBe("spin");
     expect(dragged.turns_per_s).toBeGreaterThan(0.25);
 
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     // One press puts the whole drag back, and no entry of the drag is left to undo.
     expect(draft().motion).toEqual(started);
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

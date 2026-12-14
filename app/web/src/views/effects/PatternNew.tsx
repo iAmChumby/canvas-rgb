@@ -17,7 +17,6 @@
 
 import { useRef, useState } from "react";
 import { NameField } from "@/components/NameField";
-import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
@@ -26,6 +25,7 @@ import { PatternEditor } from "@/views/patterns/PatternEditor";
 import { patternName } from "@/views/effects/PatternTile";
 import type { Pattern } from "@/proto/Pattern";
 import s from "@/views/effects/newEffect.module.css";
+import ps from "@/views/patterns/patterns.module.css";
 
 /** `PATTERN_ID_PREFIX` from the spine. */
 const PATTERN_ID_PREFIX = "pattern:";
@@ -98,7 +98,8 @@ export function PatternNew({
       // again from the strokes.
       rev.current = stale.current?.rev;
       const message = stale.current ? CONFLICT_MESSAGE : removedMessage("pattern");
-      notify(message, "down");
+      // Thrown, never also said in a toast: the editor's own row under its Save key is where a
+      // failed save says why, and one failure is one message (#735).
       throw new ApiFailure(409, "stale", message);
     }
     rev.current = saved.rev;
@@ -119,6 +120,9 @@ export function PatternNew({
       {fresh && (
         <div className={s.pageHead}>
           <span className={s.pageField}>
+            <span className={ps.fieldCaption} aria-hidden="true">
+              Name
+            </span>
             <NameField
               label="Name"
               value={name}

@@ -181,7 +181,7 @@ describe("#491 the undo's light write in the app", () => {
     api.lights.list.mockResolvedValue({ lights: [fanLight("strip")] });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     // An edit lands while the write is in flight: "Fill all" is one history entry.
     await act(async () => {
@@ -230,7 +230,7 @@ describe("#491 the undo's light write in the app", () => {
 
     hold = true;
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Fill all" }));
@@ -265,14 +265,14 @@ describe("#491 the undo's light write in the app", () => {
     api.lights.patch.mockClear();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
 
     expect(api.lights.patch).not.toHaveBeenCalled();
     expect(screen.getByText(/changed elsewhere/)).toBeTruthy();
     expect(screen.getByText("ring of 8")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 
@@ -304,17 +304,17 @@ describe("#491 the spin slider's history gate", () => {
 
     // One press puts the whole drag back, and the fill is still undoable behind it.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(false);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().frames[0]!.colors).not.toEqual(filled);
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("a pointer cancel ends the drag and leaves exactly one entry", async () => {
@@ -329,11 +329,11 @@ describe("#491 the spin slider's history gate", () => {
     expect((draft().motion as unknown as { turns_per_s: number }).turns_per_s).toBeGreaterThan(0.25);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("a lost pointer capture ends the drag and leaves exactly one entry", async () => {
@@ -348,11 +348,11 @@ describe("#491 the spin slider's history gate", () => {
     expect((draft().motion as unknown as { turns_per_s: number }).turns_per_s).toBeGreaterThan(0.25);
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("a drag that ends outside the window leaves exactly one entry", async () => {
@@ -366,11 +366,11 @@ describe("#491 the spin slider's history gate", () => {
     });
     await frames();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("key repeat: 95 presses up and 95 down are one entry, so a held arrow key cannot push the paint out of the history", async () => {
@@ -404,7 +404,7 @@ describe("#491 the spin slider's history gate", () => {
     // The keys are one entry: one Undo puts the motion back, and the fill is still on the frame,
     // not pushed out of the 100-deep history.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
@@ -419,7 +419,7 @@ describe("#491 the spin slider's history gate", () => {
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(false);
 
     await act(async () => {
       fireEvent.click(screen.getByRole("radio", { name: "Off" }));
@@ -429,15 +429,15 @@ describe("#491 the spin slider's history gate", () => {
 
     // One press must put the spin back: the Off is a change of its own.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
     // And the history holds nothing else.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
-    expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

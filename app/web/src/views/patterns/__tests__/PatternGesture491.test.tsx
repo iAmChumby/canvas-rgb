@@ -133,7 +133,7 @@ const drag = (el: HTMLDivElement, from = 210, to = 320) => {
 async function undoCount(): Promise<number> {
   let n = 0;
   for (;;) {
-    const btn = screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement;
+    const btn = screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement;
     if (btn.disabled) break;
     await act(async () => {
       fireEvent.click(btn);
@@ -189,7 +189,7 @@ describe("#491 the motion gesture gate", () => {
 
     // The Off must be a change of its own: one Undo brings the spin back.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.3));

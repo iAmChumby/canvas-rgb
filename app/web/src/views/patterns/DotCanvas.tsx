@@ -9,7 +9,7 @@
 // dot under the pointer is the dot that changes colour. The canvas is repainted when the colours,
 // the box or the theme change, and never otherwise; it never re-renders React while painting.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { cancelPress, refuseDragStart } from "@/lib/pressDrag";
 import { BLACK_HEX, parseHex } from "@/lib/color";
 import { motionOffNow } from "@/lib/motion";
@@ -26,6 +26,9 @@ import s from "@/views/patterns/patterns.module.css";
 interface Inks {
   off: string;
   line: string;
+  /** The keyboard cursor's ring, and the dark rim under it that keeps it readable on any colour. */
+  focus: string;
+  edge: string;
 }
 
 /** The fallbacks are the dark theme's own values, for a surface outside the stylesheet's reach. */
@@ -34,6 +37,8 @@ function readInks(el: HTMLElement): Inks {
   return {
     off: style.getPropertyValue("--led-off").trim() || "rgba(255,255,255,0.14)",
     line: style.getPropertyValue("--line-2").trim() || "rgba(255,255,255,0.14)",
+    focus: style.getPropertyValue("--focus").trim() || "rgba(255,255,255,0.9)",
+    edge: style.getPropertyValue("--knob-edge").trim() || "rgba(0,0,0,0.7)",
   };
 }
 
@@ -99,6 +104,10 @@ export function DotCanvas({
   const [box, setBox] = useState({ width: 0, height: 0 });
   // Bumped when the theme changes, so the dots are read off the new tokens.
   const [theme, setTheme] = useState(0);
+  /** The LED the keyboard is on, drawn with a ring: null until a key is used (#724). */
+  const [cursor, setCursor] = useState<number | null>(null);
+  /** The line that says how the keys work, read by the surface as its description. */
+  const hintId = useId();
   /** Where the pointer was at the last event, in surface pixels. */
   const last = useRef<{ x: number; y: number } | null>(null);
   /** True while a press is down: a spinning picture holds still so the dot hit is the LED painted. */
@@ -197,6 +206,19 @@ export function DotCanvas({
           }
         }
       }
+      // The keyboard's cursor: a ring on the LED the next key paints. A dark rim under a light
+      // one keeps it readable on any colour the LED holds, in both themes (#724).
+      const at = cursor === null ? undefined : dots[Math.min(cursor, dots.length - 1)];
+      if (at) {
+        ctx.beginPath();
+        ctx.arc(at.x, at.y, Math.max(at.r + 3, 9), 0, Math.PI * 2);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = inks.edge;
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = inks.focus;
+        ctx.stroke();
+      }
     };
     draw(colours);
     // A spinning pattern is redrawn every animation frame from its own clock. Reduced motion draws
@@ -215,8 +237,8 @@ export function DotCanvas({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-    // `dots` carries the box; `theme` re-reads the tokens when it changes.
-  }, [dots, colours, theme, spin, labs, played, play, playClock]);
+    // `dots` carries the box; `theme` re-reads the tokens when it changes; `cursor` moves the ring.
+  }, [dots, colours, theme, spin, labs, played, play, playClock, cursor]);
 
   /** The pointer's place in the surface, and the dots of the box it is in. */
   const place = (event: ReactPointerEvent<HTMLCanvasElement>): { x: number; y: number; dots: Dot[] } => {
@@ -258,20 +280,73 @@ export function DotCanvas({
     }
   };
 
+  /**
+   * The keys, for a person who works without a pointer (#724): the arrows move a cursor from LED
+   * to LED, and Space (or Enter) paints the one it is on with the tool in hand. Every move and
+   * paint is said in the live region below the surface.
+   */
+  const keyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    const n = dots.length;
+    if (n === 0) return;
+    const step =
+      event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? 1
+        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? -1
+          : 0;
+    if (step !== 0) {
+      event.preventDefault();
+      setCursor((at) => Math.min(n - 1, Math.max(0, (at ?? 0) + step)));
+      return;
+    }
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      const at = Math.min(n - 1, Math.max(0, cursor ?? 0));
+      setCursor(at);
+      // One press is one change: the stroke opens and closes around it, so it is one undo step.
+      onBegin();
+      onStroke([at]);
+      onEnd();
+    }
+  };
+
+  /** What the live region says: which LED the cursor is on, and the colour it holds. */
+  const cursorLine =
+    cursor === null || dots.length === 0
+      ? ""
+      : (() => {
+          const at = Math.min(cursor, dots.length - 1);
+          const colour = colours[at];
+          return `LED ${at + 1} of ${dots.length}, ${colour === undefined ? BLACK_HEX : (parseHex(colour) ?? colour)}`;
+        })();
+
   return (
     <div className={s.surfaceBox}>
       <canvas
         ref={ref}
         className={s.surface}
-        role="img"
+        role="application"
         aria-label={label}
+        aria-describedby={hintId}
+        tabIndex={0}
         draggable={false}
         onDragStart={refuseDragStart}
+        onKeyDown={keyDown}
+        // The ring is the keyboard's: a surface that lost the focus shows none. Taking the
+        // focus measures the box first, so the keys move over the dots that are drawn.
+        onFocus={() => void measure()}
+        onBlur={() => setCursor(null)}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
       />
+      <span id={hintId} className="sr-only">
+        Use the arrow keys to choose an LED, and Space to paint it with the tool in hand.
+      </span>
+      <span className="sr-only" role="status">
+        {cursorLine}
+      </span>
       {overlay}
       {ledOrder?.(dots, box)}
     </div>
