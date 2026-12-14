@@ -123,6 +123,15 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A device that drops off says what to check, and its return is marked "Back just now". (#741)
 - "Why isn't my device here?" opens the checklist itself. (#748)
 - The setup flow's last key is called Close. (#733)
+- Layer rows can be renamed with the new rename button or F2, and moved with new up/down buttons; folding an inspector section now shows what it holds. (#724, #746)
+- Deleting a layer no longer happens from a single Delete keypress on its row, and every deletion now offers Undo beside the layer it removed. (#737)
+- The area picker answers a drag or a device click in any mode, its rectangle can be moved and resized by its corners, and a rectangle can be set from the keyboard or the X/Y/width/height fields. (#742, #724)
+- Out-of-range numbers typed beside a slider now say the valid range in visible text instead of a red border alone. (#745)
+- The name-this-stack dialog states the allowed characters up front and keeps its field label visible while typing; the preset name box does the same. (#745, #732, #744)
+- The choose-effect list now says when effects are loading, when none match, and when the list could not be read, with a Retry key. (#734)
+- The library search shows its magnifier and names its scope ("Search effects" / "Search masks"). (#746)
+- Delete in the layer inspector stands apart from Duplicate behind a divider, and the layer grip's keyboard hint prints the arrow keys. (#757, #732)
+- On phones the mask chip's thumbnail and remove key keep separate touch bands. (#725)
 
 ## [0.21.3] - 2026-12-13
 
