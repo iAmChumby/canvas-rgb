@@ -28,6 +28,8 @@ describe("the one name of a new effect", () => {
     );
     expect(titleOf(source)).toBe("New name");
     expect(source).toContain("<meta property=\"speed\" />");
+    // The stale title text is dropped with the repair, not left after the new close tag.
+    expect(source).not.toContain("Old name");
   });
 
   it("derives the file name from the name, with a free suffix when taken", () => {

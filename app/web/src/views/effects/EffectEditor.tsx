@@ -1121,23 +1121,26 @@ export function EffectEditor({
             </div>
             {isNew ? (
               <>
-                <NameField
-                  value={shownName}
-                  label="Name"
-                  placeholder={slugOf(fileStem(target.fileName))}
-                  maxLength={120}
-                  autoFocus={false}
-                  invalid={saveError !== null}
-                  onChange={(v) => {
-                    setTypedName(v);
-                    setSaveError(null);
-                    setClash(null);
-                    const next = withTitle(source, v);
-                    if (next !== source) setSource(next);
-                  }}
-                  onEnter={() => void save()}
-                  onEscape={() => setLeaving(true)}
-                />
+                <label className={styles.nameLabel}>
+                  Name
+                  <NameField
+                    value={shownName}
+                    label="Name"
+                    placeholder={slugOf(fileStem(target.fileName))}
+                    maxLength={120}
+                    autoFocus={false}
+                    invalid={saveError !== null}
+                    onChange={(v) => {
+                      setTypedName(v);
+                      setSaveError(null);
+                      setClash(null);
+                      const next = withTitle(source, v);
+                      if (next !== source) setSource(next);
+                    }}
+                    onEnter={() => void save()}
+                    onEscape={() => setLeaving(true)}
+                  />
+                </label>
                 <span className="fig eff-file" title={`Save writes ${derivedFileName}`}>
                   {derivedFileName}
                 </span>

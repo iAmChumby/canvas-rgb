@@ -81,6 +81,11 @@ describe("a new effect's one name (#731)", () => {
     await openBlank();
     const field = screen.getByLabelText("Name") as HTMLInputElement;
     expect(field.value).toBe("My effect");
+    // The caption is a real, visible label tied to the field, with the heading kept.
+    const caption = screen.getByText("Name", { selector: "label" });
+    expect(caption.textContent?.trim()).toBe("Name");
+    expect(caption.contains(field)).toBe(true);
+    expect(screen.getByRole("heading", { name: "My effect" })).toBeTruthy();
     expect(screen.queryByLabelText("File name")).toBeNull();
     expect(screen.getByText("my-effect.html")).toBeTruthy();
   });

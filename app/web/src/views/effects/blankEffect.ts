@@ -80,7 +80,8 @@ export function titleOf(source: string): string {
 
 /**
  * The same source with its title replaced (or one inserted after `<head>`). An unclosed
- * title opening is repaired into a well-formed element, keeping what follows it. With
+ * title opening is repaired into a well-formed element, and the stale text after it, up
+ * to the next tag, is dropped with it so no stray title text is left in the markup. With
  * neither a title nor a `<head>` the source comes back unchanged, so a caller can say
  * there is nowhere to put the name instead of writing nothing in silence (#731).
  */
@@ -89,8 +90,8 @@ export function withTitle(source: string, title: string): string {
   if (/<title[^>]*>[\s\S]*?<\/title>/i.test(source)) {
     return source.replace(/<title([^>]*)>[\s\S]*?<\/title>/i, (_whole, attrs: string) => `<title${attrs}>${escaped}</title>`);
   }
-  if (/<title[^>]*>/i.test(source)) {
-    return source.replace(/<title([^>]*)>/i, (_whole, attrs: string) => `<title${attrs}>${escaped}</title>`);
+  if (/<title[^>]*>[\s\S]*?(?=<|$)/i.test(source)) {
+    return source.replace(/<title([^>]*)>[\s\S]*?(?=<|$)/i, (_whole, attrs: string) => `<title${attrs}>${escaped}</title>`);
   }
   return source.replace(/<head[^>]*>/i, (head) => `${head}\n  <title>${escaped}</title>`);
 }
