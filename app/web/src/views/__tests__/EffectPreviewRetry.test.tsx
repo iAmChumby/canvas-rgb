@@ -132,7 +132,7 @@ describe("the editor's busy answer", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(api.previewEffect).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Busy: the daemon is rendering other previews")).toBeTruthy();
+    expect(screen.getByText("Busy: two other previews are being drawn. Try again in a moment.")).toBeTruthy();
     // The wait the editor chose has a ceiling: an hour is not a wait, it is a trap.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(29_999);
@@ -212,7 +212,7 @@ describe("the editor's busy answer", () => {
       pending[0]?.reject(new DOMException("The operation was aborted.", "AbortError"));
       await Promise.resolve();
     });
-    expect(screen.queryByText("Preview stopped: the daemon did not answer")).toBeNull();
+    expect(screen.queryByText("Preview stopped: the app's background service did not answer.")).toBeNull();
     expect(screen.getByText("Preview")).toBeTruthy();
   });
 });

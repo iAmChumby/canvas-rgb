@@ -1,0 +1,436 @@
+// The Devices page after the audit-fixes batch. Each case is one finding, checked on what the
+// person sees or what the page sends, not on which branch ran: the row's detail line, a dropped
+// device's words, the one direction control, the order controls a one-LED light does not get, a
+// key that paints its press before the answer, a rename that ends when the focus leaves, the
+// help link's target, and the white balance panel's live writes, its white-lights key and its
+// Close.
+
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/endpoints";
+import { patchSnap } from "@/lib/store";
+import type { DeviceInfo } from "@/proto/DeviceInfo";
+import type { LightView } from "@/proto/LightView";
+import type { WhiteBalances } from "@/proto/WhiteBalances";
+import type { ZoneInfo } from "@/proto/ZoneInfo";
+import { DevicesView } from "@/views/DevicesView";
+
+// The help links and the rail use the router; the page itself never navigates in these tests.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {}, prefetch: () => {} }),
+  usePathname: () => "/devices/",
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
+  Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
+  Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
+  // jsdom has no PointerEvent and no pointer capture; a MouseEvent carries clientX just as well.
+  if (!("PointerEvent" in window)) {
+    class PE extends MouseEvent {
+      pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+      }
+    }
+    (window as unknown as { PointerEvent: unknown }).PointerEvent = PE;
+  }
+  const captured = new Set<number>();
+  HTMLElement.prototype.setPointerCapture = (id: number) => void captured.add(id);
+  HTMLElement.prototype.releasePointerCapture = (id: number) => void captured.delete(id);
+  HTMLElement.prototype.hasPointerCapture = (id: number) => captured.has(id);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  patchSnap({ devices: null, devicesTotal: null, devicesError: null, lights: null, chains: null, status: null });
+});
+
+function zone(index: number, name: string, kind: ZoneInfo["kind"], leds: number): ZoneInfo {
+  return { index, name, kind, led_count: leds, min_leds: leds, max_leds: leds, resizable: false };
+}
+
+function device(over: Partial<DeviceInfo> = {}): DeviceInfo {
+  return {
+    id: "openrgb:strip-1",
+    name: "Arctic Liquid Freezer III",
+    vendor: "Arctic",
+    kind: "other",
+    adapter: "openrgb",
+    adapter_index: 9,
+    serial: "strip-1",
+    location: "HID: 0x75",
+    connected: true,
+    zones: [zone(0, "Strip", { type: "linear" }, 60)],
+    ...over,
+  };
+}
+
+function lightOf(d: DeviceInfo, over: Partial<LightView["light"]> = {}): LightView {
+  const leds = d.zones[0]?.led_count ?? 60;
+  return {
+    light: {
+      id: `${d.id}#z0`,
+      device_id: d.id,
+      zone_index: 0,
+      leds: { start: 0, count: leds },
+      arrangement: "strip",
+      reversed: false,
+      ...over,
+    },
+    led_count: leds,
+    connected: true,
+    label: `${d.name} · ${d.zones[0]?.name ?? "Strip"}`,
+  };
+}
+
+/** Puts a snapshot in the store and draws the page over it. */
+async function show(devices: DeviceInfo[], lights: LightView[] = []): Promise<void> {
+  patchSnap({
+    devices,
+    devicesTotal: devices.length,
+    devicesError: null,
+    lights,
+    chains: [],
+    status: null,
+    statusError: null,
+  });
+  render(<DevicesView />);
+  if (devices.length > 0) await screen.findAllByTestId("device-card");
+}
+
+/** Opens one device's white balance panel under its row. */
+async function openWhiteBalance(d: DeviceInfo): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: `White balance for ${d.name}` }));
+  return screen.findByRole("group", { name: `White balance channels for ${d.name}` });
+}
+
+describe("a Devices row", () => {
+  it("names the kind and the vendor, and keeps the adapter's id out of the detail line", async () => {
+    // Two sticks of one model: the address tells them apart, and it lives in the name and the
+    // tooltip, not a second time in the line with an adapter index beside it.
+    const first = device({ id: "openrgb:i2c-1", name: "ENE DRAM", vendor: "ENE", kind: "dram", location: "I2C: address 0x75" });
+    const second = device({ id: "openrgb:i2c-2", name: "ENE DRAM", vendor: "ENE", kind: "dram", location: "I2C: address 0x73" });
+    await show([first, second]);
+
+    const card = screen.getAllByTestId("device-card")[0] as HTMLElement;
+    const sub = card.querySelector(".rd-dev-sub") as HTMLElement;
+    expect(sub.textContent).toBe("DRAM · ENE");
+    expect(sub.textContent).not.toContain("openrgb");
+    expect(sub.textContent).not.toContain("#9");
+    // The address still tells the two apart, in the tooltip.
+    expect(sub.getAttribute("title")).toMatch(/DRAM · ENE · 0x7[35]/);
+    expect(within(card).getByText(/ENE DRAM 0x7[35]/)).toBeTruthy();
+  });
+
+  it("says what to check when a device drops off, and marks its return once", async () => {
+    const away = device({ connected: false });
+    await show([away]);
+
+    expect(screen.getByText(/Check it is plugged in/)).toBeTruthy();
+    expect(screen.getByText(/looks again every 4 seconds/)).toBeTruthy();
+    // The status cell keeps the one word: the advice is its own line of the row, a sibling of
+    // the word, not a sentence wrapped inside the narrow status column.
+    const state = screen.getByText("disconnected").closest(".state") as HTMLElement;
+    const advice = screen.getByText(/Check it is plugged in/);
+    const row = state.closest(".rd-dev-row") as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(state.parentElement).toBe(row);
+    expect(advice.parentElement).toBe(row);
+
+    await act(async () => {
+      patchSnap({ devices: [{ ...away, connected: true }] });
+    });
+    const back = await screen.findByText("Back just now");
+    const stateNow = screen.getByText("connected").closest(".state") as HTMLElement;
+    const rowNow = stateNow.closest(".rd-dev-row") as HTMLElement;
+    expect(stateNow.parentElement).toBe(rowNow);
+    expect(back.parentElement).toBe(rowNow);
+  });
+
+  it("gives a light one direction control, not a second one inside the LED diagram", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+
+    const card = screen.getByTestId("device-card");
+    expect(within(card).getByRole("switch", { name: "Runs the other way" })).toBeTruthy();
+    expect(within(card).queryByTestId("led-order-direction")).toBeNull();
+  });
+
+  it("gives a one-LED light no LED-order slider and no direction switch", async () => {
+    const mic = device({
+      id: "openrgb:mic-1",
+      name: "HyperX Quadcast S",
+      vendor: "HyperX",
+      kind: "microphone",
+      zones: [zone(0, "Microphone", { type: "single" }, 2)],
+    });
+    await show([mic], [lightOf(mic)]);
+
+    const card = screen.getByTestId("device-card");
+    expect(within(card).queryByTestId("light-led-order")).toBeNull();
+    expect(within(card).queryByRole("switch", { name: "Runs the other way" })).toBeNull();
+  });
+
+  it("paints a pressed switch at once, and puts it back when the write fails", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    let fail!: (e: Error) => void;
+    const patch = vi
+      .spyOn(api.lights, "patch")
+      .mockImplementation(() => new Promise<LightView>((_resolve, reject) => (fail = reject)));
+
+    const sw = within(screen.getByTestId("device-card")).getByRole("switch", { name: "Runs the other way" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    // The press is the position now, before the daemon has answered.
+    expect(patch).toHaveBeenCalledWith(l.light.id, expect.objectContaining({ reversed: true }));
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      fail(new Error("The daemon is away."));
+    });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("finishes a rename when the focus leaves the field", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    const patch = vi.spyOn(api.lights, "patch").mockResolvedValue(l);
+
+    const card = screen.getByTestId("device-card");
+    fireEvent.click(within(card).getByRole("button", { name: `Rename ${l.label}` }));
+    const field = within(card).getByRole("textbox", { name: `Name for ${l.label}` });
+    fireEvent.change(field, { target: { value: "Intake fan" } });
+    await act(async () => {
+      fireEvent.blur(field);
+    });
+
+    expect(patch).toHaveBeenCalledWith(l.light.id, { name: "Intake fan" });
+    expect(within(card).queryByRole("textbox")).toBeNull();
+  });
+
+  it("opens the checklist itself from the empty state, not the help home", async () => {
+    patchSnap({ devices: [], devicesTotal: 0, devicesError: null, lights: [], chains: [], status: null, statusError: null });
+    render(<DevicesView />);
+
+    const link = await screen.findByRole("link", { name: "Open the checklist" });
+    expect(link.getAttribute("href")).toMatch(/^\/help\/?#checklist$/);
+  });
+});
+
+describe("the white balance panel", () => {
+  it("says a track saves at once, and its key only closes", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    const panel = await openWhiteBalance(d);
+
+    expect(within(panel).getByText(/Changing a track saves it at once/)).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Done" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("group", { name: `White balance channels for ${d.name}` })).toBeNull();
+  });
+
+  it("puts white on the lights on request, and takes it off when the panel closes", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
+    const panel = await openWhiteBalance(d);
+
+    const key = within(panel).getByRole("button", { name: "Show white on the lights" });
+    await act(async () => {
+      fireEvent.click(key);
+    });
+    expect(flash).toHaveBeenCalledWith({ lights: [l.light.id], stop: false });
+    expect(key.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(flash).toHaveBeenCalledWith({ lights: [l.light.id], stop: true });
+  });
+
+  it("writes a dragged track while it is dragged, and nothing after the release", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    const put = vi
+      .spyOn(api, "putWhiteBalance")
+      .mockImplementation(async (id, wb) => ({ devices: { [id]: wb } }));
+    await openWhiteBalance(d);
+    vi.useFakeTimers();
+
+    const red = screen.getByRole("slider", { name: `Red gain for ${d.name}` });
+    await act(async () => {
+      fireEvent.pointerDown(red, { pointerId: 1, clientX: 40 });
+    });
+    // The drag has moved the track, but the throttle's window has not passed yet.
+    expect(put).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenLastCalledWith(d.id, { red: 0, green: 1, blue: 1 });
+
+    await act(async () => {
+      fireEvent.pointerUp(red, { pointerId: 1, clientX: 40 });
+    });
+    expect(put).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    // The release was the last word: the throttled copy that was waiting never went out.
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  it("renews white on the lights past the daemon's watchdog, and stops it on close", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
+    const panel = await openWhiteBalance(d);
+    vi.useFakeTimers();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Show white on the lights" }));
+    expect(flash).toHaveBeenCalledTimes(1);
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: false });
+
+    // The identify override stops itself after 4 s: past that the flash must have been renewed.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(flash.mock.calls.filter(([body]) => body.stop === false).length).toBeGreaterThanOrEqual(3);
+
+    const sent = flash.mock.calls.length;
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: true });
+    // Nothing is renewed once the panel is gone.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(flash).toHaveBeenCalledTimes(sent + 1);
+  });
+
+  it("sends the stop after a renew that is still on its way, so white cannot come back", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    let settleRenew!: () => void;
+    const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
+    const panel = await openWhiteBalance(d);
+    vi.useFakeTimers();
+    fireEvent.click(within(panel).getByRole("button", { name: "Show white on the lights" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // The next renew hangs on its way to the daemon.
+    flash.mockImplementationOnce(() => new Promise((resolve) => (settleRenew = () => resolve({ ok: true }))));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    const renewAt = flash.mock.calls.length;
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: false });
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // The stop waits for the renew: sent before it, the renew would turn white back on.
+    expect(flash).toHaveBeenCalledTimes(renewAt);
+    await act(async () => {
+      settleRenew();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(flash).toHaveBeenCalledTimes(renewAt + 1);
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: true });
+  });
+
+  it("sends the release write after the live write that is still on its way", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    let settleLive!: (v: WhiteBalances) => void;
+    const put = vi
+      .spyOn(api, "putWhiteBalance")
+      .mockImplementationOnce(
+        () =>
+          new Promise<WhiteBalances>((resolve) => {
+            settleLive = resolve;
+          }),
+      )
+      .mockImplementation(async (id, wb) => ({ devices: { [id]: wb } }));
+    await openWhiteBalance(d);
+    vi.useFakeTimers();
+
+    const red = screen.getByRole("slider", { name: `Red gain for ${d.name}` });
+    await act(async () => {
+      fireEvent.pointerDown(red, { pointerId: 1, clientX: 40 });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.pointerUp(red, { pointerId: 1, clientX: 40 });
+    });
+    // The live write is still out: the release waits, or the device would keep the live value.
+    expect(put).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      settleLive({ devices: {} });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenLastCalledWith(d.id, { red: 0, green: 1, blue: 1 });
+  });
+
+  it("drops a pending live write when the panel closes", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    const put = vi
+      .spyOn(api, "putWhiteBalance")
+      .mockImplementation(async (id, wb) => ({ devices: { [id]: wb } }));
+    const panel = await openWhiteBalance(d);
+    vi.useFakeTimers();
+
+    const red = screen.getByRole("slider", { name: `Red gain for ${d.name}` });
+    await act(async () => {
+      fireEvent.pointerDown(red, { pointerId: 1, clientX: 40 });
+    });
+    expect(put).not.toHaveBeenCalled();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    // The drag's live value belonged to a panel that is gone: it is never written.
+    expect(put).not.toHaveBeenCalled();
+  });
+});

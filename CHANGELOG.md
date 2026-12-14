@@ -9,6 +9,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Added
 
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
+- The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
 
 ### Changed
 
@@ -20,6 +21,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Outside the tray, the logs key keeps its name "Open logs folder" with "Tray app only" beside it, and tray-only notes are no longer styled as errors. (#733 #735)
 - The Docs key on Help & About is now "Developer docs", because the docs site is developer material. (#748)
 - Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
+- Trying an effect on the lights now says so, instead of calling it a draft. (#731)
+- The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
@@ -33,6 +36,19 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Effect code editor: Save keeps the values set in the Properties panel as the effect's starting values. (#720)
 - Effect code editor: Save now says it plays the effect on every group of the scene, and Save without playing writes the file and leaves the lights as they are. (#720)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
+- Devices: the LED strip preview no longer runs into the LED count beside it on narrow rows. (#715)
+- Devices: the white balance key is called White balance, with a round colour dot and a chevron that says it opens a panel. (#715)
+- Devices: the white balance panel says that a track saves as it moves, and its key is called Close. (#715)
+- Devices: dragging a white balance track changes the lights as it moves, not only when it is released. (#715)
+- Devices: the white balance panel can put white on the lights while you compare, and takes it off when it closes. (#715)
+- Devices: a light row has one direction control, "Runs the other way", instead of a second one inside the LED diagram. (#715)
+- Devices: a light with one LED no longer shows LED-order and direction controls that do nothing. (#715)
+- Devices: the direction switch and the shape keys move as soon as they are pressed, and go back if the change fails. (#739)
+- Devices: renaming a light finishes when you click elsewhere, not only on Enter. (#715)
+- Devices: a device's detail line reads "DRAM · ENE" instead of adapter ids and an index. (#715)
+- Devices: a device that drops off says what to check, and its return is marked "Back just now". (#741)
+- Devices: "Why isn't my device here?" opens the checklist itself. (#748)
+- Devices: the setup flow's last key is called Close. (#733)
 - The colour picker's hex field now shows the format it expects and explains a mistyped colour instead of only turning its border red. (#744 #745)
 - Status marks on Updates, Settings and Help now use a different symbol per state, so they read without colour alone; a failed update is outlined in red. (#728)
 - Settings now shows that changes save automatically, with a brief Saved note when a save lands. (#740)
@@ -55,6 +71,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Warning signs, pattern labels, the failed-file warning and the code editor's text are easier to read in the light theme, and red Delete and Discard words stay readable in the dark theme. Save and the other main buttons are always the same blue instead of taking the colour of the lights, so a red scene no longer makes Save look like a warning. (#726)
 - Buttons, tick boxes, sliders and text fields have a clearer edge in both themes, and the layer being edited carries a blue bar down its side. (#727)
 - The unsaved-changes prompt reads Save, Discard, Keep editing left to right, and the keyboard still opens on Keep editing. (#749)
+- The busy note under the preview no longer talks about a "daemon". (#730)
+- The banner while an effect is on the lights no longer shows a second Save. (#756)
+- Discard in the unsaved-changes prompt stands apart from Save. (#757)
+- The preview status is announced to screen readers. (#729)
+- The code editor remembers whether you last showed or hid the code, at each window size. (#748)
 - The pattern editor's LEDs can be painted from the keyboard: the arrow keys choose an LED and Space paints it. (#724)
 - Gradient stop handles take an easier press without growing on the device. (#725)
 - Holds and fades read as a number and its unit ("500 ms"), like the fields beside them. (#732)
@@ -85,6 +106,19 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - "Check for updates" now shows that it is checking, and whether you are up to date or the server could not be reached, in the menu and the tooltip. (#753)
 - The editor window now opens where you left it, at the size you left it, maximised if you maximised it, and comes back on screen if that monitor is gone. (#753)
 - Starting canvas-rgb as administrator now says to close it and open it normally, instead of explaining the permission model. (#753)
+- The LED strip preview no longer runs into the LED count beside it on narrow rows. (#715)
+- The white balance key is called White balance, with a round colour dot and a chevron that says it opens a panel. (#715)
+- The white balance panel says that a track saves as it moves, and its key is called Close. (#715)
+- Dragging a white balance track changes the lights as it moves, not only when it is released. (#715)
+- The white balance panel can put white on the lights while you compare, and takes it off when it closes. (#715)
+- A light row has one direction control, "Runs the other way", instead of a second one inside the LED diagram. (#715)
+- A light with one LED no longer shows LED-order and direction controls that do nothing. (#715)
+- The direction switch and the shape keys move as soon as they are pressed, and go back if the change fails. (#739)
+- Renaming a light finishes when you click elsewhere, not only on Enter. (#715)
+- A device's detail line reads "DRAM · ENE" instead of adapter ids and an index. (#715)
+- A device that drops off says what to check, and its return is marked "Back just now". (#741)
+- "Why isn't my device here?" opens the checklist itself. (#748)
+- The setup flow's last key is called Close. (#733)
 
 ## [0.21.3] - 2026-12-13
 
