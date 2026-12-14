@@ -227,7 +227,7 @@ describe("PresetStrip", () => {
     expect(screen.getByRole("button", { name: /Delete/ })).toBeTruthy();
   });
 
-  it("Duplicate goes out at once; Delete asks first", async () => {
+  it("Duplicate and Delete both go out at once: no question before the undoable delete", async () => {
     const { h } = mount();
     fireEvent.click(screen.getByRole("button", { name: "Actions for Storm" }));
     fireEvent.click(screen.getByRole("button", { name: /Duplicate/ }));
@@ -235,10 +235,28 @@ describe("PresetStrip", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Actions for Storm" }));
     fireEvent.click(screen.getByRole("button", { name: /^Delete/ }));
-    expect(h.onDelete).not.toHaveBeenCalled();
-    expect(screen.getByText("Delete Storm?")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    // The notification lane offers the eight-second Undo: a question first would be a second
+    // guard on the same action (ER2).
     await waitFor(() => expect(h.onDelete).toHaveBeenCalledWith("Storm"));
+    expect(screen.queryByText("Delete Storm?")).toBeNull();
+  });
+
+  it("keeps a visible name on the save field after a name is typed", () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Save current values as a preset" }));
+    expect(screen.getByText("Preset name")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Preset name"), { target: { value: "Gale" } });
+    // The prompt is an example now; the caption is the name that survives typing.
+    expect(screen.getByText("Preset name")).toBeTruthy();
+  });
+
+  it("names the rename field New name, and keeps it while typing", () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Storm" }));
+    fireEvent.click(screen.getByRole("button", { name: /Rename/ }));
+    expect(screen.getByText("New name")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("New name for Storm"), { target: { value: "Gale" } });
+    expect(screen.getByText("New name")).toBeTruthy();
   });
 
   it("Rename fills the field with the name and sends the new one", async () => {
