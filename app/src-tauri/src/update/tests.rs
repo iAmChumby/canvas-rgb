@@ -150,6 +150,8 @@ struct FakeServer {
     port: u16,
     routes: Arc<Mutex<HashMap<String, Resp>>>,
     hits: Arc<Mutex<HashMap<String, u32>>>,
+    /// Body bytes actually written to a socket, over every connection (#752).
+    sent: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -160,20 +162,21 @@ impl FakeServer {
         let port = listener.local_addr().unwrap().port();
         let routes: Arc<Mutex<HashMap<String, Resp>>> = Arc::default();
         let hits: Arc<Mutex<HashMap<String, u32>>> = Arc::default();
+        let sent = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let (r, h, s) = (routes.clone(), hits.clone(), stop.clone());
+        let (r, h, b, s) = (routes.clone(), hits.clone(), sent.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if s.load(Ordering::SeqCst) {
                     return;
                 }
                 if let Ok(stream) = stream {
-                    let (r, h) = (r.clone(), h.clone());
-                    std::thread::spawn(move || serve(stream, &r, &h));
+                    let (r, h, b) = (r.clone(), h.clone(), b.clone());
+                    std::thread::spawn(move || serve(stream, &r, &h, &b));
                 }
             }
         });
-        FakeServer { port, routes, hits, stop, thread: Some(thread) }
+        FakeServer { port, routes, hits, sent, stop, thread: Some(thread) }
     }
 
     fn url(&self, path: &str) -> String {
@@ -186,6 +189,12 @@ impl FakeServer {
 
     fn hits(&self, path: &str) -> u32 {
         *self.hits.lock().unwrap().get(path).unwrap_or(&0)
+    }
+
+    /// Body bytes the server has managed to write to a socket so far (#752). It rises while a
+    /// client reads and stops when the client goes away and the writes fail.
+    fn sent(&self) -> u64 {
+        self.sent.load(Ordering::SeqCst)
     }
 
     /// Serves a manifest announcing `version` plus the installer at `/setup.exe`.
@@ -221,7 +230,12 @@ impl Drop for FakeServer {
     }
 }
 
-fn serve(mut stream: TcpStream, routes: &Mutex<HashMap<String, Resp>>, hits: &Mutex<HashMap<String, u32>>) {
+fn serve(
+    mut stream: TcpStream,
+    routes: &Mutex<HashMap<String, Resp>>,
+    hits: &Mutex<HashMap<String, u32>>,
+    sent: &AtomicU64,
+) {
     // A connection that never sends a request must not hold this thread for the rest of the run:
     // the read has a deadline, so the thread ends and the test's wait stays short (#242).
     let _ = stream.set_read_timeout(Some(SERVER_READ_DEADLINE));
@@ -251,11 +265,18 @@ fn serve(mut stream: TcpStream, routes: &Mutex<HashMap<String, Resp>>, hits: &Mu
     }
     match resp.chunk {
         None => {
-            let _ = stream.write_all(&resp.body);
+            if stream.write_all(&resp.body).is_ok() {
+                sent.fetch_add(resp.body.len() as u64, Ordering::SeqCst);
+            }
         }
         Some(size) => {
             for piece in resp.body.chunks(size) {
-                let _ = stream.write_all(piece);
+                // Count only what went out: a client that stopped reading makes the write fail,
+                // and the count then stops with it (#752).
+                if stream.write_all(piece).is_err() {
+                    return;
+                }
+                sent.fetch_add(piece.len() as u64, Ordering::SeqCst);
                 let _ = stream.flush();
                 std::thread::sleep(std::time::Duration::from_millis(30));
             }
@@ -1626,9 +1647,53 @@ fn download_progress_is_sent_with_the_real_byte_counts() {
     assert!(last_download < at(&UpdatePhase::Verifying) && at(&UpdatePhase::Verifying) < at(&UpdatePhase::WaitingForUac));
 }
 
-// ---- timeouts and a damaged state file ----
+/// Aborting the download stops the bytes (#752, T6 step 1).
+///
+/// The install task's handle is dropped at its spawn, so nothing can abort it today. This test takes
+/// the [`Update`] the check stored, runs the same `download` the install task runs against the fake
+/// server, aborts that task (what a Cancel would have to do), and watches the server's byte counter.
+/// PASS = the counter stops growing after the abort (one chunk may still be in flight). FAIL = it
+/// keeps growing, or the download finishes.
+#[test]
+fn aborting_the_download_stops_the_bytes() {
+    const CHUNK: usize = 64 * 1024;
+    // 16 MiB, a chunk every 30 ms: about 8 s in all. Longer than this test waits, so an abort that
+    // does nothing shows as a growing counter rather than as a finished download.
+    const PAYLOAD: usize = 16 * 1024 * 1024;
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
+    h.check(true);
+    let update = h.ctl.lock().update.clone().expect("the check stored the release");
+    let task = tauri::async_runtime::spawn(async move {
+        let _ = update.download(|_chunk, _total| {}, || {}).await;
+    });
+    // Let some bytes flow before aborting.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while h.server.sent() < 4 * CHUNK as u64 {
+        assert!(std::time::Instant::now() < deadline, "the fake server sent nothing: {}", h.server.sent());
+        assert!(!task.inner().is_finished(), "the download ended before it could be aborted");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    task.abort();
+    let at_abort = h.server.sent();
+    std::thread::sleep(Duration::from_secs(2));
+    let first = h.server.sent();
+    std::thread::sleep(Duration::from_millis(500));
+    let second = h.server.sent();
+    assert_eq!(
+        first, second,
+        "the counter kept growing after the abort: {at_abort} at the abort, then {first}, then {second}"
+    );
+    assert!(
+        second - at_abort <= CHUNK as u64,
+        "at most one in-flight chunk after the abort: {at_abort} at the abort, {second} after"
+    );
+    assert!(second < PAYLOAD as u64, "the download completed: {second}");
+    eprintln!("bytes written: {at_abort} at the abort, {first} after 2 s, {second} 500 ms later");
+}
 
-/// A server that promises the installer and never sends it.
+// ---- timeouts and a damaged state file ----/// A server that promises the installer and never sends it.
 ///
 /// The download must fail at the deadline the test sets. With the production's fifteen minutes it
 /// would hold the test for a quarter of an hour instead, and a run of the suite that met such a
