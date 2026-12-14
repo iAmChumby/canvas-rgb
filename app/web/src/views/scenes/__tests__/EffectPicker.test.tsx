@@ -486,6 +486,30 @@ describe("the effect picker", () => {
     await waitFor(() => expect(api.stacks.mock.calls.length).toBe(asked + 1));
   });
 
+  it("an HTML choice waits while a stack the scene uses is unread", async () => {
+    patchSnap({ scenes: stacked() });
+    api.scenes.list.mockResolvedValue(stacked());
+    let refuseStacks: (why: unknown) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise((_resolve, refuse) => {
+          refuseStacks = refuse;
+        }),
+    );
+    render(<Harness groupId="g-one" />);
+    const html = await screen.findByRole("button", { name: /Sample/ });
+    // The other group plays a stack whose slots are unread: the scene's total is unknown, so
+    // an HTML choice is not counted from a zero.
+    expect(html.getAttribute("aria-disabled")).toBe("true");
+    expect(within(html).getByText("Checking HTML use")).toBeTruthy();
+    // A row that uses no HTML stays open.
+    expect(screen.getByRole("button", { name: /^Fire/ }).getAttribute("aria-disabled")).toBeNull();
+    // The read fails: the row stays blocked and says the use is unknown.
+    await act(async () => refuseStacks(new Error("The lights service did not answer.")));
+    expect(html.getAttribute("aria-disabled")).toBe("true");
+    expect(within(html).getByText("HTML use unknown")).toBeTruthy();
+  });
+
   it("a group already playing HTML may swap it in an over-limit scene: the count stays the same", async () => {
     // Three HTML groups, which is one over the limit. This group's own HTML is the slot it swaps,
     // so its count does not change: the picker leaves its rows open, and the daemon's refusal on

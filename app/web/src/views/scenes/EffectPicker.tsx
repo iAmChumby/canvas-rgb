@@ -220,6 +220,29 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
     [stacks],
   );
   /**
+   * The scene holds an effect that may be a stack while the stacks are unread: its HTML total
+   * is unknown, not 0. Any id that is not `html:` may be a stack, since a scene may name one by
+   * its bare name.
+   */
+  const htmlUnknown = useMemo(
+    () =>
+      stacks.state !== "ready" &&
+      (scene?.groups.some((g) => g.plays.type === "effect" && !isHtmlEffect(g.plays.effect)) ?? false),
+    [stacks.state, scene],
+  );
+  /**
+   * True when choosing `id` must wait: it bears HTML, and the scene's total (or its own slots)
+   * is not known. A row that uses no HTML never waits.
+   */
+  const waitsForStacks = useCallback(
+    (id: string) => {
+      const stack = isStackEffect(id);
+      if (!isHtmlEffect(id) && !stack) return false;
+      return htmlUnknown || (stack && stackSlotsOf(id) === null);
+    },
+    [htmlUnknown, stackSlotsOf],
+  );
+  /**
    * The HTML runtimes one effect starts: 1 for an `html:` effect, a stack's HTML slots, 0 for a
    * canvas effect. A stack whose slots are not known counts as 0 for the scene's total: what is
    * known, never more. Its own row is the one that waits for the answer.
@@ -336,6 +359,8 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   /** The owner chose: the effect stays, and the change is an ordinary one. */
   const choose = useCallback(
     (target: string) => {
+      // An HTML-bearing row that waits is never chosen: the scene's total may be over the limit.
+      if (target !== OFF && waitsForStacks(target)) return;
       chosen.current = true;
       // The old effect goes back first, so the undo step the choice makes restores what was
       // there before the preview, and not the preview itself.
@@ -352,7 +377,7 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
       }
       onClose();
     },
-    [edit, groupId, onClose, restore],
+    [edit, groupId, onClose, restore, waitsForStacks],
   );
 
   const onHighlight = useCallback(
@@ -458,8 +483,9 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
             <div className={s.pickerRows}>
               {list.map((effect) => {
                 const slots = runtimesOf(effect.id);
-                // A stack row waits for the stacks answer: unknown is not zero.
-                const waiting = isStackEffect(effect.id) && stackSlotsOf(effect.id) === null;
+                // A stack row, or an HTML row of a scene whose total is unknown, waits for the
+                // stacks answer: unknown is not zero.
+                const waiting = waitsForStacks(effect.id);
                 const blocked = waiting || htmlBlocked(effect.id);
                 /** The scene's count with this row chosen, or why it cannot be counted yet. */
                 const why = waiting

@@ -322,6 +322,68 @@ describe("the one-page New group (#751)", () => {
     expect(stackRow.getAttribute("aria-disabled")).toBe("true");
   });
 
+  it("does not preselect or create a stack while its slots are unknown (#804 round 5)", async () => {
+    withEffects([{ id: "stack:big", name: "Big stack" }]);
+    let refuseStacks: (why: unknown) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise((_resolve, refuse) => {
+          refuseStacks = refuse;
+        }),
+    );
+    const { onCreateGroup } = mount({ activeEffectId: "stack:big" });
+    const stackRow = await screen.findByRole("button", { name: /Big stack/ });
+    // The playing stack is not preselected while its slots are unknown...
+    expect(stackRow.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText(/Big stack is skipped, its HTML use is still being checked/)).toBeTruthy();
+    // ...and when the read fails it is skipped as unknown.
+    await act(async () => refuseStacks(new Error("The lights service did not answer.")));
+    expect(screen.getByText(/Big stack is skipped, its HTML use is unknown/)).toBeTruthy();
+    fireEvent.click(row(DEMO_LIGHTS[0]?.light.id ?? ""));
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    await waitFor(() => expect(onCreateGroup).toHaveBeenCalledTimes(1));
+    // Nothing about the stack is written: the page fell back to Off.
+    expect(onCreateGroup).toHaveBeenCalledWith(expect.objectContaining({ plays: { type: "off" } }));
+  });
+
+  it("an HTML choice waits while a stack the scene uses is unread, and Try again asks again (#804 round 5)", async () => {
+    withEffects([{ id: "html:glow", name: "Glow" }]);
+    let refuseStacks: (why: unknown) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise((_resolve, refuse) => {
+          refuseStacks = refuse;
+        }),
+    );
+    const scene: Scene = {
+      id: "gaming",
+      name: "Gaming",
+      rev: 1,
+      groups: [
+        {
+          id: "g-one",
+          name: "One",
+          members: [DEMO_LIGHTS[0]?.light.id ?? ""],
+          plays: { type: "effect", effect: "stack:Twice", props: {} },
+          mode: "flow_across",
+          brightness: 100,
+        },
+      ],
+    };
+    mount({ activeEffectId: "html:glow" }, scene);
+    const glow = await screen.findByRole("button", { name: /Glow/ });
+    // The scene holds a stack whose slots are unread: the total is unknown, so the HTML row waits.
+    expect(glow.getAttribute("aria-disabled")).toBe("true");
+    // The playing effect is skipped while the total is unknown, and the summary says why.
+    expect(screen.getByText(/Glow is skipped, its HTML use is still being checked/)).toBeTruthy();
+    await act(async () => refuseStacks(new Error("The lights service did not answer.")));
+    expect(await screen.findByText(/The HTML use could not be checked/)).toBeTruthy();
+    // Try again asks the route again.
+    const asked = api.stacks.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(api.stacks.mock.calls.length).toBe(asked + 1));
+  });
+
   it("a second Enter while a create is running creates nothing more (#751 round 4)", async () => {
     withEffects([{ id: "ember", name: "Ember" }]);
     let resolveEffect: (v: unknown) => void = () => {};
