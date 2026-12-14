@@ -918,7 +918,7 @@ export function EffectEditor({
         cancelNavigation();
         return;
       }
-      setShowCode(false);
+      setCodeVisible(false);
     },
   });
 
