@@ -9,6 +9,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Added
 
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
+- The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
 
 ### Changed
 
@@ -20,6 +21,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Outside the tray, the logs key keeps its name "Open logs folder" with "Tray app only" beside it, and tray-only notes are no longer styled as errors. (#733 #735)
 - The Docs key on Help & About is now "Developer docs", because the docs site is developer material. (#748)
 - Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
+- There is one Pause lights key, in the top bar; the rail deck's second Pause key is gone. (#739 #756)
+- One fault, one phrase: the engine is "not answering" in the strip and the rail alike. (#731)
+- The rail's help entry reads "Help and About". (#732)
+- The setup notice spells out addressable RGB (ARGB) headers. (#730)
+- Trying an effect on the lights now says so, instead of calling it a draft. (#731)
+- The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
 
@@ -66,6 +73,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Warning signs, pattern labels, the failed-file warning and the code editor's text are easier to read in the light theme, and red Delete and Discard words stay readable in the dark theme. Save and the other main buttons are always the same blue instead of taking the colour of the lights, so a red scene no longer makes Save look like a warning. (#726)
 - Buttons, tick boxes, sliders and text fields have a clearer edge in both themes, and the layer being edited carries a blue bar down its side. (#727)
 - The unsaved-changes prompt reads Save, Discard, Keep editing left to right, and the keyboard still opens on Keep editing. (#749)
+- The busy note under the preview no longer talks about a "daemon". (#730)
+- The banner while an effect is on the lights no longer shows a second Save. (#756)
+- Discard in the unsaved-changes prompt stands apart from Save. (#757)
+- The preview status is announced to screen readers. (#729)
+- The code editor remembers whether you last showed or hid the code, at each window size. (#748)
 - The pattern editor's LEDs can be painted from the keyboard: the arrow keys choose an LED and Space paints it. (#724)
 - Gradient stop handles take an easier press without growing on the device. (#725)
 - Holds and fades read as a number and its unit ("500 ms"), like the fields beside them. (#732)
@@ -87,6 +99,13 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The fans list keeps each header's mode word ("Curve", "Fixed", "BIOS") beside its dot at every width, instead of leaving three identical coloured dots. (#728)
 - Peripheral sliders got a wider track to drag, and each layer's reorder grip is a proper target instead of a 20px strip. (#725)
 - A resizable strip's LED range (for example "30 LEDs · 0–120") no longer clips behind the Balance button at 1440px. (#715)
+- The window title now names the page you are on, such as "Scenes — canvas-rgb". (#749)
+- The "not answering" page says canvas-rgb's background service stopped, with no address to decode. (#730)
+- Status words say "background service" instead of naming a part of the app nobody sees. (#730)
+- A device that is not connected now shows in the top status mark instead of "all connected". (#741)
+- The page you open is sketched in place while the app first answers, instead of a blank window. (#734)
+- When SignalRGB is running, the notice says to close it and offers Check again. (#735)
+- Searching the command palette and finding nothing now repeats your search and offers Clear search. (#747)
 - The Effects page's empty library now has an Import an effect button, not only a sentence about importing. (#747)
 - A search or filter that matches nothing now says what is on and offers one key to clear it, and the title keeps the library's count. (#747)
 - The effect count says "1 effect" instead of "1 effects". (#732)

@@ -79,11 +79,11 @@ async function replaceSource(text: string) {
 }
 
 describe("the effect editor", () => {
-  it("opens the effect's source in the code pane and closes with Done", async () => {
+  it("opens the effect's source in the code pane and closes with Close", async () => {
     await mount();
     expect(await source()).toContain("<title>Sample HTML</title>");
     expect(screen.getAllByText("fixture-sample.html").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByTestId("effect-editor")).toBeNull();
     expect(await screen.findByRole("button", { name: "Edit code" })).toBeTruthy();
   });
@@ -91,11 +91,11 @@ describe("the effect editor", () => {
   it("asks Save or Discard before leaving unsaved edits", async () => {
     await mount();
     await replaceSource(`${await source()}\n<!-- an edit that was not saved -->\n`);
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     expect(screen.getByTestId("effect-editor")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
     expect(screen.queryByTestId("effect-editor")).toBeNull();
   });

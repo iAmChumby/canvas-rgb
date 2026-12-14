@@ -75,7 +75,7 @@ describe("a source that cannot be read", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit code" }));
     await screen.findByTestId("effect-code");
     expect(screen.getByRole("heading", { name: "Ink Drop" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull());
   });
 

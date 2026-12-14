@@ -48,6 +48,19 @@ describe("the words on the page", () => {
     const page = container.textContent ?? "";
     expect(page).toMatch(/canvas-rgb/);
     expect(page).not.toMatch(/daemon/i);
+    // #730: the lead names what stopped in plain words, with no loopback address.
+    expect(page).toContain("background service is not answering");
+    expect(page).not.toContain("127.0.0.1");
+  });
+
+  it("gives the SignalRGB notice the step and the key (#735)", () => {
+    patchSnap({
+      status: { ...status, service: "connected", service_down_ms: null, conflicts: [{ kind: "signal_rgb", process: true, service: false }] } as Status,
+    });
+    render(<StandingNotices />);
+    const banner = screen.getByText(/Close SignalRGB/);
+    expect(banner.textContent).toContain("right-click its icon by the clock, then Exit");
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
   });
 
   it("says canvas-rgb, not the daemon, when the fan service is away", () => {
