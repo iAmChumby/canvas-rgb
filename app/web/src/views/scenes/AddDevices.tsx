@@ -6,11 +6,16 @@
 // before moving it. Every light that is flashing is remembered, so each one stops when the
 // pointer leaves it or it loses the focus, and all of them stop when the list closes.
 //
+// Picking is multi-select (#751): a row is a key that toggles, with a live count of what is
+// picked. Nothing is written until the confirm key is pressed. Inside an existing group the
+// list owns its picks and its confirm ("Add N devices"); on the one-page New group the caller
+// owns the picks, so Create can read them beside the name and the effect.
+//
 // The list is a step of the open group, not a popover over it: the lights are many, and a step
 // has room for all of them and for the headings that say where they are now.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Trash } from "@phosphor-icons/react";
+import { Check, Plus, Trash } from "@phosphor-icons/react";
 import { api } from "@/lib/endpoints";
 import { Button, IconButton } from "@/components/Button";
 import { notify } from "@/components/Notify";
@@ -23,6 +28,7 @@ import type { LightView } from "@/proto/LightView";
 import type { Scene } from "@/proto/Scene";
 import type { UseScene } from "@/views/scenes/useScene";
 import s from "@/views/scenes/scenes.module.css";
+import n from "@/views/scenes/addDevices.module.css";
 
 export interface AddDevicesProps {
   /** The group the light goes into, or "new" when the owner is making one. */
@@ -30,10 +36,15 @@ export interface AddDevicesProps {
   /** Every light the editor knows. */
   lights: LightView[];
   use: UseScene;
-  /** The list closed. */
+  /** The list closed, or its Cancel pressed: nothing picked is applied by closing. */
   onClose: () => void;
-  /** A light was picked. For a new group the caller makes the group. */
-  onPicked?: (lightId: string) => void;
+  /**
+   * The caller's own picks, for a new group: the rows toggle through `onToggleLight` and the
+   * caller confirms (its Create key), so this list draws no confirm row of its own.
+   */
+  selected?: string[];
+  /** Toggles one pick: the caller owns the selection. Absent inside an existing group. */
+  onToggleLight?: (lightId: string) => void;
   /** A group was left with no devices: the page says so and offers the Undo. */
   onEmptied?: (names: string[]) => void;
 }
@@ -54,7 +65,7 @@ export function flash(lightId: string, stop: boolean): void {
   });
 }
 
-export function AddDevices({ groupId, lights, use, onClose, onPicked, onEmptied }: AddDevicesProps) {
+export function AddDevices({ groupId, lights, use, onClose, selected: picked, onToggleLight, onEmptied }: AddDevicesProps) {
   const { edit } = use;
   const scene = use.scene;
   /** The lights that are flashing now: each one stops on its own, and all of them on close. */
@@ -111,24 +122,46 @@ export function AddDevices({ groupId, lights, use, onClose, onPicked, onEmptied 
     }
   }, []);
 
-  /** The light goes into this group; the group it was in lets it go, and goes if it is left empty. */
-  const take = useCallback(
+  /**
+   * The picks: the caller's when controlled (a new group), this list's own otherwise. A pick
+   * writes nothing; only the confirm in an existing group, or the caller's Create, applies.
+   */
+  const [ownPicks, setOwnPicks] = useState<string[]>([]);
+  const selected = picked ?? ownPicks;
+
+  /** Toggles one device in or out of the picks. */
+  const toggle = useCallback(
     (id: string) => {
-      if (groupId === "new") {
-        onPicked?.(id);
+      if (onToggleLight) {
+        onToggleLight(id);
         return;
       }
-      let emptied: string[] = [];
-      edit((draft) => {
-        emptied = moveLight(draft, id, groupId);
-        const g = draft.groups.find((x) => x.id === groupId);
-        if (g && !g.members.includes(id)) g.members.push(id);
-      }, "Move a device into the group");
-      if (emptied.length > 0) onEmptied?.(emptied);
-      onClose();
+      setOwnPicks((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
     },
-    [edit, groupId, onClose, onEmptied, onPicked],
+    [onToggleLight],
   );
+
+  /**
+   * Every picked light goes into this group in one change; the group a light was in lets it go,
+   * and goes if it is left empty. Nothing here runs until the confirm key is pressed (#751).
+   */
+  const confirm = useCallback(() => {
+    if (groupId === "new" || selected.length === 0) return;
+    const ids = [...selected];
+    const emptied: string[] = [];
+    edit((draft) => {
+      for (const id of ids) emptied.push(...moveLight(draft, id, groupId));
+      const g = draft.groups.find((x) => x.id === groupId);
+      if (g) {
+        for (const id of ids) {
+          if (!g.members.includes(id)) g.members.push(id);
+        }
+      }
+    }, ids.length === 1 ? "Move a device into the group" : "Move devices into the group");
+    const gone = [...new Set(emptied)];
+    if (gone.length > 0) onEmptied?.(gone);
+    onClose();
+  }, [edit, groupId, onClose, onEmptied, selected]);
 
   const mine = lights.filter((l) => groupOf(scene, l.light.id)?.id === groupId);
   const others = lights.filter((l) => {
@@ -137,21 +170,31 @@ export function AddDevices({ groupId, lights, use, onClose, onPicked, onEmptied 
   });
   const free = lights.filter((l) => groupOf(scene, l.light.id) === null);
 
-  const row = (light: LightView, where: string, mineRow: boolean) => (
+  const row = (light: LightView, where: string, mineRow: boolean) => {
+    const isPicked = !mineRow && selected.includes(light.light.id);
+    // What the press will do, in words at rest (#751): a device in another group moves here, a
+    // free one is simply added. The word the section heading already says ("In X") is kept as
+    // the where line beside it.
+    const action = isPicked ? "Added" : where === "Unassigned" ? "Add" : "Move here";
+    return (
     <li className={s.addRow} key={light.light.id} data-mine={mineRow ? "true" : undefined}>
       <div className={s.addRowLine}>
         <div className={s.addPickWrap}>
           <button
             type="button"
-            className={s.addPick}
+            className={`${s.addPick} ${n.pick}`}
             data-light={light.light.id}
             disabled={mineRow}
+            aria-pressed={mineRow ? undefined : isPicked}
             onPointerEnter={() => onEnter(light.light.id)}
             onPointerLeave={() => onLeave(light.light.id)}
             onFocus={() => onEnter(light.light.id)}
             onBlur={() => onLeave(light.light.id)}
-            onClick={() => take(light.light.id)}
+            onClick={() => toggle(light.light.id)}
           >
+            <span className={n.keyBox} aria-hidden="true">
+              {mineRow || isPicked ? <Check size={15} weight="bold" /> : <Plus size={15} weight="bold" />}
+            </span>
             <span className={s.addName}>
               <span className="one-line">{light.label}</span>
               <span className={`${s.addMeta} fig`}>
@@ -160,7 +203,10 @@ export function AddDevices({ groupId, lights, use, onClose, onPicked, onEmptied 
                 {light.connected ? "" : " · not connected"}
               </span>
             </span>
-            <span className={s.addWhere}>{where}</span>
+            <span className={n.rowEnd}>
+              <span className={s.addWhere}>{where}</span>
+              {!mineRow && <span className={n.action}>{action}</span>}
+            </span>
           </button>
         </div>
         {/* The daemon deletes only lights on a device it never drives. A driven device that is
@@ -199,10 +245,33 @@ export function AddDevices({ groupId, lights, use, onClose, onPicked, onEmptied 
         </div>
       )}
     </li>
-  );
+    );
+  };
 
+  // The order a person placing a light wants (#751): the unassigned and newly plugged-in
+  // devices first, then the ones another group holds, and this group's own devices last.
   return (
     <div className={s.addList} data-testid="add-devices">
+      <section className={s.addSection} aria-label="Unassigned devices">
+        <h3 className={s.pickerHeading}>Unassigned devices</h3>
+        <ul className={s.addRows}>
+          {free.length === 0 ? (
+            <li className={s.addEmpty}>Every device is in a group.</li>
+          ) : (
+            free.map((l) => row(l, "Unassigned", false))
+          )}
+        </ul>
+      </section>
+      <section className={s.addSection} aria-label="In other groups">
+        <h3 className={s.pickerHeading}>In other groups</h3>
+        <ul className={s.addRows}>
+          {others.length === 0 ? (
+            <li className={s.addEmpty}>Every other device is unassigned.</li>
+          ) : (
+            others.map((l) => row(l, `In ${groupOf(scene, l.light.id)?.name ?? ""}`, false))
+          )}
+        </ul>
+      </section>
       {groupId !== "new" && (
         <section className={s.addSection} aria-label="In this group">
           <h3 className={s.pickerHeading}>In this group</h3>
@@ -215,26 +284,28 @@ export function AddDevices({ groupId, lights, use, onClose, onPicked, onEmptied 
           </ul>
         </section>
       )}
-      <section className={s.addSection} aria-label="In other groups">
-        <h3 className={s.pickerHeading}>In other groups</h3>
-        <ul className={s.addRows}>
-          {others.length === 0 ? (
-            <li className={s.addEmpty}>Every other device is unassigned.</li>
-          ) : (
-            others.map((l) => row(l, `In ${groupOf(scene, l.light.id)?.name ?? ""}`, false))
-          )}
-        </ul>
-      </section>
-      <section className={s.addSection} aria-label="Unassigned devices">
-        <h3 className={s.pickerHeading}>Unassigned devices</h3>
-        <ul className={s.addRows}>
-          {free.length === 0 ? (
-            <li className={s.addEmpty}>Every device is in a group.</li>
-          ) : (
-            free.map((l) => row(l, "Unassigned", false))
-          )}
-        </ul>
-      </section>
+      {/* Inside an existing group this list confirms its own picks. On the New group page the
+          caller owns the picks and its Create key confirms them, so no second confirm row. */}
+      {!onToggleLight && (
+        <div className={n.footer}>
+          <span className={n.count} aria-live="polite">
+            {selected.length === 0
+              ? "No devices selected"
+              : `${selected.length} selected`}
+          </span>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={selected.length === 0}
+            onClick={confirm}
+          >
+            {selected.length === 1 ? "Add 1 device" : `Add ${selected.length} devices`}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

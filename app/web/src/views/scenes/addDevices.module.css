@@ -1,0 +1,86 @@
+/* The device picker's rows as keys (#751): a control the eye can find at rest, not a plain
+   list row. The resting face is the hardware look the other keys use: a raised face, a drawn
+   edge and a radius, with a leading mark box and the action word at the right. These rules
+   compound the shared row class from scenes.module.css, so they win over it at any order. */
+
+.pick.addPick {
+  padding: var(--s2);
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.pick.addPick:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.pick.addPick[aria-pressed="true"] {
+  background: var(--live-soft);
+  border-color: var(--a1);
+}
+
+/* The mark at the row's head: a plus while the device is unpicked, a tick once it is. The box
+   keeps its size either way, so picking a device moves nothing. */
+.keyBox {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--sunk);
+  color: var(--dim);
+}
+
+.pick[aria-pressed="true"] .keyBox {
+  border-color: var(--a1);
+  background: var(--a1);
+  color: var(--on-accent);
+}
+
+.pick:disabled .keyBox {
+  color: var(--mute);
+}
+
+/* Where the device is now, then what the press will do. The action word keeps a fixed room, so
+   "Add", "Move here" and "Added" never shift the row. */
+.rowEnd {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s3);
+  margin-left: auto;
+}
+
+.action {
+  min-width: 64px;
+  color: var(--dim);
+  font-size: var(--t14);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pick[aria-pressed="true"] .action {
+  color: var(--ink);
+}
+
+/* The confirm row under an existing group's picker: the live count, then Cancel and the
+   primary key that adds every picked device in one change (#751). */
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.count {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--mute);
+  font-size: var(--t14);
+}
