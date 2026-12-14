@@ -16,6 +16,7 @@ import { Popover } from "@/components/Popover";
 import { Highlighted, matchEffect } from "@/components/Search";
 import { Thumb } from "@/components/Thumb";
 import { useFocusTrap } from "@/components/useFocusTrap";
+import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { SkeletonLines } from "@/components/Skeleton";
 import { retryEffects, useSnap } from "@/lib/store";
@@ -47,6 +48,8 @@ export function NameStackDialog({
   // hook leaves a child's own focus alone), Tab stays inside, Escape closes from any control,
   // not only the field, and closing gives the keyboard back to Save.
   useFocusTrap({ panelRef: panel, onEscape });
+  // Its own keys answer only while its dialog is the open surface (#723).
+  useAccessKeys(panel);
   return (
     <div className="rd-scrim" role="presentation">
       <div
@@ -86,10 +89,10 @@ export function NameStackDialog({
           <ErrorState compact id="stack-name-error" error={namingError} />
         )}
         <div className="rd-picker-foot">
-          <Button variant="primary" accessKey="s" aria-keyshortcuts="Alt+S" onClick={onEnter}>
+          <Button variant="primary" data-access-key="s" aria-keyshortcuts="Alt+S" onClick={onEnter}>
             {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
           </Button>
-          <Button variant="ghost" accessKey="c" aria-keyshortcuts="Alt+C" onClick={onCancel}>
+          <Button variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onCancel}>
             {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
           </Button>
         </div>

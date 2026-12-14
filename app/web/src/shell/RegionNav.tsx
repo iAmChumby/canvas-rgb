@@ -47,9 +47,9 @@ export function useRegionCycle(): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "F6" || event.altKey || event.ctrlKey || event.metaKey) return;
-      // A modal dialog owns the keyboard while it is open (#722): F6 does not travel behind it.
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('[aria-modal="true"]')) return;
+      // A modal dialog owns the keyboard while it is open (#722): F6 does not travel behind it,
+      // wherever the focus happens to be, so any open aria-modal stops the cycle.
+      if (document.querySelector('[aria-modal="true"]') !== null) return;
       const regions = regionsOnPage();
       if (regions.length === 0) return;
       event.preventDefault();

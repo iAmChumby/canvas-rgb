@@ -24,8 +24,8 @@ const mount = () =>
 describe("the name dialog's access keys (#723)", () => {
   it("binds Save to Alt+S and Cancel to Alt+C", () => {
     mount();
-    expect(screen.getByRole("button", { name: "Save" }).getAttribute("accesskey")).toBe("s");
-    expect(screen.getByRole("button", { name: "Cancel" }).getAttribute("accesskey")).toBe("c");
+    expect(screen.getByRole("button", { name: "Save" }).getAttribute("data-access-key")).toBe("s");
+    expect(screen.getByRole("button", { name: "Cancel" }).getAttribute("data-access-key")).toBe("c");
   });
 
   it("underlines the letters only while Alt is held", () => {

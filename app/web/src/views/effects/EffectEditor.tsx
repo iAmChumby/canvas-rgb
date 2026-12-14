@@ -259,13 +259,16 @@ export function EffectEditor({
   // without asking: the prompt is for somebody else's file.
   const written = useRef<string | null>(null);
   const previewRef = useRef<(retried?: boolean) => Promise<void>>(async () => {});
-  // Alt+letter access keys (#723, AK-25): the letters underline while Alt is held, and each
-  // surface answers only its own keys, so two surfaces may share a letter.
+  // Alt+letter access keys (#723, AK-25): the letters underline while Alt is held. Each
+  // surface owns its own keys, and only the open one answers: a prompt over the toolbar stops
+  // the toolbar's keys.
   const alt = useAltHeld();
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const leaveRef = useRef<HTMLDivElement>(null);
   const clashRef = useRef<HTMLDivElement>(null);
-  useAccessKeys(leaveRef);
-  useAccessKeys(clashRef);
+  useAccessKeys(toolbarRef, { enabled: !leaving && clash === null });
+  useAccessKeys(leaveRef, { enabled: leaving });
+  useAccessKeys(clashRef, { enabled: clash !== null });
 
   useEffect(() => {
     sourceRef.current = source;
@@ -890,7 +893,7 @@ export function EffectEditor({
 
   const codePane = (
     <div className="eff-code" data-testid="code-panel">
-      <div className="eff-code-head">
+      <div className="eff-code-head" ref={toolbarRef}>
         {narrow && (
           <IconButton
             label="Back to the effect"
@@ -907,7 +910,7 @@ export function EffectEditor({
             variant="ghost"
             icon={<ArrowCounterClockwise size={14} />}
             disabled={!dirty || saving}
-            accessKey="r"
+            data-access-key="r"
             aria-keyshortcuts="Alt+R"
             onClick={revert}
           >
@@ -920,7 +923,7 @@ export function EffectEditor({
               variant={leaving || running ? "default" : "primary"}
               disabled={!canSave}
               title={saveScope}
-              accessKey="s"
+              data-access-key="s"
               aria-keyshortcuts="Alt+S"
               onClick={() => void save()}
             >
@@ -993,7 +996,7 @@ export function EffectEditor({
           size="sm"
           variant="primary"
           busy={saving}
-          accessKey="s"
+          data-access-key="s"
           aria-keyshortcuts="Alt+S"
           onClick={() => void save()}
         >
@@ -1004,7 +1007,7 @@ export function EffectEditor({
           variant="danger"
           className={styles.discardKey}
           disabled={saving}
-          accessKey="d"
+          data-access-key="d"
           aria-keyshortcuts="Alt+D"
           onClick={() => {
             // The draft is given up with the editor: no copy stays behind to offer back.
@@ -1020,7 +1023,7 @@ export function EffectEditor({
         <Button
           size="sm"
           variant="ghost"
-          accessKey="k"
+          data-access-key="k"
           aria-keyshortcuts="Alt+K"
           onClick={() => {
             setLeaving(false);
@@ -1287,7 +1290,7 @@ export function EffectEditor({
                     size="sm"
                     variant="primary"
                     busy={saving}
-                    accessKey="r"
+                    data-access-key="r"
                     aria-keyshortcuts="Alt+R"
                     onClick={() => void save(true, clashPlay.current, clashFileName)}
                   >
@@ -1296,7 +1299,7 @@ export function EffectEditor({
                   <Button
                     size="sm"
                     variant="ghost"
-                    accessKey="c"
+                    data-access-key="c"
                     aria-keyshortcuts="Alt+C"
                     onClick={() => setClash(null)}
                   >

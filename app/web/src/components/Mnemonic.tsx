@@ -1,6 +1,6 @@
 /**
  * A label's access-key letter, underlined while Alt is held (#723, AK-25). The letter is the
- * one the control's `accessKey` names; without Alt the label is plain.
+ * one the control's `data-access-key` names; without Alt the label is plain.
  */
 export function Mnemonic({ text, letter }: { text: string; letter: string }) {
   const at = text.toLowerCase().indexOf(letter.toLowerCase());

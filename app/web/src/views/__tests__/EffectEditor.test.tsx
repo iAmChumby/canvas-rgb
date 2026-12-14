@@ -110,6 +110,24 @@ describe("the effect editor", () => {
     expect(screen.queryByTestId("effect-editor")).toBeNull();
   });
 
+  it("Alt+R does not revert behind the unsaved prompt, and Alt+D still discards (#723)", async () => {
+    await mount();
+    await replaceSource(`${await source()}\n<!-- an edit that was not saved -->\n`);
+    const edited = await source();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    fireEvent.keyDown(window, { key: "Alt" });
+    fireEvent.keyDown(window, { key: "r", altKey: true });
+    // No native access key is left for the browser to fire behind the prompt.
+    expect(document.querySelector("[accesskey]")).toBeNull();
+    // The prompt is still asking, and the code is still the edited code: the toolbar's Revert
+    // behind it did not run.
+    expect(screen.getByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(await source()).toBe(edited);
+    fireEvent.keyDown(window, { key: "d", altKey: true });
+    expect(screen.queryByTestId("effect-editor")).toBeNull();
+  });
+
   it("marks the daemon's error line in the gutter and its list", async () => {
     await mount();
     // The demo's source-error throws inside the draw callback; the preview answers with the

@@ -75,6 +75,28 @@ describe("F6 region cycling (#723)", () => {
     expect(document.activeElement).toBe(save);
   });
 
+  it("does nothing while a modal is in the document, wherever the focus is", () => {
+    render(
+      <>
+        <RegionNav />
+        <nav className="rail" aria-label="Pages">
+          <a href="/effects/">Effects</a>
+        </nav>
+        <div data-f6-region="gallery" role="region" aria-label="Effects gallery" tabIndex={-1}>
+          <button>Tile</button>
+        </div>
+        <div role="dialog" aria-modal="true" aria-label="A prompt">
+          <button>Save</button>
+        </div>
+      </>,
+    );
+    // The focus is outside the modal, and F6 still does not move it behind the modal.
+    const gallery = screen.getByRole("region", { name: "Effects gallery" });
+    gallery.focus();
+    fireEvent.keyDown(gallery, { key: "F6" });
+    expect(document.activeElement).toBe(gallery);
+  });
+
   it("skips a pane behind an inert layer", () => {
     const { container } = render(
       <>

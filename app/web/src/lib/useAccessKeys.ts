@@ -3,23 +3,30 @@
 import { useEffect, type RefObject } from "react";
 
 /**
- * Alt+letter runs a control inside one surface (#723, AK-25). The browser does the same for an
- * `accessKey` of its own, but its own menus may take the chord first (Alt+F, Alt+D), and a test
- * cannot press a browser's key. This answers the chord for the surface's own controls, so the
- * desktop app, the browser demo and the tests behave the same, and two surfaces may share a
- * letter: only the open surface's root is searched.
+ * Alt+letter runs a control inside one surface (#723, AK-25). The page owns the chord: the
+ * controls carry `data-access-key` (and `aria-keyshortcuts` for what a reader says), never a
+ * native `accessKey`, so the browser cannot fire one behind an open prompt and the hook cannot
+ * double-fire with it.
+ *
+ * Only the surface that is open answers: a surface passes `enabled: false` while a prompt over
+ * it is up. When the open surface has the letter the chord is `preventDefault()`ed; when it
+ * has not, nothing happens. Two surfaces may share a letter, because only one is enabled.
  */
-export function useAccessKeys(rootRef: RefObject<HTMLElement | null>): void {
+export function useAccessKeys(
+  rootRef: RefObject<HTMLElement | null>,
+  { enabled = true }: { enabled?: boolean } = {},
+): void {
   useEffect(() => {
+    if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key.length !== 1) return;
       const root = rootRef.current;
       if (!root) return;
       const letter = event.key.toLowerCase();
-      const target = Array.from(root.querySelectorAll<HTMLElement>("[accesskey]")).find(
+      const target = Array.from(root.querySelectorAll<HTMLElement>("[data-access-key]")).find(
         (el) =>
-          el.getAttribute("accesskey")?.toLowerCase() === letter &&
+          el.getAttribute("data-access-key")?.toLowerCase() === letter &&
           !(el as HTMLButtonElement).disabled,
       );
       if (!target) return;
@@ -28,5 +35,5 @@ export function useAccessKeys(rootRef: RefObject<HTMLElement | null>): void {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rootRef]);
+  }, [enabled, rootRef]);
 }

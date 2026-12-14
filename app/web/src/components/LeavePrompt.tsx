@@ -69,7 +69,7 @@ export function LeavePrompt({
             size="sm"
             variant="primary"
             busy={saveState === "saving"}
-            accessKey="s"
+            data-access-key="s"
             aria-keyshortcuts="Alt+S"
             onClick={onSave}
           >
@@ -79,7 +79,7 @@ export function LeavePrompt({
             size="sm"
             variant="danger"
             disabled={saveState === "saving"}
-            accessKey="d"
+            data-access-key="d"
             aria-keyshortcuts="Alt+D"
             onClick={onDiscard}
           >
@@ -89,7 +89,7 @@ export function LeavePrompt({
             size="sm"
             variant="ghost"
             ref={keepRef}
-            accessKey="k"
+            data-access-key="k"
             aria-keyshortcuts="Alt+K"
             onClick={onKeepEditing}
           >
