@@ -168,7 +168,11 @@ function UpdateCard({ u, avail }: { u: UpdateState; avail: NonNullable<UpdateSta
   };
 
   const stopped =
-    stoppedFor !== null && stoppedFor === avail.version && u.phase.kind === "available"
+    // A skipped version is no longer on offer, so the line would say something false.
+    stoppedFor !== null &&
+    stoppedFor === avail.version &&
+    u.phase.kind === "available" &&
+    u.skipped_version !== avail.version
       ? stoppedLine(stoppedFor)
       : null;
 

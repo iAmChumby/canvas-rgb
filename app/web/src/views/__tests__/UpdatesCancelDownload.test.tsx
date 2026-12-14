@@ -101,4 +101,17 @@ describe("Cancel download", () => {
     await waitFor(() => expect(statusLine()).not.toContain("Download stopped."));
     expect(invoke).toHaveBeenCalledWith("update_install", undefined);
   });
+
+  it("drops the stopped line once the version is skipped: it is no longer on offer", async () => {
+    const invoke = vi.fn(async (cmd: string) => (cmd === "update_cancel" ? stopped() : null));
+    host(invoke);
+    patchSnap({ update: downloading() });
+    render(<UpdatesView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel download" }));
+    });
+    await waitFor(() => expect(statusLine()).toContain("Download stopped."));
+    act(() => patchSnap({ update: state({ skipped_version: OFFERED }) }));
+    await waitFor(() => expect(statusLine()).not.toContain("Download stopped."));
+  });
 });
