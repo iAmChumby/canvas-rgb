@@ -11,7 +11,8 @@ import { BLACK_HEX, isHex } from "@/lib/color";
  * beside it.
  *
  * `onChange` runs while the colour is being chosen; `onCommit` runs when the picker closes,
- * with the colour that was chosen.
+ * with the colour that was chosen. Escape backs out instead: it commits nothing and puts the
+ * colour back to the one the picker opened with (#719).
  */
 export function ColorField({
   value,
@@ -34,6 +35,10 @@ export function ColorField({
   const swatchRef = useRef<HTMLButtonElement>(null);
   const lastRef = useRef(hex);
   const escapedRef = useRef(false);
+  // The colour when the picker opened: Escape puts it back (#719).
+  const openedRef = useRef(hex);
+  // Where the picker is: open, closed with its colour committed, or closed by Escape.
+  const phaseRef = useRef<"open" | "committed" | "backed-out">("committed");
 
   // The wipe (issue #187, rule 9): `base` is the colour beneath the swatch, and a wipe overlay
   // carries the incoming colour over it. The reveal belongs to a change that lands once (#369):
@@ -79,14 +84,33 @@ export function ColorField({
     if (escapedRef.current) {
       escapedRef.current = false;
       swatchRef.current?.focus();
+      // Escape backs out (#719): nothing is committed, and the colour goes back to what it
+      // was when the picker opened, so no caller keeps the half-picked one. Moving the focus
+      // above blurs the hex field, which lands a typed hex as a change of its own, so the
+      // colour is put back after it, through `change`, which keeps the swatch in step.
+      if (lastRef.current !== openedRef.current) change(openedRef.current, "continuous");
+      // The picker still sends a drag value that was waiting for its frame when it goes away:
+      // after a back-out that value is dropped, not handed to the caller.
+      phaseRef.current = "backed-out";
+      return;
     }
+    // A hex that was typed but not entered lands when its field loses the focus. A press
+    // outside closes the picker before the focus moves, so the field is blurred here first:
+    // the commit below then carries what was typed.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.classList.contains("picker-hex")) focused.blur();
+    phaseRef.current = "committed";
     onCommit?.(lastRef.current);
   };
 
   // The picker says how each value was made. A change that lands once reveals; a value of a
   // stream shows at once and mounts no overlay, so nothing replays (#369).
   const change = (next: string, mode: ColorChangeMode) => {
+    // A value that arrives after an Escape back-out belongs to the pick that was dropped.
+    if (phaseRef.current === "backed-out") return;
     const target = next.toLowerCase();
+    // Kept here as well as in the effect: a close in the same event must see this change.
+    lastRef.current = target;
     setWipe((w) => {
       if (target === w.lastHex) return w;
       if (mode === "continuous" || motionOffNow() || target === w.base) {
@@ -96,6 +120,9 @@ export function ColorField({
       return { ...w, target, wiping: true, wipeId: w.wipeId + 1, lastHex: target };
     });
     onChange(next);
+    // A drag value that was still waiting for its frame when the picker closed lands after
+    // the commit: it is the colour last chosen, so it is committed too.
+    if (phaseRef.current === "committed") onCommit?.(target);
   };
 
   return (
@@ -109,7 +136,16 @@ export function ColorField({
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => (open ? close() : setOpen(true))}
+        onClick={() => {
+          if (open) {
+            close();
+          } else {
+            openedRef.current = hex;
+            escapedRef.current = false;
+            phaseRef.current = "open";
+            setOpen(true);
+          }
+        }}
       >
         {/* The new colour wipes in over the old one (issue #187, rule 9): the
             overlay is keyed by the wipe generation, so a change replays the
