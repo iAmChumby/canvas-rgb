@@ -76,25 +76,28 @@ function twoColumns(tiles: HTMLElement[]) {
   });
 }
 
+const EFFECTS = () => [effect("rain", "Rain"), effect("snow", "Snow"), effect("waves", "Waves"), effect("heat", "Heat")];
+
 function library(over: { layers?: StackLayer[] } = {}) {
   const onAdd = vi.fn();
   const onLiftKey = vi.fn();
   const onWriteCode = vi.fn();
-  const view = render(
+  const tree = (layers: StackLayer[]) => (
     <Library
       mode="rail"
-      effects={[effect("rain", "Rain"), effect("snow", "Snow"), effect("waves", "Waves"), effect("heat", "Heat")]}
-      layers={over.layers ?? []}
+      effects={EFFECTS()}
+      layers={layers}
       problem={null}
       onAdd={onAdd}
       onLiftStart={vi.fn()}
       onLiftKey={onLiftKey}
       onWriteCode={onWriteCode}
-    />,
+    />
   );
-  const tiles = [...view.container.querySelectorAll<HTMLButtonElement>(".rd-library-tile")];
-  twoColumns(tiles);
-  return { ...view, tiles, onAdd, onLiftKey, onWriteCode };
+  const view = render(tree(over.layers ?? []));
+  const tiles = () => [...view.container.querySelectorAll<HTMLButtonElement>(".rd-library-tile")];
+  twoColumns(tiles());
+  return { ...view, tiles: tiles(), tilesNow: tiles, tree, onAdd, onLiftKey, onWriteCode };
 }
 
 describe("the library tiles are one Tab stop (#723)", () => {
@@ -153,5 +156,36 @@ describe("the library tiles are one Tab stop (#723)", () => {
   it("search still names the scope (#746)", () => {
     library();
     expect(screen.getByRole("searchbox").getAttribute("placeholder")).toBe("Search effects");
+  });
+
+  it("keeps its one stop when the search narrows the grid under the keyboard", () => {
+    const { tiles, tilesNow } = library();
+    act(() => tiles[0]!.focus());
+    fireEvent.keyDown(tiles[0]!, { key: "End" });
+    expect(document.activeElement).toBe(tiles[4]);
+    // Narrow the grid to one matching effect (plus the code tile) while the stop is on the
+    // last tile: exactly one rendered tile must hold Tab's stop, and Tab must reach it.
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Rain" } });
+    const now = tilesNow();
+    expect(now).toHaveLength(2);
+    const stops = now.filter((t) => t.tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    act(() => stops[0]!.focus());
+    fireEvent.keyDown(stops[0]!, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(now.find((t) => t !== stops[0]));
+  });
+
+  it("keeps its one stop on the code tile when the stack fills under the keyboard", () => {
+    const { tiles, tilesNow, tree, rerender } = library();
+    act(() => tiles[0]!.focus());
+    fireEvent.keyDown(tiles[0]!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tiles[1]);
+    // The stack fills: every effect tile refuses now, and only the code tile can hold the stop.
+    rerender(tree(["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"].map(layer)));
+    const now = tilesNow();
+    const stops = now.filter((t) => t.tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]!.textContent).toContain("New HTML effect");
+    for (const t of now.slice(0, 4)) expect(t.tabIndex).toBe(-1);
   });
 });

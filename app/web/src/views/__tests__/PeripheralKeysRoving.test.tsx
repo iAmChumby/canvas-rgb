@@ -149,27 +149,77 @@ describe("the device keys are one Tab stop (#723)", () => {
   });
 });
 
+/** Opens the page on one controller detail and waits for its plan. */
+async function openPad(detail: PeripheralDetail) {
+  api.peripherals.mockResolvedValue({ peripherals: [detail.info] });
+  api.peripheral.mockResolvedValue(detail);
+  const view = render(
+    <StripSlotsProvider>
+      <header>
+        <StripSlot kind="title" />
+        <StripSlot kind="actions" />
+      </header>
+      <PeripheralsView />
+    </StripSlotsProvider>,
+  );
+  await screen.findByRole("button", { name: "Map A" });
+  return view;
+}
+
+const padDetail = (fixture: (typeof PERIPHERALS)[number]): PeripheralDetail =>
+  ({
+    info: fixture.info,
+    schema: fixture.schema,
+    values: fixture.values,
+    access: { reads: true, writes: true },
+    problem: null,
+  }) as PeripheralDetail;
+
+/** Every controller fixture the demo holds: each one gets its own plan. */
+const CONTROLLERS = PERIPHERALS.filter((p) => p.info.kind === "game_controller");
+
 describe("the pad plan's keys are one Tab stop (#723)", () => {
+  it("holds exactly one stop on each controller fixture's plan", async () => {
+    // A fixture list with no controller would pass a loop over nothing.
+    expect(CONTROLLERS.length).toBeGreaterThan(0);
+    for (const fixture of CONTROLLERS) {
+      const view = await openPad(padDetail(fixture));
+      const targets = [...view.container.querySelectorAll<HTMLElement>("[data-pad-key]")];
+      expect(targets.length).toBeGreaterThan(2);
+      expect(targets.filter((t) => t.tabIndex === 0)).toHaveLength(1);
+      cleanup();
+    }
+  });
+
+  it("holds exactly one stop when a button row has no drawn key on the plan", async () => {
+    const fixture = CONTROLLERS[0]!;
+    const base = padDetail(fixture);
+    const buttons = base.schema.sections.find((s) => s.id === "buttons")!;
+    const spotless = {
+      ...buttons,
+      properties: [
+        ...buttons.properties,
+        { ...buttons.properties[0]!, key: "button-no-drawn-spot", label: "No drawn spot" },
+      ],
+    };
+    const detail = {
+      ...base,
+      schema: {
+        ...base.schema,
+        sections: base.schema.sections.map((s) => (s.id === "buttons" ? spotless : s)),
+      },
+    } as PeripheralDetail;
+    const view = await openPad(detail);
+    // The spotless row is in the count the panel names but renders no target: the plan
+    // must still hold exactly one stop, on a key that is drawn.
+    expect(view.container.querySelector('[data-pad-key="button-no-drawn-spot"]')).toBeNull();
+    const targets = [...view.container.querySelectorAll<HTMLElement>("[data-pad-key]")];
+    expect(targets.filter((t) => t.tabIndex === 0)).toHaveLength(1);
+  });
+
   it("gives the stop to one key alone, and the arrows move between keys without mapping", async () => {
-    const fixture = PERIPHERALS.find((p) => p.info.kind === "game_controller")!;
-    api.peripherals.mockResolvedValue({ peripherals: [fixture.info] });
-    api.peripheral.mockResolvedValue({
-      info: fixture.info,
-      schema: fixture.schema,
-      values: fixture.values,
-      access: { reads: true, writes: true },
-      problem: null,
-    } as PeripheralDetail);
-    const view = render(
-      <StripSlotsProvider>
-        <header>
-          <StripSlot kind="title" />
-          <StripSlot kind="actions" />
-        </header>
-        <PeripheralsView />
-      </StripSlotsProvider>,
-    );
-    await screen.findByRole("button", { name: "Map A" });
+    const fixture = CONTROLLERS[0]!;
+    const view = await openPad(padDetail(fixture));
     const targets = [...view.container.querySelectorAll<HTMLElement>("[data-pad-key]")];
     expect(targets.length).toBeGreaterThan(2);
     const tabOf = (el: HTMLElement) => (el as HTMLElement).tabIndex;

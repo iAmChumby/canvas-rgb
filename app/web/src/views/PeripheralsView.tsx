@@ -1301,7 +1301,9 @@ function ControllerPanel({
    * The keys on the plan are one Tab stop (#723): Tab enters the plan once, the arrows
    * move between its keys, and moving focus maps nothing. Enter and Space on a key keep
    * their job of picking it. The stop starts at the first key; the hook follows the
-   * focus from there, as a click on a key sets it too.
+   * focus from there, as a click on a key sets it too. The count names every button row;
+   * a row with no drawn spot renders no target, and the hook clamps the stop to the
+   * targets as rendered, so the plan always holds exactly one stop.
    */
   const planKeys = useRovingList({
     container: planRef,

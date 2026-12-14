@@ -45,19 +45,6 @@ export function Library({
   const [tab, setTab] = useState<LibraryTab>("effects");
   const [query, setQuery] = useState("");
 
-  /**
-   * The tiles are one Tab stop (#723): Tab enters the grid once, the arrows cross it, and
-   * crossing adds nothing. A tile that refuses (the stack is full) is disabled and holds no
-   * stop: the arrows pass over it. Space and Enter keep their lift, on the tile itself.
-   */
-  const gridRef = useRef<HTMLDivElement | null>(null);
-  const roving = useRovingList({
-    container: gridRef,
-    count: (effects ?? []).filter((effect) => !effect.id.startsWith("stack:")).length + 1,
-    axis: "grid",
-    item: "[data-roving-item]:not([disabled])",
-  });
-
   const rows = useMemo(() => {
     const all = (effects ?? []).filter((effect) => !effect.id.startsWith("stack:"));
     const ordered =
@@ -73,6 +60,21 @@ export function Library({
       .filter((row): row is { effect: EffectSummary; match: NonNullable<typeof row.match> } => row.match !== null)
       .sort((a, b) => (b.match.score ?? 0) - (a.match.score ?? 0));
   }, [effects, query, tab]);
+
+  /**
+   * The tiles are one Tab stop (#723): Tab enters the grid once, the arrows cross it, and
+   * crossing adds nothing. A tile that refuses (the stack is full) is disabled and holds no
+   * stop: the arrows pass over it. Space and Enter keep their lift, on the tile itself. The
+   * count is the tiles as rendered and enabled — the search-filtered rows that do not refuse,
+   * plus the code tile — so the stop can never sit past the last tile Tab can reach.
+   */
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const roving = useRovingList({
+    container: gridRef,
+    count: rows.filter(({ effect }) => addLayerRefusal(layers, effect.id) === null).length + 1,
+    axis: "grid",
+    item: "[data-roving-item]:not([disabled])",
+  });
 
   return (
     <div className="rd-library" data-mode={mode} ref={containerRef}>
