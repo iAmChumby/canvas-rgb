@@ -26,6 +26,52 @@ import { StripSlotsProvider, useBarFlag } from "@/shell/PageHeader";
 import { PAGE_PATHS } from "@/shell/pagePaths";
 import { PreviewMarker } from "@/shell/PreviewMarker";
 import { keepPreviewInAddress } from "@/lib/previewMode";
+import { LoadFrame } from "@/components/Loading";
+import {
+  DeviceListShape,
+  DisplayShape,
+  EffectGalleryShape,
+  FansShape,
+  PeripheralListShape,
+  SettingsShape,
+  UpdatesShape,
+} from "@/components/LoadShapes";
+import { SkeletonLines } from "@/components/Skeleton";
+
+/** Pages outside the rail, named for the title the same way (#749). */
+const EXTRA_PAGE_TITLES: Record<string, string> = {
+  "/updates/": "Updates",
+  "/credits/": "Credits",
+  "/patterns/": "Patterns",
+};
+
+/** The window title for a route: "<Page> — canvas-rgb", so Alt-Tab and a screen reader say where you are (#749). */
+export function pageTitleFor(pathname: string): string | null {
+  const name = NAV.find((item) => item.href === pathname)?.label ?? EXTRA_PAGE_TITLES[pathname];
+  return name ? `${name} — canvas-rgb` : null;
+}
+
+/** The placeholder a page shows while the first status answer is in flight (#734). */
+export function ShellLoadingFrame({ pathname }: { pathname: string }) {
+  const shape =
+    pathname === "/effects/"
+      ? <EffectGalleryShape />
+      : pathname === "/devices/"
+        ? <DeviceListShape />
+        : pathname === "/displays/"
+          ? <DisplayShape />
+          : pathname === "/peripherals/"
+            ? <PeripheralListShape />
+            : pathname === "/fans/"
+              ? <FansShape />
+              : pathname === "/settings/"
+                ? <SettingsShape />
+                : pathname === "/updates/"
+                  ? <UpdatesShape />
+                  : <SkeletonLines rows={6} />;
+  const title = pageTitleFor(pathname);
+  return <LoadFrame state="loading" shape={shape} label={title ? `Loading ${title.split(" — ")[0]}` : "Loading canvas-rgb"} />;
+}
 
 /**
  * The persistent frame: left rail (a bottom bar on narrow screens), the status strip, the
@@ -275,6 +321,11 @@ function Frame({ children }: { children: ReactNode }) {
 
   const current = pathname.endsWith("/") || pathname === "" ? pathname : `${pathname}/`;
 
+  // #749: the window title names the page, agreeing with the heading and the marked rail item.
+  useEffect(() => {
+    document.title = pageTitleFor(current) ?? "canvas-rgb";
+  }, [current]);
+
   // The retry the daemon-down page offers.
   const retryDaemon = useCallback(async () => {
     await refreshStatus();
@@ -327,7 +378,9 @@ function Frame({ children }: { children: ReactNode }) {
                 nextTryInMs={statusRetry().nextTryInMs}
               />
             )
-          ) : !answered ? null : (
+          ) : !answered ? (
+            <ShellLoadingFrame pathname={current} />
+          ) : (
             <>
               {!takeover && <StandingNotices />}
               <div className="page-enter" key={current}>
