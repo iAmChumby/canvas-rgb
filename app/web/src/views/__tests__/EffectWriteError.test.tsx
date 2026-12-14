@@ -136,13 +136,13 @@ describe("a read that lands after a failed write", () => {
 
     // Another effect is opened: its detail read succeeds. Aurora's failure is not said on
     // Other: it is not Other's change that failed.
-    fireEvent.click(screen.getByRole("button", { name: "Open Other" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other" }));
     await screen.findByRole("heading", { name: "Other" });
     await screen.findByLabelText("Speed value");
     expect(screen.queryByText("the effect did not take the change")).toBeNull();
 
     // And back to the first: its detail read succeeds too.
-    fireEvent.click(screen.getByRole("button", { name: "Open Aurora" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aurora" }));
     await screen.findByRole("heading", { name: "Aurora" });
     await screen.findByLabelText("Speed value");
 
@@ -210,7 +210,7 @@ describe("other ways a failure is left behind", () => {
     fireEvent.click(screen.getByRole("button", { name: "Favorite Other" }));
     await screen.findByText("the favourite was not saved");
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Other" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other" }));
     await screen.findByRole("heading", { name: "Other" });
     expect(screen.queryByText("the favourite was not saved")).toBeNull();
   });

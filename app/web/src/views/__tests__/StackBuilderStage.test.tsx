@@ -334,10 +334,11 @@ describe("the stage", () => {
     await waitFor(() => expect(document.querySelectorAll(".rd-part-outline").length).toBeGreaterThan(0));
   });
 
-  it("removes a layer from its row's Delete key too", async () => {
+  it("keeps the layer when Delete lands on its row: one key never deletes (#737)", async () => {
     await openBuilder();
     fireEvent.keyDown(row("Heat"), { key: "Delete" });
-    await waitFor(() => expect(document.querySelectorAll(".layer-row")).toHaveLength(2));
+    fireEvent.keyDown(row("Heat"), { key: "Backspace" });
+    expect(document.querySelectorAll(".layer-row")).toHaveLength(3);
   });
 });
 

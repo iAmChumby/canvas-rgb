@@ -146,7 +146,7 @@ describe("the kept read of a pad that changes connection", () => {
     const first = render(<PeripheralsView />);
     await tick(50);
     expect(screen.queryByText("Profiles")).not.toBeNull();
-    expect(toggle("Change settings on the device").disabled).toBe(false);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(false);
     first.unmount();
 
     // The pad is now on Bluetooth. The detail GET is held back: the list already says which
@@ -159,13 +159,13 @@ describe("the kept read of a pad that changes connection", () => {
     expect(screen.queryByText("Profiles")).toBeNull();
     // The switch is there, with the connection's head, but it cannot be pressed while the
     // answer is on its way (#572). A missing switch would hide a broken head.
-    expect(toggle("Change settings on the device").disabled).toBe(true);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(true);
 
     // The fresh answer has no settings: the page says so and keeps Change off.
     await act(async () => { answer(detail(id, BLUETOOTH, false)); });
     expect(screen.queryByText(WHY)).not.toBeNull();
     expect(screen.queryByText("Profiles")).toBeNull();
-    expect(toggle("Change settings on the device").disabled).toBe(true);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(true);
   });
 
   it("drops the earlier connection while the page stays open and the list is refreshed", async () => {
@@ -178,7 +178,7 @@ describe("the kept read of a pad that changes connection", () => {
     render(<PeripheralsView />);
     await tick(50);
     expect(screen.queryByText("Profiles")).not.toBeNull();
-    expect(toggle("Change settings on the device").disabled).toBe(false);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(false);
 
     // The pad moves to Bluetooth while the page is mounted. No remount, no visit: the list's
     // own refresh has to notice the new connection and ask for its detail again (#572).
@@ -189,7 +189,7 @@ describe("the kept read of a pad that changes connection", () => {
     expect(screen.queryByText("Profiles")).toBeNull();
     expect(screen.queryByText(WHY)).not.toBeNull();
     // Present and disabled, never merely absent: the head must still say Change is off here.
-    expect(toggle("Change settings on the device").disabled).toBe(true);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(true);
   });
 
   it("holds the head with Change off on an open page while the new connection's answer is out", async () => {
@@ -200,7 +200,7 @@ describe("the kept read of a pad that changes connection", () => {
     api.peripheral.mockResolvedValue(detail(id, RECEIVER, true));
     render(<PeripheralsView />);
     await tick(50);
-    expect(toggle("Change settings on the device").disabled).toBe(false);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(false);
 
     // The list refresh sees Bluetooth; the detail GET for it is held back.
     let answer: (d: PeripheralDetail) => void = () => {};
@@ -209,11 +209,11 @@ describe("the kept read of a pad that changes connection", () => {
     await tick(LIST_POLL_MS + 50);
 
     expect(screen.queryByText("Profiles")).toBeNull();
-    expect(toggle("Change settings on the device").disabled).toBe(true);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(true);
 
     await act(async () => { answer(detail(id, BLUETOOTH, false)); });
     expect(screen.queryByText(WHY)).not.toBeNull();
-    expect(toggle("Change settings on the device").disabled).toBe(true);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(true);
   });
 
   it("keeps the device on screen when a background list refresh fails", async () => {
@@ -231,6 +231,6 @@ describe("the kept read of a pad that changes connection", () => {
     await tick(LIST_POLL_MS + 50);
     expect(screen.queryByText("The daemon did not answer.")).toBeNull();
     expect(screen.queryByText("Profiles")).not.toBeNull();
-    expect(toggle("Change settings on the device").disabled).toBe(false);
+    expect(toggle("Change settings on this peripheral").disabled).toBe(false);
   });
 });

@@ -59,7 +59,7 @@ async function mount() {
       </StripSlotsProvider>
     </>,
   );
-  await screen.findByRole("button", { name: "Open Solid" });
+  await screen.findByRole("button", { name: "Solid", exact: true });
 }
 
 async function openBlank() {
@@ -150,7 +150,7 @@ describe("a new effect's one name (#731)", () => {
     expect(fileField.value).toBe("race-car.html");
     fireEvent.change(fileField, { target: { value: "race-car-2.html" } });
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
-    expect(await screen.findByRole("button", { name: "Open Race Car" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Race Car", exact: true })).toBeTruthy();
     expect(seen.at(-1)?.file_name).toBe("race-car-2.html");
     setState("html,stock");
   });

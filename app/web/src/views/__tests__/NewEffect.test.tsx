@@ -61,7 +61,7 @@ async function mount() {
       </StripSlotsProvider>
     </>,
   );
-  await screen.findByRole("button", { name: "Open Solid" });
+  await screen.findByRole("button", { name: "Solid" });
 }
 
 const setState = (tokens: string) =>
@@ -127,7 +127,7 @@ describe("a new effect", () => {
     // Saving reads the file name, imports it, and the library shows the copy.
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // The library says the copy is there: the page does not repeat it as a pop-up (#168).
-    expect(await screen.findByRole("button", { name: "Open Ink Drop copy" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Ink Drop copy" })).toBeTruthy();
   });
 
   it("starts blank from the minimal file and saves it as a new effect", async () => {
@@ -141,7 +141,7 @@ describe("a new effect", () => {
     expect(await source()).toContain("<title>My effect</title>");
     expect(await source()).toContain("<canvas id=\"stage\"");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("button", { name: "Open My effect" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "My effect" })).toBeTruthy();
   });
 
   it("writes a new file without replace, asks on the route's clash, then replaces", async () => {
@@ -164,7 +164,7 @@ describe("a new effect", () => {
     expect(imports.map((call) => call.replace)).toEqual([false]);
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
     // The library says the effect is there: the page does not repeat it as a pop-up (#168).
-    expect(await screen.findByRole("button", { name: "Open Race" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Race" })).toBeTruthy();
     expect(imports.map((call) => call.replace)).toEqual([false, true]);
     expect(imports.at(-1)?.file_name).toBe("race.html");
     setState("html,stock");
