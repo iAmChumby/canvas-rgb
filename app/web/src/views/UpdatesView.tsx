@@ -115,7 +115,8 @@ function UpdateKey({
 }
 
 /** The state line. A hidden copy of the longest line shares its cell, so the line is as tall as it can get. */
-function StateLine({ u, stopped }: { u: UpdateState; stopped: string | null }) {  const line = stopped ?? stateLine(u);
+function StateLine({ u, stopped }: { u: UpdateState; stopped: string | null }) {
+  const line = stopped ?? stateLine(u);
   const tone = stopped ? "mute" : stateTone(u);
   // A failed or warned state carries the edge colour as well as its glyph (#728), so it
   // stands out from a routine status row before the words are read.
