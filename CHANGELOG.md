@@ -13,6 +13,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Changed
 
+- The effect controls are headed "Starting values", and a readout above them shows what each group of the playing scene actually runs where it differs. (#741)
+- The effect preview says whether it is live or not. (#741)
 - The fade pace is named by what the fade does: Even, Slow start, Slow end, Slow both ends. (#731)
 - The colour picker sits with the paint keys instead of at the far end of the row. (#742)
 - Help & About names the local program "the service" everywhere, says which layer a last run failed in, and gives the in-app release notes no external-link arrow. (#730 #746)
