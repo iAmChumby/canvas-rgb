@@ -203,8 +203,8 @@ describe("five people meet the header setup", () => {
     ]);
     expect(runs.at(-1)).toEqual([{ start: 0, count: 8, color: WHITE }]);
 
-    await press("Done");
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    await press("Close");
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
   });
 
   it("2. three 12-LED fans in series end as three devices", async () => {
@@ -305,7 +305,7 @@ describe("five people meet the header setup", () => {
     expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 0, { session: SESSION });
     expect(api.chains.empty).not.toHaveBeenCalled();
     expect(api.chains.commit).not.toHaveBeenCalled();
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     for (const header of headers) {
       expect(offeredChains().has(chainKey(DEVICE, header.zone_index)), header.zone_name).toBe(true);
     }

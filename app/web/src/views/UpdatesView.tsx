@@ -29,6 +29,7 @@ import {
 import type { UpdateState } from "@/proto/UpdateState";
 import { BarContextMirror, PageTitle } from "@/shell/PageHeader";
 import { WhatsNewHistory, WhatsNewPanel } from "@/views/updates/ReleaseNotes";
+import s from "./UpdatesView.module.css";
 
 /** How long the tray has to answer before the page says that it did not. */
 export const TRAY_TIMEOUT_MS = 5000;
@@ -78,10 +79,14 @@ function UpdateKey({ u }: { u: UpdateState }) {
 /** The state line. A hidden copy of the longest line shares its cell, so the line is as tall as it can get. */
 function StateLine({ u }: { u: UpdateState }) {
   const line = stateLine(u);
+  const tone = stateTone(u);
+  // A failed or warned state carries the edge colour as well as its glyph (#728), so it
+  // stands out from a routine status row before the words are read.
+  const edge = tone === "down" ? s.stateDown : tone === "warn" ? s.stateWarn : undefined;
   return (
-    <p className="upd-state" role="status" aria-live="polite">
+    <p className={`upd-state ${s.stateLine}${edge ? ` ${edge}` : ""}`} role="status" aria-live="polite">
       <span className="upd-state-cur">
-        <StateDot tone={stateTone(u)}>{line}</StateDot>
+        <StateDot tone={tone}>{line}</StateDot>
       </span>
       <span className="upd-state-size" aria-hidden="true">
         <StateDot tone="mute">{line.length > LONGEST_STATE.length ? line : LONGEST_STATE}</StateDot>

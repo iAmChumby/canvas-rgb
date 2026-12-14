@@ -33,7 +33,9 @@
 
   /* Devices list rows: one column set for every row (device, header and light), so the LED bar,
      the count, the state and the action sit in the same place on each one (#471). */
-  --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 104px minmax(110px, 140px) 96px;
+  /* The count track sizes to its text (#715 comment, LA50): a fixed 110px clipped a
+     resizable strip's range ("30 LEDs · 0–120") behind the Balance key. */
+  --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) minmax(110px, max-content) 104px minmax(110px, 140px) 96px;
 
   /* the angle dial's ring: a plain line-2 ring reads dim against the dark panel, so the dial's
      ring takes a touch more of the white there; the needle (--ink) stays the strongest element */
@@ -43,6 +45,9 @@
   --ink: #eef0f3;
   --dim: #b4b9c1;
   --mute: #858b95;
+  /* A disabled control's text (#738): the muted ink in the dark theme (5.9:1 on a well);
+     the light theme's --mute falls to 4.3:1 on its well, so it takes its own deeper step. */
+  --disabled-ink: #858b95;
   --on-accent: #0b0c0e;
   --knob-ring: #ffffff;  /* a drag knob on the picture: light inner ring, dark outer ring, */
   --knob-edge: #101216;  /* so it reads on any effect colour */
@@ -218,6 +223,7 @@
   --ink: #15171a;
   --dim: #3c4149;
   --mute: #5f6571;
+  --disabled-ink: #4d545f;
   --on-accent: #ffffff;
   --knob-ring: #ffffff;
   --knob-edge: #1a1d24;
@@ -281,6 +287,7 @@
     --ink: #15171a;
     --dim: #3c4149;
     --mute: #5f6571;
+    --disabled-ink: #4d545f;
     --on-accent: #ffffff;
     --knob-ring: #ffffff;
     --knob-edge: #1a1d24;
