@@ -5,3 +5,12 @@
   gap: var(--s2);
   padding-bottom: var(--s2);
 }
+
+/* The persistent "Saved" beside the profile keys (#736): its room is held whether the word
+   is there or not, so the strip never moves when a save lands or the next change clears it. */
+.saved {
+  display: inline-block;
+  min-width: 3em;
+  color: var(--mute);
+  font-size: 14px;
+}
