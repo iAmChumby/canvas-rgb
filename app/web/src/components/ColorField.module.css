@@ -1,0 +1,12 @@
+/* A colour field with nothing set (#745): the swatch is hatched, so "no colour" never
+   reads as black. The hatch is two flat token colours, diagonal. */
+.noneSwatch {
+  background-color: var(--raised);
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--line-2) 0,
+    var(--line-2) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+}
