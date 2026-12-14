@@ -67,7 +67,7 @@ async function openBlank() {
   fireEvent.click(screen.getByRole("button", { name: "New effect" }));
   const menu = await screen.findByRole("dialog", { name: "New effect" });
   // The Code choice, then Blank effect in the chooser.
-  fireEvent.click(within(menu).getByRole("button", { name: "Code" }));
+  fireEvent.click(within(menu).getByRole("button", { name: "HTML effect" }));
   await screen.findByTestId("new-effect");
   fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
   await screen.findByTestId("effect-code");
