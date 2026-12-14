@@ -78,8 +78,8 @@ describe("the Effects view with presets", () => {
   it("deleting another preset keeps the running key lit, and Undo puts it back once", async () => {
     await mount();
     const menu = await menuOf("Late shift 3");
+    // No question first: the delete goes out and the lane's Undo is the way back (ER2).
     fireEvent.click(within(menu).getByRole("button", { name: /^Delete/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Apply preset Late shift 3" })).toBeNull());
     expect(key("Slow dusk").getAttribute("aria-pressed")).toBe("true");
     // One way back, and one only: the notification lane's (#366). The strip used to print its own
