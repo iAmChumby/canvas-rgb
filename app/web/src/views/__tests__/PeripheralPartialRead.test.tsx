@@ -87,7 +87,7 @@ async function renderWithout(device: DemoPeripheral, missing: string | null): Pr
       <PeripheralsView />
     </StripSlotsProvider>,
   );
-  await screen.findByRole("switch", { name: "Read settings from this device" });
+  await screen.findByRole("switch", { name: "Read settings from this peripheral" });
   // The sections stand behind the read: wait for the first one to draw.
   await screen.findAllByText(detail.schema.sections[0]?.title ?? "");
   return detail;
@@ -277,7 +277,7 @@ describe("writing after a partial read", () => {
 
   it("drops an edit when a later read leaves its key out, and does not bring it back", async () => {
     const partial = await editPolling();
-    expect(screen.getByText("1 change not sent")).toBeTruthy();
+    expect(screen.getByText("1 edit not sent")).toBeTruthy();
     // The next read leaves `polling` out: the person's edit is dropped (it is not shown as read).
     const withoutPolling: PeripheralDetail = { ...partial, values: { ...partial.values } };
     delete withoutPolling.values["polling"];
@@ -286,7 +286,7 @@ describe("writing after a partial read", () => {
       fireEvent.click(screen.getByRole("button", { name: "Read again" }));
     });
     await waitFor(() => expect(document.querySelector('[data-key="polling"]')?.getAttribute("data-read")).toBe("false"));
-    expect(screen.queryByText(/change(s)? not sent/)).toBeNull();
+    expect(screen.queryByText(/edit(s)? not sent/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
     // A read that carries `polling` again shows what the device holds (1000), not the old edit (500).
     api.peripheral.mockResolvedValue(partial);
@@ -296,7 +296,7 @@ describe("writing after a partial read", () => {
     await waitFor(() => expect(document.querySelector('[data-key="polling"]')?.getAttribute("data-read")).toBe("true"));
     const group = screen.getByRole("radiogroup", { name: "Polling rate (Hz)" });
     expect(within(group).getByRole("radio", { name: "1000" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.queryByText(/change(s)? not sent/)).toBeNull();
+    expect(screen.queryByText(/edit(s)? not sent/)).toBeNull();
   });
 });
 
