@@ -3,9 +3,10 @@
 // The builder's layer stack (#257 phase 4): the rows, their grips, masks and eye keys, moved out
 // of StackBuilder.tsx unchanged. The list is drawn top first; the draft is bottom first.
 
-import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowDown, ArrowUp, CircleHalf, DotsSixVertical, Eye, EyeSlash, PencilSimple } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
+import { useRovingList } from "@/lib/useRovingList";
 import { MaskChip } from "@/views/effects/MaskChip";
 import { NameField } from "@/components/NameField";
 import { Thumb } from "@/components/Thumb";
@@ -73,6 +74,18 @@ export function LayerList({
   onOpenMaskPicker: (id: string, anchor: HTMLElement) => void;
 }) {
   const count = layers.length;
+  const listRef = useRef<HTMLOListElement>(null);
+  // The rows are one Tab stop (#723): the arrows move focus between them and write nothing.
+  // The rows are drawn top first, so the picked layer's place is its place in that order.
+  const drawn = [...layers].reverse();
+  const pickedAt = drawn.findIndex((l) => l.id === picked);
+  const roving = useRovingList({
+    container: listRef,
+    count,
+    axis: "vertical",
+    active: pickedAt < 0 ? 0 : pickedAt,
+    item: "li[data-layer-id]",
+  });
   if (count === 0) {
     return (
       <div className="rd-layers-empty">
@@ -81,8 +94,19 @@ export function LayerList({
     );
   }
   return (
-    <ol className={`layer-list ${styles.list}`} aria-label="Layers, top first">
-      {[...layers].reverse().map((layer) => {
+    <ol
+      ref={listRef}
+      className={`layer-list ${styles.list}`}
+      aria-label="Layers, top first"
+      onKeyDown={(event) => {
+        // While a row is lifted for a keyboard drag the arrows belong to the drag.
+        if (isLifted()) return;
+        // A field inside a row keeps its arrows: they move the caret, not the focus.
+        if ((event.target as HTMLElement).closest("input, textarea, select, [contenteditable='true']")) return;
+        roving.onKeyDown(event);
+      }}
+    >
+      {drawn.map((layer) => {
         const status = statuses[layer.id];
         const words = statusWords(status?.status, status?.last_ms);
         const index = layers.indexOf(layer);
@@ -97,7 +121,6 @@ export function LayerList({
               data-hidden={layer.visible ? "false" : "true"}
               data-dragging={drag.source?.kind === "layer" && drag.source.id === layer.id ? "true" : "false"}
               data-mask-target={drag.target?.kind === "maskLayer" && drag.target.id === layer.id ? "true" : undefined}
-              tabIndex={0}
               aria-current={layer.id === picked ? "true" : undefined}
               onClick={() => onPick(layer.id)}
               onKeyDown={(event) => {
@@ -121,11 +144,11 @@ export function LayerList({
                 type="button"
                 className="layer-grip"
                 aria-label={`Reorder ${layer.name}`}
-                title="Drag to reorder, or press Space; Alt+↑/↓ on the keyboard"
+                title="Drag to reorder, or press Space; Ctrl+↑/↓ on the keyboard"
                 onPointerDown={(event) => onGripDown(layer, event)}
                 onKeyDown={(event) => {
                   if (isLifted()) return;
-                  if (event.altKey) {
+                  if (event.ctrlKey) {
                     if (event.key === "ArrowUp" && index < count - 1) {
                       event.preventDefault();
                       onReorder(layer.id, index + 1);

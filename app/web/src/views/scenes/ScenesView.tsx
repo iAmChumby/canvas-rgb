@@ -383,11 +383,11 @@ export function ScenesView() {
     [groups, use],
   );
 
-  /** The arrow keys on a row's handle. No modifier: the handle has no other meaning for them. */
+  /** Ctrl+ArrowUp/Down on a row's handle: the bare arrows belong to the page (#723). */
   const onGripKey = useCallback(
     (group: Group, event: ReactKeyboardEvent<HTMLButtonElement>) => {
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       moveGroup(group, event.key === "ArrowUp" ? -1 : 1);
     },

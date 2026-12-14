@@ -179,8 +179,29 @@ describe("layer rows: rename and move are buttons, Delete is not a key (#724, #7
   it("prints the arrow keys it means on the grip", () => {
     renderList([layer("l1", "Heat")]);
     const grip = screen.getByRole("button", { name: "Reorder Heat" });
-    expect(grip.getAttribute("title")).toContain("Alt+↑/↓");
+    expect(grip.getAttribute("title")).toContain("Ctrl+↑/↓");
     expect(grip.getAttribute("title")).not.toContain("Γ");
+  });
+
+  it("moves a layer with Ctrl+Arrow on its grip, and the bare arrows do not", () => {
+    const h = renderList([layer("l1", "Bottom"), layer("l2", "Top")]);
+    const grip = screen.getByRole("button", { name: "Reorder Top" });
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(h.onReorder).not.toHaveBeenCalled();
+    fireEvent.keyDown(grip, { key: "ArrowDown", ctrlKey: true });
+    expect(h.onReorder).toHaveBeenCalledWith("l2", 0);
+  });
+
+  it("keeps one Tab stop on the rows: ArrowDown moves the focus and writes nothing", () => {
+    const h = renderList([layer("l1", "Bottom"), layer("l2", "Top")]);
+    const rows = [...document.querySelectorAll<HTMLElement>(".layer-row")];
+    // Drawn top first: the picked layer (Bottom) holds the Tab stop, Top does not.
+    expect(rows.map((row) => row.tabIndex)).toEqual([-1, 0]);
+    rows[0]!.focus();
+    fireEvent.keyDown(rows[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(rows[1]);
+    expect(h.onPick).not.toHaveBeenCalled();
+    expect(h.onReorder).not.toHaveBeenCalled();
   });
 
   it("renames from a visible button and from F2 on the focused row", () => {
