@@ -149,12 +149,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A stopped preview is drawn as an error and offers "Try the preview again" (#735).
 - The Try key keeps a short visible label on narrow screens and says what it does when enabled (#743).
 - The stack builder has one Save; the draft foot keeps Stop (#756).
-- The Undo key names the deleted layer, and the Layers panel shows "Layer X deleted · Undo" (#737).
+- The stack builder's Undo key names the layer a delete removed ("Undo delete Heat") (#737).
 - Escape abandons a stage drag or resize, a handle drag, or a rectangle being drawn (#724).
 - When another window takes the preview, the builder says so and offers to take it back (#741).
 - Revert in the stack builder can be undone with Ctrl+Z (#737).
 - Layer rows can be renamed with the new rename button or F2, and moved with new up/down buttons; folding an inspector section now shows what it holds. (#724, #746)
-- Deleting a layer no longer happens from a single Delete keypress on its row, and every deletion now offers Undo beside the layer it removed. (#737)
+- Deleting a layer no longer happens from a single Delete keypress on its row, and every deletion shows a "Layer X deleted" message with Undo. (#737)
 - The area picker answers a drag or a device click in any mode, its rectangle can be moved and resized by its corners, and a rectangle can be set from the keyboard or the X/Y/width/height fields. (#742, #724)
 - Out-of-range numbers typed beside a slider now say the valid range in visible text instead of a red border alone. (#745)
 - The name-this-stack dialog states the allowed characters up front and keeps its field label visible while typing; the preset name box does the same. (#745, #732, #744)
