@@ -662,6 +662,10 @@ function FanCard({
  */
 function FanProfileActions({ fans }: { fans: FansStatus }) {
   const [err, setErr] = useState<Failure | null>(null);
+  // The Save key's own refusal (#721), by the profile it was for. `err` is drawn only inside the
+  // profiles popover, which is shut when Save is pressed, so a refused save used to say nothing;
+  // this stands on the page under the strip, where the key is. The popover keeps its copy.
+  const [saveErr, setSaveErr] = useState<string | null>(null);
   // The profile whose delete is waiting for an inline confirm.
   const [confirming, setConfirming] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -697,6 +701,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   const saveProfile = async () => {
     const name = fans.active_profile;
     setErr(null);
+    setSaveErr(null);
     try {
       const saved = await api.putFanProfile(name, { name, headers: current() }, revFor(name));
       remember(saved);
@@ -706,6 +711,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
       const stale = staleWriteOf<FanProfile>(e);
       if (!stale) {
         setErr(caught(e));
+        setSaveErr(name);
         return;
       }
       if (stale.current?.rev !== undefined) revs.current.set(name, stale.current.rev);
@@ -717,6 +723,9 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     setErr(null);
+    // Any other profile action changes what the page shows, so the Save key's refusal no longer
+    // describes it: the line goes with the state it was about.
+    setSaveErr(null);
     try {
       await fn();
       await refreshFans();
@@ -736,6 +745,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   };
 
   return (
+    <>
     <PageActions>
       <span className="rd-profile-segments">
         <Segmented
@@ -867,6 +877,15 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         </div>
       </Popover>
     </PageActions>
+    {/* The Save key's refusal stands where the key is, under the strip, and stays until the next
+        save clears it; the popover's copy keeps the refusal's own words. */}
+    {saveErr && (
+      <ErrorState
+        compact
+        message={`${saveErr} was not saved. Nothing on this page changed.`}
+      />
+    )}
+    </>
   );
 }
 
