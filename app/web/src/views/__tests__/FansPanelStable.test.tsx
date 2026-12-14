@@ -312,3 +312,61 @@ describe("the fan editor panel while the daemon has a reason", () => {
     expect(duty.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+// #722: on a phone the editor is a sheet over the list, and it closes like one.
+describe("the phone fan editor sheet", () => {
+  it("takes the keyboard, closes on Escape or Back, and gives it to the card that opened it", async () => {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains("content") ? 500 : 0;
+      },
+    });
+    try {
+      window.history.replaceState({}, "", "/fans/");
+      await act(async () => {
+        await refreshFans();
+      });
+      render(
+        <>
+          <StripSlotsProvider>
+            <main className="content">
+              <FansView />
+            </main>
+          </StripSlotsProvider>
+        </>,
+      );
+      const card = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>('.fan-cards [data-header-id="cpu_fan"]');
+        if (!el) throw new Error("no CPU fan card");
+        return el;
+      });
+      const list = document.querySelector<HTMLElement>(".rd-fans-left")!;
+
+      // Escape closes the sheet.
+      card.focus();
+      fireEvent.click(card);
+      const sheet = document.querySelector<HTMLElement>(".rd-fans-right")!;
+      expect(sheet).toBeTruthy();
+      expect(sheet.contains(document.activeElement)).toBe(true);
+      expect(list.hasAttribute("inert")).toBe(true);
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => expect(document.querySelector(".rd-fans-right")).toBeNull());
+      expect(document.activeElement).toBe(card);
+      expect(list.hasAttribute("inert")).toBe(false);
+
+      // Back to headers is the same close, for a pointer.
+      fireEvent.click(card);
+      fireEvent.click(screen.getByRole("button", { name: "Back to headers" }));
+      await waitFor(() => expect(document.querySelector(".rd-fans-right")).toBeNull());
+      expect(document.activeElement).toBe(card);
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.classList.contains("content") ? 1100 : 0;
+        },
+      });
+    }
+  });
+});

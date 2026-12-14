@@ -21,6 +21,7 @@ import { Chip } from "@/components/Chip";
 import { LoopPreview } from "@/components/LoopPreview";
 import { NameField } from "@/components/NameField";
 import { Panel, StateDot } from "@/components/Panel";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { EffectCode } from "@/views/effects/EffectCode";
 import { api } from "@/lib/endpoints";
@@ -726,6 +727,25 @@ export function EffectEditor({
     </div>
   );
 
+  // The phone's code layer is a dialog over the editor (#722): the keyboard goes into it when it
+  // opens, Tab stays inside, Escape closes it (the unsaved prompt first, if that is what is up),
+  // and it gives the keyboard back to Show code when it goes.
+  const codeLayer = useRef<HTMLDivElement>(null);
+  useFocusTrap({
+    panelRef: codeLayer,
+    capture: false,
+    enabled: narrow && showCode,
+    onEscape: () => {
+      if (leaving) {
+        setLeaving(false);
+        backAsked.current = false;
+        cancelNavigation();
+        return;
+      }
+      setShowCode(false);
+    },
+  });
+
   // The prompt sits with the actions, or over the phone's code layer when that is what is open:
   // a Back while the code layer is up must not ask a question behind it.
   const leavePrompt = (
@@ -987,7 +1007,7 @@ export function EffectEditor({
       </div>
 
       {showCode && narrow && (
-        <div className="eff-layer" role="dialog" aria-label="The effect's code">
+        <div className="eff-layer" role="dialog" aria-label="The effect's code" ref={codeLayer} tabIndex={-1}>
           {leaving && <div className="eff-layer-leave">{leavePrompt}</div>}
           <div className="eff-layer-body">{codePane}</div>
         </div>
