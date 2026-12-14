@@ -42,6 +42,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Tray items that only open a page no longer end in an ellipsis. (#753)
 
 ### Fixed
+- A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
