@@ -150,6 +150,8 @@ struct FakeServer {
     port: u16,
     routes: Arc<Mutex<HashMap<String, Resp>>>,
     hits: Arc<Mutex<HashMap<String, u32>>>,
+    /// Body bytes actually written to a socket, over every connection (#752).
+    sent: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -160,20 +162,21 @@ impl FakeServer {
         let port = listener.local_addr().unwrap().port();
         let routes: Arc<Mutex<HashMap<String, Resp>>> = Arc::default();
         let hits: Arc<Mutex<HashMap<String, u32>>> = Arc::default();
+        let sent = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let (r, h, s) = (routes.clone(), hits.clone(), stop.clone());
+        let (r, h, b, s) = (routes.clone(), hits.clone(), sent.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if s.load(Ordering::SeqCst) {
                     return;
                 }
                 if let Ok(stream) = stream {
-                    let (r, h) = (r.clone(), h.clone());
-                    std::thread::spawn(move || serve(stream, &r, &h));
+                    let (r, h, b) = (r.clone(), h.clone(), b.clone());
+                    std::thread::spawn(move || serve(stream, &r, &h, &b));
                 }
             }
         });
-        FakeServer { port, routes, hits, stop, thread: Some(thread) }
+        FakeServer { port, routes, hits, sent, stop, thread: Some(thread) }
     }
 
     fn url(&self, path: &str) -> String {
@@ -186,6 +189,12 @@ impl FakeServer {
 
     fn hits(&self, path: &str) -> u32 {
         *self.hits.lock().unwrap().get(path).unwrap_or(&0)
+    }
+
+    /// Body bytes the server has managed to write to a socket so far (#752). It rises while a
+    /// client reads and stops when the client goes away and the writes fail.
+    fn sent(&self) -> u64 {
+        self.sent.load(Ordering::SeqCst)
     }
 
     /// Serves a manifest announcing `version` plus the installer at `/setup.exe`.
@@ -221,7 +230,12 @@ impl Drop for FakeServer {
     }
 }
 
-fn serve(mut stream: TcpStream, routes: &Mutex<HashMap<String, Resp>>, hits: &Mutex<HashMap<String, u32>>) {
+fn serve(
+    mut stream: TcpStream,
+    routes: &Mutex<HashMap<String, Resp>>,
+    hits: &Mutex<HashMap<String, u32>>,
+    sent: &AtomicU64,
+) {
     // A connection that never sends a request must not hold this thread for the rest of the run:
     // the read has a deadline, so the thread ends and the test's wait stays short (#242).
     let _ = stream.set_read_timeout(Some(SERVER_READ_DEADLINE));
@@ -251,11 +265,18 @@ fn serve(mut stream: TcpStream, routes: &Mutex<HashMap<String, Resp>>, hits: &Mu
     }
     match resp.chunk {
         None => {
-            let _ = stream.write_all(&resp.body);
+            if stream.write_all(&resp.body).is_ok() {
+                sent.fetch_add(resp.body.len() as u64, Ordering::SeqCst);
+            }
         }
         Some(size) => {
             for piece in resp.body.chunks(size) {
-                let _ = stream.write_all(piece);
+                // Count only what went out: a client that stopped reading makes the write fail,
+                // and the count then stops with it (#752).
+                if stream.write_all(piece).is_err() {
+                    return;
+                }
+                sent.fetch_add(piece.len() as u64, Ordering::SeqCst);
                 let _ = stream.flush();
                 std::thread::sleep(std::time::Duration::from_millis(30));
             }
@@ -1166,7 +1187,7 @@ fn a_file_changed_after_the_download_fails_the_second_check_and_is_deleted() {
     good_release(&h);
     h.check(true);
     let update = h.ctl.begin_install().unwrap();
-    let path = tauri::async_runtime::block_on(h.ctl.fetch(&update)).unwrap();
+    let path = tauri::async_runtime::block_on(h.ctl.fetch(&update)).unwrap().expect("the download finished");
     let mut bytes = std::fs::read(&path).unwrap();
     bytes[0] ^= 0xff;
     std::fs::write(&path, bytes).unwrap();
@@ -1626,9 +1647,146 @@ fn download_progress_is_sent_with_the_real_byte_counts() {
     assert!(last_download < at(&UpdatePhase::Verifying) && at(&UpdatePhase::Verifying) < at(&UpdatePhase::WaitingForUac));
 }
 
-// ---- timeouts and a damaged state file ----
+/// Aborting the download stops the bytes (#752, T6 step 1).
+///
+/// The install task's handle is dropped at its spawn, so nothing can abort it today. This test takes
+/// the [`Update`] the check stored, runs the same `download` the install task runs against the fake
+/// server, aborts that task (what a Cancel would have to do), and watches the server's byte counter.
+/// PASS = the counter stops growing after the abort (one chunk may still be in flight). FAIL = it
+/// keeps growing, or the download finishes.
+#[test]
+fn aborting_the_download_stops_the_bytes() {
+    const CHUNK: usize = 64 * 1024;
+    // 16 MiB, a chunk every 30 ms: about 8 s in all. Longer than this test waits, so an abort that
+    // does nothing shows as a growing counter rather than as a finished download.
+    const PAYLOAD: usize = 16 * 1024 * 1024;
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
+    h.check(true);
+    let update = h.ctl.lock().update.clone().expect("the check stored the release");
+    let task = tauri::async_runtime::spawn(async move {
+        let _ = update.download(|_chunk, _total| {}, || {}).await;
+    });
+    // Let some bytes flow before aborting.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while h.server.sent() < 4 * CHUNK as u64 {
+        assert!(std::time::Instant::now() < deadline, "the fake server sent nothing: {}", h.server.sent());
+        assert!(!task.inner().is_finished(), "the download ended before it could be aborted");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    task.abort();
+    let at_abort = h.server.sent();
+    std::thread::sleep(Duration::from_secs(2));
+    let first = h.server.sent();
+    std::thread::sleep(Duration::from_millis(500));
+    let second = h.server.sent();
+    assert_eq!(
+        first, second,
+        "the counter kept growing after the abort: {at_abort} at the abort, then {first}, then {second}"
+    );
+    assert!(
+        second - at_abort <= CHUNK as u64,
+        "at most one in-flight chunk after the abort: {at_abort} at the abort, {second} after"
+    );
+    assert!(second < PAYLOAD as u64, "the download completed: {second}");
+    eprintln!("bytes written: {at_abort} at the abort, {first} after 2 s, {second} 500 ms later");
+}
 
-/// A server that promises the installer and never sends it.
+/// Waits until the fake server has written at least `least` body bytes.
+fn wait_for_bytes(h: &Harness, least: u64) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while h.server.sent() < least {
+        assert!(std::time::Instant::now() < deadline, "the fake server sent nothing: {}", h.server.sent());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Cancel download stops the bytes and keeps the version on offer (#752, T6).
+#[test]
+fn cancel_download_stops_the_bytes_and_keeps_the_version_on_offer() {
+    const CHUNK: usize = 64 * 1024;
+    const PAYLOAD: usize = 16 * 1024 * 1024;
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
+    h.check(true);
+    let update = h.ctl.begin_install().expect("the check stored the release");
+    h.ctl.spawn_run_install(update);
+    wait_for_bytes(&h, 4 * CHUNK as u64);
+    let state = h.ctl.cancel_download();
+    let at_cancel = h.server.sent();
+    assert_eq!(state.phase, UpdatePhase::Available, "the download stopped, the offer stays");
+    assert_eq!(state.available.as_ref().map(|a| a.version.as_str()), Some("0.1.1"), "the version is still on offer");
+    std::thread::sleep(Duration::from_secs(2));
+    let first = h.server.sent();
+    std::thread::sleep(Duration::from_millis(500));
+    let second = h.server.sent();
+    assert_eq!(
+        first, second,
+        "the counter kept growing after the cancel: {at_cancel} at the cancel, then {first}, then {second}"
+    );
+    assert!(
+        second - at_cancel <= CHUNK as u64,
+        "at most one in-flight chunk after the cancel: {at_cancel} at the cancel, {second} after"
+    );
+    assert!(second < PAYLOAD as u64, "the download completed: {second}");
+    eprintln!("cancel bytes: {at_cancel} at the cancel, {first} after 2 s, {second} 500 ms later");
+}
+
+/// Cancel outside a download changes nothing (#752, T6).
+#[test]
+fn cancel_outside_a_download_changes_nothing() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.check(true);
+    let before = h.ctl.state();
+    let after = h.ctl.cancel_download();
+    assert_eq!(after.phase, before.phase, "Available is left alone");
+    assert_eq!(after.available, before.available, "the offer is untouched");
+
+    // While the installer runs (Installing): still left alone.
+    assert_eq!(h.install().phase, UpdatePhase::Installing);
+    let after = h.ctl.cancel_download();
+    assert_eq!(after.phase, UpdatePhase::Installing, "an install is not a download");
+    assert_eq!(h.seen.calls.lock().unwrap().len(), 1, "the installer still started once");
+}
+
+/// Install after a cancel downloads the whole file again, from zero (#752, T6).
+#[test]
+fn install_after_cancel_downloads_again_from_zero() {
+    const CHUNK: usize = 64 * 1024;
+    const PAYLOAD: usize = 16 * 1024 * 1024;
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
+    h.check(true);
+    let update = h.ctl.begin_install().expect("the check stored the release");
+    h.ctl.spawn_run_install(update);
+    wait_for_bytes(&h, 4 * CHUNK as u64);
+    h.ctl.cancel_download();
+    // The signed fixture is small: the second install fetches it whole.
+    let payload = fixture("payload.bin");
+    h.server.set("/setup.exe", Resp::ok(payload.clone()));
+    let marks = h.states.lock().unwrap().len();
+    let state = h.install();
+    assert_eq!(state.phase, UpdatePhase::Installing, "the second install ran");
+    let fresh: Vec<u64> = h.states.lock().unwrap()[marks..]
+        .iter()
+        .filter_map(|s| match &s.phase {
+            UpdatePhase::Downloading { downloaded, .. } if *downloaded > 0 => Some(*downloaded),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        fresh,
+        vec![payload.len() as u64],
+        "the whole small file in one event: a resumed download would start at the cancelled count, not at zero"
+    );
+    assert_eq!(h.server.hits("/setup.exe"), 2, "the file was asked for again");
+}
+
+// ---- timeouts and a damaged state file ----/// A server that promises the installer and never sends it.
 ///
 /// The download must fail at the deadline the test sets. With the production's fifteen minutes it
 /// would hold the test for a quarter of an hour instead, and a run of the suite that met such a
@@ -2544,3 +2702,22 @@ fn a_manifest_url_or_signature_the_rules_refuse_is_refused() {
     }
 }
 
+/// An older install task that ends late never clears the handle of the task that replaced it,
+/// so Cancel download can still stop the newer one (#752, T6).
+#[test]
+fn a_late_end_of_an_old_install_task_keeps_the_new_handle() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    let old_seq = h.ctl.next_install_seq();
+    let old = tauri::async_runtime::spawn(std::future::pending::<()>());
+    h.ctl.keep_install_task(old_seq, old);
+    let new_seq = h.ctl.next_install_seq();
+    let new = tauri::async_runtime::spawn(std::future::pending::<()>());
+    h.ctl.keep_install_task(new_seq, new);
+
+    h.ctl.finish_install_task(old_seq);
+    let kept = h.ctl.lock().install_task.as_ref().map(|(seq, _)| *seq);
+    assert_eq!(kept, Some(new_seq), "the old task's end left the new handle in place");
+
+    h.ctl.finish_install_task(new_seq);
+    assert!(h.ctl.lock().install_task.is_none(), "the new task's own end clears it");
+}
