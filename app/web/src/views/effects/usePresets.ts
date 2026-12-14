@@ -29,7 +29,7 @@ export function usePresets({
   base: Stack | null;
   presets: { builtIn: Preset[]; user: Preset[] };
   setPresets: (update: (current: { builtIn: Preset[]; user: Preset[] }) => { builtIn: Preset[]; user: Preset[] }) => void;
-  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean) => void;
+  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean, label?: string) => void;
 }) {
   const [presetName, setPresetName] = useState<string | null>(null);
   const [presetProblem, setPresetProblem] = useState<string | null>(null);
@@ -49,7 +49,7 @@ export function usePresets({
     setDraft((current) => ({
       ...current,
       layers: applyMergedProps(current.layers, preset.props, schemasRef.current),
-    }));
+    }), undefined, false, `apply ${preset.name}`);
   };
 
   const savePreset = async () => {

@@ -348,7 +348,7 @@ export function ScenesView() {
   const contextInBody = useContextInBody();
   useEffect(() => {
     if (!renaming) return;
-    const fields = document.querySelectorAll<HTMLInputElement>('input[aria-label="The name of this scene"]');
+    const fields = document.querySelectorAll<HTMLInputElement>('input[aria-label="Scene name"]');
     const shown = [...fields].find((field) => field.getClientRects().length > 0);
     if (!shown || document.activeElement === shown) return;
     shown.focus();
@@ -469,6 +469,8 @@ export function ScenesView() {
               <NameField
                 value={sceneName}
                 label="The name of this scene"
+                caption="Scene name"
+                commitOnBlur
                 placeholder="Scene name"
                 onChange={setSceneName}
                 onEnter={() => commitSceneName(sceneName)}
@@ -497,6 +499,8 @@ export function ScenesView() {
             <NameField
               value={sceneName}
               label="The name of this scene"
+              caption="Scene name"
+              commitOnBlur
               placeholder="Scene name"
               onChange={setSceneName}
               onEnter={() => commitSceneName(sceneName)}

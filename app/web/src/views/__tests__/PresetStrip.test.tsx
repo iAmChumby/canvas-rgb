@@ -149,6 +149,18 @@ describe("PresetStrip", () => {
     expect(h.onSave).not.toHaveBeenCalled();
   });
 
+  it("typing a preset name and clicking Cancel saves nothing", async () => {
+    const { h } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Save current values as a preset" }));
+    const field = screen.getByLabelText("Preset name");
+    fireEvent.change(field, { target: { value: "Gale" } });
+    // The browser moves the focus on mousedown, before the click lands: the field blurs first.
+    fireEvent.blur(field);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByLabelText("Preset name")).toBeNull());
+    expect(h.onSave).not.toHaveBeenCalled();
+  });
+
   it("refuses a name that clashes, ignoring case, with text under the field and no call", () => {
     const { h } = mount();
     fireEvent.click(screen.getByRole("button", { name: "Save current values as a preset" }));

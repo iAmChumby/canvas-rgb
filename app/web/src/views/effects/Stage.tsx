@@ -103,6 +103,7 @@ export function StageTools({
   onUndo,
   onRedo,
   undoLabel,
+  redoLabel,
   parts,
   onParts,
   paused,
@@ -112,8 +113,10 @@ export function StageTools({
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  /** What the undo key would take back ("Undo delete Sparkles"): the plain name when unknown. */
+  /** What the undo key would take back ("delete Sparkles"): the plain name when unknown. */
   undoLabel?: string;
+  /** What the redo key would put back ("opacity of Heat"): the plain name when unknown. */
+  redoLabel?: string;
   parts: boolean;
   onParts: (next: boolean) => void;
   /** The preview is stopped by hand: the key plays it again. */
@@ -124,7 +127,7 @@ export function StageTools({
     <span className="rd-stage-meta">
       <span className="rd-stage-tools">
         <IconButton
-          label={undoLabel ?? "Undo the last change"}
+          label={undoLabel ? `Undo ${undoLabel}` : "Undo the last change"}
           shortcut="Ctrl+Z"
           size="sm"
           icon={<ArrowCounterClockwise size={16} />}
@@ -132,7 +135,7 @@ export function StageTools({
           onClick={onUndo}
         />
         <IconButton
-          label="Redo the change that was undone"
+          label={redoLabel ? `Redo ${redoLabel}` : "Redo the change that was undone"}
           shortcut="Ctrl+Shift+Z"
           size="sm"
           icon={<ArrowClockwise size={16} />}

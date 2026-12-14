@@ -1219,9 +1219,14 @@
 .effect-card-name {
   flex: 1 1 auto;
   min-width: 0;
+  /* Two lines, then a cut: a short name like "Intake" is never a fragment, and the
+     badges beside it keep their room (AK-51, #755). */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 

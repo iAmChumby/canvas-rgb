@@ -275,6 +275,8 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
             <NameField
               value={name}
               label="The name of this group"
+              caption="Group name"
+              commitOnBlur
               placeholder="Group name"
               onChange={setName}
               onEnter={() => commitName(name)}
@@ -457,6 +459,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
                 <NameField
                   value={name}
                   label="The name of this group"
+                  caption="Group name"
                   placeholder="Group name"
                   onChange={setName}
                   onEnter={() => {
@@ -646,6 +649,7 @@ function Presets({
           <NameField
             value={name}
             label="The name of the new preset"
+            caption="Preset name"
             placeholder="Name these values"
             invalid={error !== null}
             onChange={setName}
