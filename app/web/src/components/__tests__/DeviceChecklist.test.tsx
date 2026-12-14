@@ -17,7 +17,7 @@ vi.mock("next/link", () => ({
 }));
 
 // #739: Try again must ask the background service again, not only re-read the cached snapshot.
-const { refreshAll } = vi.hoisted(() => ({ refreshAll: vi.fn(async () => undefined) }));
+const { refreshAll } = vi.hoisted(() => ({ refreshAll: vi.fn(async (): Promise<void> => undefined) }));
 vi.mock("@/lib/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/store")>()),
   refreshAll,
