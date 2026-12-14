@@ -564,7 +564,7 @@ export function PatternEditor({
         <div className={s.headKeys}>
           {onCancel && (
             <Button variant="ghost" icon={<X size={14} weight="bold" aria-hidden="true" />} onClick={cancel}>
-              Cancel
+              Close
             </Button>
           )}
           {onSave && (

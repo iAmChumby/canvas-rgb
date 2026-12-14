@@ -104,7 +104,7 @@ describe("a new pattern", () => {
     expect(nameField().value).toMatch(/^Pattern \d+$/);
     expect(screen.getByRole("heading", { name: nameField().value })).toBeTruthy();
     // Nothing to lose: the Cancel key closes the panel at once.
-    fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
     expect(screen.queryByLabelText(/, a pattern$/)).toBeNull();
   });
 
@@ -113,7 +113,7 @@ describe("a new pattern", () => {
     fireEvent.click(within(editor).getByRole("button", { name: "Fill all" }));
     expect(await screen.findByText("Unsaved changes")).toBeTruthy();
 
-    fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
     // The panel is still open: the strokes are the editor's.
     expect(screen.getByLabelText(/, a pattern$/)).toBeTruthy();
@@ -127,7 +127,7 @@ describe("a new pattern", () => {
     fireEvent.click(within(editor).getByRole("button", { name: "Fill all" }));
     expect(await screen.findByText("Unsaved changes")).toBeTruthy();
 
-    fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
 
@@ -163,7 +163,7 @@ describe("a new pattern", () => {
     const still = await api.pattern("Intake");
     expect(still.built_on.led_count).toBe(12);
     expect(still.frames[0]?.colors).toHaveLength(12);
-    fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
   });
 
   it("a kind with no connected light can be chosen and says so", async () => {

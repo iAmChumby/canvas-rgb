@@ -299,6 +299,10 @@ describe("the name dialog states its rule and keeps its label (#732, #744, #745)
     const label = container.querySelector("label");
     expect(label?.textContent).toContain("Stack name");
     expect(label?.querySelector("input")).toBeTruthy();
+    // The commit row puts the affirmative key first, as Windows dialogs do (PW31, #749).
+    const foot = container.querySelector(".rd-picker-foot") as HTMLElement;
+    const keys = Array.from(foot.querySelectorAll("button")).map((key) => key.textContent?.trim());
+    expect(keys).toEqual(["Save", "Cancel"]);
   });
 
   it("the preset name box keeps its label while typing", () => {
@@ -406,6 +410,10 @@ describe("the area picker answers the desk in any mode (#742)", () => {
     expect(screen.getByRole("radio", { name: "Rectangle" }).getAttribute("aria-checked")).toBe("true");
     expect(container.textContent).toContain("Rectangle 60 × 40");
     expect(screen.getByRole("button", { name: /Use this area/ })).toBeTruthy();
+    // The commit row puts the affirmative key first, as Windows dialogs do (PW31, #749).
+    const foot = container.querySelector(".rd-picker-foot") as HTMLElement;
+    const keys = Array.from(foot.querySelectorAll("button")).map((key) => key.textContent?.trim());
+    expect(keys).toEqual(["Use this area", "Cancel"]);
   });
 
   it("a plain click on a device in Whole canvas mode picks that device", () => {

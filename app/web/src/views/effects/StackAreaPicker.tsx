@@ -585,9 +585,6 @@ export function StackAreaPicker({
         </div>
 
         <div className="rd-picker-foot">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
           <Button
             variant="primary"
             icon={<Check size={15} />}
@@ -595,6 +592,9 @@ export function StackAreaPicker({
             onClick={() => chosen && onUse(chosen)}
           >
             Use this area
+          </Button>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
           </Button>
         </div>
       </div>
