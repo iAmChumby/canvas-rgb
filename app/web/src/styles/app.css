@@ -510,7 +510,7 @@ select,
   font: inherit;
   font-size: var(--t14);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     color var(--dur-fast) var(--ease),
     background var(--dur-fast) var(--ease);
@@ -1300,7 +1300,7 @@ select,
   font: inherit;
   font-size: var(--t14);
   font-weight: 500;
-  cursor: pointer;
+  cursor: default;
   white-space: nowrap;
   transition:
     background var(--dur-fast) var(--ease),
@@ -1308,13 +1308,27 @@ select,
     color var(--dur-fast) var(--ease);
 }
 
+/* The hand cursor is for links only (#749, PW99): a key that navigates (ButtonLink) keeps
+   it, every key that acts takes the default arrow. */
+a.btn {
+  cursor: pointer;
+}
+
 .btn:hover {
   background-image: linear-gradient(var(--hover), var(--hover));
 }
 
-/* A press is a colour change only: nothing under the pointer moves or changes size. */
-.btn:active {
+/* A press steps the edge and folds the key, so rest, hover and press differ in greyscale
+   (#749, PW89): the fill alone read as hover. Nothing under the pointer moves or changes
+   size; the hardware layer folds the skirt on the same press. */
+.btn:active:not(:disabled):not(.btn-primary) {
   background-image: linear-gradient(var(--press), var(--press));
+  border-color: var(--ink);
+  box-shadow: inset 0 1px 0 var(--press);
+}
+
+.btn.btn-primary:active:not(:disabled) {
+  border-color: color-mix(in srgb, var(--a1) 60%, black);
 }
 
 /* A disabled button is a plain button that cannot be pressed. It never keeps the accent
@@ -1346,14 +1360,19 @@ select,
   border-color: transparent;
 }
 
-.btn-ghost {
-  background: transparent;
-  border-color: transparent;
+/* A ghost key still reads as a key at rest (#746, LA63): it carries the standard face and
+   drawn edge, in the dimmer ink, so an escape in the middle of a wizard step is found
+   without hovering. The doubled class carries it past the hardware layer's transparent
+   ghost, which is loaded after this sheet. */
+.btn.btn-ghost {
+  background: var(--raised);
+  border-color: var(--control-line);
   color: var(--dim);
 }
 
-.btn-ghost:hover {
+.btn.btn-ghost:hover {
   color: var(--ink);
+  background-image: linear-gradient(var(--hover), var(--hover));
 }
 
 .btn-ghost:disabled,
@@ -1422,7 +1441,7 @@ select,
   border-radius: var(--r-md);
   background: transparent;
   color: var(--dim);
-  cursor: pointer;
+  cursor: default;
   transition:
     background var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
@@ -1431,6 +1450,12 @@ select,
 .ibtn:hover {
   background: var(--hover);
   color: var(--ink);
+}
+
+.ibtn:active:not(:disabled) {
+  background: var(--press);
+  border-color: var(--ink);
+  box-shadow: inset 0 1px 0 var(--press);
 }
 
 .ibtn[aria-pressed="true"] {
@@ -1494,7 +1519,7 @@ select,
   font: inherit;
   font-size: var(--t14);
   font-weight: 500;
-  cursor: pointer;
+  cursor: default;
   transition:
     background var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
@@ -1542,7 +1567,7 @@ select,
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
   background: var(--sunk);
-  cursor: pointer;
+  cursor: default;
   transition:
     background var(--dur) var(--ease),
     border-color var(--dur) var(--ease);
@@ -1596,7 +1621,7 @@ select,
 }
 
 button.chip {
-  cursor: pointer;
+  cursor: default;
   transition:
     background var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease),
@@ -1606,6 +1631,12 @@ button.chip {
 button.chip:hover {
   color: var(--ink);
   background: var(--hover);
+}
+
+button.chip:active:not(:disabled) {
+  background: var(--press);
+  border-color: var(--ink);
+  box-shadow: inset 0 1px 0 var(--press);
 }
 
 .chip[aria-pressed="true"],
@@ -1658,7 +1689,7 @@ button.chip:hover {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background var(--dur-fast) var(--ease);
 }
 
@@ -1705,6 +1736,19 @@ button.chip:hover {
   border-color: var(--mute);
 }
 
+/* An unavailable value dims with its row (#738, CT-49/ST-55): the slider beside it already
+   did, so the box, the picker and the label take the same muted ink and a refused cursor. */
+.num:disabled,
+.num:disabled:hover {
+  border-color: var(--line-2);
+  color: var(--disabled-ink);
+  cursor: not-allowed;
+}
+
+.prop-item:has(:disabled) .field-label {
+  color: var(--disabled-ink);
+}
+
 .num-wide {
   width: 100%;
   text-align: left;
@@ -1737,6 +1781,13 @@ button.chip:hover {
   border-color: var(--mute);
 }
 
+.text-in:disabled,
+.text-in:disabled:hover {
+  border-color: var(--line-2);
+  color: var(--disabled-ink);
+  cursor: not-allowed;
+}
+
 /* Select: a trigger like a button and a list that drops from it (components/Select.tsx). */
 .select-trigger {
   display: inline-flex;
@@ -1755,7 +1806,7 @@ button.chip:hover {
   font-size: var(--t14);
   font-weight: 500;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     border-color var(--dur-fast) var(--ease),
     background-color var(--dur-fast) var(--ease);
@@ -1763,6 +1814,16 @@ button.chip:hover {
 
 .select-trigger:hover {
   background-image: linear-gradient(var(--hover), var(--hover));
+}
+
+.select-trigger:disabled,
+.select-trigger:disabled:hover {
+  border-color: var(--line-2);
+  /* The resting face: the hover lift in hardware.css must not reach a disabled trigger. */
+  background-color: var(--raised);
+  background-image: none;
+  color: var(--disabled-ink);
+  cursor: not-allowed;
 }
 
 .select-trigger[aria-expanded="true"] {
@@ -1856,7 +1917,7 @@ button.chip:hover {
   border-radius: var(--r-sm);
   color: var(--dim);
   font-size: var(--t14);
-  cursor: pointer;
+  cursor: default;
 }
 
 .listbox-opt[data-active="true"] {
@@ -2081,7 +2142,7 @@ button.chip:hover {
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--c);
-  cursor: pointer;
+  cursor: default;
   /* No background transition: a colour change is the wipe below. A tween of the
      base colour after the wipe ended showed the old colour again (#187). */
   transition: border-color var(--dur-fast) var(--ease);
@@ -2166,13 +2227,18 @@ button.chip:hover {
   pointer-events: none;
 }
 
-/* The hue strip, with a cap that rides in it. */
+/* The hue strip, with a cap that rides in it. The strip is 26px tall so the target clears
+   the 24px floor (#725, DM59/LA54); the paint stays 14px, centred by the padding, and the
+   pointer maths reads only the width, so the padding changes no hue. */
 .picker-hue {
   position: relative;
-  height: 14px;
+  height: 26px;
+  padding: 5px 0;
   border: 1px solid var(--line-2);
   border-radius: 3px;
   background: var(--hue-ramp);
+  background-origin: content-box;
+  background-clip: content-box;
   cursor: ew-resize;
   touch-action: none;
   user-select: none;
@@ -2242,7 +2308,7 @@ button.chip:hover {
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--c);
-  cursor: pointer;
+  cursor: default;
   transition:
     border-color var(--dur-fast) var(--ease),
     transform var(--dur-fast) var(--ease);
@@ -2270,7 +2336,7 @@ button.chip:hover {
   flex: 1 1 180px;
   min-width: 100px;
   height: 32px;
-  cursor: pointer;
+  cursor: default;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -2295,7 +2361,7 @@ button.chip:hover {
   height: 88px;
   flex: none;
   border-radius: 50%;
-  cursor: pointer;
+  cursor: default;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -2326,7 +2392,7 @@ button.chip:hover {
   height: 88px;
   flex: none;
   border-radius: 50%;
-  cursor: pointer;
+  cursor: default;
   touch-action: none;
   /* A drag never starts a text selection either (#105). */
   user-select: none;
@@ -3286,9 +3352,12 @@ button.chip:hover {
   transition: opacity var(--dur-fast) var(--ease);
 }
 
-/* Rendering dims the pane; the last good picture stays behind the dim. */
+/* Rendering dims the pane; the last good picture stays behind the dim. A stale picture
+   dims too (#741, LA66): it is the render from before the last edit, so it must not play
+   at full strength like a live one. In the editor, stale implies the error state. */
 .eff-live[data-preview="rendering"] .preview-canvas,
-.eff-live[data-preview="busy"] .preview-canvas {
+.eff-live[data-preview="busy"] .preview-canvas,
+.eff-live[data-preview="error"] .preview-canvas {
   opacity: 0.45;
 }
 
@@ -3490,7 +3559,7 @@ button.chip:hover {
   text-align: left;
   font: inherit;
   font-size: var(--t12);
-  cursor: pointer;
+  cursor: default;
 }
 
 .eff-error-row:hover {
@@ -3817,7 +3886,7 @@ button.chip:hover {
   font: inherit;
   font-size: var(--t14);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
@@ -4433,6 +4502,9 @@ button.chip:hover {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: baseline;
+    /* The desktop rule centres the name column's two lines; in a row that centred a short
+       header name in the free space (#715 comment, LA27). */
+    justify-content: flex-start;
     gap: var(--s2);
   }
 
@@ -4464,18 +4536,15 @@ button.chip:hover {
     margin-left: 0;
   }
 
-  /* The Balance key (#50) ends the second line, after the count: its swatch alone, so it fits
-     there (the key keeps its spoken name). */
+  /* The Balance key (#50) ends the second line, after the count. It keeps its word at every
+     width (#715 comment, UN28): a lone sliders glyph beside a swatch does not say white
+     balance, so the glyph stands down on a narrow page instead of the word. */
   .rd-devices .wb-key {
     order: 7;
   }
 
-  .rd-devices .wb-key-text {
-    display: none;
-  }
-
   .rd-devices .wb-key-glyph {
-    display: inline-block;
+    display: none;
   }
 }
 
@@ -4785,18 +4854,9 @@ button.chip:hover {
   }
 }
 
-/* where a row has no room for the mode's word, the dot carries the mode and the tooltip says
-   which one it is. */
-@container page (max-width: 1499px) {
-  .rd-fans .fan-table .mode-state {
-    font-size: 0;
-    gap: 0;
-  }
-
-  .rd-fans .fan-table .mode-state .mode-dot {
-    font-size: var(--t14);
-  }
-}
+/* The mode's word stays beside its dot at every width (#728, AK-4): three coloured dots
+   alone carry the mode in hue only, which greyscale and colour-blind readers cannot
+   separate. The word takes its room from the table's flexible columns. */
 
 /* phone: the headers are compact rows and the editor is a sheet: the list is the page. */
 @container page (max-width: 640px) {
@@ -4856,16 +4916,6 @@ button.chip:hover {
   .rd-fans .fan-card-readouts .fig,
   .rd-fans .fan-card-spark {
     display: none;
-  }
-
-  /* The mode's word does not fit beside the name: the dot carries it. */
-  .rd-fans .fan-card .mode-state {
-    font-size: 0;
-    gap: 0;
-  }
-
-  .rd-fans .fan-card .mode-state .mode-dot {
-    font-size: var(--t14);
   }
 
   /* The panels are tighter on a phone: every row counts. */
@@ -4936,7 +4986,7 @@ button.chip:hover {
 }
 
 .fan-table tbody tr {
-  cursor: pointer;
+  cursor: default;
   transition: background var(--dur-fast) var(--ease);
 }
 
@@ -6708,9 +6758,11 @@ button.chip:hover {
   transform: none;
 }
 
-/* The sections are columns of about 280 px, so a panel never breaks across two of them. */
+/* The sections are columns of about 380 px, so a panel never breaks across two of them.
+   At 280 px the number rows' track was about 64 px wide, too coarse to steer by dragging
+   (#725, LA59); 380 px leaves it roughly 150 px. Fewer panels fit per row on a wide page. */
 .rd-peri-sections {
-  columns: 280px auto;
+  columns: 380px auto;
   column-gap: var(--s4);
 }
 
@@ -6910,7 +6962,7 @@ button.chip:hover {
   background: var(--panel);
   color: var(--ink);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     border-color var(--release) var(--ease),
     background-color var(--release) var(--ease),
@@ -7134,7 +7186,7 @@ button.chip:hover {
      system font. The figure inside it keeps the mono face. */
   font: inherit;
   font-size: var(--t14);
-  cursor: pointer;
+  cursor: default;
   box-shadow: 0 var(--skirt-h) 0 var(--skirt);
   transition:
     border-color var(--release) var(--ease),
@@ -7218,7 +7270,7 @@ button.chip:hover {
 }
 
 .pad-target {
-  cursor: pointer;
+  cursor: default;
   outline: none;
 }
 
@@ -7563,7 +7615,7 @@ button.chip:hover {
   background: transparent;
   color: var(--ink);
   font-size: var(--t14);
-  cursor: pointer;
+  cursor: default;
 }
 
 .failed-strip-head:hover {
@@ -8640,7 +8692,7 @@ button.chip:hover {
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     border-color var(--dur-fast) var(--ease),
     background var(--dur-fast) var(--ease),
@@ -9066,14 +9118,14 @@ button.chip:hover {
 .layer-row {
   list-style: none;
   display: grid;
-  grid-template-columns: 20px auto minmax(0, 1fr) auto auto;
+  grid-template-columns: 28px auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--s2);
   min-height: 54px;
   padding: var(--s1) var(--s2);
   border-radius: var(--r-sm);
   border: 1px solid transparent;
-  cursor: pointer;
+  cursor: default;
 }
 
 /* The active layer: a 3 px accent bar down its leading edge plus a tinted face, so the
@@ -9096,11 +9148,13 @@ button.chip:hover {
   height: 28px;
 }
 
+/* The grip is 28px wide, not the glyph's 20px: below the 24px floor a grab landed on the
+   row and selected it instead (#725, LA54). The row is 54px tall, so 44px fits inside it. */
 .layer-grip {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 28px;
+  width: 28px;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: var(--r-sm);
@@ -9192,7 +9246,7 @@ button.chip:hover {
   border: 0;
   border-radius: 6px;
   background: none;
-  cursor: pointer;
+  cursor: default;
 }
 
 .rd-mask-chip-thumb:focus-visible,
@@ -9535,7 +9589,7 @@ button.chip:hover {
   background: none;
   color: inherit;
   font: inherit;
-  cursor: pointer;
+  cursor: default;
   transition: background var(--dur-fast) var(--ease);
 }
 
@@ -9851,7 +9905,7 @@ button.chip:hover {
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
 
 .rd-add-row:hover:not(:disabled) {
