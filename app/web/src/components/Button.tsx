@@ -331,6 +331,7 @@ export function FileButton({
   disabled,
   busy,
   label,
+  variant,
 }: {
   accept: string;
   icon?: ReactNode;
@@ -340,6 +341,8 @@ export function FileButton({
   busy?: boolean;
   /** The button's accessible name, for a button whose words are hidden at some widths. */
   label?: string;
+  /** The look of the key: a primary one where it is the empty state's only action. */
+  variant?: Variant;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const change = (e: ChangeEvent<HTMLInputElement>) => {
@@ -349,7 +352,14 @@ export function FileButton({
   };
   return (
     <>
-      <Button icon={icon} disabled={disabled} busy={busy} aria-label={label} onClick={() => input.current?.click()}>
+      <Button
+        icon={icon}
+        disabled={disabled}
+        busy={busy}
+        variant={variant}
+        aria-label={label}
+        onClick={() => input.current?.click()}
+      >
         {children}
       </Button>
       <input ref={input} type="file" accept={accept} hidden onChange={change} />

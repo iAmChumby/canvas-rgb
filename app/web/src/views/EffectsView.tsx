@@ -4,6 +4,7 @@ import { StaleNotice } from "@/components/StaleNotice";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CaretDown,
   CaretLeft,
   FileHtml,
   MagnifyingGlass,
@@ -16,6 +17,7 @@ import {
   UploadSimple,
   Warning,
   Waveform,
+  X,
 } from "@phosphor-icons/react";
 import { Button, ButtonLink, FileButton, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
@@ -60,6 +62,7 @@ import type { EffectDetail } from "@/proto/EffectDetail";
 import type { Pattern } from "@/proto/Pattern";
 import type { PropValue } from "@/proto/PropValue";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
+import styles from "./EffectsView.module.css";
 
 /** Live edits are sent this long after the last change (ms). */
 const PATCH_DEBOUNCE_MS = 60;
@@ -121,7 +124,9 @@ export function EffectsView() {
   // A load that is in flight after a Try again: the frame shows its placeholder until it ends.
   const retrying = useSnap((s) => s.pending.includes("effects"));
   const [filter, setFilter] = useState<"all" | "favorites">("all");
-  const [category, setCategory] = useState<EffectCategory | null>(null);
+  // The categories combine: pressing Motion then Nature shows both (their chips are independent
+  // toggles, and the filter reads the same way).
+  const [categories, setCategories] = useState<EffectCategory[]>([]);
   const [query, setQuery] = useState("");
   // `?effect=<id>&group=<id>` is how an open group's "Edit effect" arrives: the effect opens,
   // and the way back to the Scenes page names the group.
@@ -705,13 +710,41 @@ export function EffectsView() {
   // may match the description. The letters that matched are marked in the name.
   const list = (effects ?? [])
     .map((e, i) => ({ effect: e, match: matchEffect(q, e.name, e.description, i) }))
-    .filter(
-      (row) =>
-        row.match !== null &&
-        (filter === "all" || row.effect.favorite) &&
-        (category === null || categoryOf(row.effect.id) === category),
-    )
+    .filter((row) => {
+      if (row.match === null) return false;
+      if (filter === "favorites" && !row.effect.favorite) return false;
+      if (categories.length === 0) return true;
+      const cat = categoryOf(row.effect.id);
+      return cat !== null && categories.includes(cat);
+    })
     .sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0));
+  // A filtered list that came out empty is not an empty library: the card names the inputs and
+  // the title keeps the library's size instead of agreeing that there is nothing.
+  const librarySize = effects?.length ?? 0;
+  const countShown = list.length === 0 && librarySize > 0 ? librarySize : list.length;
+  const effectWord = (n: number) => (n === 1 ? "effect" : "effects");
+  const categoryLabels = categories.map(
+    (c) => EFFECT_CATEGORIES.find((option) => option.value === c)?.label ?? c,
+  );
+  const filterSentence = [
+    q ? `for “${q}”` : "",
+    categoryLabels.length > 0 ? `in ${categoryLabels.join(" or ")}` : "",
+    filter === "favorites" ? (categoryLabels.length > 0 ? "among Favorites" : "in Favorites") : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  // A clear key disappears once it has done its job: the keyboard goes to the search field
+  // instead of falling to the page.
+  const searchRef = useRef<HTMLInputElement>(null);
+  const clearQuery = () => {
+    setQuery("");
+    searchRef.current?.focus();
+  };
+  const clearFilters = () => {
+    clearQuery();
+    setCategories([]);
+    setFilter("all");
+  };
   /**
    * The gallery is one Tab stop (#723): arrows move focus across the tiles and write nothing. The
    * selected effect's tile holds the stop until the keyboard moves inside the grid.
@@ -883,13 +916,38 @@ export function EffectsView() {
         <div className="stack">
           <Panel className="effect-empty">
             {effects !== null && effects.length === 0 ? (
-              // There is no effect at all: the filter is not the reason.
-              <EmptyState icon={<Waveform size={22} />} title="No effects yet">
+              // There is no effect at all: the filter is not the reason. The import key is in
+              // the panel too, so the sentence's action is beside it.
+              <EmptyState
+                icon={<Waveform size={22} />}
+                title="No effects yet"
+                action={
+                  <FileButton
+                    accept=".html,text/html"
+                    icon={<UploadSimple size={16} />}
+                    variant="primary"
+                    label="Import an effect"
+                    onFile={(file) => void sendImport(file, false)}
+                  >
+                    Import an effect
+                  </FileButton>
+                }
+              >
                 This machine has no effect to run. Import an HTML effect to add one.
               </EmptyState>
             ) : (
-              <EmptyState icon={<MagnifyingGlass size={22} />} title="No effect matches that">
-                Try fewer words, or clear the filter and the category.
+              // A filter emptied the list: the card repeats the inputs that are on and offers
+              // the one action that clears them.
+              <EmptyState
+                icon={<MagnifyingGlass size={22} />}
+                title="No effect matches that"
+                action={
+                  <Button size="sm" icon={<X size={14} />} onClick={clearFilters}>
+                    Clear the search and filters
+                  </Button>
+                }
+              >
+                No effect found{filterSentence ? ` ${filterSentence}` : ""}.
               </EmptyState>
             )}
           </Panel>
@@ -1159,8 +1217,8 @@ export function EffectsView() {
                       <span>
                         {running ? `${detail.schema.name} is playing. ` : ""}
                         {detail.user_presets.length > 0
-                          ? `Delete it? It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours.`
-                          : "Delete it anyway?"}
+                          ? `Delete ${detail.schema.name}? It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
+                          : `Delete ${detail.schema.name}? Its file is removed from the effects folder and this cannot be undone.`}
                       </span>
                       <div className="row-wrap">
                         <Button
@@ -1168,7 +1226,9 @@ export function EffectsView() {
                           size="sm"
                           onClick={() => void deleteEffect(selectedId)}
                         >
-                          {detail.user_presets.length > 0 ? "Delete with presets" : "Delete"}
+                          {detail.user_presets.length > 0
+                            ? "Delete with presets"
+                            : `Delete ${detail.schema.name}`}
                         </Button>
                         {detail.user_presets.length > 0 && (
                           <Button
@@ -1179,7 +1239,7 @@ export function EffectsView() {
                           </Button>
                         )}
                         <Button variant="ghost" size="sm" onClick={() => setDeleting(null)}>
-                          Cancel
+                          Keep it
                         </Button>
                       </div>
                     </>
@@ -1410,12 +1470,15 @@ export function EffectsView() {
         title="Effects"
         context={
           <span className="fig" data-testid="effect-count">
-            {effects === null || listStale ? "–" : <AnimatedNumber value={list.length} />} effects
+            {effects === null || listStale ? "–" : <AnimatedNumber value={countShown} />}{" "}
+            {effectWord(countShown)}
           </span>
         }
       />
       <BarContextMirror className="fig">
-        {effects === null || listStale ? "Effects could not be read" : `${list.length} effects`}
+        {effects === null || listStale
+          ? "Effects could not be read"
+          : `${countShown} ${effectWord(countShown)}`}
       </BarContextMirror>
       <PageActions>
         {groupHref && (
@@ -1446,6 +1509,7 @@ export function EffectsView() {
             onClick={() => setNewMenu((open) => !open)}
           >
             <span className="rd-btn-text" data-short="New">New effect</span>
+            <CaretDown size={12} aria-hidden="true" />
           </Button>
         </span>
         <span className="rd-secondary">
@@ -1523,9 +1587,13 @@ export function EffectsView() {
           {EFFECT_CATEGORIES.map((c) => (
             <Chip
               key={c.value}
-              pressed={category === c.value}
+              pressed={categories.includes(c.value)}
               title={c.hint}
-              onClick={() => setCategory((cur) => (cur === c.value ? null : c.value))}
+              onClick={() =>
+                setCategories((cur) =>
+                  cur.includes(c.value) ? cur.filter((value) => value !== c.value) : [...cur, c.value],
+                )
+              }
             >
               {c.label}
             </Chip>
@@ -1534,11 +1602,30 @@ export function EffectsView() {
         <span className="effect-search">
           <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
           <input
+            ref={searchRef}
+            className={styles.searchInput}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // The field's own Escape clears it, as the clear key does (CT-69).
+              if (e.key === "Escape" && query !== "") {
+                e.preventDefault();
+                setQuery("");
+              }
+            }}
             placeholder="Search effects"
             aria-label="Search effects"
           />
+          {query !== "" && (
+            <span className={styles.searchClear}>
+              <IconButton
+                size="sm"
+                label="Clear the search"
+                icon={<X size={14} aria-hidden="true" />}
+                onClick={clearQuery}
+              />
+            </span>
+          )}
         </span>
         {/* The files that did not load: a key that says how many, and the list behind it. */}
         {failed.length > 0 && (

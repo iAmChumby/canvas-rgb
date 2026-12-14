@@ -265,7 +265,9 @@ export function PatternEditor({
     ? "Reduced motion is on: the preview stays on the selected frame"
     : playable
       ? null
-      : "Nothing to play: add a frame and give the frames a hold";
+      : editor.frames.length < 2
+        ? "Nothing to play yet: add a second frame"
+        : "Nothing to play yet: give a frame a hold";
   const playingFrames = playing && cannotPlay === null;
   const play = useMemo(
     () => (playingFrames ? { frames: editor.frames, playback: editor.loop ? undefined : { loop: false } } : null),
@@ -547,7 +549,17 @@ export function PatternEditor({
             of {leds} on
           </span>
           <span className={s.dirtyMark} data-on={editor.dirty ? "true" : "false"} aria-hidden="true" />
-          <span className="sr-only">{editor.dirty ? "Unsaved changes" : "No unsaved changes"}</span>
+          {/* The dot's LED, and beside it the word: a 5 px colour change alone is not a state a
+              person can read (#741). The word keeps its room so the head never moves. */}
+          <span className={s.dirtyWords}>
+            {editor.dirty ? (
+              <>
+                <span className={s.dirtyLong}>Unsaved changes</span>
+                <span className={s.dirtyShort}>Unsaved</span>
+              </>
+            ) : null}
+          </span>
+          {!editor.dirty && <span className="sr-only">No unsaved changes</span>}
         </div>
         <div className={s.headKeys}>
           {onCancel && (
@@ -568,14 +580,19 @@ export function PatternEditor({
         </div>
       </header>
 
-      {/* The daemon's own sentence (no device of this kind, another window has the lights), or a
-          save that did not land. The row keeps its height either way, so the device never moves
-          when a sentence arrives. */}
+      {/* The daemon's own sentence (no device of this kind, another window has the lights), a
+          save that did not land, or why the preview cannot play. The row keeps its height either
+          way, so the device never moves when a sentence arrives. */}
       <div className={s.noteRow} role="status">
         {failure !== null ? (
           <ErrorState compact className={s.problem} error={failure} />
         ) : (
-          line !== null && <span className={s.note}>{line}</span>
+          <>
+            {line !== null && <span className={s.note}>{line}</span>}
+            {/* The disabled Play key says why here too: a disabled key takes no hover, and a
+                touch screen has none (#738). */}
+            {cannotPlay !== null && <span className={s.note}>{cannotPlay}</span>}
+          </>
         )}
       </div>
 
@@ -675,6 +692,8 @@ export function PatternEditor({
         colour={editor.colour}
         canUndo={editor.canUndo}
         canRedo={editor.canRedo}
+        undoLabel={editor.undoLabel}
+        redoLabel={editor.redoLabel}
         gradient={editor.gradient}
         onTool={editor.setTool}
         onColour={editor.setColour}
