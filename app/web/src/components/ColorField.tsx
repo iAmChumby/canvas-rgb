@@ -83,8 +83,10 @@ export function ColorField({
       escapedRef.current = false;
       swatchRef.current?.focus();
       // Escape backs out (#719): nothing is committed, and the colour goes back to what it
-      // was when the picker opened, so no caller keeps the half-picked one.
-      if (lastRef.current !== openedRef.current) onChange(openedRef.current);
+      // was when the picker opened, so no caller keeps the half-picked one. Moving the focus
+      // above blurs the hex field, which lands a typed hex as a change of its own, so the
+      // colour is put back after it, through `change`, which keeps the swatch in step.
+      if (lastRef.current !== openedRef.current) change(openedRef.current, "continuous");
       return;
     }
     onCommit?.(lastRef.current);
@@ -94,6 +96,8 @@ export function ColorField({
   // stream shows at once and mounts no overlay, so nothing replays (#369).
   const change = (next: string, mode: ColorChangeMode) => {
     const target = next.toLowerCase();
+    // Kept here as well as in the effect: a close in the same event must see this change.
+    lastRef.current = target;
     setWipe((w) => {
       if (target === w.lastHex) return w;
       if (mode === "continuous" || motionOffNow() || target === w.base) {

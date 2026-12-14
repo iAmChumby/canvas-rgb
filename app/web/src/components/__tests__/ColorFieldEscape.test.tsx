@@ -85,6 +85,21 @@ describe("#719: Escape in the colour picker backs out", () => {
     expect(held(container), "the caller holds the colour it opened with").toBe(OPEN);
   });
 
+  it("Escape with a hex typed but not entered still shows and holds the old colour", () => {
+    const onCommit = vi.fn();
+    const { container } = render(<Host onCommit={onCommit} />);
+    fireEvent.click(container.querySelector(".color-swatch") as HTMLButtonElement);
+    const field = document.querySelector(".picker-hex") as HTMLInputElement;
+    field.focus();
+    fireEvent.change(field, { target: { value: PICKED } });
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(onCommit, "Escape commits nothing").not.toHaveBeenCalled();
+    expect(shown(container), "the typed hex is dropped with the picker").toBe(OPEN);
+    expect(held(container), "the caller holds the colour it opened with").toBe(OPEN);
+  });
+
   it("a click outside still commits the colour that was picked", () => {
     const onCommit = vi.fn();
     const { container } = render(<Host onCommit={onCommit} />);
