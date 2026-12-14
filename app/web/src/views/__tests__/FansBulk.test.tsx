@@ -238,7 +238,7 @@ describe("a bulk change that does not all land", () => {
     expect((await header("sys_fan5")).mode).toEqual({ mode: "fixed", percent: 40 });
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const list = await screen.findByRole("dialog", { name: "What each header did" });
-    expect(within(list).getByText(/Handed back to BIOS by the daemon: .*safety handback/)).toBeTruthy();
+    expect(within(list).getByText(/The fan service handed this header back to BIOS: .* It was left as it is\./)).toBeTruthy();
   });
 
   it("sets BIOS on the whole selection and clears it", async () => {

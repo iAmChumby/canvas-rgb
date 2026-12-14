@@ -56,6 +56,20 @@ describe("applyBulk", () => {
     expect(out.find((o) => o.id === "pump_fan2")?.detail).toBe(TACH_ONLY_WHY);
   });
 
+  it("names the fan service, not the daemon, for a header handed back to BIOS (#730)", async () => {
+    const handed = {
+      ...header("cpu_fan"),
+      mode: { mode: "fixed", percent: 60 },
+      on_bios: true,
+      override_reason: "the board is too hot",
+    } as unknown as FanHeaderStatus;
+    const fans = { headers: [handed], floor_percent: 20 } as unknown as FansStatus;
+    const write = vi.fn(async () => "sent" as const);
+    const out = await applyBulk([handed], { kind: "fixed", percent: 50 }, fans, write);
+    expect(write).not.toHaveBeenCalled();
+    expect(out[0]?.detail).toBe("The fan service handed this header back to BIOS: the board is too hot. It was left as it is.");
+  });
+
   it("still sends BIOS to a header with no duty reading: it is the way back from Fixed or Curve (#279)", async () => {
     const stuck = { ...header("cpu_fan"), pwm_percent: null, mode: { mode: "fixed", percent: 60 }, on_bios: false } as FanHeaderStatus;
     const fans = { headers: [stuck], floor_percent: 20 } as unknown as FansStatus;

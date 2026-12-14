@@ -66,8 +66,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The Scenes header shows the counts instead of naming the scene a third time. (#756)
 - Effect keys show a caret, and device names are set in the body face. (#746, #749)
 - Dialogs work with Alt+letter keys: in the name prompt, Alt+S saves and Alt+C cancels; the unsaved-changes prompt and the effect editor's dialogs and code toolbar answer Alt+S, Alt+D, Alt+K, Alt+R and Alt+C. Only the open dialog answers, and the letters are underlined while Alt is held. (#723)
+- Fan curve points and the "don't exceed" line have larger grab areas (28 px), and the point nearest the pointer wins when two overlap. (#725)
+- The Fans page says "Select headers…", "lowest speed" and "Lowest speed off" in place of "Tick" and "floor", and a bulk report names "the fan service" instead of "the daemon". (#730, #731)
+- Fixed duty is labelled "Set to …" and the measured figure "Running at …", so the request and the reading read apart. (#731)
+- Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)
+- Effects: when an effect's file cannot be read, the message says why (another program may be using it, or the app may not be allowed to open it) and what to do. (#730)
 
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
 - The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
@@ -228,6 +234,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A refused change on the Scenes page now names the scene and says it was not saved. (#736)
 - The scene menu's Delete is set apart and marked as destructive, and says why it is disabled for the last scene. (#757, #738)
 - The Scenes page keeps its left edge on wide windows, wraps the scene keys on a phone, holds the brightness column steady, and keeps a short sharing-mode word. (#754, #743)
+- Pressing Escape while dragging a fan curve point now cancels the drag and puts the point back, instead of writing the dragged value to the fan. (#724)
+- A removed or moved fan curve point can be undone from a button beside "Add point". (#737)
+- A fan reading 0 RPM under a curve or fixed duty is now marked "Stopped", and the panel says what the mode asks for beside what the header is at. (#741)
+- The empty Temperatures panel now says no temperatures are being read and links to Help. (#747)
 
 ## [0.21.3] - 2026-12-13
 

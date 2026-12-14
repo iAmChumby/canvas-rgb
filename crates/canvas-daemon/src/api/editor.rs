@@ -73,7 +73,17 @@ fn read_effect_source(path: &std::path::Path) -> ApiResult<String> {
             return Err(ApiFailure::validation(error.to_string()))
         }
         Err(crate::user_effects::EffectReadError::Io(error)) => {
-            return Err(ApiFailure::internal(format!("could not read the effect file: {error}")))
+            // The raw error (an OS code, a path) is for the log, never the card.
+            tracing::warn!(path = %path.display(), error = %error, "an effect file could not be read");
+            let name = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "this effect".to_string());
+            return Err(ApiFailure::internal(format!(
+                "The file for {name} could not be read: another program may be using it, or this \
+                 app is not allowed to open it. Close any program that has the file open, then \
+                 try again."
+            )));
         }
     };
     String::from_utf8(bytes)

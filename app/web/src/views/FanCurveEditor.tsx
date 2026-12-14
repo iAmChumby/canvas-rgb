@@ -8,6 +8,8 @@ import { clamp } from "@/lib/format";
 import { dragThresholdPx } from "@/lib/hitTest";
 import { cancelPress } from "@/lib/pressDrag";
 
+type NativeKeyboardEvent = globalThis.KeyboardEvent;
+
 const TEMP_MIN = 20;
 const TEMP_MAX = 100;
 const MARGIN = { left: 48, right: 14, top: 14, bottom: 46 };
@@ -58,6 +60,19 @@ export function FanCurveEditor({
   const hotPress = useRef<{ x: number; y: number; moved: boolean; touch: boolean; id: number } | null>(null);
   /** Where the press landed, and whether it has travelled far enough to be a drag. */
   const press = useRef<{ x: number; y: number; moved: boolean; touch: boolean; start: CurvePoint[]; id: number } | null>(null);
+  /** Removes the Escape listener installed for a live point drag (#724); null when no drag owns the key. */
+  const escCleanup = useRef<(() => void) | null>(null);
+  const hotEscCleanup = useRef<(() => void) | null>(null);
+  /** The sorted index of the point nearest the pointer, so its larger pad is drawn last (#725). */
+  const [nearPoint, setNearPoint] = useState<number | null>(null);
+
+  useEffect(
+    () => () => {
+      escCleanup.current?.();
+      hotEscCleanup.current?.();
+    },
+    [],
+  );
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -109,19 +124,61 @@ export function FanCurveEditor({
     return { lo, hi };
   };
 
+  /** The sorted index of the point nearest a client position, in chart pixels (#725). */
+  const nearestPoint = (clientX: number, clientY: number): number | null => {
+    const box = wrapRef.current?.getBoundingClientRect();
+    if (!box) return null;
+    const x = clientX - box.left;
+    const y = clientY - box.top;
+    let best: number | null = null;
+    let bestD = Infinity;
+    sorted.forEach((p, si) => {
+      const d = Math.hypot(x - xOf(p.temp_c), y - yOf(p.percent));
+      if (d < bestD) {
+        bestD = d;
+        best = si;
+      }
+    });
+    return best;
+  };
+
   const onDown = (i: number, e: PointerEvent<SVGCircleElement>) => {
     // A press never starts a native drag or a text selection (#105); a second finger never
     // takes a point that is already held.
     cancelPress(e);
     if (drag.current !== null) return;
-    drag.current = i;
+    // Overlapping pads resolve in favour of the point nearest the pointer (#725): at the
+    // press itself the nearest point wins, whichever pad happened to be on top.
+    const nearSi = nearestPoint(e.clientX, e.clientY);
+    const nearIdx = nearSi !== null ? points.indexOf(sorted[nearSi] as CurvePoint) : -1;
+    drag.current = nearIdx >= 0 ? nearIdx : i;
     press.current = { x: e.clientX, y: e.clientY, moved: false, touch: e.pointerType === "touch", start: points.map((p) => ({ ...p })), id: e.pointerId };
     e.currentTarget.setPointerCapture(e.pointerId);
+    // Escape abandons the drag mid-flight (#724): the curve goes back to how it was at the
+    // press, the drag is dead, and the release that follows commits nothing.
+    const start = press.current.start;
+    const onEsc = (ev: NativeKeyboardEvent) => {
+      if (ev.key !== "Escape" || drag.current === null) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      escCleanup.current?.();
+      escCleanup.current = null;
+      drag.current = null;
+      press.current = null;
+      onChange(start);
+    };
+    document.addEventListener("keydown", onEsc, true);
+    escCleanup.current = () => document.removeEventListener("keydown", onEsc, true);
   };
 
   const onMove = (e: PointerEvent<SVGCircleElement>) => {
     const i = drag.current;
-    if (i === null) return;
+    if (i === null) {
+      // No drag live: remember which point the pointer is nearest, so its pad draws last (#725).
+      const si = nearestPoint(e.clientX, e.clientY);
+      if (si !== null) setNearPoint((cur) => (cur === si ? cur : si));
+      return;
+    }
     if (press.current && e.pointerId !== press.current.id) return;
     // A press that has not travelled a few pixels is a click: it does not nudge the point.
     const pr = press.current;
@@ -139,6 +196,8 @@ export function FanCurveEditor({
     const i = drag.current;
     if (i === null) return;
     if (press.current && e.pointerId !== press.current.id) return;
+    escCleanup.current?.();
+    escCleanup.current = null;
     drag.current = null;
     const moved = press.current?.moved ?? true;
     press.current = null;
@@ -157,6 +216,8 @@ export function FanCurveEditor({
     if (drag.current === null) return;
     if (press.current && e.pointerId !== press.current.id) return;
 
+    escCleanup.current?.();
+    escCleanup.current = null;
     drag.current = null;
     press.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
@@ -199,6 +260,20 @@ export function FanCurveEditor({
     hotDragRef.current = true;
     hotPress.current = { x: e.clientX, y: e.clientY, moved: false, touch: e.pointerType === "touch", id: e.pointerId };
     e.currentTarget.setPointerCapture(e.pointerId);
+    // Escape abandons the hot-line drag the same way it abandons a point drag (#724):
+    // the line goes back to the value in force and the release commits nothing.
+    const onEsc = (ev: NativeKeyboardEvent) => {
+      if (ev.key !== "Escape" || !hotDragRef.current) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      hotEscCleanup.current?.();
+      hotEscCleanup.current = null;
+      hotDragRef.current = false;
+      hotPress.current = null;
+      setHotDrag(null);
+    };
+    document.addEventListener("keydown", onEsc, true);
+    hotEscCleanup.current = () => document.removeEventListener("keydown", onEsc, true);
   };
 
   const onHotMove = (e: PointerEvent<SVGRectElement>) => {
@@ -217,6 +292,8 @@ export function FanCurveEditor({
   const onHotUp = (e: PointerEvent<SVGRectElement>) => {
     if (!hotDragRef.current) return;
     if (hotPress.current && e.pointerId !== hotPress.current.id) return;
+    hotEscCleanup.current?.();
+    hotEscCleanup.current = null;
     hotDragRef.current = false;
     const moved = hotPress.current?.moved ?? true;
     hotPress.current = null;
@@ -236,6 +313,8 @@ export function FanCurveEditor({
   const onHotCancel = (e: PointerEvent<SVGRectElement>) => {
     if (!hotDragRef.current) return;
     if (hotPress.current && e.pointerId !== hotPress.current.id) return;
+    hotEscCleanup.current?.();
+    hotEscCleanup.current = null;
     hotDragRef.current = false;
     hotPress.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
@@ -278,6 +357,19 @@ export function FanCurveEditor({
   const floorTop = yOf(floor);
   const grid = [20, 40, 60, 80, 100];
   const pctGrid = [0, 20, 40, 60, 80, 100];
+  // The pads' draw order (#725): farthest first, the point nearest the pointer last, so an
+  // overlap between two 28 px pads resolves for the point the pointer is actually over.
+  const padOrder = sorted
+    .map((_, si) => si)
+    .sort((a, b) => {
+      if (nearPoint === null) return a - b;
+      const np = sorted[nearPoint];
+      const near = sorted[a];
+      const other = sorted[b];
+      if (!np || !near || !other) return a - b;
+      const d = (p: CurvePoint) => Math.hypot(xOf(p.temp_c) - xOf(np.temp_c), yOf(p.percent) - yOf(np.percent));
+      return d(near) - d(other);
+    });
 
   return (
     <div ref={wrapRef} className="curve" style={{ height }}>
@@ -380,9 +472,9 @@ export function FanCurveEditor({
         <line x1={hotLeft} x2={hotLeft} y1={MARGIN.top} y2={MARGIN.top + plotH} stroke="var(--warn)" strokeDasharray="4 4" />
         {/* The hot line's handle: drag it, or use the arrow keys. */}
         <rect
-          x={hotLeft - 7}
+          x={hotLeft - 14}
           y={MARGIN.top}
-          width={14}
+          width={28}
           height={plotH}
           fill="transparent"
           className="curve-hot-handle"
@@ -437,6 +529,28 @@ export function FanCurveEditor({
         )}
 
         <polyline points={line} fill="none" stroke="var(--a2)" strokeWidth={2.5} strokeLinejoin="round" />
+        {/* The grab pads (#725): invisible 28 px circles carrying the drag, under the drawn
+            points (which never take the pointer). The nearest point's pad is drawn last. */}
+        {padOrder.map((si) => {
+          const p = sorted[si] as CurvePoint;
+          const idx = points.indexOf(p);
+          return (
+            <circle
+              key={`pad-${idx}`}
+              cx={xOf(p.temp_c)}
+              cy={yOf(p.percent)}
+              r={14}
+              fill="transparent"
+              className="curve-point-pad"
+              aria-hidden="true"
+              onPointerDown={(e) => onDown(idx, e)}
+              onPointerMove={onMove}
+              onPointerUp={onUp}
+              onPointerCancel={onCancel}
+              onLostPointerCapture={onUp}
+            />
+          );
+        })}
         {sorted.map((p, i) => {
           const idx = points.indexOf(p);
           return (
@@ -455,6 +569,7 @@ export function FanCurveEditor({
               aria-label={`Point ${i + 1}: ${p.temp_c} °C`}
               aria-valuetext={`${p.temp_c} °C, ${p.percent}%`}
               className="curve-point"
+              pointerEvents="none"
               onPointerDown={(e) => onDown(idx, e)}
               onPointerMove={onMove}
               onPointerUp={onUp}

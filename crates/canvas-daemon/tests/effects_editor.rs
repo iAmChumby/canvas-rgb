@@ -1564,6 +1564,43 @@ async fn a_broken_effect_file_over_the_cap_is_refused() {
     );
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn a_locked_effect_file_answers_a_sentence_and_keeps_the_os_code_in_the_log() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (router, app, _home, folder) = build().await;
+    // A file that does not parse, so the source route falls back to reading the file, held
+    // with every share mode off: the read fails the way a file another program has open does.
+    let path = folder.join("locked.html");
+    std::fs::write(&path, "not an effect at all").expect("the file is written");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("the file is held with every share mode off");
+    app.user_effects.rescan(&folder);
+
+    let response = router
+        .oneshot(request("GET", "/api/v1/effects/html:locked/source"))
+        .await
+        .expect("the router answers");
+    drop(held);
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let message = json(response).await["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        message.starts_with("The file for locked could not be read:"),
+        "the answer is an authored sentence that names the effect: {message}"
+    );
+    assert!(
+        !message.contains("os error") && !message.contains("locked.html"),
+        "the OS code and the path stay in the log: {message}"
+    );
+}
+
 #[tokio::test]
 async fn a_preview_at_the_html_cap_is_rendered() {
     let (router, _app, _home, _folder) = build().await;

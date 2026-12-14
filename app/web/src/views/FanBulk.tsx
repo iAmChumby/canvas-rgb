@@ -118,7 +118,7 @@ export function FanBulkBar({
       <div className="fan-bulk-idle" aria-hidden={active}>
         <ListChecks size={16} aria-hidden="true" />
         <span>
-          Tick headers to set several at once.
+          Select headers to set several at once.
           {tach.length > 0 && ` ${tach.map((h) => plainLabel(h.label)).join(", ")}: tach only, read-only.`}
           {unread.length > 0 && ` ${unread.map((h) => h.label).join(", ")}: duty not read, cannot be set.`}
         </span>
