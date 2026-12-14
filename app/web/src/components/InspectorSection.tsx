@@ -6,15 +6,19 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { CaretDown, CaretRight } from "@phosphor-icons/react";
+import styles from "./InspectorSection.module.css";
 
 export function InspectorSection({
   title,
+  summary,
   actions,
   children,
   className,
   defaultOpen = true,
 }: {
   title: string;
+  /** What the section holds now, said beside the heading while it is folded (#746). */
+  summary?: string;
   /** A key or a figure beside the heading, outside the disclosure key. */
   actions?: ReactNode;
   children: ReactNode;
@@ -45,6 +49,9 @@ export function InspectorSection({
             {open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={13} aria-hidden="true" />}
           </button>
         </div>
+        {!open && summary && (
+          <span className={`mute ${styles.summary}`}>{summary}</span>
+        )}
         {actions && <span className="rd-section-actions">{actions}</span>}
       </div>
       <div className="rd-section-body" id={bodyId} hidden={!open}>

@@ -6,7 +6,7 @@
 // tile opens the code flow. A tile adds on a click or a tap, and lifts on a drag or Space/Enter.
 
 import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
-import { Code } from "@phosphor-icons/react";
+import { Code, MagnifyingGlass } from "@phosphor-icons/react";
 import { Segmented } from "@/components/Segmented";
 import { Thumb } from "@/components/Thumb";
 import { Highlighted, matchEffect } from "@/components/Search";
@@ -73,14 +73,19 @@ export function Library({
           onChange={setTab}
         />
       </div>
-      <input
-        className="text-in rd-library-search"
-        type="search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search"
-        aria-label="Search the library"
-      />
+      {/* The same search shape as the Effects page (#746): a leading magnifier says the
+          typing filters at once, and the prompt names what it searches. */}
+      <span className="effect-search" style={{ width: "100%" }}>
+        <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
+        <input
+          className="text-in rd-library-search"
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={tab === "masks" ? "Search masks" : "Search effects"}
+          aria-label={tab === "masks" ? "Search masks" : "Search effects"}
+        />
+      </span>
       {tab === "masks" && (
         <p className="rd-library-note">The six that read best as a mask come first.</p>
       )}

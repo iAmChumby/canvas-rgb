@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ImageBroken } from "@phosphor-icons/react";
 import { loadThumb, type Thumb as ThumbData } from "@/lib/thumbs";
+import { useLoadDelay } from "@/lib/loadDelay";
 import { useDocumentVisible } from "@/lib/motion";
 import { useMotionOff } from "@/components/Motion";
 import { CanvasSkeleton } from "@/components/Skeleton";
+import s from "@/components/Thumb.module.css";
 
 export type ThumbSize = "sm" | "md" | "lg";
 
@@ -53,6 +55,9 @@ export function Thumb({
   const docVisible = useDocumentVisible();
   const reduced = useMotionOff();
   const animate = inView && docVisible && !reduced && thumb !== null && (awake || live);
+  // The wait's own face appears on the same delay as every other placeholder in the editor:
+  // a fast answer never flashes it.
+  const waitShown = useLoadDelay(!settled);
 
   // In view or not: observed once per tile.
   useEffect(() => {
@@ -138,7 +143,17 @@ export function Thumb({
             <ImageBroken size={16} />
           </span>
         ) : (
-          <CanvasSkeleton />
+          // The wait has a face of its own: a slow sweep and the word, so a grey tile reads as
+          // "still coming" and the broken glyph means "will not come" (ST-1).
+          <span className={s.wait} data-shown={waitShown ? "true" : "false"}>
+            <CanvasSkeleton />
+            {waitShown && (
+              <>
+                <span className={s.sweep} aria-hidden="true" />
+                <span className={s.word}>Loading</span>
+              </>
+            )}
+          </span>
         )
       )}
     </span>
