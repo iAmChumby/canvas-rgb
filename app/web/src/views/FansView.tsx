@@ -633,7 +633,8 @@ function FanCard({
       <span className="fan-card-readouts">
         <span className="fan-card-rpm">
           {header.rpm === null ? <UnreadValue label="RPM" words="speed not read" /> : <AnimatedNumber value={header.rpm} />}
-          <span className="unit">RPM</span>
+          {/* "speed not read" already says what is missing: no unit beside the words. */}
+          {header.rpm !== null && <span className="unit">RPM</span>}
         </span>
         <span className="meter" aria-hidden="true" data-unread={duty === null ? "true" : undefined}>
           {duty !== null && (
@@ -1343,7 +1344,8 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
           {!isUnavailable(header) && <HeaderAvailability header={header} />}
           <span className="rpm-readout">
             {header.rpm === null ? <UnreadValue label="RPM" words="speed not read" /> : <AnimatedNumber value={header.rpm} />}
-            <span className="unit">RPM</span>
+            {/* "speed not read" already says what is missing: no unit beside the words. */}
+            {header.rpm !== null && <span className="unit">RPM</span>}
           </span>
         </span>
       }
