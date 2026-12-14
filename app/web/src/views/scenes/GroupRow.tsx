@@ -6,6 +6,7 @@ import { ArrowsHorizontal, CaretDown, CopySimple, DotsSixVertical, Moon, Sparkle
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { Tooltip } from "@/components/Tooltip";
 import { useMediaQuery } from "@/components/MediaQuery";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { Popover } from "@/components/Popover";
@@ -151,20 +152,22 @@ export function GroupRow({
       aria-label={group.name}
     >
       {/* The handle: the pointer drags the row by it, and Ctrl+Arrow moves the group one place
-          while it has the focus. Its bubble is held back while it is pressed: the dragged row
-          passes over the rows under the pointer, and a bubble there covers them. */}
-      <IconButton
-        label={`Move ${group.name}`}
-        shortcut="Ctrl+↑/↓"
-        className={s.grip}
-        size="sm"
-        holdOnPress
-        icon={<DotsSixVertical size={16} />}
-        onClick={() => undefined}
-        onPointerDown={(event) => onGripDown(group, event)}
-        onDragStart={onGripDrag}
-        onKeyDown={(event) => onGripKey(group, event)}
-      />
+          while it has the focus. It is a handle, not a key: no click does anything, so it has no
+          click handler, and it keeps the grab cursor instead of a key's pressed look. Its bubble
+          is held back while it is pressed: the dragged row passes over the rows under the
+          pointer, and a bubble there covers them. */}
+      <Tooltip label={`Move ${group.name}: drag, or press Ctrl+↑/↓`} holdOnPress>
+        <button
+          type="button"
+          className={`${s.grip} ${s.handle}`}
+          aria-label={`Move ${group.name}`}
+          onPointerDown={(event) => onGripDown(group, event)}
+          onDragStart={onGripDrag}
+          onKeyDown={(event) => onGripKey(group, event)}
+        >
+          <DotsSixVertical size={16} aria-hidden="true" />
+        </button>
+      </Tooltip>
       <Button
         variant="ghost"
         className={s.who}

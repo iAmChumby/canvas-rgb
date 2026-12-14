@@ -223,7 +223,8 @@ export function useSaveAndLeave({
       leaveWasOpen.current = true;
       const active = document.activeElement;
       leaveOpener.current = active instanceof HTMLElement && active !== document.body ? active : null;
-      // Keep editing is the prompt's first key: it takes focus when the prompt opens.
+      // The row is Save, Discard, Keep editing: the first key takes focus here, and the shared
+      // prompt moves it to Keep editing, the safe answer, one microtask later (#749).
       promptRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
       return;
     }

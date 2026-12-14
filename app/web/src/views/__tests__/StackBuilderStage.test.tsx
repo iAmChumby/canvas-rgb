@@ -1,7 +1,7 @@
 // The builder's stage (#257 phase 1) against the demo backend: every layer's frame is drawn, a
-// press picks the smallest one under it, Tab and Escape walk the pick, Delete removes the picked
-// layer, Ctrl+D copies it, the Make-rectangle key converts an area by name, and undo and redo
-// take a whole drag back in one press.
+// press picks the smallest one under it, Tab and Escape walk the pick, Ctrl+Delete removes the
+// picked layer, Ctrl+D copies it, the Make-rectangle key converts an area by name, and undo and
+// redo take a whole drag back in one press.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { plainEntry } from "@/test/historyGuard";
@@ -255,11 +255,11 @@ describe("the stage", () => {
     expect(pickedName()).toBeNull();
   });
 
-  it("removes the picked layer with Delete, and brings it back with undo", async () => {
+  it("removes the picked layer with Ctrl+Delete, and brings it back with undo", async () => {
     const stage = await openBuilder();
     press(stage, px(71), px(173));
     await waitFor(() => expect(pickedName()).toBe("Heat"));
-    fireEvent.keyDown(stage, { key: "Delete" });
+    fireEvent.keyDown(stage, { key: "Delete", ctrlKey: true });
     await waitFor(() => expect(document.querySelectorAll(".layer-row")).toHaveLength(2));
     fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
     await waitFor(() => expect(document.querySelectorAll(".layer-row")).toHaveLength(3));
@@ -340,6 +340,24 @@ describe("the stage", () => {
     fireEvent.keyDown(row("Heat"), { key: "Backspace" });
     expect(document.querySelectorAll(".layer-row")).toHaveLength(3);
   });
+
+  it("keeps the picked layer when a bare Delete lands on the stage: one key never deletes (#737)", async () => {
+    const stage = await openBuilder();
+    press(stage, px(71), px(173));
+    await waitFor(() => expect(pickedName()).toBe("Heat"));
+    fireEvent.keyDown(stage, { key: "Delete" });
+    fireEvent.keyDown(stage, { key: "Backspace" });
+    expect(document.querySelectorAll(".layer-row")).toHaveLength(3);
+    expect(pickedName()).toBe("Heat");
+  });
+
+  it("removes the picked layer with Ctrl+Delete, the deliberate pair (#737)", async () => {
+    const stage = await openBuilder();
+    press(stage, px(71), px(173));
+    await waitFor(() => expect(pickedName()).toBe("Heat"));
+    fireEvent.keyDown(stage, { key: "Delete", ctrlKey: true });
+    await waitFor(() => expect(document.querySelectorAll(".layer-row")).toHaveLength(2));
+  });
 });
 
 // ---- fix pass 1 (#257): drags, guards, nudges, refusals, frames ----------------------------
@@ -418,7 +436,7 @@ describe("the window shortcuts", () => {
     const stage = await openBuilder();
     press(stage, px(71), px(173));
     await waitFor(() => expect(pickedName()).toBe("Heat"));
-    fireEvent.keyDown(stage, { key: "Delete" });
+    fireEvent.keyDown(stage, { key: "Delete", ctrlKey: true });
     await waitFor(() => expect(rows()).toBe(2));
     // A drag owns the keyboard: Ctrl+Z would bring Heat back and Ctrl+D would copy the picked
     // layer; neither happens while the tile is lifted.
@@ -472,7 +490,7 @@ describe("the window shortcuts", () => {
     press(stage, px(71), px(173));
     await waitFor(() => expect(pickedName()).toBe("Heat"));
     act(() => {
-      fireEvent.keyDown(stage, { key: "Delete" });
+      fireEvent.keyDown(stage, { key: "Delete", ctrlKey: true });
       fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
     });
     await waitFor(() => expect(rows()).toBe(3));

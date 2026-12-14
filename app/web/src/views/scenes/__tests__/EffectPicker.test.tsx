@@ -122,6 +122,17 @@ function stacked(): ScenesResponse {
   };
 }
 
+/** The same stack, but the scene names it by its bare name, in another case and with spaces. */
+function stackedByName(): ScenesResponse {
+  const s = scene(0);
+  s.groups[1]!.plays = { type: "effect", effect: "  twice ", props: {} };
+  return {
+    active: s.id,
+    scenes: [s],
+    group_states: s.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+  };
+}
+
 const DETAIL: EffectDetail = {
   schema: {
     id: "fire",
@@ -161,6 +172,16 @@ const EFFECTS: EffectSummary[] = [
     built_on: { led_count: 12, arrangement: "ring" },
   },
 ];
+
+/** A stack the picker must count by its HTML slots, not as one effect. */
+const HEAVY: EffectSummary = {
+  id: "stack:Heavy",
+  name: "Heavy",
+  description: "",
+  needs: { screen: false, audio: false },
+  favorite: false,
+  kind: "canvas",
+};
 
 /** A light as the daemon lists it: `leds` LEDs of a device, in `arrangement`. */
 function light(id: string, label: string, leds: number, arrangement: LightView["light"]["arrangement"]): LightView {
@@ -402,6 +423,115 @@ describe("the effect picker", () => {
     expect(within(html).getByText("2 HTML already").getAttribute("title")).toBe(
       htmlLimitSentence(SCENE_HTML_MAX + 1),
     );
+  });
+
+  it("a stack that takes two runtimes is counted as two, and blocked like an HTML effect", async () => {
+    // One other group plays an HTML effect, so one runtime is taken; this stack would take the
+    // second and a third. It is refused in the picker, not only at save.
+    patchSnap({ scenes: answer(1), effects: [...EFFECTS, HEAVY] });
+    api.scenes.list.mockResolvedValue(answer(1));
+    api.stacks.mockResolvedValue({
+      stacks: [{ id: "stack:Heavy", name: "Heavy", layers: 2, html_layers: 2, missing: [] }],
+    });
+    render(<Harness groupId="g-one" />);
+    const heavy = await screen.findByRole("button", { name: /Heavy/ });
+    // Wait for the stacks answer: the row is blocked while its slots are unknown too.
+    const note = await within(heavy).findByText("1 HTML already");
+    expect(heavy.getAttribute("aria-disabled")).toBe("true");
+    // The sentence counts every slot it would take, not "one more".
+    expect(note.getAttribute("title")).toBe(htmlLimitSentence(3));
+  });
+
+  it("a stack named by name, in another case, still takes its slots", async () => {
+    patchSnap({ scenes: stackedByName() });
+    api.scenes.list.mockResolvedValue(stackedByName());
+    api.stacks.mockResolvedValue({
+      stacks: [{ id: "stack:Twice", name: "Twice", layers: 2, html_layers: SCENE_HTML_MAX, missing: [] }],
+    });
+    render(<Harness groupId="g-one" />);
+    // The scene holds "  twice ", the saved stack is "stack:Twice"/"Twice": the daemon matches
+    // it, so the picker counts its two slots and refuses a third HTML effect.
+    const html = await screen.findByRole("button", { name: /Sample/ });
+    await waitFor(() => expect(html.getAttribute("aria-disabled")).toBe("true"));
+    expect(within(html).getByText("2 HTML already").getAttribute("title")).toBe(
+      htmlLimitSentence(SCENE_HTML_MAX + 1),
+    );
+  });
+
+  it("a stack whose slots are unread is blocked, and a failed read is shown with a retry", async () => {
+    patchSnap({ scenes: answer(0), effects: [...EFFECTS, HEAVY] });
+    api.scenes.list.mockResolvedValue(answer(0));
+    let refuseStacks: (why: unknown) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise((_resolve, refuse) => {
+          refuseStacks = refuse;
+        }),
+    );
+    render(<Harness groupId="g-one" />);
+    const heavy = await screen.findByRole("button", { name: /Heavy/ });
+    // Unknown is not zero: the row cannot be chosen while its slots are unread.
+    expect(heavy.getAttribute("aria-disabled")).toBe("true");
+    expect(within(heavy).getByText("Checking HTML use")).toBeTruthy();
+    fireEvent.click(heavy);
+    expect(heavy.getAttribute("aria-pressed")).toBe("false");
+    // The read fails: the picker says so through the error anatomy, and the row stays blocked.
+    await act(async () => refuseStacks(new Error("The lights service did not answer.")));
+    expect(await screen.findByText(/The HTML use could not be checked/)).toBeTruthy();
+    expect(heavy.getAttribute("aria-disabled")).toBe("true");
+    expect(within(heavy).getByText(/HTML use unknown/)).toBeTruthy();
+    // Retry asks the route again.
+    const asked = api.stacks.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(api.stacks.mock.calls.length).toBe(asked + 1));
+  });
+
+  it("an HTML choice waits while a stack the scene uses is unread", async () => {
+    patchSnap({ scenes: stacked() });
+    api.scenes.list.mockResolvedValue(stacked());
+    let refuseStacks: (why: unknown) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise((_resolve, refuse) => {
+          refuseStacks = refuse;
+        }),
+    );
+    render(<Harness groupId="g-one" />);
+    const html = await screen.findByRole("button", { name: /Sample/ });
+    // The other group plays a stack whose slots are unread: the scene's total is unknown, so
+    // an HTML choice is not counted from a zero.
+    expect(html.getAttribute("aria-disabled")).toBe("true");
+    expect(within(html).getByText("Checking HTML use")).toBeTruthy();
+    // A row that uses no HTML stays open.
+    expect(screen.getByRole("button", { name: /^Fire/ }).getAttribute("aria-disabled")).toBeNull();
+    // The read fails: the row stays blocked and says the use is unknown.
+    await act(async () => refuseStacks(new Error("The lights service did not answer.")));
+    expect(html.getAttribute("aria-disabled")).toBe("true");
+    expect(within(html).getByText("HTML use unknown")).toBeTruthy();
+  });
+
+  it("the hint follows the stacks answer while the row is pointed at", async () => {
+    patchSnap({ scenes: stacked() });
+    api.scenes.list.mockResolvedValue(stacked());
+    let answer: (value: unknown) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    render(<Harness groupId="g-one" />);
+    const html = await screen.findByRole("button", { name: /Sample/ });
+    fireEvent.pointerEnter(html);
+    const hint = () => document.querySelector("[data-testid='effect-picker'] > p:last-of-type")?.textContent ?? "";
+    expect(hint()).toBe("Checking HTML use");
+    // The stack the other group plays uses no HTML: the row opens, and the hint no longer says
+    // the use is being checked while the pointer is still on the row.
+    await act(async () =>
+      answer({ stacks: [{ id: "stack:Twice", name: "Twice", layers: 2, html_layers: 0, missing: [] }] }),
+    );
+    expect(html.getAttribute("aria-disabled")).toBeNull();
+    expect(hint()).not.toContain("Checking HTML use");
   });
 
   it("a group already playing HTML may swap it in an over-limit scene: the count stays the same", async () => {

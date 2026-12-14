@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowDown, ArrowUp, DotsSixVertical, X } from "@phosphor-icons/react";
 import { IconButton } from "@/components/Button";
+import { Tooltip } from "@/components/Tooltip";
 import { notify } from "@/components/Notify";
 import { shownWords } from "@/views/chain/limits";
 import { groupGoneMessage, takeLightOut } from "@/views/scenes/groupEdit";
@@ -232,23 +233,24 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
           const fit = fits.get(id);
           return (
             <li className={s.member} key={id} data-member={id} data-held={held === id ? "true" : undefined}>
-              <IconButton
-                label={`Move ${name}`}
-                shortcut="Ctrl+↑/↓"
-                className={s.grip}
-                size="sm"
-                icon={<DotsSixVertical size={16} />}
-                onClick={() => undefined}
-                onPointerDown={(event) => onGripDown(id, event)}
-                onKeyDown={(event) => {
-                  // Ctrl+Arrow moves the device one place, as on the group grip (#723); a bare
-                  // arrow moves nothing, so looking around the list never reorders it.
-                  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-                  if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
-                  event.preventDefault();
-                  moveOne(id, event.key === "ArrowUp" ? -1 : 1);
-                }}
-              />
+              <Tooltip label={`Move ${name}: drag, or press Ctrl+↑/↓`} holdOnPress>
+                <button
+                  type="button"
+                  className={`${s.grip} ${s.handle}`}
+                  aria-label={`Move ${name}`}
+                  onPointerDown={(event) => onGripDown(id, event)}
+                  onKeyDown={(event) => {
+                    // Ctrl+Arrow moves the device one place, as on the group grip (#723); a bare
+                    // arrow moves nothing, so looking around the list never reorders it.
+                    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+                    event.preventDefault();
+                    moveOne(id, event.key === "ArrowUp" ? -1 : 1);
+                  }}
+                >
+                  <DotsSixVertical size={16} aria-hidden="true" />
+                </button>
+              </Tooltip>
               <span className={s.memberName}>
                 <span className="one-line">{name}</span>
                 <span className={`${s.memberLeds} fig`}>

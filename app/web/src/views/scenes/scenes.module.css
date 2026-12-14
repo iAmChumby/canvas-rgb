@@ -1109,6 +1109,15 @@
   flex: none;
 }
 
+/* A failed stacks read in the picker or the new-group page: the error's line and its retry, on
+   one row above the list, so the rows it blocks are explained where they are. */
+.stackProblem {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
 .pickerHeading {
   margin: 0;
   color: var(--mute);
@@ -1387,6 +1396,25 @@
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* The group row's grip is a handle, not a key: no press look and no background, the grab cursor
+   through a press, and the arrow-key hint in its tooltip (last round's dead click read as a
+   broken control). The device grip in MemberList uses it too. */
+.handle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--mute);
+}
+
+.handle:hover {
+  color: var(--dim);
 }
 
 /* The handle's column in a placeholder row: the room the handle takes, so the name and the

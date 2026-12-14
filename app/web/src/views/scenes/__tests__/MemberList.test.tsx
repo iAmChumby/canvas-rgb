@@ -130,6 +130,18 @@ describe("the devices in a group", () => {
     expect(edits).toEqual([{ members: ["b", "a", "c"], label: "Move a device in its group" }]);
   });
 
+  it("a click on the grip changes nothing: it is a handle, not a key", () => {
+    const { edits, rows } = setup();
+    const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
+    fireEvent.click(grip);
+    // No write and no preview: the dead click is gone rather than kept as a no-op.
+    expect(edits).toHaveLength(0);
+    expect(order()).toEqual(["a", "b", "c"]);
+    // It is a handle, not a key: no key's pressed look (the .ibtn fold) and no pressed state.
+    expect(grip.className).not.toContain("ibtn");
+    expect(grip.getAttribute("aria-pressed")).toBeNull();
+  });
+
   it("a device that is not connected says so on its own row", () => {
     const { rows } = setup();
     expect(rows[1]?.textContent).toContain("not connected");

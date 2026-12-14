@@ -960,6 +960,26 @@ describe("the order of the groups inside a scene", () => {
     expect(screen.getByTestId("group-status").textContent).toBe("Cooler and desk is already last.");
   });
 
+  it("a click on a group's handle does nothing: it is a handle, not a key", () => {
+    const use = fake();
+    mount(use);
+    const grip = handle(rows()[0] as HTMLElement);
+    fireEvent.click(grip);
+    // No write, no edit, no reorder: the dead click is gone rather than kept as a no-op.
+    expect(use.calls.reorderGroups).toBeUndefined();
+    expect(use.calls.edit).toBeUndefined();
+    // No key's pressed state to fold, and the tooltip names the keys the handle does answer.
+    expect(grip.getAttribute("aria-pressed")).toBeNull();
+    expect(
+      screen.getByRole("tooltip", { name: "Move Case fans: drag, or press Ctrl+↑/↓" }),
+    ).toBeTruthy();
+    // The keyboard reorder is kept, on Ctrl+Arrow (#723): a bare arrow moves nothing.
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(use.calls.reorderGroups).toBeUndefined();
+    fireEvent.keyDown(grip, { key: "ArrowDown", ctrlKey: true });
+    expect(use.calls.reorderGroups).toEqual([[["g-ram", "g-case", "g-gpu", "g-desk"]]]);
+  });
+
   it("a group keeps its colour when the groups are put in another order", () => {
     mount(fake());
     const before = tonesByGroup();

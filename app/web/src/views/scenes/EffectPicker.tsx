@@ -10,16 +10,19 @@
 //
 // An HTML effect is the engine's own runtime, and a scene may hold `SCENE_HTML_MAX` of them at a
 // time (two, #370). A stack counts one for each of its HTML layers and masks. When the scene's
-// runtimes are already spoken for by other groups, the HTML effects are shown and say why they
-// cannot be chosen; they are not offered.
+// runtimes are already spoken for by other groups, the HTML effects and the stacks that carry
+// HTML are shown and say why they cannot be chosen; they are not offered.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DotsNine, Moon } from "@phosphor-icons/react";
+import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { ErrorState } from "@/components/ErrorState";
 import { Thumb } from "@/components/Thumb";
 import { api } from "@/lib/endpoints";
 import { htmlLimitSentence, SCENE_HTML_MAX } from "@/lib/htmlLimit";
 import { groupFit, kindWords } from "@/lib/patternFit";
+import { stackHtmlSlots, stackSlots } from "@/lib/stackHtml";
 import { PatternTile } from "@/views/effects/PatternTile";
 import { useSnap } from "@/lib/store";
 import type { EffectDetail } from "@/proto/EffectDetail";
@@ -139,6 +142,12 @@ export interface EffectPickerProps {
   onClose: () => void;
 }
 
+/** The stacks route's answer, as the picker holds it: still out, in, or failed. */
+type StacksRead =
+  | { state: "loading" }
+  | { state: "ready"; slots: Map<string, number> }
+  | { state: "failed"; error: unknown };
+
 /**
  * The list of what a group can play. It is drawn where it is needed: in a popover under the
  * row's effect key, or inside the open group. It takes no room in the page, so nothing under
@@ -179,30 +188,68 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   /**
    * The scene's saved stacks and the HTML slots each takes: what a group playing one starts
    * (design Q5: runtimes, not groups). A layer's HTML effect and its HTML mask each count, which
-   * is the number the daemon counts and the stacks route reports. The pane has no other way to
-   * know: the scene names the stack by id only.
+   * is the number the daemon counts and the stacks route reports. A scene names a stack by its
+   * id or by its bare name, in any case, so the map is keyed both ways (lib/stackHtml).
    */
-  const [knownStacks, setKnownStacks] = useState<Map<string, number>>(() => new Map());
+  const [stacks, setStacks] = useState<StacksRead>({ state: "loading" });
+  /** Bumped by Try again: the same read, asked once more. */
+  const [stacksAsked, setStacksAsked] = useState(0);
   useEffect(() => {
     let alive = true;
     void api
       .stacks()
       .then((answer) => {
-        if (alive) setKnownStacks(new Map(answer.stacks.map((saved) => [saved.id, saved.html_layers])));
+        if (alive) setStacks({ state: "ready", slots: stackSlots(answer.stacks) });
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // A failed read is not "no stacks": the stack rows stay blocked and the picker says why.
+        if (alive) setStacks({ state: "failed", error });
+      });
     return () => {
       alive = false;
     };
-  }, []);
-  /** The HTML runtimes one effect starts: 1 for an `html:` effect, a stack's HTML slots. */
-  const runtimesOf = useCallback(
-    (id: string | null) => {
-      if (id === null) return 0;
-      if (isHtmlEffect(id)) return 1;
-      return knownStacks.get(id) ?? 0;
+  }, [stacksAsked]);
+  /** Ask the stacks route again: the rows wait until it answers. */
+  const retryStacks = () => {
+    setStacks({ state: "loading" });
+    setStacksAsked((n) => n + 1);
+  };
+  /** The HTML slots a saved stack starts: `null` until the stacks answer is in. */
+  const stackSlotsOf = useCallback(
+    (id: string) => (stacks.state === "ready" ? stackHtmlSlots(stacks.slots, id) : null),
+    [stacks],
+  );
+  /**
+   * The scene holds an effect that may be a stack while the stacks are unread: its HTML total
+   * is unknown, not 0. Any id that is not `html:` may be a stack, since a scene may name one by
+   * its bare name.
+   */
+  const htmlUnknown = useMemo(
+    () =>
+      stacks.state !== "ready" &&
+      (scene?.groups.some((g) => g.plays.type === "effect" && !isHtmlEffect(g.plays.effect)) ?? false),
+    [stacks.state, scene],
+  );
+  /**
+   * True when choosing `id` must wait: it bears HTML, and the scene's total (or its own slots)
+   * is not known. A row that uses no HTML never waits.
+   */
+  const waitsForStacks = useCallback(
+    (id: string) => {
+      const stack = isStackEffect(id);
+      if (!isHtmlEffect(id) && !stack) return false;
+      return htmlUnknown || (stack && stackSlotsOf(id) === null);
     },
-    [knownStacks],
+    [htmlUnknown, stackSlotsOf],
+  );
+  /**
+   * The HTML runtimes one effect starts: 1 for an `html:` effect, a stack's HTML slots, 0 for a
+   * canvas effect. A stack whose slots are not known counts as 0 for the scene's total: what is
+   * known, never more. Its own row is the one that waits for the answer.
+   */
+  const runtimesOf = useCallback(
+    (id: string | null) => (id === null ? 0 : isHtmlEffect(id) ? 1 : (stackSlotsOf(id) ?? 0)),
+    [stackSlotsOf],
   );
   /** The HTML runtimes the scene's OTHER groups start: this group's own slot is the one asked for. */
   const otherHtml = useMemo(() => {
@@ -215,22 +262,31 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
       0,
     );
   }, [scene, groupId, runtimesOf]);
-  /** This group already starts an HTML runtime: choosing another HTML effect replaces its own. */
-  const groupIsHtml = group?.plays.type === "effect" && runtimesOf(group.plays.effect) > 0;
+  /** The HTML runtimes this group already starts: the slot a swap replaces. */
+  const ownSlots = group?.plays.type === "effect" ? runtimesOf(group.plays.effect) : 0;
   /**
-   * The rule itself: the scene's count with this choice, which is this group's own runtime added
-   * to the other groups' runtimes, against the limit. A group that already plays HTML keeps its
-   * slot when it swaps one HTML effect for another, so its count does not change: in a scene that
-   * is already over the limit its rows stay open in the picker, and the daemon's refusal on save
-   * is what the owner sees.
+   * The rule itself, per row: the scene's count with this choice, which is the other groups'
+   * runtimes plus what this effect starts, against the limit. A stack takes what its HTML
+   * layers and masks take, as the daemon counts them, so a two-runtime stack is two. A group
+   * that already plays HTML swaps its own runtime, so a choice that keeps or lowers the count
+   * stays open even in a scene already over the limit: the daemon's refusal on save is what
+   * the owner sees then.
    */
-  const htmlBlocked = !groupIsHtml && otherHtml + 1 > SCENE_HTML_MAX;
-  /** Why a blocked row is blocked: the daemon's sentence, with this group's own runtime counted. */
-  const blockedWords = htmlLimitSentence(otherHtml + 1);
+  const htmlBlocked = (id: string) => {
+    const slots = runtimesOf(id);
+    if (slots === 0) return false;
+    const next = otherHtml + slots;
+    return next > SCENE_HTML_MAX && next > otherHtml + ownSlots;
+  };
   /** What a blocked row itself says: short enough to be read whole beside the picture. */
   const blockedNote = `${otherHtml} HTML already`;
-  /** A blocked row is pointed at or focused: the line under the list says why, in full. */
-  const [asksWhy, setAsksWhy] = useState(false);
+  /**
+   * A blocked row is pointed at or focused: the line under the list says why, in full. It holds
+   * that row's own sentence, so a stack's counts every slot it takes and an unread one says so.
+   */
+  // The row the owner points at or focuses while it is blocked. Its reason is worked out on every
+  // render, so the hint follows the stacks answer instead of keeping the words it had.
+  const [askedId, setAskedId] = useState<string | null>(null);
   /**
    * The keyboard previews on focus only when the owner asked for it (#723): Tabbing down the
    * list must never change the lights. A pointer still previews by hovering, which is what it
@@ -305,6 +361,8 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   /** The owner chose: the effect stays, and the change is an ordinary one. */
   const choose = useCallback(
     (target: string) => {
+      // An HTML-bearing row that waits is never chosen: the scene's total may be over the limit.
+      if (target !== OFF && waitsForStacks(target)) return;
       chosen.current = true;
       // The old effect goes back first, so the undo step the choice makes restores what was
       // there before the preview, and not the preview itself.
@@ -321,7 +379,7 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
       }
       onClose();
     },
-    [edit, groupId, onClose, restore],
+    [edit, groupId, onClose, restore, waitsForStacks],
   );
 
   const onHighlight = useCallback(
@@ -365,6 +423,18 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   }, [entries]);
   const shown = entries.find((e) => e.id === highlight);
 
+  /** Why a row cannot be chosen right now: the stacks answer is out, or the HTML limit. */
+  const whyBlocked = (id: string, waiting = waitsForStacks(id), slots = runtimesOf(id)): string =>
+    waiting
+      ? stacks.state === "failed"
+        ? "The HTML use could not be checked."
+        : "Checking HTML use"
+      : htmlLimitSentence(otherHtml + slots);
+  const asksWhy =
+    askedId !== null && askedId !== OFF && (waitsForStacks(askedId) || htmlBlocked(askedId))
+      ? whyBlocked(askedId)
+      : null;
+
   return (
     <div className={s.picker} role="group" aria-label="What this group plays" data-testid="effect-picker">
       {/* The keyboard's own preview, off until it is asked for: moving focus writes nothing. */}
@@ -377,6 +447,15 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
           Preview as I move
         </Chip>
       </div>
+      {stacks.state === "failed" && (
+        // A failed read is shown, not swallowed: the stack rows stay blocked until it is retried.
+        <div className={s.stackProblem}>
+          <ErrorState compact context="The HTML use could not be checked:" error={stacks.error} />
+          <Button size="sm" variant="ghost" onClick={retryStacks}>
+            Try again
+          </Button>
+        </div>
+      )}
       {PICKER_SECTIONS.map((section) => {
         if (section.key === "off") {
           return (
@@ -388,13 +467,13 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                   className={s.pickRow}
                   aria-pressed={current === OFF}
                   onPointerEnter={() => {
-                    setAsksWhy(false);
+                    setAskedId(null);
                     onHighlight(OFF);
                   }}
                   onFocus={() => {
                     // Focus alone writes nothing: the lights change on a pointer, a choice, or
                     // the keyboard preview the owner turned on (#723).
-                    setAsksWhy(false);
+                    setAskedId(null);
                     if (follow) onHighlight(OFF);
                   }}
                   onClick={() => choose(OFF)}
@@ -417,7 +496,13 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
             <h3 className={s.pickerHeading}>{section.title}</h3>
             <div className={s.pickerRows}>
               {list.map((effect) => {
-                const blocked = htmlBlocked && isHtmlEffect(effect.id);
+                const slots = runtimesOf(effect.id);
+                // A stack row, or an HTML row of a scene whose total is unknown, waits for the
+                // stacks answer: unknown is not zero.
+                const waiting = waitsForStacks(effect.id);
+                const blocked = waiting || htmlBlocked(effect.id);
+                /** The scene's count with this row chosen, or why it cannot be counted yet. */
+                const why = whyBlocked(effect.id, waiting, slots);
                 const held = current === effect.id;
                 // A pattern says what it was built on and how it lands on this group; a canvas
                 // effect says neither.
@@ -433,16 +518,16 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                     aria-pressed={held}
                     aria-disabled={blocked || undefined}
                     onPointerEnter={() => {
-                      setAsksWhy(blocked);
+                      setAskedId(blocked ? effect.id : null);
                       if (!blocked) onHighlight(effect.id);
                     }}
-                    onPointerLeave={() => blocked && setAsksWhy(false)}
+                    onPointerLeave={() => setAskedId((at) => (at === effect.id ? null : at))}
                     onFocus={() => {
-                      setAsksWhy(blocked);
+                      setAskedId(blocked ? effect.id : null);
                       // A blocked row is not previewed, and no row is previewed on focus alone.
                       if (!blocked && follow) onHighlight(effect.id);
                     }}
-                    onBlur={() => blocked && setAsksWhy(false)}
+                    onBlur={() => setAskedId((at) => (at === effect.id ? null : at))}
                     onClick={() => !blocked && choose(effect.id)}
                   >
                     <span className={s.pickStrip} aria-hidden="true">
@@ -463,8 +548,16 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                         // A few words that fit the row whole, so it keeps its height (#367). The
                         // daemon's sentence is the note's tooltip, and the line under the list
                         // says it in full while this row is pointed at or focused.
-                        <span className={s.pickNote} title={blockedWords}>
-                          {blockedNote}
+                        <span className={s.pickNote} title={why}>
+                          {waiting ? (
+                            <>
+                              {/* The words below are the label: the mark draws only the wait. */}
+                              <WaitMark busy={stacks.state === "loading"} label="" />
+                              {stacks.state === "failed" ? "HTML use unknown" : "Checking HTML use"}
+                            </>
+                          ) : (
+                            blockedNote
+                          )}
                         </span>
                       )}
                       {!blocked && isHtmlEffect(effect.id) && <Chip html>HTML</Chip>}
@@ -486,9 +579,9 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
           </section>
         );
       })}
-      <p className={s.pickerHint} data-why={asksWhy || undefined}>
-        {asksWhy
-          ? blockedWords
+      <p className={s.pickerHint} data-why={asksWhy !== null || undefined}>
+        {asksWhy !== null
+          ? asksWhy
           : shown
           ? `The lights show ${shown.name}.`
           : highlight === OFF

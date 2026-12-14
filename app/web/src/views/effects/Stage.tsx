@@ -4,7 +4,7 @@
 // it. The picked layer's frame is the solid one with handles; every other frame is a faint
 // outline, and a press on one picks its layer — the smallest area under the pointer wins, and a
 // whole-canvas layer comes last (stackDraft.ts `layerAtPoint`). Tab and Shift+Tab walk the layers
-// top first, Escape clears the pick, Delete removes the picked layer and Ctrl+D copies it.
+// top first, Escape clears the pick, Ctrl+Delete removes the picked layer and Ctrl+D copies it.
 //
 // Only a rectangle is dragged or resized here (#104). A whole-canvas, device or zone area follows
 // the layout, so turning one into a rectangle is the "Make rectangle" key's job, by name.
@@ -548,7 +548,9 @@ export function Stage({
       onSelect(null);
       return;
     }
-    if ((e.key === "Delete" || e.key === "Backspace") && picked) {
+    // Removing a layer is destructive, so it takes two deliberate keys (Ctrl+Delete, or
+    // Cmd+Delete on a Mac), never a bare Delete (#737): the inspector keeps the row's Remove key.
+    if ((e.ctrlKey || e.metaKey) && (e.key === "Delete" || e.key === "Backspace") && picked) {
       e.preventDefault();
       onDelete?.(picked.id);
       return;
@@ -598,7 +600,7 @@ export function Stage({
         data-dropping={drop ? "true" : undefined}
         tabIndex={0}
         role="group"
-        aria-label="The stage. Tab and Shift+Tab pick a layer, Escape clears the pick."
+        aria-label="The stage. Tab and Shift+Tab pick a layer, Escape clears the pick, Ctrl+Delete removes the picked layer."
         onPointerDown={onStageDown}
         onKeyDown={onKey}
         onDragStart={refuseDragStart}

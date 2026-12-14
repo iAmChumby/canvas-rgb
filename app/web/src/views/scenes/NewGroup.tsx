@@ -15,12 +15,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DotsNine, Moon } from "@phosphor-icons/react";
-import { Button } from "@/components/Button";
+import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { ErrorState } from "@/components/ErrorState";
 import { NameField } from "@/components/NameField";
 import { Thumb } from "@/components/Thumb";
 import { api } from "@/lib/endpoints";
 import { SCENE_HTML_MAX } from "@/lib/htmlLimit";
+import { stackHtmlSlots, stackSlots } from "@/lib/stackHtml";
 import { useSnap } from "@/lib/store";
 import { PatternTile } from "@/views/effects/PatternTile";
 import { AddDevices } from "@/views/scenes/AddDevices";
@@ -29,6 +31,7 @@ import {
   PICKER_SECTIONS,
   effectDetail,
   isHtmlEffect,
+  isStackEffect,
   sectionOf,
 } from "@/views/scenes/EffectPicker";
 import type { EffectSummary } from "@/proto/EffectSummary";
@@ -37,6 +40,12 @@ import type { Plays } from "@/proto/Plays";
 import type { UseScene } from "@/views/scenes/useScene";
 import s from "@/views/scenes/scenes.module.css";
 import n from "@/views/scenes/newGroup.module.css";
+
+/** The stacks route's answer, as the page holds it: still out, in, or failed. */
+type StacksRead =
+  | { state: "loading" }
+  | { state: "ready"; slots: Map<string, number> }
+  | { state: "failed"; error: unknown };
 
 export interface NewGroupProps {
   /** Every light the editor knows. */
@@ -117,32 +126,70 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
    * The scene's HTML runtimes, counted exactly as the daemon counts them
    * (`html_runtime_count` in the daemon's scene validation: per group, summed — one for an
    * `html:` group, the stack's HTML layers and masks for a stack group, so the same HTML
-   * effect in two groups is two). A new group playing an effect that starts a runtime takes
-   * that many more, and past the limit the daemon refuses the whole save.
+   * effect in two groups is two). A stack is named by its id or its bare name, in any case, so
+   * the map is keyed both ways (lib/stackHtml). A new group playing an effect that starts a
+   * runtime takes that many more, and past the limit the daemon refuses the whole save.
    */
-  const [knownStacks, setKnownStacks] = useState<Map<string, number>>(() => new Map());
+  const [stacks, setStacks] = useState<StacksRead>({ state: "loading" });
+  /** Bumped by Try again: the same read, asked once more. */
+  const [stacksAsked, setStacksAsked] = useState(0);
   useEffect(() => {
     let alive = true;
     void api
       .stacks()
       .then((answer) => {
-        if (alive) setKnownStacks(new Map(answer.stacks.map((saved) => [saved.id, saved.html_layers])));
+        if (alive) setStacks({ state: "ready", slots: stackSlots(answer.stacks) });
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // A failed read is not "no stacks": the stack rows stay blocked and the page says why.
+        if (alive) setStacks({ state: "failed", error });
+      });
     return () => {
       alive = false;
     };
-  }, []);
-  /** The HTML runtimes one effect starts: 1 for an `html:` effect, a stack's HTML slots. */
-  const runtimesOf = (id: string) => (isHtmlEffect(id) ? 1 : (knownStacks.get(id) ?? 0));
+  }, [stacksAsked]);
+  /** Ask the stacks route again: the rows wait until it answers. */
+  const retryStacks = () => {
+    setStacks({ state: "loading" });
+    setStacksAsked((n) => n + 1);
+  };
+  /** The HTML slots a saved stack starts: `null` until the stacks answer is in. */
+  const stackSlotsOf = (id: string) =>
+    stacks.state === "ready" ? stackHtmlSlots(stacks.slots, id) : null;
+  /**
+   * The scene holds an effect that may be a stack while the stacks are unread: its HTML total
+   * is unknown, not 0. Any id that is not `html:` may be a stack, since a scene may name one by
+   * its bare name.
+   */
+  const htmlUnknown = useMemo(
+    () =>
+      stacks.state !== "ready" &&
+      (scene?.groups.some((g) => g.plays.type === "effect" && !isHtmlEffect(g.plays.effect)) ?? false),
+    [stacks.state, scene],
+  );
+  /**
+   * True when choosing `id` must wait: it bears HTML, and the scene's total (or its own slots)
+   * is not known. A row that uses no HTML never waits.
+   */
+  const waitsForStacks = (id: string) => {
+    const stack = isStackEffect(id);
+    if (!isHtmlEffect(id) && !stack) return false;
+    return htmlUnknown || (stack && stackSlotsOf(id) === null);
+  };
+  /**
+   * The HTML runtimes one effect starts: 1 for an `html:` effect, a stack's HTML slots, 0 for a
+   * canvas effect. A stack whose slots are not known counts as 0 for the scene's total: what is
+   * known, never more. Its own row is the one that waits for the answer.
+   */
+  const runtimesOf = (id: string): number => (isHtmlEffect(id) ? 1 : (stackSlotsOf(id) ?? 0));
   const otherHtml = useMemo(() => {
     if (!scene) return 0;
     return scene.groups.reduce(
       (total, g) => (g.plays.type === "effect" ? total + runtimesOf(g.plays.effect) : total),
       0,
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runtimesOf reads knownStacks, listed here
-  }, [scene, knownStacks]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runtimesOf reads stacks, listed here
+  }, [scene, stacks]);
   /** True when playing `id` here would take the scene past its HTML runtime limit. */
   const htmlBlocked = (id: string) => {
     const slots = runtimesOf(id);
@@ -156,8 +203,10 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   // (#751 round 4); the summary names it instead. Derived, so the preselection lands (or
   // falls back) whenever the library or stack answers do.
   const activeHeld = !!activeEffectId && entries.some((e) => e.id === activeEffectId);
+  /** The playing effect is HTML-bearing and its count is not in yet: it is skipped too. */
+  const preselectWaits = !!activeEffectId && waitsForStacks(activeEffectId);
   const preselectBlocked =
-    activeEffectId && activeHeld ? htmlBlocked(activeEffectId) : false;
+    activeEffectId && activeHeld ? preselectWaits || htmlBlocked(activeEffectId) : false;
   const effectId =
     chosenEffect ?? (activeHeld && !preselectBlocked ? (activeEffectId as string) : OFF);
   const preselectName =
@@ -181,9 +230,13 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
     effectId === OFF
       ? `${shownName} · ${countWords} · plays nothing${
           preselectBlocked && preselectName && !chosenEffect
-            ? ` · ${preselectName} is skipped, the scene already runs ${otherHtml} HTML ${
-                otherHtml === 1 ? "effect" : "effects"
-              }`
+            ? preselectWaits
+              ? ` · ${preselectName} is skipped, its HTML use is ${
+                  stacks.state === "failed" ? "unknown" : "still being checked"
+                }`
+              : ` · ${preselectName} is skipped, the scene already runs ${otherHtml} HTML ${
+                  otherHtml === 1 ? "effect" : "effects"
+                }`
             : ""
         }`
       : `${shownName} · ${countWords} · starts playing ${effectName} on Create`;
@@ -211,6 +264,17 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       return;
     }
     const slots = effectId === OFF ? 0 : runtimesOf(effectId);
+    if (effectId !== OFF && waitsForStacks(effectId)) {
+      setRefusalText(
+        `${effectName} cannot be played here: ${
+          stacks.state === "failed"
+            ? "the HTML use of the scene could not be checked"
+            : "the HTML use of the scene is still being checked"
+        }. Choose another effect or Off.`,
+      );
+      setRefusals((n) => n + 1);
+      return;
+    }
     if (slots > 0 && otherHtml + slots > SCENE_HTML_MAX) {
       setRefusalText(
         `${effectName} cannot be played here: the scene already runs ${otherHtml} HTML ${
@@ -234,9 +298,9 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       inFlight.current = false;
       if (!closed.current) setBusy(false);
     }
-    // runtimesOf reads knownStacks, listed here.
+    // runtimesOf reads stacks, listed here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectId, effectName, knownStacks, onCreateGroup, otherHtml, selected, shownName]);
+  }, [effectId, effectName, stacks, onCreateGroup, otherHtml, selected, shownName]);
 
   return (
     <div className={n.page} data-testid="new-group-page">
@@ -285,6 +349,15 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
 
       <section className={n.section} aria-label="What it plays">
         <h3 className={s.pickerHeading}>What it plays</h3>
+        {stacks.state === "failed" && (
+          // A failed read is shown, not swallowed: the stack rows stay blocked until it is retried.
+          <div className={s.stackProblem}>
+            <ErrorState compact context="The HTML use could not be checked:" error={stacks.error} />
+            <Button size="sm" variant="ghost" onClick={retryStacks}>
+              Try again
+            </Button>
+          </div>
+        )}
         <div className={s.pickerRows} role="group" aria-label="What this group plays">
           {PICKER_SECTIONS.map((section) => {
             if (section.key === "off") {
@@ -311,7 +384,10 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
             if (list.length === 0) return null;
             return list.map((effect) => {
               const held = effectId === effect.id;
-              const blocked = htmlBlocked(effect.id);
+              // A stack row, or an HTML row of a scene whose total is unknown, waits for the
+              // stacks answer: unknown is not zero.
+              const waiting = waitsForStacks(effect.id);
+              const blocked = waiting || htmlBlocked(effect.id);
               const builtOn = effect.kind === "pattern" ? effect.built_on : undefined;
               const doc = builtOn ? patterns?.find((p) => p.id === effect.id) : undefined;
               return (
@@ -341,8 +417,25 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
                   <span className={s.pickText}>
                     <span className={s.pickName}>{effect.name}</span>
                     {blocked && (
-                      <span className={s.pickNote} title={`A scene runs ${SCENE_HTML_MAX} HTML effects at a time.`}>
-                        {otherHtml} HTML already
+                      <span
+                        className={s.pickNote}
+                        title={
+                          waiting
+                            ? stacks.state === "failed"
+                              ? "The HTML use could not be checked."
+                              : "Checking HTML use"
+                            : `A scene runs ${SCENE_HTML_MAX} HTML effects at a time.`
+                        }
+                      >
+                        {waiting ? (
+                          <>
+                            {/* The words beside it are the label: the mark draws only the wait. */}
+                            <WaitMark busy={stacks.state === "loading"} label="" />
+                            {stacks.state === "failed" ? "HTML use unknown" : "Checking HTML use"}
+                          </>
+                        ) : (
+                          `${otherHtml} HTML already`
+                        )}
                       </span>
                     )}
                     {!blocked && isHtmlEffect(effect.id) && <Chip html>HTML</Chip>}
