@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LoadFrame, ErrorPanel } from "@/components/Loading";
+import { ErrorState } from "@/components/ErrorState";
 import { Skeleton } from "@/components/Skeleton";
 import { Panel } from "@/components/Panel";
 import { Segmented } from "@/components/Segmented";
@@ -49,6 +50,8 @@ import {
   maskRefusal,
 } from "@/views/effects/stackDraft";
 import { endRun } from "@/lib/draftHistory";
+import type { History } from "@/lib/draftHistory";
+import { ApiFailure } from "@/lib/errors";
 import { useSnap } from "@/lib/store";
 import { buildGroupCanvas, wholeLightsCanvas } from "@/lib/groupCanvas";
 import { useStackHistory } from "@/views/effects/useStackHistory";
@@ -133,6 +136,12 @@ export function StackBuilder({
   const promptRef = useRef<HTMLDivElement>(null);
   /** A pointer drag or resize on the stage is in progress: undo and redo wait for it. */
   const areaDraggingRef = useRef(false);
+  /** The history as it stood when a stage drag began: Escape puts it back exactly (DM14). */
+  const dragSnapshot = useRef<History<Stack> | null>(null);
+  /** The layer the last step deleted, while Undo would still bring it back: the note and the
+   *  undo key's name say which one (ST-48). */
+  const [deletedLayer, setDeletedLayer] = useState<string | null>(null);
+  const deletedAtDraft = useRef<Stack | null>(null);
   const nameRef = useRef("");
   const baseRef = useRef<Stack | null>(null);
   const pickedRef = useRef<string | null>(null);
@@ -191,6 +200,36 @@ export function StackBuilder({
     setSheetOpen,
     setSchemas: load.setSchemas,
   });
+
+  /** Delete, remembering the layer so Undo's name and the list's note can say what comes back. */
+  const deleteLayer = (id: string) => {
+    const layer = draft.layers.find((entry) => entry.id === id);
+    if (layer) {
+      setDeletedLayer(layer.name);
+      deletedAtDraft.current = null;
+    }
+    edits.remove(id);
+  };
+
+  // The note lasts until the draft moves on: the first render after the delete sets the
+  // baseline, and any later change (or undo) drops it.
+  useEffect(() => {
+    if (deletedLayer === null) {
+      deletedAtDraft.current = null;
+      return;
+    }
+    if (deletedAtDraft.current === null) {
+      deletedAtDraft.current = draft;
+      return;
+    }
+    if (deletedAtDraft.current !== draft) setDeletedLayer(null);
+  }, [draft, deletedLayer]);
+
+  /** Undo, from the stage's key or the note: the deleted layer's name is done with either way. */
+  const undoChange = () => {
+    setDeletedLayer(null);
+    undoNow();
+  };
 
   const mask = useMaskDrop({
     draft,
@@ -261,6 +300,7 @@ export function StackBuilder({
     base: load.base,
     setBase: load.setBase,
     resetDraft,
+    setDraft,
     pick,
     count,
     dirty,
@@ -411,9 +451,15 @@ export function StackBuilder({
                 />
               )}
               {saver.saveError && (
-                <ErrorPanel
-                  title="The stack could not be saved"
-                  summary="canvas-rgb could not save that stack. Nothing on the lights changed."
+                <ErrorState
+                  className="panel"
+                  message="The stack could not be saved"
+                  hint={
+                    saver.saveError instanceof ApiFailure
+                      ? "canvas-rgb could not write its saved stacks. Another copy of canvas-rgb or another program may have the file open; close it and try again."
+                      : "canvas-rgb could not save that stack. Nothing on the lights changed."
+                  }
+                  detail={saver.saveError instanceof ApiFailure ? "Nothing on the lights changed." : undefined}
                   error={saver.saveError}
                   onRetry={() => void saver.save()}
                 />
@@ -428,17 +474,24 @@ export function StackBuilder({
                 onParts={setParts}
                 canUndo={canUndo}
                 canRedo={canRedo}
-                onUndo={undoNow}
+                onUndo={undoChange}
                 onRedo={redoNow}
+                undoLabel={deletedLayer ? `Undo delete ${deletedLayer}` : undefined}
                 onSelect={pick}
                 onAreaChange={(area, run, hold) =>
                   pickedLayer && edits.patch(pickedLayer.id, { area }, run, hold)
                 }
                 onAreaChangeEnd={() => setEdit((current) => endRun(current))}
+                onAreaCancel={() => {
+                  const snapshot = dragSnapshot.current;
+                  dragSnapshot.current = null;
+                  if (snapshot) setEdit(() => snapshot);
+                }}
                 onDragActive={(active) => {
                   areaDraggingRef.current = active;
+                  if (active) dragSnapshot.current = edit;
                 }}
-                onDelete={edits.remove}
+                onDelete={deleteLayer}
                 onDuplicate={edits.duplicate}
                 onMakeRect={edits.makeRect}
                 drag={dragSession.drag}
@@ -460,6 +513,10 @@ export function StackBuilder({
                 previewError={preview.previewError}
                 draftError={lights.draftError}
                 feedProblem={preview.feedProblem}
+                previewTaken={preview.previewTaken}
+                onRetakePreview={preview.retakePreview}
+                onDismissPreviewTaken={preview.dismissPreviewTaken}
+                onRetryPreview={preview.retryPreview}
                 count={count}
                 fpsTarget={fpsTarget}
                 htmlBudget={htmlBudget}
@@ -468,9 +525,7 @@ export function StackBuilder({
                 expiresIn={lights.expiresIn}
                 startDraft={() => void lights.startDraft()}
                 stopDraft={() => void lights.stopDraft()}
-                save={saver.save}
-                saveState={saver.saveState}
-                leaving={saver.leaving}
+                onLights={saver.onLights}
               />
 
               {count === 0 && (
@@ -531,7 +586,6 @@ export function StackBuilder({
                     renameText={edits.renameText}
                     renameProblem={edits.renameProblem}
                     onPick={pick}
-                    onRemove={edits.remove}
                     onGripDown={dragSession.onGripDown}
                     onGripKey={dragSession.onGripKey}
                     onReorder={edits.reorder}
@@ -578,6 +632,7 @@ export function StackBuilder({
               devices={devices}
               maskProblem={maskProblem}
               edits={edits}
+              onDeleteLayer={deleteLayer}
               mask={mask}
               presets={presets}
               load={load}

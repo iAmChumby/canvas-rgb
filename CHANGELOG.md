@@ -37,6 +37,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
+- The stack builder's Try states use one name: "Trying on the lights" and "On the lights" (#731).
+- The stack builder's Save says it puts the stack on the lights, and the stage foot names what is running there (#740).
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
 - Tray items that only open a page no longer end in an ellipsis. (#753)
 
@@ -140,8 +142,19 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A device that drops off says what to check, and its return is marked "Back just now". (#741)
 - "Why isn't my device here?" opens the checklist itself. (#748)
 - The setup flow's last key is called Close. (#733)
+- A stack is defined where it first appears: "A stack is a set of effect layers that play together." (#731).
+- The taken-name notice starts with a capital: "Name exists" (#732).
+- A failed stack save explains the problem in plain words instead of a file name and an OS error (#730).
+- The stack preview has a Pause/Play key, and it honours reduced motion (#729).
+- A stopped preview is drawn as an error and offers "Try the preview again" (#735).
+- The Try key keeps a short visible label on narrow screens and says what it does when enabled (#743).
+- The stack builder has one Save; the draft foot keeps Stop (#756).
+- The stack builder's Undo key names the layer a delete removed ("Undo delete Heat") (#737).
+- Escape abandons a stage drag or resize, a handle drag, or a rectangle being drawn (#724).
+- When another window takes the preview, the builder says so and offers to take it back (#741).
+- Revert in the stack builder can be undone with Ctrl+Z (#737).
 - Layer rows can be renamed with the new rename button or F2, and moved with new up/down buttons; folding an inspector section now shows what it holds. (#724, #746)
-- Deleting a layer no longer happens from a single Delete keypress on its row, and every deletion now offers Undo beside the layer it removed. (#737)
+- Deleting a layer no longer happens from a single Delete keypress on its row, and every deletion shows a "Layer X deleted" message with Undo. (#737)
 - The area picker answers a drag or a device click in any mode, its rectangle can be moved and resized by its corners, and a rectangle can be set from the keyboard or the X/Y/width/height fields. (#742, #724)
 - Out-of-range numbers typed beside a slider now say the valid range in visible text instead of a red border alone. (#745)
 - The name-this-stack dialog states the allowed characters up front and keeps its field label visible while typing; the preset name box does the same. (#745, #732, #744)

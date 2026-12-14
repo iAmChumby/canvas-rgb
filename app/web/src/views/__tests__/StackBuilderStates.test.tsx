@@ -127,7 +127,8 @@ describe("the stack builder's states", () => {
     try {
       fireEvent.click(screen.getByRole("button", { name: /^Save the stack/ }));
       expect(await screen.findByText("The stack could not be saved")).toBeTruthy();
-      expect(screen.getByText(/the file is locked/)).toBeTruthy();
+      expect(screen.getByText(/could not write its saved stacks/)).toBeTruthy();
+      expect(screen.queryByText(/stacks\.json/)).toBeNull();
       expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
       // The draft is still there, with its four layers.
       expect(layerNames()).toHaveLength(4);
