@@ -1,0 +1,18 @@
+/* The search's name stays on screen while a query is typed: a caption above the field, in the
+   toolbar's own row. A grid, so the field inside keeps its own width rules. */
+
+.searchField {
+  display: grid;
+  flex: 1 1 160px;
+  gap: 4px;
+  min-width: 160px;
+}
+
+.searchLabel {
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}

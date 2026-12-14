@@ -25,6 +25,7 @@ import type { Preset } from "@/proto/Preset";
 import type { PropertyDef } from "@/proto/PropertyDef";
 import type { Props } from "@/proto/props";
 import { ErrorState } from "@/components/ErrorState";
+import s from "@/views/PresetStrip.module.css";
 
 /** What the name field is for: a new preset from the live values, or a rename. */
 type Naming = { kind: "save" } | { kind: "saveAs" } | { kind: "rename"; name: string };
@@ -87,7 +88,7 @@ export function PresetStrip({
   const [error, setError] = useState<Failure | null>(null);
   // The name being saved, shown as a held key at the end of the owner's presets.
   const [saving, setSaving] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ name: string; confirm: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ name: string } | null>(null);
   const menuAnchor = useRef<HTMLElement | null>(null);
   // One pulse on the Save chip when a preset lands (issue #187, rule 6).
   const { el: savePulseEl, fire: pulseSave } = useSuccessPulse();
@@ -213,7 +214,7 @@ export function PresetStrip({
             size="sm"
             label={`Actions for ${p.name}`}
             icon={<DotsThree size={16} weight="bold" />}
-            onClick={() => setMenu({ name: p.name, confirm: false })}
+            onClick={() => setMenu({ name: p.name })}
           />
         </span>
       </span>
@@ -228,20 +229,26 @@ export function PresetStrip({
     const verb = naming.kind === "rename" ? "Rename" : "Save";
     line = (
       <>
-        <NameField
-          value={value}
-          label={naming.kind === "rename" ? `New name for ${naming.name}` : "Preset name"}
-          placeholder={naming.kind === "rename" ? "New name" : "Name these values"}
-          disabled={busy}
-          invalid={error !== null}
-          describedBy={error ? errorId : undefined}
-          onChange={(v) => {
-            setValue(v);
-            setError(null);
-          }}
-          onEnter={() => void submit()}
-          onEscape={close}
-        />
+        {/* The field keeps its name once something is typed: the prompt is only an example. */}
+        <span className={s.naming}>
+          <span className={s.namingLabel} aria-hidden="true">
+            {naming.kind === "rename" ? "New name" : "Preset name"}
+          </span>
+          <NameField
+            value={value}
+            label={naming.kind === "rename" ? `New name for ${naming.name}` : "Preset name"}
+            placeholder={naming.kind === "rename" ? "e.g. Slow dusk" : "e.g. Warm dusk"}
+            disabled={busy}
+            invalid={error !== null}
+            describedBy={error ? errorId : undefined}
+            onChange={(v) => {
+              setValue(v);
+              setError(null);
+            }}
+            onEnter={() => void submit()}
+            onEscape={close}
+          />
+        </span>
         {/* The keys stay where they are while the save is sent: Save wears the busy spinner and
             Cancel waits, so nothing under the pointer is replaced by a word. */}
         {narrow ? (
@@ -363,60 +370,40 @@ export function PresetStrip({
       >
         {menu && menuPreset && (
           <div className="preset-menu-list">
-            {menu.confirm ? (
-              <>
-                <p className="preset-menu-ask">Delete {menu.name}?</p>
-                <div className="row-wrap">
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    busy={working === "delete"}
-                    disabled={busy && working !== "delete"}
-                    onClick={() => {
-                      const name = menu.name;
-                      setMenu(null);
-                      void attempt("delete", () => onDelete(name));
-                    }}
-                  >
-                    Delete
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setMenu(null)}>
-                    Cancel
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<PencilSimple size={16} />}
-                  onClick={() => open({ kind: "rename", name: menu.name })}
-                >
-                  Rename
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<CopySimple size={16} />}
-                  onClick={() => {
-                    const name = menu.name;
-                    setMenu(null);
-                    void attempt("duplicate", () => onDuplicate(name));
-                  }}
-                >
-                  Duplicate
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<Trash size={16} />}
-                  onClick={() => setMenu({ name: menu.name, confirm: true })}
-                >
-                  Delete
-                </Button>
-              </>
-            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<PencilSimple size={16} />}
+              onClick={() => open({ kind: "rename", name: menu.name })}
+            >
+              Rename
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<CopySimple size={16} />}
+              onClick={() => {
+                const name = menu.name;
+                setMenu(null);
+                void attempt("duplicate", () => onDuplicate(name));
+              }}
+            >
+              Duplicate
+            </Button>
+            {/* No question first: the delete is reversible for eight seconds in the
+                notification lane, and the question would protect nothing it does not (ER2). */}
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Trash size={16} />}
+              onClick={() => {
+                const name = menu.name;
+                setMenu(null);
+                void attempt("delete", () => onDelete(name));
+              }}
+            >
+              Delete
+            </Button>
           </div>
         )}
       </Popover>
