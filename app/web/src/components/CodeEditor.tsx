@@ -36,7 +36,7 @@ const theme = EditorView.theme({
   "&": {
     height: "100%",
     color: "var(--ink)",
-    backgroundColor: "var(--sunk)",
+    backgroundColor: "var(--code-bg)",
     fontSize: "13px",
   },
   ".cm-scroller": {
@@ -62,7 +62,7 @@ const theme = EditorView.theme({
   },
   ".cm-line": { padding: "0 var(--s3) 0 var(--s2)" },
   ".cm-gutters": {
-    backgroundColor: "var(--sunk)",
+    backgroundColor: "var(--code-bg)",
     color: "var(--mute)",
     border: "none",
     borderRight: "1px solid var(--line)",

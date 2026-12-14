@@ -54,6 +54,7 @@ import { requestNavigation } from "@/lib/navigationGuard";
 import { stackLayerNames } from "@/lib/stackLayers";
 import { kindWords } from "@/lib/patternFit";
 import { appliedName, runningOf, setApplied, setShown } from "@/lib/runningPreset";
+import { useRovingList } from "@/lib/useRovingList";
 import type { BuiltOn } from "@/proto/BuiltOn";
 import type { EffectDetail } from "@/proto/EffectDetail";
 import type { Pattern } from "@/proto/Pattern";
@@ -711,6 +712,28 @@ export function EffectsView() {
         (category === null || categoryOf(row.effect.id) === category),
     )
     .sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0));
+  /**
+   * The gallery is one Tab stop (#723): arrows move focus across the tiles and write nothing. The
+   * selected effect's tile holds the stop until the keyboard moves inside the grid.
+   */
+  const galleryRef = useRef<HTMLDivElement | null>(null);
+  const selectedAt = list.findIndex((row) => row.effect.id === selectedId);
+  const roving = useRovingList({
+    container: galleryRef,
+    count: list.length,
+    axis: "grid",
+    active: selectedAt < 0 ? 0 : selectedAt,
+  });
+  /**
+   * The star is the pointer's shortcut (#723): the gallery is one Tab stop, so each star leaves
+   * the Tab order. By keyboard the selected effect's star in the Inspector does the same job.
+   * IconButton takes no tabIndex of its own, so the button is taken out here.
+   */
+  useEffect(() => {
+    galleryRef.current?.querySelectorAll<HTMLElement>(".effect-card-fav").forEach((star) => {
+      star.tabIndex = -1;
+    });
+  });
   // While the next effect's detail is in flight the previous one stays on screen, so the preview
   // is never blank; the Activate button waits for the real one.
   const detail = loaded ? loaded.detail : null;
@@ -873,7 +896,13 @@ export function EffectsView() {
         </div>
       }
     >
-    <div className="effect-gallery">
+    <div
+      className="effect-gallery"
+      role="list"
+      aria-label="Effects"
+      ref={galleryRef}
+      onKeyDown={roving.onKeyDown}
+    >
       {list.map((row, i) => {
         const e = row.effect;
         const html = e.id.startsWith("html:");
@@ -884,10 +913,12 @@ export function EffectsView() {
         const selected = e.id === selectedId;
         return (
           <Enter key={e.id} delay={Math.min(i, 8) * 26}>
-            <div className="effect-card" data-selected={selected ? "true" : "false"}>
+            <div className="effect-card" role="listitem" data-selected={selected ? "true" : "false"}>
               <button
                 type="button"
                 className="effect-card-open"
+                // One stop for the whole grid; the arrows cross it (the hook sets the tabIndex).
+                data-roving-item=""
                 aria-label={
                   stackEffect
                     ? `Edit the stack ${e.name}`

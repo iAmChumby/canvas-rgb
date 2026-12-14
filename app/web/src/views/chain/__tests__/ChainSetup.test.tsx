@@ -1129,4 +1129,34 @@ describe("the header setup screens", () => {
     await press("Yes, save these devices");
     expect(slots()).toEqual([[""], [""], ["Done"]]);
   });
+
+  // #722: the setup flow is the window's while it is open.
+  it("is a modal that takes the keyboard, keeps Tab inside, and gives it back on Escape", async () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Set up";
+    document.body.append(opener);
+    opener.focus();
+    const view = await show(notSetUp(), { intro: "full" });
+    const dialog = screen.getByRole("dialog", { name: "Light setup" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    // The primary key is the likely next action, and it has the focus.
+    expect(document.activeElement?.textContent).toContain("Start");
+
+    // The same set Tab reaches: a Tab from the last key wraps to the first.
+    const items = [
+      ...dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
+    const first = items[0]!;
+    items[items.length - 1]!.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(view.onClose).toHaveBeenCalled();
+    view.unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
 });

@@ -21,6 +21,7 @@ import { Chip } from "@/components/Chip";
 import { LoopPreview } from "@/components/LoopPreview";
 import { NameField } from "@/components/NameField";
 import { Panel, StateDot } from "@/components/Panel";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { EffectCode } from "@/views/effects/EffectCode";
 import { api } from "@/lib/endpoints";
@@ -28,7 +29,8 @@ import { ApiFailure, caught, inContext, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, setNavigationGuard } from "@/lib/navigationGuard";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
-import { refreshAll } from "@/lib/store";
+import { refreshAll, useSnap } from "@/lib/store";
+import styles from "./EffectEditor.module.css";
 import { thumbFromBase64, type Thumb } from "@/lib/thumbs";
 import type { DraftStatus } from "@/proto/DraftStatus";
 import type { EffectPreviewResponse } from "@/proto/EffectPreviewResponse";
@@ -102,6 +104,8 @@ export function EffectEditor({
   const [savedSource, setSavedSource] = useState(target.source);
   const [fileName, setFileName] = useState(target.fileName);
   const [values, setValues] = useState<Values>(target.props);
+  // The values the effect starts from on disk: a change in the panel is unsaved work too.
+  const [savedValues, setSavedValues] = useState<Values>(target.props);
   const [showCode, setShowCode] = useState(!narrow);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<Failure | null>(null);
@@ -126,11 +130,20 @@ export function EffectEditor({
   const [draftNote, setDraftNote] = useState<string | null>(null);
   const [expiresIn, setExpiresIn] = useState(0);
 
-  const dirty = source !== savedSource;
+  // Saving writes both the code and the panel's values, so both are what "unsaved" means.
+  const dirty = source !== savedSource || !sameValues(values, savedValues);
   const isNew = target.id === null;
   const name = preview?.schema.name ?? target.name;
   const schema = preview?.schema ?? target.schema;
   const defs = schema?.properties ?? [];
+
+  // Save plays the effect on every group of the active scene: the scene is named so the press
+  // is not a surprise on the lights.
+  const scenes = useSnap((s) => s.scenes);
+  const sceneName = scenes?.scenes.find((scene) => scene.id === scenes.active)?.name ?? null;
+  const saveScope = sceneName
+    ? `Save writes the file and plays it on every group of ${sceneName}.`
+    : "Save writes the file and plays it on every group.";
 
   // Async work reads these, never the closed-over state.
   const sourceRef = useRef(source);
@@ -158,6 +171,11 @@ export function EffectEditor({
   // A Save whose activate failed and whose draft could not be stopped: the result waits for
   // the Retry that ends the draft before the editor closes.
   const pendingSaved = useRef<SavedEffect | null>(null);
+  // The clash prompt's Replace finishes the save that was asked for: it plays only if that one did.
+  const clashPlay = useRef(true);
+  // The file name this editor has already written. A retry of its own save replaces that file
+  // without asking: the prompt is for somebody else's file.
+  const written = useRef<string | null>(null);
   const previewRef = useRef<(retried?: boolean) => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -552,33 +570,28 @@ export function EffectEditor({
     }
   };
 
-  const save = async (replace = false) => {
+  const save = async (replace = false, play = true) => {
     if (saving) return;
     setSaveError(null);
     const wanted = fileName.trim();
     // An effect that is already on disk is saved over itself. A new file is written without
     // asking to replace: the route answers a clash when another window got the name first,
     // and only then does the prompt ask, and the write retry with replace.
-    const replaceOnDisk = !isNew || replace;
+    const replaceOnDisk = !isNew || replace || written.current === wanted;
+    // The values the Properties panel shows are the values the effect runs with: they are
+    // written as its starting values, so a save keeps the tuning and not just the code.
+    const tuned = { ...valuesRef.current };
     setSaving(true);
-    // A Save whose activate fails must not leave a draft running behind a cleared banner.
-    const replacingDraft = draftOn.current;
     let savedId: string | null = null;
     let savedName = name;
     try {
       const answer = await api.importEffect({ file_name: wanted, html: source, replace: replaceOnDisk });
       savedId = answer.effect.id;
       savedName = answer.effect.name;
-      setSavedSource(source);
-      // The activate ends the draft on the lights without putting the old effect back; the
-      // draft's own end must not be sent again.
-      draftOn.current = false;
-      if (beatTimer.current) clearTimeout(beatTimer.current);
-      setDraftState("off");
-      await refreshAll();
     } catch (e) {
       setSaving(false);
       if (!replaceOnDisk && e instanceof ApiFailure && e.status === 409) {
+        clashPlay.current = play;
         setClash(wanted);
         return;
       }
@@ -586,6 +599,64 @@ export function EffectEditor({
       setClash(null);
       return;
     }
+    // The file is written: the code on disk is this code, whatever happens to the values next,
+    // so Revert and Discard can no longer claim to take it back.
+    written.current = wanted;
+    setSavedSource(source);
+    // The values go with it. A failure here leaves the file saved with the old values, which
+    // the line says, and the editor stays open so the save can be tried again.
+    try {
+      await api.patchEffectDefaults(savedId, tuned);
+    } catch (e) {
+      setSaving(false);
+      setSaveError(inContext("Saved, but its values were not kept:", e));
+      return;
+    }
+    // The values are on disk too now: nothing on this screen is unsaved any more.
+    setSavedValues(tuned);
+    await refreshAll();
+
+    if (!play) {
+      // Save without playing: the file and its values are kept, and the lights stay as they
+      // are. A draft this editor put on them ends here, putting back what played before it;
+      // a draft whose stop failed before is tried again, never left behind silently.
+      if (draftOn.current || draftState === "restore-error") {
+        draftOn.current = false;
+        if (beatTimer.current) clearTimeout(beatTimer.current);
+        beatTimer.current = null;
+        setDraftState("restoring");
+        try {
+          const status = await api.deleteDraft();
+          if (mounted.current) {
+            setDraft(null);
+            setDraftState("off");
+            if (status.note) setDraftNote(status.note);
+          }
+        } catch (e) {
+          if (mounted.current) {
+            setDraftState("restore-error");
+            setDraftError(caught(e));
+            setSaving(false);
+            setClash(null);
+            return;
+          }
+        }
+      }
+      setSaving(false);
+      setClash(null);
+      // A page change that waited on this Save may go now.
+      goAfterLeave();
+      onSaved({ id: savedId, name: savedName, startError: null });
+      return;
+    }
+
+    // A Save whose activate fails must not leave a draft running behind a cleared banner.
+    const replacingDraft = draftOn.current;
+    // The activate ends the draft on the lights without putting the old effect back; the
+    // draft's own end must not be sent again.
+    draftOn.current = false;
+    if (beatTimer.current) clearTimeout(beatTimer.current);
+    setDraftState("off");
     let startError: Failure | null = null;
     try {
       await api.activateEffect(savedId, { props: {}, preset: null });
@@ -620,6 +691,7 @@ export function EffectEditor({
 
   const revert = () => {
     setSource(savedSource);
+    setValues(savedValues);
     setSaveError(null);
   };
 
@@ -684,6 +756,7 @@ export function EffectEditor({
               size="sm"
               variant={leaving || running ? "default" : "primary"}
               disabled={!canSave}
+              title={saveScope}
               onClick={() => void save()}
             >
               Save
@@ -725,6 +798,25 @@ export function EffectEditor({
       {previewError && <ErrorState compact className="eff-preview-error" error={previewError} />}
     </div>
   );
+
+  // The phone's code layer is a dialog over the editor (#722): the keyboard goes into it when it
+  // opens, Tab stays inside, Escape closes it (the unsaved prompt first, if that is what is up),
+  // and it gives the keyboard back to Show code when it goes.
+  const codeLayer = useRef<HTMLDivElement>(null);
+  useFocusTrap({
+    panelRef: codeLayer,
+    capture: false,
+    enabled: narrow && showCode,
+    onEscape: () => {
+      if (leaving) {
+        setLeaving(false);
+        backAsked.current = false;
+        cancelNavigation();
+        return;
+      }
+      setShowCode(false);
+    },
+  });
 
   // The prompt sits with the actions, or over the phone's code layer when that is what is open:
   // a Back while the code layer is up must not ask a question behind it.
@@ -899,12 +991,23 @@ export function EffectEditor({
               >
                 Save
               </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                busy={saving}
+                disabled={!canSave && !saving}
+                title="Writes the file and its values; the lights keep what they have"
+                onClick={() => void save(false, false)}
+              >
+                Save without playing
+              </Button>
               {!narrow && (
                 <Button size="sm" variant="ghost" icon={<X size={15} />} onClick={askLeave}>
                   Done
                 </Button>
               )}
             </div>
+            <p className={styles.saveNote}>{saveScope}</p>
             {draftState === "off" && draftError && (
               <ErrorState compact error={draftError} />
             )}
@@ -917,7 +1020,7 @@ export function EffectEditor({
                   <span className="eff-clash-tag">file exists</span> Replace <span className="fig">{clash}</span>?
                 </span>
                 <div className="row-wrap">
-                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true)}>
+                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true, clashPlay.current)}>
                     Replace
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setClash(null)}>
@@ -987,13 +1090,20 @@ export function EffectEditor({
       </div>
 
       {showCode && narrow && (
-        <div className="eff-layer" role="dialog" aria-label="The effect's code">
+        <div className="eff-layer" role="dialog" aria-label="The effect's code" ref={codeLayer} tabIndex={-1}>
           {leaving && <div className="eff-layer-leave">{leavePrompt}</div>}
           <div className="eff-layer-body">{codePane}</div>
         </div>
       )}
     </div>
   );
+}
+
+/** Two value maps are the same: the same keys, each with the same value. */
+function sameValues(a: Values, b: Values): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 }
 
 /** The value a kind starts at, for a preset that leaves a key out. */

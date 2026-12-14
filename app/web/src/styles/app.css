@@ -1293,7 +1293,7 @@ select,
   height: var(--control-h);
   text-decoration: none;
   padding: 0 var(--s3);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-md);
   background: var(--raised);
   color: var(--ink);
@@ -1330,17 +1330,19 @@ select,
   cursor: not-allowed;
 }
 
-/* The primary action: the live accent, one accent everywhere. Every save and every apply in
-   the app is this button. */
+/* The primary action: the app's fixed blue accent (#726). The live hue stays on the status
+   surfaces, so the commit key can never wear the error red or the warning amber. Hover and
+   press deepen toward black, never toward the label colour, so the words keep their contrast
+   in both themes. */
 /* Same weight as every other button: a button that turns primary keeps its width. */
 .btn-primary {
-  background: var(--live);
+  background: var(--a1);
   border-color: transparent;
-  color: var(--on-live);
+  color: var(--on-accent);
 }
 
 .btn-primary:not(:disabled):hover {
-  background: color-mix(in srgb, var(--live) 90%, var(--on-live-away));
+  background: color-mix(in srgb, var(--a1) 90%, black);
   border-color: transparent;
 }
 
@@ -1360,8 +1362,10 @@ select,
   border-color: transparent;
 }
 
+/* A destructive label: the error ink, which holds 4.5:1 or better on the raised key in both
+   themes (#726), rather than the status red, which drops to 4.4:1 on dark keys. */
 .btn-danger {
-  color: var(--down);
+  color: var(--error-ink);
 }
 
 /* A label that swaps (Pause / Resume, Activate / Running) keeps the width of its longest
@@ -1580,7 +1584,7 @@ select,
   gap: var(--s1);
   height: 28px;
   padding: 0 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--dim);
@@ -1686,7 +1690,7 @@ button.chip:hover {
   width: 92px;
   height: var(--control-h);
   padding: 0 var(--s2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-md);
   background: var(--sunk);
   color: var(--ink);
@@ -1720,7 +1724,7 @@ button.chip:hover {
   height: var(--control-h);
   min-width: 0;
   padding: 0 var(--s3);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-md);
   background: var(--sunk);
   color: var(--ink);
@@ -1743,7 +1747,7 @@ button.chip:hover {
   max-width: 100%;
   height: var(--control-h);
   padding: 0 10px 0 var(--s3);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-md);
   background: var(--raised);
   color: var(--ink);
@@ -3093,10 +3097,12 @@ button.chip:hover {
   padding: var(--s2);
 }
 
-/* The failed-parse key: the app's own warn tone. */
+/* The failed-parse key: the app's own warn tone. The text is on an 8% warn wash, and its edge
+   is 75% warn over the panel, so both the words and the control's boundary clear their floors
+   in the light theme (#726, #727). */
 .rd-effects .rd-failed-chip {
   color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 75%, transparent);
   background: color-mix(in srgb, var(--warn) 8%, var(--panel));
   gap: var(--s1);
 }
@@ -3354,7 +3360,8 @@ button.chip:hover {
   font-size: var(--t12);
 }
 
-/* The code pane: its own box, its own scroll. */
+/* The code pane: its own box, its own scroll. Its well is --code-bg, white in the light theme,
+   so the 12-14 px syntax and status text clear 4.5:1 there (#726). */
 .eff-code {
   /* The code line's height, shared with the editor's own line-height. The pane rounds its
      height to this, so a line is never half drawn at its bottom edge. */
@@ -3363,7 +3370,7 @@ button.chip:hover {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--sunk);
+  background: var(--code-bg);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   overflow: hidden;
@@ -4990,8 +4997,13 @@ button.chip:hover {
   cursor: grab;
 }
 
+/* A curve point and the hot line are SVG shapes, so the focus ring is drawn in their own
+   stroke: 3 px of the focus accent around the point, 2 px around the line's handle (#718). The
+   browser outline is cleared first: on a circle it draws a rectangle. */
 .curve-point:focus-visible {
   outline: none;
+  stroke: var(--focus);
+  stroke-width: 3px;
 }
 
 /* The hot line's drag handle (issue #130): an invisible strip over the dashed line. */
@@ -5001,6 +5013,8 @@ button.chip:hover {
 
 .curve-hot-handle:focus-visible {
   outline: none;
+  stroke: var(--focus);
+  stroke-width: 2px;
 }
 
 .curve-point-ring {
@@ -5026,11 +5040,13 @@ button.chip:hover {
   font-size: var(--t14);
 }
 
+/* The note's fill mixes into the panel, not the well, so its 14 px text holds 4.5:1 in the
+   light theme (#726). */
 .rule {
   padding: var(--s2) var(--s3);
   border: 1px solid color-mix(in srgb, var(--a2) 35%, transparent);
   border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--a2) 8%, var(--sunk));
+  background: color-mix(in srgb, var(--a2) 8%, var(--panel));
   color: var(--dim);
   font-size: var(--t14);
 }
@@ -9060,9 +9076,13 @@ button.chip:hover {
   cursor: pointer;
 }
 
+/* The active layer: a 3 px accent bar down its leading edge plus a tinted face, so the
+   selection clears the 3:1 non-text floor against the panel in both themes (#727). The bar is
+   the fixed accent, kept apart from the warning and error colours. */
 .layer-row[data-selected="true"] {
-  background: var(--raised);
+  background: color-mix(in srgb, var(--a1) 10%, var(--raised));
   border-color: var(--line-2);
+  box-shadow: inset 3px 0 0 var(--a1);
 }
 
 .layer-row[data-hidden="true"] .thumb,

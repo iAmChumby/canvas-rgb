@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { ArrowSquareOut } from "@phosphor-icons/react";
 import { ButtonLink } from "@/components/Button";
 import { openExternal } from "@/lib/host";
+import { caught, type Failure } from "@/lib/errors";
 import { LicenceDisclosure } from "@/components/LicenceDisclosure";
 import { Panel } from "@/components/Panel";
 import { SkeletonLines } from "@/components/Skeleton";
@@ -37,37 +38,48 @@ const ASSET = "/notices/credits.json";
 
 export function CreditsView() {
   const [data, setData] = useState<CreditsData | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
     fetch(ASSET)
       .then((res) => {
-        if (!res.ok) throw new Error(`credits asset answered ${res.status}`);
+        if (!res.ok) throw new Error(`the credits file answered ${res.status}`);
         return res.json() as Promise<CreditsData>;
       })
       .then((json) => {
         if (live) setData(json);
       })
-      .catch(() => {
-        if (live) setFailed(true);
+      .catch((e: unknown) => {
+        if (live) setFailure(caught(e));
       });
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
+
+  const retry = () => {
+    setFailure(null);
+    setAttempt((n) => n + 1);
+  };
 
   return (
-    <div className="rd-page rd-credits" data-state={data ? "ready" : failed ? "error" : "loading"}>
+    <div className="rd-page rd-credits" data-state={data ? "ready" : failure ? "error" : "loading"}>
       <PageTitle title="Credits" context="People, projects and licences behind canvas-rgb" />
       <BarContextMirror>People, projects and licences behind canvas-rgb</BarContextMirror>
       {/* The pane the credits scroll in: the desktop shell clips the page, as on Settings (R1). */}
       <div className="rd-credits-scroll">
         <div className={s.page}>
           {!data ? (
-            failed ? (
+            failure ? (
               <Panel title="Credits">
-                <ErrorState message="The credits could not be read. Rebuild the editor to regenerate them." />
+                <ErrorState
+                  message="The credits and licences could not be loaded."
+                  hint="Try again, or check the installed files and report the issue if it keeps happening."
+                  error={failure}
+                  onRetry={retry}
+                />
               </Panel>
             ) : (
               <Panel title="Credits">
@@ -139,6 +151,9 @@ export function CreditsView() {
 }
 
 function CreditList({ entries }: { entries: Credit[] }) {
+  // Which credit's website the system refused to open: the note stands under that row, so the
+  // person knows which click did nothing.
+  const [refused, setRefused] = useState<string | null>(null);
   return (
     <div className={s.list}>
       {entries.map((entry) => (
@@ -152,12 +167,20 @@ function CreditList({ entries }: { entries: Credit[] }) {
               className={s.nameButton}
               icon={<ArrowSquareOut size={14} aria-hidden="true" />}
               external
-              onClick={() => void openExternal(entry.url)}
+              onClick={() => {
+                setRefused(null);
+                void openExternal(entry.url).catch(() => setRefused(entry.url));
+              }}
             >
               {entry.name}
             </ButtonLink>
           </span>
           {entry.body && <p className={s.body}>{entry.body}</p>}
+          {refused === entry.url ? (
+            <p className={s.note} role="status">
+              The link could not be opened in your browser.
+            </p>
+          ) : null}
         </div>
       ))}
     </div>

@@ -599,6 +599,7 @@ export function ScenesView() {
         onNew={() => newScene(false)}
         onJumpToNew={jumpToNotice}
         onReorder={(order, options) => use.reorderScenes(order, options)}
+        failure={error}
       />
 
       {/* In the page and not in the status strip: a phone's strip has no room for it. */}
