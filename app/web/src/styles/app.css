@@ -10595,7 +10595,7 @@ button.chip:active:not(:disabled) {
   color: var(--dim);
 }
 
-/* "New from code" is longer than "Gradient": it wraps inside the tile rather than running out of it. */
+/* "New HTML effect" is longer than "Gradient": it wraps inside the tile rather than running out of it. */
 .rd-library-code .rd-library-name {
   max-width: 100%;
   white-space: normal;
