@@ -1819,6 +1819,8 @@ button.chip:active:not(:disabled) {
 .select-trigger:disabled,
 .select-trigger:disabled:hover {
   border-color: var(--line-2);
+  /* The resting face: the hover lift in hardware.css must not reach a disabled trigger. */
+  background-color: var(--raised);
   background-image: none;
   color: var(--disabled-ink);
   cursor: not-allowed;

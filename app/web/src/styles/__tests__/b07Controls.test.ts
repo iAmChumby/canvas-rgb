@@ -91,6 +91,13 @@ describe("a disabled row dims as one row (#738)", () => {
     }
   });
 
+  it("keeps a disabled picker trigger's face still on hover", () => {
+    // hardware.css lifts .select-trigger:hover with a background-color; the disabled rule must set its own.
+    const rule = ruleFor(".select-trigger:disabled");
+    expect(rule).toBeDefined();
+    expect(rule!.body).toContain("background-color: var(--raised)");
+  });
+
   it("dims the label of a row with a disabled control", () => {
     const rule = ruleFor(".prop-item:has(:disabled) .field-label");
     expect(rule).toBeDefined();
