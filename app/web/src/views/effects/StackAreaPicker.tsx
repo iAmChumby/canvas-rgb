@@ -82,7 +82,7 @@ export function StackAreaPicker({
   const modes = modeOf(layer.area) === "zone" ? [...MODES.slice(0, 2), ZONE_MODE, ...MODES.slice(2)] : MODES;
   const svgRef = useRef<SVGSVGElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ kind: "draw"; from: { x: number; y: number } } | { kind: "pan"; clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  const drag = useRef<{ kind: "draw"; from: { x: number; y: number }; before: Bounds | null } | { kind: "pan"; clientX: number; clientY: number; panX: number; panY: number } | null>(null);
 
   // The dialog takes focus once, when it opens, and keeps the keyboard inside it: Tab wraps from
   // the last control to the first, and comes back in when focus is outside. The effect depends on
@@ -97,6 +97,14 @@ export function StackAreaPicker({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        // DM14: while a rectangle is being drawn, Escape abandons the drawing and keeps the
+        // picker open (with the rectangle it had before), instead of closing the whole dialog.
+        const state = drag.current;
+        if (state?.kind === "draw") {
+          setRect(state.before);
+          drag.current = null;
+          return;
+        }
         closeRef.current();
         return;
       }
@@ -182,7 +190,7 @@ export function StackAreaPicker({
     if (mode !== "rect") return;
     const box = event.currentTarget.getBoundingClientRect();
     const from = pointerToCanvas(event.clientX, event.clientY, box, view);
-    drag.current = { kind: "draw", from };
+    drag.current = { kind: "draw", from, before: rect };
     setRect(rectFromDrag(from, from));
     event.currentTarget.setPointerCapture(event.pointerId);
   };
