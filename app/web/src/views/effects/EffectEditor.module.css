@@ -89,3 +89,21 @@
 .discardKey {
   margin-left: var(--s4);
 }
+
+/* A new effect's Name field (#731): the visible caption is a real label tied to the box,
+   as the new pattern's name field captions its box. */
+.nameLabel {
+  display: block;
+  min-width: 0;
+  font-family: var(--fm);
+  font-size: var(--t14);
+  color: var(--mute);
+}
+
+.nameLabel :global(.name-field) {
+  display: block;
+  margin-top: 4px;
+  /* The caption is mono; the name itself reads in the app's text face, as every other name field does. */
+  font-family: var(--fu);
+  color: var(--ink);
+}

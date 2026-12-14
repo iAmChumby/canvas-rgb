@@ -104,9 +104,9 @@ const SCROLL_PANES = [
   ".table-scroll",
   ".rd-layers > .layer-list",
   ".rd-library-scroll",
-  '.rd-library[data-mode="tray"] .rd-library-scroll',
   ".rd-layer-edit",
   '.rd-stacks-phone .rd-stack-main[data-empty="true"]',
+  '.rd-stacks-phone .rd-stack-main:has(> [data-anatomy="error-state"])', // the phone stack column scrolls for its save error (#755)
   ".rd-picker",
   ".rd-add-list",
   ".rd-layer-sheet .rd-layer-edit",

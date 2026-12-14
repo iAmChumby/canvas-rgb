@@ -139,7 +139,8 @@ export function FrameHandles({
         run: beginRun(direction.key),
         key: direction.key,
         startX: e.clientX,
-        startRaw: raw ?? 0,
+        // The angle the drag began at: Escape puts it back (DM14).
+        startRaw: dir,
         down: true,
       };
       setDragging(true);
@@ -173,6 +174,15 @@ export function FrameHandles({
     };
 
     const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+      if (e.key === "Escape" && grip.current) {
+        // DM14: an abandoned drag puts the direction back and records no new step.
+        e.preventDefault();
+        e.stopPropagation();
+        const current = grip.current;
+        onChange(direction.key, { type: "angle", value: current.startRaw }, current.run, true);
+        end();
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const step = e.shiftKey ? ANGLE_SNAP_DEG : ANGLE_STEP_DEG;
       let next: number | null = null;
@@ -263,6 +273,15 @@ export function FrameHandles({
   };
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape" && grip.current) {
+      // DM14: an abandoned scrub puts the speed back and records no new step.
+      e.preventDefault();
+      e.stopPropagation();
+      const current = grip.current;
+      onChange(speed.key, { type: "number", value: current.startRaw }, current.run, true);
+      end();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();

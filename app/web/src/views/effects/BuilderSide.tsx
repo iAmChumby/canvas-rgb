@@ -33,6 +33,7 @@ export function BuilderSide({
   devices,
   maskProblem,
   edits,
+  onDeleteLayer,
   mask,
   presets,
   load,
@@ -56,6 +57,8 @@ export function BuilderSide({
   devices: DeviceInfo[] | null;
   maskProblem: string | null;
   edits: ReturnType<typeof useStackEdits>;
+  /** Deletes a layer the way every delete key does, so the Layers note and Undo name it (#737). */
+  onDeleteLayer: (id: string) => void;
   mask: ReturnType<typeof useMaskDrop>;
   presets: ReturnType<typeof usePresets>;
   load: ReturnType<typeof useStackLoad>;
@@ -98,7 +101,7 @@ export function BuilderSide({
           maskProblem={maskProblem}
           layerProblem={edits.layerProblem}
           onDuplicate={() => edits.duplicate(pickedLayer.id)}
-          onRemove={() => edits.remove(pickedLayer.id)}
+          onRemove={() => onDeleteLayer(pickedLayer.id)}
           onChooseEffect={(effect) => void edits.chooseEffect(pickedLayer.id, effect)}
           onBlend={(blend) => edits.patch(pickedLayer.id, { blend })}
           onOpacity={(next, run) => edits.patch(pickedLayer.id, { opacity: next }, run)}

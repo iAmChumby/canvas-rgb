@@ -155,11 +155,12 @@ describe("saving an effect from the code editor", () => {
     await screen.findByTestId("new-effect");
     fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
     await screen.findByTestId("effect-code");
-    fireEvent.change(screen.getByLabelText("File name"), { target: { value: "race.html" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Race" } });
     fireEvent.click(screen.getByRole("button", { name: "Save without playing" }));
     expect(await screen.findByText("file exists")).toBeTruthy();
+    expect((screen.getByLabelText("File name") as HTMLInputElement).value).toBe("race.html");
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
-    expect(await screen.findByRole("button", { name: "My effect" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Race" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull(), { timeout: 4000 });
     await act(async () => {
       await refreshAll();

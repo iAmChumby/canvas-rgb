@@ -80,9 +80,10 @@ const HANDLE_CURSOR: Record<HandleDef["id"], string> = {
   w: "ew-resize",
 };
 
-/** A press on the desk, by what it can still become: a draw that has not moved yet is a click. */
+/** A press on the desk, by what it can still become: a draw that has not moved yet is a click.
+ *  Every variant keeps what it started from, so Escape can put it back (DM14). */
 type DeskDrag =
-  | { kind: "draw"; from: { x: number; y: number }; started: boolean; clientX: number; clientY: number }
+  | { kind: "draw"; from: { x: number; y: number }; started: boolean; clientX: number; clientY: number; before: Bounds | null }
   | { kind: "move"; from: { x: number; y: number }; start: Bounds }
   | { kind: "resize"; from: { x: number; y: number }; start: Bounds; handle: HandleDef }
   | { kind: "pan"; clientX: number; clientY: number; panX: number; panY: number };
@@ -139,6 +140,19 @@ export function StackAreaPicker({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        // DM14: while the rectangle is being drawn, moved or resized, Escape abandons that
+        // gesture and keeps the picker open, with the rectangle it had before the press.
+        const state = drag.current;
+        if (state?.kind === "draw") {
+          setRect(state.before);
+          drag.current = null;
+          return;
+        }
+        if (state?.kind === "move" || state?.kind === "resize") {
+          setRect(state.start);
+          drag.current = null;
+          return;
+        }
         closeRef.current();
         return;
       }
@@ -266,7 +280,7 @@ export function StackAreaPicker({
     }
     // Otherwise the press may become a rectangle or stay a click on a device (#742): movement
     // past the drag threshold draws, in any mode, and switches to Rectangle as it does.
-    drag.current = { kind: "draw", from, started: false, clientX: event.clientX, clientY: event.clientY };
+    drag.current = { kind: "draw", from, started: false, clientX: event.clientX, clientY: event.clientY, before: rect };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
