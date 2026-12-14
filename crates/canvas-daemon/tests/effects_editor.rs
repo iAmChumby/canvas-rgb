@@ -1602,6 +1602,34 @@ async fn a_locked_effect_file_answers_a_sentence_and_keeps_the_os_code_in_the_lo
 }
 
 #[tokio::test]
+async fn a_file_that_is_not_text_answers_a_sentence_and_keeps_the_encoding_detail_in_the_log() {
+    let (router, app, _home, folder) = build().await;
+    // A file that does not parse, so the source route falls back to reading the file, and
+    // whose bytes are not UTF-8: the editor cannot show them as code.
+    let path = folder.join("binary.html");
+    std::fs::write(&path, [0xff, 0xfe, 0x00, 0x80]).expect("the file is written");
+    app.user_effects.rescan(&folder);
+
+    let response = router
+        .oneshot(request("GET", "/api/v1/effects/html:binary/source"))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let message = json(response).await["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        message.starts_with("The file for binary is not text"),
+        "the answer is an authored sentence that names the effect: {message}"
+    );
+    assert!(
+        !message.contains("UTF-8") && !message.contains("binary.html"),
+        "the encoding detail and the path stay in the log: {message}"
+    );
+}
+
+#[tokio::test]
 async fn a_preview_at_the_html_cap_is_rendered() {
     let (router, _app, _home, _folder) = build().await;
     let html = padded_effect(canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES);

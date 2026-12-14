@@ -1930,7 +1930,13 @@ export async function demoRequest(method: string, path: string, body: unknown): 
   // running fails.
   if (daemonDown()) fail(0, "unreachable", "canvas-rgb did not answer. It may be stopped, or the browser was not allowed to read its reply.");
   // Every write is refused.
-  if (method !== "GET" && saveError()) fail(500, "internal", "could not save the effects: access is denied (os error 5)");
+  if (method !== "GET" && saveError()) {
+    fail(
+      500,
+      "internal",
+      "Couldn't save. Windows would not let canvas-rgb write its settings file. Try again. If it keeps failing, report the problem.",
+    );
+  }
 
   const url = new URL(path, "http://demo.invalid");
   const pathname = decodeURIComponent(url.pathname);
@@ -2240,9 +2246,16 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     }
     const id = seg[1] ?? "";
     if (seg.length === 3 && seg[2] === "source" && method === "GET") {
-      // `?state=source-fail`: the file cannot be read, as a locked or moved file answers.
-      if (scenario().has("source-fail")) fail(500, "internal", "could not read the effect file: access is denied (os error 5)");
       const found = demoSource(id);
+      // `?state=source-fail`: the file cannot be read, as a locked or moved file answers.
+      if (scenario().has("source-fail")) {
+        const name = found ? found.file_name.replace(/\.html$/, "") : "this effect";
+        fail(
+          500,
+          "internal",
+          `The file for ${name} could not be read: another program may be using it, or this app is not allowed to open it. Close any program that has the file open, then try again.`,
+        );
+      }
       if (!found) {
         fail(404, "not_found", `${id} is a built-in effect written in Rust; it has no HTML source to edit`);
       }

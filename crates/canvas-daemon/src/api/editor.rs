@@ -86,8 +86,18 @@ fn read_effect_source(path: &std::path::Path) -> ApiResult<String> {
             )));
         }
     };
-    String::from_utf8(bytes)
-        .map_err(|_| ApiFailure::internal("could not read the effect file: it is not text (UTF-8)"))
+    String::from_utf8(bytes).map_err(|_| {
+        // The bytes are not text the editor can show: the encoding detail is for the log.
+        tracing::warn!(path = %path.display(), "an effect file is not UTF-8 text");
+        let name = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "this effect".to_string());
+        ApiFailure::internal(format!(
+            "The file for {name} is not text, so the effect editor cannot open it. Open it in \
+             another editor and save it as plain text, then try again."
+        ))
+    })
 }
 
 /// How many previews may render at once. Each one can hold a blocking thread for up to the
