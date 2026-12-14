@@ -1,0 +1,15 @@
+/* The status mark beside a StateDot's words: one glyph per tone, so the state reads
+   without colour alone (#728). 16px against the 8px dot it replaces. */
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--tone);
+}
+
+.mark svg {
+  display: block;
+}

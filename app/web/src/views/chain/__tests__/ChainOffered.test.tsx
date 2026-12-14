@@ -208,18 +208,18 @@ describe("the header setup the app offers by itself", () => {
     lockStorage();
 
     const first = await show([chain(9, "JARGB 9", "not_set_up", 0)]);
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     first.unmount();
 
     // The same window: the mark is kept in memory, so the header is not offered again.
     await show([chain(9, "JARGB 9", "not_set_up", 0)]);
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
   });
 
   it("a header the app has not sized is offered by itself", async () => {
     await show([chain(1, "JARGB 1", "not_set_up", 0)]);
 
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     await flush();
     // The introduction first: the session opens on Start.
     expect(api.chains.start).not.toHaveBeenCalled();
@@ -230,21 +230,21 @@ describe("the header setup the app offers by itself", () => {
   it("a header with a record is never offered again, sized or not", async () => {
     await show([chain(1, "JARGB 1", "set_up", 8), chain(2, "JARGB 2", "empty", 8)]);
 
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(api.chains.start).not.toHaveBeenCalled();
   });
 
   it("Later is remembered when the window is opened again", async () => {
     const first = await show([chain(1, "JARGB 1", "not_set_up", 0)]);
     await press("Later");
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     first.unmount();
 
     // The window comes up from the tray: a new launch, and the header is still put off.
     trayOpen();
     await show([chain(1, "JARGB 1", "not_set_up", 0)]);
 
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     // Later on the introduction opened no session, then or now.
     expect(api.chains.start).not.toHaveBeenCalled();
     expect(offeredChains().has(chainKey(DEVICE, 1))).toBe(true);
@@ -261,7 +261,7 @@ describe("the header setup the app offers by itself", () => {
 
     // The header's own record is what keeps it shut.
     await show([chain(1, "JARGB 1", "not_set_up", 0)]);
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(offeredChains().has(chainKey(DEVICE, 1))).toBe(true);
   });
 
@@ -274,13 +274,13 @@ describe("the header setup the app offers by itself", () => {
       fireEvent.keyDown(window, { key: "Escape" });
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     first.unmount();
 
     trayOpen();
     await show([chain(1, "JARGB 1", "not_set_up", 0)]);
 
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
   });
 
@@ -291,13 +291,13 @@ describe("the header setup the app offers by itself", () => {
     // The flow ends: the daemon says the header is set up, and the close key ends the visit.
     api.chains.list.mockResolvedValue({ chains: [chain(1, "JARGB 1", "set_up", 8)] });
     await finish();
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     first.unmount();
 
     trayOpen();
     await show([chain(1, "JARGB 1", "not_set_up", 0)]);
 
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
   });
 
@@ -322,7 +322,7 @@ describe("the header setup the app offers by itself", () => {
     const first = await show([chain(1, "JARGB 1", "not_set_up", 0), chain(2, "JARGB 2", "not_set_up", 8)]);
     requestChainSetup();
     await flush();
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
 
     // The header is answered.
     api.chains.list.mockResolvedValue({
@@ -334,7 +334,7 @@ describe("the header setup the app offers by itself", () => {
     // The next visit: the request is spent, so the app asks for nothing. The sized header was
     // already marked offered when the first visit closed, so it is not offered again (#380).
     await show([chain(1, "JARGB 1", "set_up", 8), chain(2, "JARGB 2", "not_set_up", 8)]);
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
   });
 
   it("a request does not bring back a header an earlier launch put off", async () => {
@@ -344,7 +344,7 @@ describe("the header setup the app offers by itself", () => {
     const first = await show([chain(1, "JARGB 1", "not_set_up", 0), chain(2, "JARGB 2", "not_set_up", 0)]);
     requestChainSetup();
     await flush();
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
 
     api.chains.list.mockResolvedValue({
       chains: [chain(1, "JARGB 1", "set_up", 8), chain(2, "JARGB 2", "not_set_up", 0)],
@@ -355,14 +355,14 @@ describe("the header setup the app offers by itself", () => {
     // The next visit: the request is spent, and the header an earlier launch put off is not
     // offered by itself again.
     await show([chain(1, "JARGB 1", "set_up", 8), chain(2, "JARGB 2", "not_set_up", 0)]);
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
   });
 
   it("strict mode's double effect does not take the request before it is shown", async () => {
     requestChainSetup();
     await showStrict([chain(1, "JARGB 1", "not_set_up", 8)]);
 
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     expect(screen.getByText(/MSI MYSTIC LIGHT · JARGB 1/)).toBeTruthy();
   });
 
@@ -371,10 +371,10 @@ describe("the header setup the app offers by itself", () => {
     await showStrict([chain(1, "JARGB 1", "not_set_up", 8)]);
 
     // One setup on screen, not two.
-    expect(screen.getAllByRole("region", SETUP)).toHaveLength(1);
+    expect(screen.getAllByRole("dialog", SETUP)).toHaveLength(1);
     // The request is spent by the visit that served it: the header does not come back.
     await press("Later");
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
   });
 
   // The owner can ask again for a header the app already offered. A size is no longer a reason to
@@ -383,12 +383,12 @@ describe("the header setup the app offers by itself", () => {
   it("the owner can ask again for a header the app already offered", async () => {
     markChainOffered(chainKey(DEVICE, 1));
     await show([chain(1, "JARGB 1", "not_set_up", 8)]);
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
 
     requestChainSetup();
     await flush();
 
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     await press("Start");
     expect(api.chains.start).toHaveBeenCalledWith(DEVICE, 1);
   });

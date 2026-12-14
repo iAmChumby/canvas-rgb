@@ -507,6 +507,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
                 </div>
 
                 <div className={s.sheetFader}>
+                  <span className={s.sheetFaderLabel}>Brightness</span>
                   <Slider
                     label={`${group.name} brightness`}
                     min={0}

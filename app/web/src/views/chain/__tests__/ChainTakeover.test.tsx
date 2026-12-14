@@ -181,7 +181,7 @@ describe("the chain takeover", () => {
     await show([chain(1, "JARGB 1", "not_set_up")]);
 
     expect(api.chains.list).toHaveBeenCalled();
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     expect(screen.getByText(/MSI MYSTIC LIGHT · JARGB 1/)).toBeTruthy();
     // The introduction comes first: nothing on the hardware changes until Start.
     expect(screen.getByText("Tell the app about your lights.")).toBeTruthy();
@@ -197,7 +197,7 @@ describe("the chain takeover", () => {
       chain(2, "JARGB 2", "empty"),
     ]);
 
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(api.chains.start).not.toHaveBeenCalled();
   });
 
@@ -205,7 +205,7 @@ describe("the chain takeover", () => {
     await show([chain(1, "JARGB 1", "not_set_up", [], 8)]);
 
     // A saved size is not a record: the header is offered so its devices can be checked (#470).
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     expect(screen.getByText(/MSI MYSTIC LIGHT · JARGB 1/)).toBeTruthy();
     expect(screen.getByText("Tell the app about your lights.")).toBeTruthy();
     await press("Start");
@@ -237,19 +237,19 @@ describe("the chain takeover", () => {
     await press("Start");
     await press("Later");
     expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(chainLaterThisLaunch()).toBe(true);
     first.unmount();
 
     // The same launch, a reload: the list is read again and the takeover stays shut.
     await show([chain(1, "JARGB 1", "not_set_up")]);
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     cleanup();
 
     // The next app start: a new launch, and the header is still put off (#380).
     window.sessionStorage.clear();
     await show([chain(1, "JARGB 1", "not_set_up")]);
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
   });
 
@@ -322,7 +322,7 @@ describe("the chain takeover", () => {
     await press("Done");
     await flush();
 
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
     expect(api.chains.start).toHaveBeenCalledWith(DEVICE, 2);
   });
@@ -338,13 +338,13 @@ describe("the chain takeover", () => {
     });
 
     expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
   });
 
   it("the standing panel opens the takeover and names no walker", async () => {
     await show([chain(1, "JARGB 1", "not_set_up")]);
     await press("Later");
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
 
     // The panel is the way back in after Later: it is on every page, and it offers the takeover again.
     nav.path = "/devices/";
@@ -357,7 +357,7 @@ describe("the chain takeover", () => {
 
     await press("Set up");
 
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     await press("Start");
     expect(api.chains.start).toHaveBeenCalledTimes(1);
   });
@@ -372,11 +372,11 @@ describe("the chain takeover", () => {
     setNavigationGuard(() => false);
     try {
       await press("Set up");
-      expect(screen.queryByRole("region", SETUP)).toBeNull();
+      expect(screen.queryByRole("dialog", SETUP)).toBeNull();
       cancelNavigation();
       await flush();
       expect(hasPendingNavigation()).toBe(false);
-      expect(screen.queryByRole("region", SETUP)).toBeNull();
+      expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     } finally {
       setNavigationGuard(null);
     }

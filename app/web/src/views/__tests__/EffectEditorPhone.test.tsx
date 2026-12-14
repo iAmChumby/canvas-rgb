@@ -150,4 +150,37 @@ describe("the editor at 390 px", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull());
   });
+
+  // #722: the code layer is a dialog, so Escape closes it from inside and gives the keyboard back.
+  it("closes the code layer on Escape and gives the keyboard back to Show code", async () => {
+    await mount();
+    const show = screen.getByRole("button", { name: "Show code" });
+    show.focus();
+    fireEvent.click(show);
+    const layerEl = await screen.findByRole("dialog", { name: "The effect's code" });
+    await screen.findByTestId("effect-code");
+    expect(layerEl.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(layer()).toBeNull());
+    expect(document.activeElement).toBe(show);
+  });
+
+  it("Escape in the unsaved prompt keeps the code layer and keeps editing", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Show code" }));
+    const layer = await screen.findByRole("dialog", { name: "The effect's code" });
+    const content = await editorContent();
+    content.focus();
+    fireEvent.keyDown(content, { key: "a", code: "KeyA", keyCode: 65, ctrlKey: true });
+    await act(async () => {
+      fireEvent.paste(content, { clipboardData: { getData: () => "<!-- an edit -->" } });
+    });
+    await waitForEditorGuard();
+    window.history.back();
+    const prompt = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    expect(layer.contains(prompt)).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByRole("dialog", { name: "The effect's code" })).toBeTruthy();
+  });
 });
