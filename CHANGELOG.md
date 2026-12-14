@@ -11,6 +11,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
 - The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
 - A number box beside the header-length slider, so an exact LED count can be typed. (#715)
+- Devices keeps the last LED order and white balance change: Undo, or Ctrl+Z, puts it back, and says so when the light changed somewhere else. (#715)
 
 ### Changed
 
@@ -55,6 +56,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The check step's key is Save on both branches, and Close after saving. (#733)
 - Marking a header empty asks first, and says how many lights it affects. (#737)
 - Pattern editor: the shape, first LED and Reverse keys are now one group that says it changes the light at once, their changes count as unsaved, and Undo takes them back. (#740)
+- The LED order control has a handle you can see and drag, an "LED 1" readout with minus and plus keys, and a worded Identify key instead of two unlabelled glyphs. (#715)
 
 ### Fixed
 
@@ -210,6 +212,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Dialog keys read in the Windows order, main action first: Save then Cancel, Use this area then Cancel. (#749)
 - The drag ghost's tag says Mask, with a capital M. (#732)
 - Pattern editor: Cancel, Discard, Back and closing the window put a light's shape, first LED and direction back after an LED-order change, unless another window changed them meanwhile. (#740)
+- Every control in the LED order picture is now at least 24 px across, so it can be hit with a mouse or a touch screen. (#715)
 
 ## [0.21.3] - 2026-12-13
 
