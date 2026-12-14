@@ -18,6 +18,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Outside the tray, the logs key keeps its name "Open logs folder" with "Tray app only" beside it, and tray-only notes are no longer styled as errors. (#733 #735)
 - The Docs key on Help & About is now "Developer docs", because the docs site is developer material. (#748)
 - Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
+- The category chips on the Effects page combine instead of replacing each other. (#746)
+- The New effect key shows a caret, so it reads as a menu. (#746)
 
 ### Fixed
 
@@ -49,6 +51,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The fans list keeps each header's mode word ("Curve", "Fixed", "BIOS") beside its dot at every width, instead of leaving three identical coloured dots. (#728)
 - Peripheral sliders got a wider track to drag, and each layer's reorder grip is a proper target instead of a 20px strip. (#725)
 - A resizable strip's LED range (for example "30 LEDs · 0–120") no longer clips behind the Balance button at 1440px. (#715)
+- The Effects page's empty library now has an Import an effect button, not only a sentence about importing. (#747)
+- A search or filter that matches nothing now says what is on and offers one key to clear it, and the title keeps the library's count. (#747)
+- The effect count says "1 effect" instead of "1 effects". (#732)
+- Deleting an effect asks with its name and says that its file is removed for good. (#732)
 
 ## [0.21.3] - 2026-12-13
 
