@@ -5,6 +5,14 @@
   padding-left: var(--s3);
 }
 
+/* The update key and Cancel download side by side; they wrap when the panel is narrow. */
+.keyRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
 .stateDown {
   border-left-color: var(--down);
 }

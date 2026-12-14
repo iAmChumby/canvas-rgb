@@ -216,6 +216,15 @@ struct Inner {
     update: Option<Update>,
     /// The version whose install did not finish, shown in the tray while the phase says so.
     install_failed_for: Option<String>,
+    /// The install task this tray started, so Cancel download can stop it. Taken by a cancel;
+    /// cleared by the task itself when it ends on its own.
+    install_task: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// Bumped by every install start. A download's callbacks carry the number they started
+    /// with, so one from an older, cancelled download can never write over a newer one.
+    install_gen: u64,
+    /// Set by Cancel download while a download runs. The install task reads it under the same
+    /// lock it changes the phase with, so a cancel can never land on a verify or a launch.
+    cancel_requested: bool,
 }
 
 pub struct Controller {
@@ -249,6 +258,9 @@ impl Controller {
                 available: None,
                 update: None,
                 install_failed_for: None,
+                install_task: None,
+                install_gen: 0,
+                cancel_requested: false,
             }),
             launcher,
             service: Arc::new(|_: &Path, _: &str| ServiceAnswer::Unavailable),
@@ -752,12 +764,93 @@ impl Controller {
         self.change(|i| {
             if !in_flight(&i.phase) {
                 if let (Some(u), Some(_)) = (i.update.clone(), i.available.as_ref()) {
+                    // A new download: its own number, and no cancel from the last one left over.
+                    i.install_gen += 1;
+                    i.cancel_requested = false;
                     i.phase = UpdatePhase::Downloading { downloaded: 0, total: None };
                     taken = Some(u);
                 }
             }
         });
         taken
+    }
+
+    /// Keeps the install task's handle, so [`cancel_download`](Self::cancel_download) can stop
+    /// it. A task that is already over needs no handle.
+    fn keep_install_task(&self, task: tauri::async_runtime::JoinHandle<()>) {
+        if task.inner().is_finished() {
+            return;
+        }
+        self.lock().install_task = Some(task);
+    }
+
+    /// The end of an install task: nothing left to cancel.
+    fn finish_install_task(&self) {
+        self.lock().install_task = None;
+    }
+
+    /// Starts `run_install` as the install task, with its handle kept.
+    pub fn spawn_run_install(self: &Arc<Self>, update: Update) {
+        let this = self.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            this.run_install(&update).await;
+            this.finish_install_task();
+        });
+        self.keep_install_task(task);
+    }
+
+    /// Starts `check_and_install` as the install task, with its handle kept.
+    pub fn spawn_check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) {
+        let (this, app) = (self.clone(), app.clone());
+        let task = tauri::async_runtime::spawn(async move {
+            this.check_and_install(&app).await;
+            this.finish_install_task();
+        });
+        self.keep_install_task(task);
+    }
+
+    /// Cancel download: stops a running download and puts the version back on offer. The phase
+    /// check, the flag and taking the task's handle are one step under the lock the task changes
+    /// the phase with; the abort comes after. Any other phase (a verify, the permission prompt,
+    /// an installer) is left exactly as it is.
+    pub fn cancel_download(&self) -> UpdateState {
+        let mut task = None;
+        let state = self.change(|i| {
+            if matches!(i.phase, UpdatePhase::Downloading { .. }) {
+                i.cancel_requested = true;
+                task = i.install_task.take();
+                i.phase = UpdatePhase::Available;
+            }
+        });
+        if let Some(task) = task {
+            task.abort();
+        }
+        state
+    }
+
+    /// True when the download that carried `gen` is no longer the current one, or was cancelled.
+    fn download_stale(&self, gen: u64) -> bool {
+        let inner = self.lock();
+        inner.install_gen != gen || inner.cancel_requested
+    }
+
+    /// Download progress, while it is still the current download: a cancelled or replaced one
+    /// never sets `Downloading` again.
+    fn note_download_progress(&self, gen: u64, downloaded: u64, total: Option<u64>) {
+        self.change(|i| {
+            if i.install_gen == gen && !i.cancel_requested && matches!(i.phase, UpdatePhase::Downloading { .. }) {
+                i.phase = UpdatePhase::Downloading { downloaded, total };
+            }
+        });
+    }
+
+    /// The last byte arrived: only a live download moves on to `Verifying`.
+    fn note_download_finished(&self, gen: u64) {
+        self.change(|i| {
+            if i.install_gen == gen && !i.cancel_requested && matches!(i.phase, UpdatePhase::Downloading { .. }) {
+                i.phase = UpdatePhase::Verifying;
+            }
+        });
     }
 
     /// Downloads, checks and starts the installer for an update from [`begin_install`]. Ends when
@@ -785,7 +878,7 @@ impl Controller {
     /// Everything up to the installer running. Returns the process to wait on, if any.
     pub async fn start_install(self: &Arc<Self>, update: &Update) -> (UpdateState, launch::Started) {
         match self.fetch(update).await {
-            Ok(path) => {
+            Ok(Some(path)) => {
                 // ShellExecuteExW waits for the permission prompt: a blocking thread, not an async worker.
                 let (this, update) = (self.clone(), update.clone());
                 match tauri::async_runtime::spawn_blocking(move || this.launch_stage(&update, &path)).await {
@@ -797,6 +890,8 @@ impl Controller {
                     }
                 }
             }
+            // A cancelled download: the phase is the one Cancel set (Available, version kept).
+            Ok(None) => (self.state(), None),
             Err(phase) => {
                 // Name the version in the tray tooltip, as `launch_stage` does.
                 let state = self.change(|i| {
@@ -845,8 +940,9 @@ impl Controller {
     }
 
     /// Policy check, download (the plugin checks the signature before it returns the bytes), and
-    /// the file on disk. `Err` is the phase to show.
-    async fn fetch(&self, update: &Update) -> Result<PathBuf, UpdatePhase> {
+    /// the file on disk. `Err` is the phase to show; `Ok(None)` is a download that was cancelled
+    /// just as it ended, with the phase Cancel left.
+    async fn fetch(&self, update: &Update) -> Result<Option<PathBuf>, UpdatePhase> {
         if let Err(why) = self.settings.policy.check(&update.download_url) {
             log::append(&format!("update: {} refused: {why}", update.version));
             return Err(UpdatePhase::InstallFailed {
@@ -857,26 +953,34 @@ impl Controller {
             message: "The release has no usable version.".into(),
         })?;
 
+        // The download's own number: a cancel or a newer install makes its callbacks stale.
+        let gen = self.lock().install_gen;
         let mut downloaded = 0u64;
         let mut last_sent = Instant::now();
-        let bytes = update
+        let outcome = update
             .download(
                 |chunk, total| {
                     downloaded += chunk as u64;
                     if last_sent.elapsed() >= self.settings.progress_every {
                         last_sent = Instant::now();
-                        self.set_phase(UpdatePhase::Downloading { downloaded, total });
+                        self.note_download_progress(gen, downloaded, total);
                     }
                 },
                 || {
-                    self.set_phase(UpdatePhase::Verifying);
+                    self.note_download_finished(gen);
                 },
             )
-            .await
-            .map_err(|e| {
-                log::append(&format!("update: download of {} failed: {e}", update.version));
-                download_failure(&e)
-            })?;
+            .await;
+
+        // A cancel takes precedence over what the download did in the same instant: it never
+        // leaves a verify or a launch behind, and never an error over the stopped state.
+        if self.download_stale(gen) {
+            return Ok(None);
+        }
+        let bytes = outcome.map_err(|e| {
+            log::append(&format!("update: download of {} failed: {e}", update.version));
+            download_failure(&e)
+        })?;
 
         let dir = &self.settings.updates_dir;
         // Never write, delete or follow through a junction or symlink on the way to the folder.
@@ -895,7 +999,7 @@ impl Controller {
         write().map_err(|e| UpdatePhase::InstallFailed {
             message: format!("Could not save the installer: {e}"),
         })?;
-        Ok(path)
+        Ok(Some(path))
     }
 
     /// Opens the file denying write/delete, checks it once more, writes `pending` and starts it.
@@ -1217,22 +1321,24 @@ pub fn update_install<R: Runtime>(app: AppHandle<R>) -> UpdateState {
     match ctl.begin_install() {
         Some(update) => {
             let state = ctl.state();
-            tauri::async_runtime::spawn(async move {
-                ctl.run_install(&update).await;
-            });
+            ctl.spawn_run_install(update);
             state
         }
         None if ctl.needs_check_to_install() => {
             // No release object (the tray restarted): check first, install what that finds.
             let state = ctl.state();
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                ctl.check_and_install(&app).await;
-            });
+            ctl.spawn_check_and_install(&app);
             state
         }
         None => ctl.state(),
     }
+}
+
+/// Cancel download: stops a download in progress. The version stays on offer; Install starts it
+/// again from the beginning. Any other phase is left as it is.
+#[tauri::command]
+pub fn update_cancel<R: Runtime>(app: AppHandle<R>) -> UpdateState {
+    controller(&app).cancel_download()
 }
 
 #[tauri::command]

@@ -1187,7 +1187,7 @@ fn a_file_changed_after_the_download_fails_the_second_check_and_is_deleted() {
     good_release(&h);
     h.check(true);
     let update = h.ctl.begin_install().unwrap();
-    let path = tauri::async_runtime::block_on(h.ctl.fetch(&update)).unwrap();
+    let path = tauri::async_runtime::block_on(h.ctl.fetch(&update)).unwrap().expect("the download finished");
     let mut bytes = std::fs::read(&path).unwrap();
     bytes[0] ^= 0xff;
     std::fs::write(&path, bytes).unwrap();
@@ -1691,6 +1691,99 @@ fn aborting_the_download_stops_the_bytes() {
     );
     assert!(second < PAYLOAD as u64, "the download completed: {second}");
     eprintln!("bytes written: {at_abort} at the abort, {first} after 2 s, {second} 500 ms later");
+}
+
+/// Waits until the fake server has written at least `least` body bytes.
+fn wait_for_bytes(h: &Harness, least: u64) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while h.server.sent() < least {
+        assert!(std::time::Instant::now() < deadline, "the fake server sent nothing: {}", h.server.sent());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Cancel download stops the bytes and keeps the version on offer (#752, T6).
+#[test]
+fn cancel_download_stops_the_bytes_and_keeps_the_version_on_offer() {
+    const CHUNK: usize = 64 * 1024;
+    const PAYLOAD: usize = 16 * 1024 * 1024;
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
+    h.check(true);
+    let update = h.ctl.begin_install().expect("the check stored the release");
+    h.ctl.spawn_run_install(update);
+    wait_for_bytes(&h, 4 * CHUNK as u64);
+    let state = h.ctl.cancel_download();
+    let at_cancel = h.server.sent();
+    assert_eq!(state.phase, UpdatePhase::Available, "the download stopped, the offer stays");
+    assert_eq!(state.available.as_ref().map(|a| a.version.as_str()), Some("0.1.1"), "the version is still on offer");
+    std::thread::sleep(Duration::from_secs(2));
+    let first = h.server.sent();
+    std::thread::sleep(Duration::from_millis(500));
+    let second = h.server.sent();
+    assert_eq!(
+        first, second,
+        "the counter kept growing after the cancel: {at_cancel} at the cancel, then {first}, then {second}"
+    );
+    assert!(
+        second - at_cancel <= CHUNK as u64,
+        "at most one in-flight chunk after the cancel: {at_cancel} at the cancel, {second} after"
+    );
+    assert!(second < PAYLOAD as u64, "the download completed: {second}");
+    eprintln!("cancel bytes: {at_cancel} at the cancel, {first} after 2 s, {second} 500 ms later");
+}
+
+/// Cancel outside a download changes nothing (#752, T6).
+#[test]
+fn cancel_outside_a_download_changes_nothing() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.check(true);
+    let before = h.ctl.state();
+    let after = h.ctl.cancel_download();
+    assert_eq!(after.phase, before.phase, "Available is left alone");
+    assert_eq!(after.available, before.available, "the offer is untouched");
+
+    // While the installer runs (Installing): still left alone.
+    assert_eq!(h.install().phase, UpdatePhase::Installing);
+    let after = h.ctl.cancel_download();
+    assert_eq!(after.phase, UpdatePhase::Installing, "an install is not a download");
+    assert_eq!(h.seen.calls.lock().unwrap().len(), 1, "the installer still started once");
+}
+
+/// Install after a cancel downloads the whole file again, from zero (#752, T6).
+#[test]
+fn install_after_cancel_downloads_again_from_zero() {
+    const CHUNK: usize = 64 * 1024;
+    const PAYLOAD: usize = 16 * 1024 * 1024;
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
+    h.check(true);
+    let update = h.ctl.begin_install().expect("the check stored the release");
+    h.ctl.spawn_run_install(update);
+    wait_for_bytes(&h, 4 * CHUNK as u64);
+    h.ctl.cancel_download();
+    // The signed fixture is small: the second install fetches it whole.
+    let payload = fixture("payload.bin");
+    h.server.set("/setup.exe", Resp::ok(payload.clone()));
+    let marks = h.states.lock().unwrap().len();
+    let state = h.install();
+    assert_eq!(state.phase, UpdatePhase::Installing, "the second install ran");
+    let fresh: Vec<u64> = h.states.lock().unwrap()[marks..]
+        .iter()
+        .filter_map(|s| match &s.phase {
+            UpdatePhase::Downloading { downloaded, .. } if *downloaded > 0 => Some(*downloaded),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        fresh,
+        vec![payload.len() as u64],
+        "the whole small file in one event: a resumed download would start at the cancelled count, not at zero"
+    );
+    assert_eq!(h.server.hits("/setup.exe"), 2, "the file was asked for again");
 }
 
 // ---- timeouts and a damaged state file ----/// A server that promises the installer and never sends it.
