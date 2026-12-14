@@ -9,12 +9,15 @@ import { useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObje
 import { DotsSixVertical, X } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { Mnemonic } from "@/components/Mnemonic";
 import { NameField } from "@/components/NameField";
 import { OptionRow } from "@/components/OptionRow";
 import { Popover } from "@/components/Popover";
 import { Highlighted, matchEffect } from "@/components/Search";
 import { Thumb } from "@/components/Thumb";
 import { useFocusTrap } from "@/components/useFocusTrap";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { SkeletonLines } from "@/components/Skeleton";
 import { retryEffects, useSnap } from "@/lib/store";
 import { isHtmlEffect } from "@/views/effects/stackDraft";
@@ -39,10 +42,14 @@ export function NameStackDialog({
   onCancel: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  // The access keys' letters show their underline only while Alt is held (#723).
+  const alt = useAltHeld();
   // A modal dialog owns the keyboard while it is open (#722): the name field takes it (the
   // hook leaves a child's own focus alone), Tab stays inside, Escape closes from any control,
   // not only the field, and closing gives the keyboard back to Save.
   useFocusTrap({ panelRef: panel, onEscape });
+  // Its own keys answer only while its dialog is the open surface (#723).
+  useAccessKeys(panel);
   return (
     <div className="rd-scrim" role="presentation">
       <div
@@ -52,6 +59,7 @@ export function NameStackDialog({
         aria-modal="true"
         aria-label="Name the stack"
         tabIndex={-1}
+        data-alt={alt ? "true" : "false"}
       >
         <div className="rd-picker-head">
           <div>
@@ -81,11 +89,11 @@ export function NameStackDialog({
           <ErrorState compact id="stack-name-error" error={namingError} />
         )}
         <div className="rd-picker-foot">
-          <Button variant="primary" onClick={onEnter}>
-            Save
+          <Button variant="primary" data-access-key="s" aria-keyshortcuts="Alt+S" onClick={onEnter}>
+            {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
           </Button>
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
+          <Button variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onCancel}>
+            {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
           </Button>
         </div>
       </div>

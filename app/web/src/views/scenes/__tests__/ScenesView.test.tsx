@@ -51,6 +51,7 @@ import { DEMO_LIGHTS, DEMO_SCENES } from "@/lib/fixtures";
 import { writeListeners } from "@/lib/api";
 import { htmlLimitSentence } from "@/lib/htmlLimit";
 import { Rail } from "@/shell/Rail";
+import { RegionNav } from "@/shell/RegionNav";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { SEEN_LIGHTS_KEY } from "@/views/scenes/newLights";
 import { ScenesView } from "@/views/scenes/ScenesView";
@@ -1076,5 +1077,46 @@ describe("the Scenes page beside the strip (#586 B11)", () => {
     const menu = screen.getByRole("dialog", { name: "More about this scene" });
     expect(within(menu).getByRole("button", { name: /^Undo Rename the group/ }).textContent).toContain("Ctrl+Z");
     expect(within(menu).getByRole("button", { name: /^Redo/ }).textContent).toContain("Ctrl+Shift+Z");
+  });
+});
+
+// F6 cycles the page's regions (#723, AK-32): the rail, the scene strip, the groups and the
+// group sheet, in the order the page shows them.
+describe("the Scenes page's F6 regions", () => {
+  function mountRegions(use: UseScene) {
+    scene.current = use;
+    return render(
+      <StripSlotsProvider>
+        <RegionNav />
+        <StripSlot kind="title" />
+        <StripSlot kind="actions" />
+        <Rail pathname="/" />
+        <ScenesView />
+      </StripSlotsProvider>,
+    );
+  }
+
+  it("F6 moves through the rail, the scene strip, the groups and the open group sheet", () => {
+    const use = fake();
+    mountRegions(use);
+    const rail = document.querySelector("nav.rail") as HTMLElement;
+    const strip = screen.getByRole("region", { name: "Scene strip" });
+    const groups = screen.getByRole("region", { name: "Groups" });
+
+    fireEvent.keyDown(document.body, { key: "F6" });
+    expect(document.activeElement).toBe(rail);
+    fireEvent.keyDown(rail, { key: "F6" });
+    expect(document.activeElement).toBe(strip);
+    fireEvent.keyDown(strip, { key: "F6" });
+    expect(document.activeElement).toBe(groups);
+
+    const first = (use.scene as Scene).groups[0]!;
+    fireEvent.click(screen.getByRole("button", { name: `${first.name}, edit group` }));
+    const sheet = screen.getByTestId("group-sheet");
+    // The sheet is the last region: F6 wraps to the rail, and Shift+F6 comes back to it.
+    fireEvent.keyDown(sheet, { key: "F6" });
+    expect(document.activeElement).toBe(rail);
+    fireEvent.keyDown(rail, { key: "F6", shiftKey: true });
+    expect(document.activeElement).toBe(sheet);
   });
 });

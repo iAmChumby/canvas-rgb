@@ -10,6 +10,9 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 import { Button } from "@/components/Button";
+import { Mnemonic } from "@/components/Mnemonic";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 
 export function LeavePrompt({
   promptRef,
@@ -28,6 +31,10 @@ export function LeavePrompt({
   onSave: () => void;
 }) {
   const keepRef = useRef<HTMLButtonElement | null>(null);
+  // Alt+letter reaches the row's keys (#723): S saves, D discards, K keeps editing. The letters
+  // are underlined while Alt is held, and only this prompt's keys answer while it is open.
+  const alt = useAltHeld();
+  useAccessKeys(promptRef);
 
   // The editors that open this prompt focus the row's first button on open, which is now Save.
   // One microtask later — after their effect — the focus moves to Keep editing, so Enter or Space
@@ -58,14 +65,35 @@ export function LeavePrompt({
           </div>
         </div>
         <div className="rd-picker-foot">
-          <Button size="sm" variant="primary" busy={saveState === "saving"} onClick={onSave}>
-            Save
+          <Button
+            size="sm"
+            variant="primary"
+            busy={saveState === "saving"}
+            data-access-key="s"
+            aria-keyshortcuts="Alt+S"
+            onClick={onSave}
+          >
+            {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
           </Button>
-          <Button size="sm" variant="danger" disabled={saveState === "saving"} onClick={onDiscard}>
-            Discard
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={saveState === "saving"}
+            data-access-key="d"
+            aria-keyshortcuts="Alt+D"
+            onClick={onDiscard}
+          >
+            {alt ? <Mnemonic text="Discard" letter="d" /> : "Discard"}
           </Button>
-          <Button size="sm" variant="ghost" ref={keepRef} onClick={onKeepEditing}>
-            Keep editing
+          <Button
+            size="sm"
+            variant="ghost"
+            ref={keepRef}
+            data-access-key="k"
+            aria-keyshortcuts="Alt+K"
+            onClick={onKeepEditing}
+          >
+            {alt ? <Mnemonic text="Keep editing" letter="k" /> : "Keep editing"}
           </Button>
         </div>
       </div>
