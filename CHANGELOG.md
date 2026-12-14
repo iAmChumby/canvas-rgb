@@ -42,11 +42,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The stack builder's Save says it puts the stack on the lights, and the stage foot names what is running there (#740).
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
 - Tray items that only open a page no longer end in an ellipsis. (#753)
+- Pattern editor: the shape, first LED and Reverse keys are now one group that says it changes the light at once, their changes count as unsaved, and Undo takes them back. (#740)
 
 ### Fixed
+
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
 - The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
-
 - A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
@@ -184,6 +185,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Clearing a ticked group in Play on now leaves the other groups ticked instead of narrowing to that one group. (#746)
 - The New effect menu's "Code" choice is now "HTML effect", its chooser is "New HTML effect", and the empty copy panel no longer points at a button in another panel. (#731, #747)
 - Play on's popover has a real heading and its Play key sits at the right edge of the dialog. (#729, #749)
+- Pattern editor: Cancel, Discard, Back and closing the window put a light's shape, first LED and direction back after an LED-order change, unless another window changed them meanwhile. (#740)
 
 ## [0.21.3] - 2026-12-13
 

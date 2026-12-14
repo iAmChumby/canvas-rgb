@@ -462,7 +462,9 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
     // file, no network access.
     // #723 added lib/useRovingList.ts in the editor (the one roving-tabindex helper): one file, no
     // network access.
-    assert_eq!(files.len(), 525, "the set of scanned source files moved");
+    // #740 added lib/keepaliveLight.ts and views/patterns/useLightOrder.ts: two files; the close-time
+    // PATCH goes through the existing sendAndLeave in lib/endpoints.ts, so no new connection constructor.
+    assert_eq!(files.len(), 527, "the set of scanned source files moved");
     assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(
