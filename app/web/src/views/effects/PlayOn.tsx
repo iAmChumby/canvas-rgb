@@ -15,19 +15,22 @@ import { Checkbox } from "@/components/Checkbox";
 import { Popover } from "@/components/Popover";
 import { SCENE_HTML_MAX } from "@/lib/htmlLimit";
 import type { Group } from "@/proto/Group";
+import s from "@/views/effects/PlayOn.module.css";
 
-/** The key's words. `playing` is how many groups of the scene play the effect now. */
-export function playLabel(
-  count: number,
-  playing: number,
-  known: boolean,
-  canPlay: boolean,
-): string {
-  if (!known) return "Play";
-  if (count === 0) return "Play";
-  if (!canPlay) return count === 1 ? "Playing" : `Playing on all ${count} groups`;
-  if (playing > 0) return `Playing on ${playing} of ${count} · Play on …`;
+/**
+ * The key's action, and nothing else: how many groups play the effect now is its own text
+ * (`playStatus`), so the action word is never the part that gets cut off (CT-130).
+ */
+export function playLabel(count: number, known: boolean, canPlay: boolean): string {
+  if (!known || count === 0) return "Play";
+  if (!canPlay) return count === 1 ? "Playing" : "Playing everywhere";
   return count > 1 ? "Play on …" : "Play";
+}
+
+/** The running state as its own line beside the key: how many groups play it now. */
+export function playStatus(count: number, playing: number, known: boolean, canPlay: boolean): string | null {
+  if (!known || !canPlay || count === 0 || playing === 0) return null;
+  return `Playing on ${playing} of ${count} ${count === 1 ? "group" : "groups"}`;
 }
 
 export function PlayOn({
@@ -68,7 +71,8 @@ export function PlayOn({
   const addable = groups.filter((g) => !playingSet.has(g.name));
   const allPlay = groups.length > 0 && addable.length === 0;
   const canPlay = groupsKnown && (groups.length === 0 || !allPlay);
-  const label = playLabel(groups.length, playing.length, groupsKnown, canPlay);
+  const label = playLabel(groups.length, groupsKnown, canPlay);
+  const status = playStatus(groups.length, playing.length, groupsKnown, canPlay);
   const single = groups.length <= 1;
 
   const start = (names: string[]) => {
@@ -132,32 +136,37 @@ export function PlayOn({
       return;
     }
     if (every) {
+      // "Every group" is a shortcut for all of them, not a mode: clearing one tick clears
+      // that one and leaves the rest, instead of narrowing to the one that was pressed.
       setEvery(false);
-      setChosen([name]);
+      setChosen(addable.filter((g) => g.name !== name).map((g) => g.name));
       return;
     }
     setChosen((cur) => (cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]));
   };
 
   return (
-    <span ref={anchor} className="play-on-anchor">
-      <Button
-        ref={pulseRef}
-        variant={allPlay ? "default" : variant}
-        size={size}
-        busy={busy}
-        disabled={disabled || !canPlay}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={toggleOpen}
-        icon={<Play size={14} weight="fill" />}
-      >
-        <span className="play-on-label">{label}</span>
-        {canPlay && <CaretDown size={12} aria-hidden="true" />}
-      </Button>
+    <>
+      <span ref={anchor} className="play-on-anchor">
+        <Button
+          ref={pulseRef}
+          variant={allPlay ? "default" : variant}
+          size={size}
+          busy={busy}
+          disabled={disabled || !canPlay}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          onClick={toggleOpen}
+          icon={<Play size={14} weight="fill" />}
+        >
+          <span className="play-on-label">{label}</span>
+          {canPlay && <CaretDown size={12} aria-hidden="true" />}
+        </Button>
+      </span>
+      {status && <span className={s.status}>{status}</span>}
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} label="Play on">
         <div className="stack play-on" data-effect={effect}>
-          <p className="play-on-head">Play on</p>
+          <h2 className="play-on-head">Play on</h2>
           {html && (
             <p className="play-on-note" role="note">
               A scene runs {SCENE_HTML_MAX} HTML effects at a time
@@ -177,7 +186,8 @@ export function PlayOn({
                   checked={every}
                   label="Every group"
                   onToggle={() => {
-                    setEvery(true);
+                    // A second press takes the shortcut back: no group is chosen.
+                    setEvery(!every);
                     setChosen([]);
                   }}
                 />
@@ -203,16 +213,14 @@ export function PlayOn({
               );
             })}
           </div>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={names.length === 0}
-            onClick={() => start(names)}
-          >
-            Play
-          </Button>
+          {/* A dialog's commit key sits at its right edge, where Windows users look for it. */}
+          <div className={s.footer}>
+            <Button variant="primary" size="sm" disabled={names.length === 0} onClick={() => start(names)}>
+              Play
+            </Button>
+          </div>
         </div>
       </Popover>
-    </span>
+    </>
   );
 }

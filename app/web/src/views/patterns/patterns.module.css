@@ -102,6 +102,19 @@
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--modified) 22%, transparent);
 }
 
+/* The word beside the dot: the same state a person can read without decoding a colour. Its room
+   is reserved while it is empty, so the head never moves when the pattern becomes unsaved. */
+.dirtyWords {
+  min-width: 15ch;
+  color: var(--modified);
+  white-space: nowrap;
+}
+
+/* The phone's shorter word: the same state, in the room a narrow head has. */
+.dirtyShort {
+  display: none;
+}
+
 .headKeys {
   flex: none;
   display: flex;
@@ -115,9 +128,13 @@
 .noteRow {
   flex: 0 0 auto;
   margin: 0;
-  min-height: 20px;
+  /* A key (28px, the Chip) fits in the row without changing its height: an offer or a retry
+     appearing never moves the device (#740). */
+  min-height: 28px;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
   font-size: var(--t14);
 }
 
@@ -179,6 +196,12 @@
   /* A drag on the device paints; it never scrolls the page or selects text. */
   touch-action: none;
   cursor: crosshair;
+}
+
+/* The surface takes a tab stop for its key model (#724): the ring says where the keys are. */
+.surface:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
 /* The LED-order notch and arrow (#468) share the surface's box and its dot geometry. Only the
@@ -317,8 +340,8 @@
 /* The connector sits level with the thumbnails, its word under it on the holds' line. */
 .connector {
   flex: none;
-  /* Wide enough for the longest word, "60000ms". */
-  width: 64px;
+  /* Wide enough for the longest word, "60000 ms". */
+  width: 78px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -457,6 +480,12 @@
   gap: 6px;
 }
 
+/* One line under the pace's name: what the four keys change. */
+.transitionHint {
+  color: var(--mute);
+  font-size: var(--t14);
+}
+
 /* Cut has no duration or pace: the fields keep their room, dimmed, so choosing Fade moves nothing. */
 .transitionRow[data-off="true"] {
   opacity: 0.45;
@@ -518,27 +547,13 @@
   gap: 6px;
 }
 
-/* The colour field ends the row, wherever the row breaks. */
-.tools :global(.color) {
-  margin-left: auto;
-}
+/* The colour field sits inside the tool group, beside the keys that paint with it (#742). */
 
-/* On a phone the keys take two rows and the colour field keeps the last one to itself. */
+/* On a phone the keys take two rows, and every key keeps its word: an icon alone is a guess
+   on a touch screen, which has no hover for a tooltip (#743). */
 @media (max-width: 520px) {
-  .tools :global(.color) {
-    margin-left: 0;
-  }
-
   .editor {
     gap: 6px;
-  }
-
-  /* The tool keys keep their icons and give up their words, so Paint, Off, Pick, Fill all and Gradient
-     share one row and the Gradient keys, undo and redo share the next. Each key keeps its name for a
-     screen reader and its tooltip. */
-  .toolWord,
-  .keyWord {
-    display: none;
   }
 
   .stage {
@@ -574,6 +589,19 @@
   .headKeys {
     gap: 2px;
   }
+
+  /* The head is narrow: the word stays, one word shorter. */
+  .dirtyLong {
+    display: none;
+  }
+
+  .dirtyShort {
+    display: inline;
+  }
+
+  .dirtyWords {
+    min-width: 7ch;
+  }
 }
 
 /* A line on the page itself, before the editor has a pattern (opening it, or why it is not). */
@@ -581,6 +609,22 @@
   margin: auto;
   color: var(--mute);
   font-size: var(--t14);
+}
+
+/* The page's error card, where the editor would be: centred, and no wider than a card. */
+.pageBlock {
+  margin: auto;
+  max-width: 560px;
+}
+
+/* The caption over a named field (the new pattern's name): the value in the box then says which
+   object it belongs to (#744). */
+.fieldCaption {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--fm);
+  font-size: var(--t14);
+  color: var(--mute);
 }
 
 /* ---------- the shape picker sits in the head beside the kind ---------- */
@@ -679,6 +723,14 @@
   /* A dark rim outside the light one, so the key reads on any colour it holds. */
   box-shadow: 0 0 0 1px var(--knob-edge);
   transition: transform var(--dur-fast, 120ms) var(--ease);
+}
+
+/* The drawn square stays 16 px; the press area around it is 32, past the 24 px floor (#725):
+   the space between stops is still the device's, and a press near a stop is the stop. */
+.stop::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 
 .stop:active {

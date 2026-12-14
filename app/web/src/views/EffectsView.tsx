@@ -19,7 +19,7 @@ import {
   Waveform,
   X,
 } from "@phosphor-icons/react";
-import { Button, ButtonLink, FileButton, IconButton } from "@/components/Button";
+import { Button, ButtonLink, FileButton, IconButton, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Thumb } from "@/components/Thumb";
 import { Panel } from "@/components/Panel";
@@ -51,16 +51,19 @@ import { EFFECT_CATEGORIES, categoryOf, type EffectCategory } from "@/lib/effect
 import { SLOW_POLL_MS, getSnap, refreshAll, retryEffects, useSnap } from "@/lib/store";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
 import { Popover } from "@/components/Popover";
-import { fillDefaults, nextFreeName } from "@/lib/presetMatch";
+import { diffProps, fillDefaults, nextFreeName } from "@/lib/presetMatch";
 import { requestNavigation } from "@/lib/navigationGuard";
 import { stackLayerNames } from "@/lib/stackLayers";
 import { kindWords } from "@/lib/patternFit";
 import { appliedName, runningOf, setApplied, setShown } from "@/lib/runningPreset";
 import { useRovingList } from "@/lib/useRovingList";
+import s from "@/views/EffectsSearch.module.css";
 import type { BuiltOn } from "@/proto/BuiltOn";
 import type { EffectDetail } from "@/proto/EffectDetail";
 import type { Pattern } from "@/proto/Pattern";
 import type { PropValue } from "@/proto/PropValue";
+import type { PropertyDef } from "@/proto/PropertyDef";
+import type { Props } from "@/proto/props";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import styles from "./EffectsView.module.css";
 
@@ -83,6 +86,57 @@ function currentStripHeight(): string {
   if (typeof document === "undefined") return "0px";
   const value = getComputedStyle(document.documentElement).getPropertyValue("--strip-h").trim();
   return value || "0px";
+}
+
+/**
+ * What the groups of the playing scene run for the effect whose starting values are being
+ * edited (#741). The controls below write the effect's starting values, and a group that
+ * already plays it keeps its own: each line names a group and only the properties where it
+ * differs, so an edit that changes nothing on the lights says so.
+ *
+ * Only the playing scene's groups are on this page, so the block names that scene and no other.
+ */
+function AppliedValues({
+  defs,
+  starting,
+  groups,
+  groupsKnown,
+  scenePlaying,
+}: {
+  defs: PropertyDef[];
+  starting: Values;
+  groups: { id: string; name: string; props: Props }[];
+  groupsKnown: boolean;
+  scenePlaying: boolean;
+}) {
+  return (
+    <div className={styles.applied}>
+      <p className={styles.appliedScope}>Playing scene</p>
+      <div className={styles.appliedLines}>
+        {!groupsKnown ? (
+          <p className={styles.appliedLine}>
+            <WaitMark busy label="Reading the groups" /> Reading the groups
+          </p>
+        ) : !scenePlaying ? (
+          <p className={styles.appliedLine}>No scene is playing.</p>
+        ) : groups.length === 0 ? (
+          <p className={styles.appliedLine}>No group plays this effect.</p>
+        ) : (
+          groups.map((g) => {
+            const changes = diffProps(defs, starting, g.props);
+            return (
+              <p className={styles.appliedLine} key={g.id}>
+                <span className={styles.appliedGroup}>{g.name}</span>
+                {changes.length === 0
+                  ? ": same as the starting values"
+                  : `: ${changes.map((change) => `${change.label} ${change.to}`).join(", ")}`}
+              </p>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function EffectsView() {
@@ -206,6 +260,10 @@ export function EffectsView() {
   const [dragging, setDragging] = useState(false);
   // The user effect that is about to be deleted.
   const [deleting, setDeleting] = useState<string | null>(null);
+  // The starting-values autosave: what the last write is doing, shown beside the controls (#740).
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  // The write that failed, kept so "Try again" sends the same values (#740).
+  const failedSave = useRef<{ id: string; batch: Values } | null>(null);
   // The failed files' list, folded away until it is asked for.
   const [showFailed, setShowFailed] = useState(false);
   // The editor: the effect whose code is open, the code being read, and the New from code
@@ -291,17 +349,37 @@ export function EffectsView() {
     pending.current = {};
     pendingFor.current = null;
     if (!id || Object.keys(batch).length === 0) return;
+    if (selectedRef.current === id) setSaveState("saving");
     try {
       // The Effects page's controls are the effect's starting values: what the next group to
       // play it starts from. A group that already plays it keeps its own values.
       await api.patchEffectDefaults(id, batch);
-      if (selectedRef.current === id) saved.current = { ...saved.current, ...batch };
+      if (selectedRef.current === id) {
+        saved.current = { ...saved.current, ...batch };
+        // The write landed: the panel says so beside the values (#740).
+        setSaveState("saved");
+      }
+      failedSave.current = null;
       clearWrite(id);
     } catch (e) {
       failWrite(id, e);
       // The control goes back to the value the daemon has: nothing fails silently.
-      if (selectedRef.current === id) setValues(saved.current);
+      if (selectedRef.current === id) {
+        setValues(saved.current);
+        setSaveState("failed");
+        failedSave.current = { id, batch };
+      }
     }
+  };
+
+  /** Sends the values of a failed write again, from the panel that made them (#740). */
+  const retrySave = () => {
+    const failed = failedSave.current;
+    if (!failed) return;
+    failedSave.current = null;
+    pendingFor.current = failed.id;
+    pending.current = failed.batch;
+    void flush();
   };
 
   // Load the detail (schema and current values) for the selected effect.
@@ -315,6 +393,9 @@ export function EffectsView() {
         setLoaded({ id: selectedId, detail: d });
         setValues(d.props);
         saved.current = d.props;
+        // A new effect's values: the last write's state was about another panel (#740).
+        setSaveState("idle");
+        failedSave.current = null;
         setReadError(null);
       })
       .catch((e: unknown) => {
@@ -346,6 +427,8 @@ export function EffectsView() {
     clearWrite(id);
     setValues((prev) => ({ ...prev, [key]: value }));
     pending.current = { ...pending.current, [key]: value };
+    // The change is waiting to be sent: the panel says so instead of the number alone (#740).
+    setSaveState("saving");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), PATCH_DEBOUNCE_MS);
   };
@@ -553,11 +636,80 @@ export function EffectsView() {
   const deleteEffect = async (id: string, keepPresets = false) => {
     setDeleting(null);
     clearWrite(null);
+    const name = detailRef.current?.schema.name ?? id;
+    // The file's source is read before the delete, so the offer to Undo can put the effect
+    // back exactly as it was (#737). Without a source the delete still goes, with no offer.
+    let held: { file_name: string; source: string } | null = null;
+    try {
+      const read = await api.effectSource(id);
+      held = { file_name: read.file_name, source: read.source };
+    } catch {
+      // A source that cannot be read is not a reason to keep a file the user asked to remove.
+    }
     try {
       await api.deleteEffect(id, keepPresets);
       await refreshAll();
+      // The panel follows the library: a detail for an id that is gone offers actions that can
+      // only fail, and two regions of the screen would disagree about the delete (#737).
+      if (selectedRef.current === id) {
+        setPicked(null);
+        setLoaded(null);
+        setValues({});
+        if (narrow) close();
+      }
+      const keep = held;
+      if (keep) {
+        // One way back, in the notification lane, for the life of the offer (#737).
+        let used = false;
+        const putBack = async () => {
+          if (used) return;
+          used = true;
+          try {
+            const r = await api.importEffect({
+              file_name: keep.file_name,
+              html: keep.source,
+              replace: false,
+            });
+            setPicked(r.effect.id);
+            await refreshAll();
+          } catch (e) {
+            used = false;
+            throw e;
+          }
+        };
+        notify(`Deleted ${name}`, "info", {
+          label: "Undo",
+          onClick: () => void putBack().catch((e: unknown) => notify(toastText(e), "down")),
+        }, { lifeMs: UNDO_MS });
+      }
     } catch (e) {
       failWrite(null, e);
+    }
+  };
+
+  /** The failed file whose delete is being asked about. */
+  const [confirmFailed, setConfirmFailed] = useState<string | null>(null);
+  /** Focus moves to the safe answer when the question opens, and back to Delete file when it is kept. */
+  const keepFailedRef = useRef<HTMLButtonElement>(null);
+  const keptFailed = useRef<string | null>(null);
+  useEffect(() => {
+    if (confirmFailed !== null) keepFailedRef.current?.focus();
+    else if (keptFailed.current !== null) {
+      const file = keptFailed.current;
+      keptFailed.current = null;
+      Array.from(document.querySelectorAll<HTMLElement>("[data-failed-delete]")).find((el) => el.dataset.failedDelete === file)?.focus();
+    }
+  }, [confirmFailed]);
+
+  /** Removes a file that did not load, by the id its file name makes (#735). */
+  const deleteFailedFile = async (file: string) => {
+    const id = `html:${file.replace(/\.html$/i, "")}`;
+    try {
+      await api.deleteEffect(id);
+      await refreshAll();
+      notify(`Deleted ${file}`);
+    } catch (e) {
+      notify(toastText(e), "down");
     }
   };
 
@@ -771,13 +923,16 @@ export function EffectsView() {
   // is never blank; the Activate button waits for the real one.
   const detail = loaded ? loaded.detail : null;
   const stale = loaded !== null && loaded.id !== selectedId;
-  /** The groups of the active scene that play this effect, by name. */
-  const playingHere =
+  /** The groups of the active scene that play this effect, with their own values (#741). */
+  const appliedGroups: { id: string; name: string; props: Props }[] =
     selectedId === null
       ? []
       : playedGroups.flatMap((g) =>
-          g.plays.type === "effect" && g.plays.effect === selectedId ? [g.name] : [],
+          g.plays.type === "effect" && g.plays.effect === selectedId
+            ? [{ id: g.id, name: g.name, props: g.plays.props }]
+            : [],
         );
+  const playingHere = appliedGroups.map((g) => g.name);
   // A daemon without scenes has no groups to read: its one active effect is the running one.
   const running =
     selectedId !== null &&
@@ -788,6 +943,12 @@ export function EffectsView() {
   const needsInput = detail ? detail.schema.needs.screen || detail.schema.needs.audio : false;
   // Nothing can run until there is a scene with a group to play on.
   const noScene = status !== null && !status.active_scene;
+  // The lights are paused: an effect can still be assigned to a group, but no light is driven,
+  // so the tiles and the detail say "paused" instead of "running" (#741).
+  const outputPaused = status?.power === "paused";
+  // The preview's caption: its live feed follows the first active effect (the rule EffectPreview
+  // itself uses), and a paused output sends no frames at all (#741).
+  const previewLive = detail !== null && activeEffects[0] === detail.schema.id && !outputPaused;
 
   // Which preset the values on screen mean, and whether they have moved off it. The rail and the
   // strip read it from the same place.
@@ -977,12 +1138,14 @@ export function EffectsView() {
                 className="effect-card-open"
                 // One stop for the whole grid; the arrows cross it (the hook sets the tabIndex).
                 data-roving-item=""
+                // The visible name comes first, so voice control can say what is on the tile
+                // (#729).
                 aria-label={
                   stackEffect
-                    ? `Edit the stack ${e.name}`
+                    ? `${e.name}, edit stack`
                     : patternEffect
-                      ? `Edit the pattern ${e.name}`
-                      : `Open ${e.name}`
+                      ? `${e.name}, edit pattern`
+                      : e.name
                 }
                 aria-current={selected ? "true" : undefined}
                 aria-disabled={editing ? "true" : undefined}
@@ -1045,9 +1208,12 @@ export function EffectsView() {
                   {stackEffect && <Chip className="chip-stack">Stack</Chip>}
                   {patternEffect && <Chip className="chip-pattern">Pattern</Chip>}
                   {isPlaying(e.id) && (
-                    <span className="effect-card-badge">
+                    <span
+                      className={`effect-card-badge ${styles.effectCardBadge}`}
+                      data-paused={outputPaused ? "true" : "false"}
+                    >
                       <span className="effect-card-badge-dot" aria-hidden="true" />
-                      running
+                      {outputPaused ? "paused" : "running"}
                     </span>
                   )}
                 </span>
@@ -1135,7 +1301,9 @@ export function EffectsView() {
                     {selectedId?.startsWith("html:") && <Chip html>HTML effect</Chip>}
                     {isStack && <Chip className="chip-stack">Stack</Chip>}
                     {isPattern && <Chip className="chip-pattern">Pattern</Chip>}
-                    <StateDot tone={running ? "ok" : "mute"}>{running ? "Running" : "Idle"}</StateDot>
+                    <StateDot tone={running && !outputPaused ? "ok" : "mute"}>
+                      {running ? (outputPaused ? "Paused" : "Running") : "Idle"}
+                    </StateDot>
                   </div>
                 </div>
                 <PlayOn
@@ -1164,7 +1332,9 @@ export function EffectsView() {
               <p className="dim rd-eff-desc" title={detail.schema.description ?? undefined}>
                 {detail.schema.description}
               </p>
-              <p className="effect-live-note">{isPattern ? "Dots" : needsInput ? "Live frame" : "Preview"}</p>
+              <p className={`effect-live-note ${styles.liveNote}`}>
+                {isPattern ? "Dots" : needsInput ? "Live frame" : previewLive ? "Live" : "Not live"}
+              </p>
             </div>
             {isPattern && (
               <div className="effect-delete">
@@ -1187,26 +1357,32 @@ export function EffectsView() {
                     </div>
                   </>
                 ) : (
-                  <div className="row-wrap effect-edit-row">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<PencilSimple size={16} />}
-                      disabled={stale}
-                      onClick={() => openPattern(detail.schema.id)}
-                    >
-                      Edit pattern
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<Trash size={16} />}
-                      busy={patternDeleting}
-                      onClick={() => void deletePattern(detail.schema.id)}
-                    >
-                      Delete pattern
-                    </Button>
-                  </div>
+                  <>
+                    <div className="row-wrap effect-edit-row">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon={<PencilSimple size={16} />}
+                        disabled={stale}
+                        onClick={() => openPattern(detail.schema.id)}
+                      >
+                        Edit pattern
+                      </Button>
+                    </div>
+                    {/* The rare destructive key stands apart from the frequent one, in the
+                        danger look, so a slip toward Edit pattern cannot land on it (#757). */}
+                    <div className={`row-wrap ${styles.effectDeleteRow}`}>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={<Trash size={16} />}
+                        busy={patternDeleting}
+                        onClick={() => void deletePattern(detail.schema.id)}
+                      >
+                        Delete pattern
+                      </Button>
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -1218,7 +1394,7 @@ export function EffectsView() {
                         {running ? `${detail.schema.name} is playing. ` : ""}
                         {detail.user_presets.length > 0
                           ? `Delete ${detail.schema.name}? It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
-                          : `Delete ${detail.schema.name}? Its file is removed from the effects folder and this cannot be undone.`}
+                          : `Delete ${detail.schema.name}? Its file is removed from the effects folder; the message after it offers Undo.`}
                       </span>
                       <div className="row-wrap">
                         <Button
@@ -1244,25 +1420,31 @@ export function EffectsView() {
                       </div>
                     </>
                   ) : (
-                    <div className="row-wrap effect-edit-row">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<PencilSimple size={16} />}
-                        disabled={stale}
-                        onClick={() => startEdit(selectedId, detail)}
-                      >
-                        Edit code
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<Trash size={16} />}
-                        onClick={() => setDeleting(selectedId)}
-                      >
-                        Delete effect
-                      </Button>
-                    </div>
+                    <>
+                      <div className="row-wrap effect-edit-row">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<PencilSimple size={16} />}
+                          disabled={stale}
+                          onClick={() => startEdit(selectedId, detail)}
+                        >
+                          Edit code
+                        </Button>
+                      </div>
+                      {/* The destructive key is its own group at the foot of the panel, in the
+                          danger look: never a neighbour of the key it is mistaken for (#757). */}
+                      <div className={`row-wrap ${styles.effectDeleteRow}`}>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          icon={<Trash size={16} />}
+                          onClick={() => setDeleting(selectedId)}
+                        >
+                          Delete effect
+                        </Button>
+                      </div>
+                    </>
                   )}
                 </div>
               )}
@@ -1287,7 +1469,7 @@ export function EffectsView() {
             />
           )}
 
-          <Panel title={isPattern ? "Pattern" : isStack ? "Layers" : "Properties"}>
+          <Panel title={isPattern ? "Pattern" : isStack ? "Layers" : "Starting values"}>
             {isPattern ? (
               <div className="stack" style={{ gap: 10 }}>
                 <p className="dim" style={{ margin: 0 }}>
@@ -1349,14 +1531,49 @@ export function EffectsView() {
                 </div>
               </div>
             ) : (
-              <PropertyControls
-                schema={detail.schema}
-                values={values}
-                onChange={onChange}
-              />
+              <>
+                <AppliedValues
+                  defs={detail.schema.properties}
+                  starting={values}
+                  groups={appliedGroups}
+                  groupsKnown={groupsKnown}
+                  scenePlaying={activeScene !== null}
+                />
+                <PropertyControls
+                  schema={detail.schema}
+                  values={values}
+                  onChange={onChange}
+                />
+              </>
             )}
             {!isStack && !isPattern && (
-              <p className="mute eff-starting-values">Starting values. A group keeps its own.</p>
+              <p className="mute eff-starting-values">
+                Starting values. A group keeps its own.
+                {saveState !== "idle" && (
+                  <>
+                    {" "}
+                    <span className={styles.saveState} data-state={saveState} role="status">
+                      {saveState === "saving" ? (
+                        <>
+                          <WaitMark busy label="Saving the starting values" /> Saving
+                        </>
+                      ) : saveState === "saved" ? (
+                        "Saved"
+                      ) : (
+                        "Not saved"
+                      )}
+                    </span>
+                  </>
+                )}
+                {saveState === "failed" && (
+                  <>
+                    {" "}
+                    <Button size="sm" variant="ghost" onClick={retrySave}>
+                      Try again
+                    </Button>
+                  </>
+                )}
+              </p>
             )}
             {(shownWriteError ?? readError) && (
               <ErrorState compact error={shownWriteError ?? readError} style={{ marginTop: 8 }} />
@@ -1599,33 +1816,40 @@ export function EffectsView() {
             </Chip>
           ))}
         </span>
-        <span className="effect-search">
-          <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
-          <input
-            ref={searchRef}
-            className={styles.searchInput}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              // The field's own Escape clears it, as the clear key does (CT-69).
-              if (e.key === "Escape" && query !== "") {
-                e.preventDefault();
-                setQuery("");
-              }
-            }}
-            placeholder="Search effects"
-            aria-label="Search effects"
-          />
-          {query !== "" && (
-            <span className={styles.searchClear}>
-              <IconButton
-                size="sm"
-                label="Clear the search"
-                icon={<X size={14} aria-hidden="true" />}
-                onClick={clearQuery}
-              />
-            </span>
-          )}
+        {/* The field keeps its name on screen after a query is typed; the prompt is an example
+            of what can be typed, not the label (LA14). */}
+        <span className={s.searchField}>
+          <span className={s.searchLabel} aria-hidden="true">
+            Search effects
+          </span>
+          <span className="effect-search">
+            <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
+            <input
+              ref={searchRef}
+              className={styles.searchInput}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // The field's own Escape clears it, as the clear key does (CT-69).
+                if (e.key === "Escape" && query !== "") {
+                  e.preventDefault();
+                  setQuery("");
+                }
+              }}
+              placeholder="Name or description"
+              aria-label="Search effects"
+            />
+            {query !== "" && (
+              <span className={styles.searchClear}>
+                <IconButton
+                  size="sm"
+                  label="Clear the search"
+                  icon={<X size={14} aria-hidden="true" />}
+                  onClick={clearQuery}
+                />
+              </span>
+            )}
+          </span>
         </span>
         {/* The files that did not load: a key that says how many, and the list behind it. */}
         {failed.length > 0 && (
@@ -1644,15 +1868,71 @@ export function EffectsView() {
         <Popover
           anchor={failedRef}
           open={showFailed}
-          onClose={() => setShowFailed(false)}
+          onClose={() => {
+            setShowFailed(false);
+            setConfirmFailed(null);
+          }}
           label="The files that did not load"
         >
           <div className="stack" style={{ gap: 8 }}>
             {failed.map((f) => (
-              <p key={f.file} className="failed-line">
-                <span className="fig">{f.file}</span>
-                <ErrorState compact error={f.error} className="failed-error" />
-              </p>
+              <div key={f.file} className={styles.failedItem}>
+                <p className="failed-line">
+                  <span className="fig">{f.file}</span> did not load.
+                  <ErrorState compact error={f.error} className="failed-error" />
+                </p>
+                {/* The row offers what can be done about the file, not only why it failed (#735). */}
+                <div className="row-wrap">
+                  <FileButton
+                    accept=".html,text/html"
+                    icon={<UploadSimple size={14} />}
+                    label={`Replace ${f.file}`}
+                    onFile={(file) => void sendImport(file, true)}
+                  >
+                    Replace file
+                  </FileButton>
+                  {confirmFailed === f.file ? null : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Trash size={14} />}
+                      data-failed-delete={f.file}
+                      onClick={() => setConfirmFailed(f.file)}
+                    >
+                      Delete file
+                    </Button>
+                  )}
+                </div>
+                {/* A file that did not load cannot be read back, so its delete has no Undo: ask first. */}
+                {confirmFailed === f.file && (
+                  <div className="stack" style={{ gap: 6 }}>
+                    <span>Delete {f.file} from the effects folder? This cannot be undone.</span>
+                    <div className="row-wrap">
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          setConfirmFailed(null);
+                          void deleteFailedFile(f.file);
+                        }}
+                      >
+                        Delete {f.file}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        ref={keepFailedRef}
+                        onClick={() => {
+                          keptFailed.current = f.file;
+                          setConfirmFailed(null);
+                        }}
+                      >
+                        Keep it
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         </Popover>

@@ -139,9 +139,11 @@
   /* type: Schibsted Grotesk for UI and display, JetBrains Mono for every figure */
   --fu: "Schibsted Grotesk Variable", "Schibsted Grotesk", sans-serif;
   --fm: "JetBrains Mono Variable", "JetBrains Mono", monospace;
+  --t12: 12px;
   --t14: 14px;
   --t15: 15px;
   --t16: 16px;
+  --t18: 18px;
   --t20: 20px;
   --t22: 22px;
   --t28: 28px;
@@ -158,7 +160,7 @@
 
   /* shell and control sizes */
   --rail-w: 200px;
-  --rail-w-icon: 64px;
+  --rail-w-icon: 112px;
   --control-h: 32px;
   /* The phone dock's link (#57): the icon row, the name row and their gap, plus the link's
      height. They live here with the rest of the sizes so the phone dock link in app.css's

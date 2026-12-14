@@ -5,9 +5,17 @@
 // with the wheel and pans with the right button (or Alt drag) through the same view transform
 // the Layout page uses (D95.2.6), so a small part can be drawn on precisely.
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { Check, X } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
+import { NumberField } from "@/components/NumberField";
 import { Segmented } from "@/components/Segmented";
 import { Select } from "@/components/Select";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
@@ -15,13 +23,25 @@ import type { LayerArea } from "@/proto/LayerArea";
 import { canvasDevices, type GroupCanvas } from "@/lib/groupCanvas";
 import type { StackLayer } from "@/proto/StackLayer";
 import { cancelPress } from "@/lib/pressDrag";
+import { NEW_RECT } from "@/lib/dropTargets";
 import {
+  dragThresholdPx,
+  hitTest,
+  type HandleDef,
+  type HitPart,
+  type PartRef,
+  type PointerKind,
+} from "@/lib/hitTest";
+import {
+  areaAsRect,
   areaIsOnCanvas,
   areaReadout,
   CANVAS_H,
   CANVAS_W,
+  moveBounds,
   pointerToCanvas,
   rectFromDrag,
+  resizeBounds,
   type Bounds,
   type PickerView,
 } from "@/views/effects/stackDraft";
@@ -44,6 +64,29 @@ const MODES: { value: Mode; label: string }[] = [
  * zone to its whole device.
  */
 const ZONE_MODE: { value: Mode; label: string } = { value: "zone", label: "Zone" };
+
+/** The rectangle's own ref for the desk hit-test, as the stage names its picked frame. */
+const RECT_REF: PartRef = { kind: "zone", index: 0 };
+
+/** The pointer a resize handle wears, as the stage's frame does. */
+const HANDLE_CURSOR: Record<HandleDef["id"], string> = {
+  nw: "nwse-resize",
+  n: "ns-resize",
+  ne: "nesw-resize",
+  e: "ew-resize",
+  se: "nwse-resize",
+  s: "ns-resize",
+  sw: "nesw-resize",
+  w: "ew-resize",
+};
+
+/** A press on the desk, by what it can still become: a draw that has not moved yet is a click.
+ *  Every variant keeps what it started from, so Escape can put it back (DM14). */
+type DeskDrag =
+  | { kind: "draw"; from: { x: number; y: number }; started: boolean; clientX: number; clientY: number; before: Bounds | null }
+  | { kind: "move"; from: { x: number; y: number }; start: Bounds }
+  | { kind: "resize"; from: { x: number; y: number }; start: Bounds; handle: HandleDef }
+  | { kind: "pan"; clientX: number; clientY: number; panX: number; panY: number };
 
 function modeOf(area: LayerArea): Mode {
   if (area.kind === "rect") return "rect";
@@ -82,7 +125,7 @@ export function StackAreaPicker({
   const modes = modeOf(layer.area) === "zone" ? [...MODES.slice(0, 2), ZONE_MODE, ...MODES.slice(2)] : MODES;
   const svgRef = useRef<SVGSVGElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ kind: "draw"; from: { x: number; y: number } } | { kind: "pan"; clientX: number; clientY: number; panX: number; panY: number } | null>(null);
+  const drag = useRef<DeskDrag | null>(null);
 
   // The dialog takes focus once, when it opens, and keeps the keyboard inside it: Tab wraps from
   // the last control to the first, and comes back in when focus is outside. The effect depends on
@@ -97,6 +140,19 @@ export function StackAreaPicker({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        // DM14: while the rectangle is being drawn, moved or resized, Escape abandons that
+        // gesture and keeps the picker open, with the rectangle it had before the press.
+        const state = drag.current;
+        if (state?.kind === "draw") {
+          setRect(state.before);
+          drag.current = null;
+          return;
+        }
+        if (state?.kind === "move" || state?.kind === "resize") {
+          setRect(state.start);
+          drag.current = null;
+          return;
+        }
         closeRef.current();
         return;
       }
@@ -175,25 +231,91 @@ export function StackAreaPicker({
     return true;
   };
 
+  /** Where a press lands on the drawn rectangle, by the Layout page's own hit-test (#742). */
+  const hitRect = (event: ReactPointerEvent<SVGSVGElement>, point: { x: number; y: number }, box: DOMRect, area: Bounds) => {
+    const part: HitPart = { ref: RECT_REF, ...area, rotation_deg: 0, isCase: false, locked: false };
+    const pointer = (event.pointerType || "mouse") as PointerKind;
+    return hitTest({
+      point,
+      parts: [part],
+      selection: [RECT_REF],
+      k: (box.width / CANVAS_W) * view.zoom,
+      pointer,
+      ...(pointer === "touch" ? { reachPx: 22 } : {}),
+    });
+  };
+
+  /** The smallest light whose box holds the point: the device a plain click on the desk picks. */
+  const lightAt = (point: { x: number; y: number }) =>
+    (canvas?.lights ?? [])
+      .filter(
+        (light) =>
+          point.x >= light.box.x &&
+          point.x <= light.box.x + light.box.width &&
+          point.y >= light.box.y &&
+          point.y <= light.box.y + light.box.height,
+      )
+      .sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[0];
+
   const down = (event: ReactPointerEvent<SVGSVGElement>) => {
     // A press on the desk never starts a native drag or a text selection (#105).
     cancelPress(event);
     if (pan(event)) return;
-    if (mode !== "rect") return;
     const box = event.currentTarget.getBoundingClientRect();
     const from = pointerToCanvas(event.clientX, event.clientY, box, view);
-    drag.current = { kind: "draw", from };
-    setRect(rectFromDrag(from, from));
+    // The rectangle already drawn is grabbed, not erased (#742): its inside moves it, its
+    // handles resize it, and only a press outside it draws the next one.
+    if (mode === "rect" && rect) {
+      const hit = hitRect(event, from, box, rect);
+      if (hit.kind === "handle" && hit.handle !== "rotate") {
+        drag.current = { kind: "resize", from, start: rect, handle: hit.handle };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
+      if (hit.kind === "part") {
+        drag.current = { kind: "move", from, start: rect };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+    // Otherwise the press may become a rectangle or stay a click on a device (#742): movement
+    // past the drag threshold draws, in any mode, and switches to Rectangle as it does.
+    drag.current = { kind: "draw", from, started: false, clientX: event.clientX, clientY: event.clientY, before: rect };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const move = (event: ReactPointerEvent<SVGSVGElement>) => {
     const state = drag.current;
-    if (!state) return;
     const box = event.currentTarget.getBoundingClientRect();
+    if (!state) {
+      // No drag: the pointer wears the drawn rectangle's own cursor over it.
+      if (mode === "rect" && rect) {
+        const point = pointerToCanvas(event.clientX, event.clientY, box, view);
+        const hit = hitRect(event, point, box, rect);
+        event.currentTarget.style.cursor =
+          hit.kind === "handle" && hit.handle !== "rotate" ? HANDLE_CURSOR[hit.handle.id] : hit.kind === "part" ? "move" : "";
+      }
+      return;
+    }
+    const point = pointerToCanvas(event.clientX, event.clientY, box, view);
     if (state.kind === "draw") {
-      const to = pointerToCanvas(event.clientX, event.clientY, box, view);
-      setRect(rectFromDrag(state.from, to));
+      if (!state.started) {
+        const travelled = Math.hypot(event.clientX - state.clientX, event.clientY - state.clientY);
+        if (travelled < dragThresholdPx((event.pointerType || "mouse") as PointerKind)) return;
+        state.started = true;
+        setMode("rect");
+      }
+      setRect(rectFromDrag(state.from, point));
+      return;
+    }
+    if (state.kind === "move") {
+      setRect(moveBounds(state.start, point.x - state.from.x, point.y - state.from.y));
+      return;
+    }
+    if (state.kind === "resize") {
+      setRect(
+        resizeBounds(state.start, state.handle.sx, state.handle.sy, point.x - state.from.x, point.y - state.from.y, event.shiftKey),
+      );
       return;
     }
     const base = box.width / CANVAS_W;
@@ -208,10 +330,55 @@ export function StackAreaPicker({
   };
 
   const up = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const state = drag.current;
     drag.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    // A press that never became a drag was a click: on a device it picks that device, in any
+    // mode but Zone, which keeps its zone and takes the clicked one (#742).
+    if (!state || state.kind !== "draw" || state.started) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const light = lightAt(pointerToCanvas(event.clientX, event.clientY, box, view));
+    if (!light) return;
+    setDevice(light.device_id);
+    setZone(light.zone_index);
+    if (mode !== "zone") setMode("device");
+  };
+
+  /** The rectangle Rectangle mode starts from when none is drawn yet (#724): the area's own
+   *  rectangle where it has one short of the whole canvas, else a centred desk-sized one. */
+  const seedRect = (): Bounds => {
+    const asRect = areaAsRect(layer.area, canvas);
+    if (asRect && asRect.kind === "rect" && !(asRect.width >= CANVAS_W - 1 && asRect.height >= CANVAS_H - 1)) {
+      return { x: asRect.x, y: asRect.y, width: asRect.width, height: asRect.height };
+    }
+    return {
+      x: (CANVAS_W - NEW_RECT.width) / 2,
+      y: (CANVAS_H - NEW_RECT.height) / 2,
+      width: NEW_RECT.width,
+      height: NEW_RECT.height,
+    };
+  };
+
+  const changeMode = (next: Mode) => {
+    setMode(next);
+    if (next === "rect" && !rect) setRect(seedRect());
+  };
+
+  /** The desk's own keys (#724): arrows move the rectangle, Shift with an arrow resizes it. */
+  const deskKey = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (mode !== "rect" || !rect || !event.key.startsWith("Arrow")) return;
+    event.preventDefault();
+    if (event.shiftKey) {
+      const sx = (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0) as -1 | 0 | 1;
+      const sy = (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0) as -1 | 0 | 1;
+      setRect(resizeBounds(rect, sx, sy, sx, sy));
+      return;
+    }
+    const dx = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    const dy = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    setRect(moveBounds(rect, dx, dy));
   };
 
   const chosen: LayerArea | null = useMemo(() => {
@@ -225,12 +392,6 @@ export function StackAreaPicker({
   const litDevice = mode === "device" || mode === "zone" ? device : null;
   const litZone = mode === "zone" ? zone : null;
 
-  const pickZone = (deviceId: string, zoneIndex?: number) => {
-    if (mode !== "device" && mode !== "zone") return;
-    setDevice(deviceId);
-    if (mode === "zone" && zoneIndex !== undefined) setZone(zoneIndex);
-  };
-
   return (
     <div className="rd-scrim" role="presentation" onPointerDown={(event) => event.target === event.currentTarget && onClose()}>
       <div className="rd-picker" role="dialog" aria-modal="true" aria-label={`Area for ${layer.name}`} ref={dialogRef} tabIndex={-1}>
@@ -242,7 +403,7 @@ export function StackAreaPicker({
           <IconButton label="Close the area picker" icon={<X size={16} />} onClick={onClose} />
         </div>
 
-        <Segmented<Mode> label="Where the layer paints" value={mode} options={modes} onChange={setMode} />
+        <Segmented<Mode> label="Where the layer paints" value={mode} options={modes} onChange={changeMode} />
 
         {(mode === "device" || mode === "zone") && (
           <div className="rd-picker-choice">
@@ -287,6 +448,8 @@ export function StackAreaPicker({
           viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
           role="img"
           aria-label="The desk"
+          tabIndex={0}
+          onKeyDown={deskKey}
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
@@ -306,15 +469,7 @@ export function StackAreaPicker({
               const cy = light.box.y + light.box.height / 2;
               const radius = Math.max(1, Math.min(light.box.width, light.box.height) / 2 - 1.5);
               return (
-                <g
-                  key={light.id}
-                  onPointerDown={(event) => {
-                    if (mode === "device" || mode === "zone") {
-                      event.stopPropagation();
-                      pickZone(light.device_id, light.zone_index);
-                    }
-                  }}
-                >
+                <g key={light.id}>
                   <rect
                     className="part"
                     data-lit={lit ? "true" : "false"}
@@ -366,6 +521,55 @@ export function StackAreaPicker({
             )}
           </g>
         </svg>
+
+        {mode === "rect" && rect && (
+          <>
+            {/* The rectangle without drawing (#724): the same four numbers the drag sets. */}
+            <div className="layer-fields">
+              <div className="layer-field">
+                <span>X</span>
+                <NumberField
+                  label="Rectangle X"
+                  min={0}
+                  max={CANVAS_W - 1}
+                  value={Math.round(rect.x)}
+                  onCommit={(x) => setRect({ ...rect, x: Math.min(x, CANVAS_W - rect.width) })}
+                />
+              </div>
+              <div className="layer-field">
+                <span>Y</span>
+                <NumberField
+                  label="Rectangle Y"
+                  min={0}
+                  max={CANVAS_H - 1}
+                  value={Math.round(rect.y)}
+                  onCommit={(y) => setRect({ ...rect, y: Math.min(y, CANVAS_H - rect.height) })}
+                />
+              </div>
+              <div className="layer-field">
+                <span>Width</span>
+                <NumberField
+                  label="Rectangle width"
+                  min={1}
+                  max={CANVAS_W - rect.x}
+                  value={Math.round(rect.width)}
+                  onCommit={(width) => setRect({ ...rect, width })}
+                />
+              </div>
+              <div className="layer-field">
+                <span>Height</span>
+                <NumberField
+                  label="Rectangle height"
+                  min={1}
+                  max={CANVAS_H - rect.y}
+                  value={Math.round(rect.height)}
+                  onCommit={(height) => setRect({ ...rect, height })}
+                />
+              </div>
+            </div>
+            <p className="mute">Arrow keys move the rectangle; Shift with an arrow key resizes it.</p>
+          </>
+        )}
 
         <div className="rd-picker-readout" aria-live="polite">
           {readout ? (

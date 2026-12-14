@@ -172,7 +172,7 @@ describe("#491 the unmount guard", () => {
     );
     api.lights.list.mockResolvedValue({ lights: [fanLight("strip")] });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     const patchesBefore = api.lights.patch.mock.calls.length;
     view.unmount();
@@ -204,10 +204,10 @@ describe("#491 the unmount guard", () => {
     await frames();
     // Undo it, so the redo stack holds the shape step.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
-    expect((screen.getByRole("button", { name: "Redo" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Redo/ }) as HTMLButtonElement).disabled).toBe(false);
 
     let land: () => void = () => {};
     api.lights.patch.mockReset().mockImplementation(
@@ -218,7 +218,7 @@ describe("#491 the unmount guard", () => {
     );
     api.lights.list.mockResolvedValue({ lights: [fanLight("ring")] });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Redo/ }));
     });
     const patchesBefore = api.lights.patch.mock.calls.length;
     view.unmount();
@@ -261,8 +261,8 @@ describe("#491 the unmount guard", () => {
     api.lights.list.mockResolvedValue({ lights: [fanLight("ring")] });
     // Two presses inside one PATCH round trip: the first writes, the second waits in the lane.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     const patchesBefore = api.lights.patch.mock.calls.length;
     expect(patchesBefore).toBe(1);
@@ -274,8 +274,11 @@ describe("#491 the unmount guard", () => {
       for (let i = 0; i < 40; i++) await Promise.resolve();
     });
     await frames();
-    // The queued second undo must not write the light after the editor is gone.
-    expect(api.lights.patch.mock.calls.length).toBe(patchesBefore);
+    // The queued second undo must not write the light after the editor is gone. The one write
+    // that does follow is the leave's restore, which puts the light back to the shape it had
+    // before the editor changed it (#740).
+    expect(api.lights.patch.mock.calls.length).toBe(patchesBefore + 1);
+    expect(api.lights.patch).toHaveBeenLastCalledWith("fake:a#z0", { arrangement: "strip" });
   });
 
   it("U3: the shape choice's PATCH in flight: the editor closes, and the pattern does not change", async () => {

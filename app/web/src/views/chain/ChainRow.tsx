@@ -100,6 +100,7 @@ function PartRow({ view, index }: { view: LightView; index: number }) {
             disabled={busy}
             onChange={setName}
             onEnter={() => void commitName()}
+            onBlur={() => void commitName()}
             onEscape={() => {
               setName(view.label);
               setEditing(false);

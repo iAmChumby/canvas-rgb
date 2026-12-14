@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { onStackPreviewFeed } from "@/lib/stackPreview";
-import type { StackSession } from "@/views/effects/stackDraft";
+import { StackSession, newEpoch } from "@/views/effects/stackDraft";
 import type { LoadState } from "@/components/Loading";
 import type { Stack } from "@/proto/Stack";
 import type { StackLayerStatus } from "@/proto/StackLayerStatus";
@@ -41,6 +41,9 @@ export function usePreview({
   const [previewError, setPreviewError] = useState<Failure | null>(null);
   /** What the preview feed says is wrong with it: the daemon refuses a second stack socket. */
   const [feedProblem, setFeedProblem] = useState<string | null>(null);
+  /** Another window owns the preview: the answer came from a newer epoch, so this page's later
+   *  PUTs are dropped too and the picture no longer follows the edits (ST-44). */
+  const [previewTaken, setPreviewTaken] = useState(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The max wait's own timer: a change never moves it, so a steady stream of changes cannot put
    *  a send off for ever. */
@@ -70,7 +73,14 @@ export function usePreview({
       if (!mounted.current) return;
       current.observe(answer);
       // A superseded PUT is never resent (D95.4.4): only a new change sends again.
-      if (!answer.applied) return;
+      if (!answer.applied) {
+        // A newer seq in this page's own epoch is benign: the newer PUT paints. A newer epoch
+        // means another window took the preview, and this page's later PUTs are dropped too, so
+        // the picture is frozen while the edits go on (ST-44).
+        if (answer.epoch !== undefined && answer.epoch !== epoch) setPreviewTaken(true);
+        return;
+      }
+      setPreviewTaken(false);
       if (seq > appliedSeq.current) {
         appliedSeq.current = seq;
         setStatuses(Object.fromEntries(answer.layers.map((layer) => [layer.id, layer])));
@@ -157,5 +167,20 @@ export function usePreview({
   // reason (`api/preview.rs`), and the page says so instead of showing a still picture.
   useEffect(() => onStackPreviewFeed(setFeedProblem), []);
 
-  return { previewError, feedProblem };
+  /** Another window has the preview: a fresh epoch is how a page takes it back, then send. */
+  function retakePreview() {
+    session.current = new StackSession(newEpoch());
+    setPreviewTaken(false);
+    flushPreview();
+  }
+
+  return {
+    previewError,
+    feedProblem,
+    previewTaken,
+    /** Send the current draft again, for the stopped preview's own key. */
+    retryPreview: flushPreview,
+    retakePreview,
+    dismissPreviewTaken: () => setPreviewTaken(false),
+  };
 }

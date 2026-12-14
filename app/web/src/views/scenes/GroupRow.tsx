@@ -168,7 +168,8 @@ export function GroupRow({
         variant="ghost"
         className={s.who}
         data-testid="group-open"
-        aria-label={`Open ${group.name}`}
+        // The group's name comes first, so voice control can say what is on the row (#729).
+        aria-label={`${group.name}, edit group`}
         onClick={() => onOpen(group.id)}
       >
         <span className={s.name} data-testid="group-name">

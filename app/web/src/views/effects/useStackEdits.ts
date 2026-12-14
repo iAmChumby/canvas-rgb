@@ -288,12 +288,31 @@ export function useStackEdits({
 
   const remove = (id: string) => {
     const index = draft.layers.findIndex((layer) => layer.id === id);
+    const gone = draft.layers[index];
     const next = removeLayer(draft.layers, id);
     setDraft((current) => ({ ...current, layers: next }));
     if (picked === id) {
       pick(next[Math.min(index, next.length - 1)]?.id ?? null);
       // The sheet is the removed layer's: it closes rather than showing the next one unsought.
       setSheetOpen(false);
+    }
+    // Undo where the deletion happened (#737), not only in the preview header's keys: the
+    // toast names the layer and puts it back at its place, as preset deletion already does.
+    if (gone) {
+      notify(`Layer ${gone.name} deleted`, "info", {
+        label: "Undo",
+        onClick: () => {
+          setDraft((current) =>
+            current.layers.some((layer) => layer.id === gone.id)
+              ? current
+              : {
+                  ...current,
+                  layers: insertLayerAt(current.layers, gone, Math.min(index, current.layers.length)),
+                },
+          );
+          pick(gone.id);
+        },
+      });
     }
   };
 

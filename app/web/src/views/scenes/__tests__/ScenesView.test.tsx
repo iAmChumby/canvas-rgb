@@ -506,8 +506,19 @@ describe("the Scenes page", () => {
 
   it("a row's open key claims no disclosure it does not have", () => {
     mount(fake());
-    for (const key of screen.getAllByRole("button", { name: /^Open / })) {
+    const keys = screen.getAllByRole("button", { name: /, edit group$/ });
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
       expect(key.getAttribute("aria-expanded")).toBeNull();
+    }
+  });
+
+  it("names a row's open key by the group first, not by a verb (#729)", () => {
+    mount(fake());
+    expect(screen.queryAllByRole("button", { name: /^Open / })).toHaveLength(0);
+    for (const key of screen.getAllByRole("button", { name: /, edit group$/ })) {
+      const name = key.getAttribute("aria-label") ?? "";
+      expect(key.textContent).toContain(name.replace(/, edit group$/, ""));
     }
   });
 

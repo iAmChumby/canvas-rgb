@@ -147,11 +147,11 @@ describe("the stack builder", () => {
     await waitFor(() => expect(layerNames()).toHaveLength(3));
     draftCalls().length = 0;
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights");
+    await screen.findByText("On the lights");
     const put = draftCalls().find((call) => call.method === "PUT");
     expect(put?.stack?.id).toBe("stack:Sunset glow");
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    await waitFor(() => expect(screen.queryByText("Draft on the lights")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("On the lights")).toBeNull());
     // The Stop carries this page's epoch, so a page that lost the lights ends nothing (PR #100).
     const stop = draftCalls().find((call) => call.method === "DELETE");
     expect(stop?.epoch).toMatch(/^[0-9a-f]{16}$/);
@@ -161,7 +161,7 @@ describe("the stack builder", () => {
     await openBuilder();
     await waitFor(() => expect(layerNames()).toContain("Sparkles"));
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights");
+    await screen.findByText("On the lights");
     const spy = vi.spyOn(api, "deleteDraft").mockResolvedValueOnce({
       active: true,
       props: {},
@@ -223,6 +223,8 @@ describe("the stack builder", () => {
       });
       fireEvent.click(within(naming).getByRole("button", { name: "Save" }));
       const clash = await screen.findByRole("alert");
+      expect(clash.textContent).toContain("Name exists");
+      expect(clash.textContent).not.toContain("name exists");
       expect(clash.textContent).toContain("Replace it with this stack?");
       expect(clash.textContent).toContain("its presets and favourite stay");
 
@@ -236,7 +238,9 @@ describe("the stack builder", () => {
       // The write fails: nothing was deleted, the other stack is untouched, and the error shows.
       putSpy.mockRejectedValueOnce(new ApiFailure(500, "internal", "the store is read-only"));
       fireEvent.click(screen.getByRole("button", { name: "Replace" }));
-      await waitFor(() => expect(screen.getByText(/read-only/)).toBeTruthy());
+      await waitFor(() => expect(screen.getByText(/could not write its saved stacks/)).toBeTruthy());
+      // The daemon's own sentence (with the store's file name) stays behind Copy error.
+      expect(screen.queryByText(/read-only/)).toBeNull();
       expect(deleteSpy).not.toHaveBeenCalled();
       expect(putSpy.mock.calls.at(-1)?.[0]).toBe("stack:Sunset glow");
       listSpy.mockRestore();
@@ -441,7 +445,7 @@ describe("the stack builder", () => {
 
   it("opens the builder from a stack's tile in the library", async () => {
     await renderEffects("?state=complete,stack");
-    const card = await screen.findByRole("button", { name: "Edit the stack Sunset glow" });
+    const card = await screen.findByRole("button", { name: "Sunset glow, edit stack" });
     fireEvent.click(card);
     await screen.findByTestId("stack-builder");
     await screen.findByRole("heading", { name: "Sunset glow" });

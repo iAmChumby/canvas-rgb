@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
@@ -6,7 +6,7 @@ import { refreshAll } from "@/lib/store";
 import { editorSource } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
 
-// New effect: the menu's three first-level choices, and the code path behind "Code" (D2.3)
+// New effect: the menu's three first-level choices, and the code path behind "HTML effect" (D2.3)
 // against the demo backend. `?state=html,stock` puts the sample user effect and the two stock
 // HTML effects in the library, so both starting points are real files.
 
@@ -61,7 +61,7 @@ async function mount() {
       </StripSlotsProvider>
     </>,
   );
-  await screen.findByRole("button", { name: "Open Solid" });
+  await screen.findByRole("button", { name: "Solid" });
 }
 
 const setState = (tokens: string) =>
@@ -73,20 +73,20 @@ const menu = async () => {
   return screen.findByRole("dialog", { name: "New effect" });
 };
 
-/** The code path: New effect, then Code. */
+/** The HTML effect path: New effect, then HTML effect. */
 const newEffect = async () => {
   const open = await menu();
-  fireEvent.click(within(open).getByRole("button", { name: "Code" }));
+  fireEvent.click(within(open).getByRole("button", { name: "HTML effect" }));
   return screen.findByTestId("new-effect");
 };
 
 describe("a new effect", () => {
-  it("New effect opens a menu with Stack, Pattern and Code", async () => {
+  it("New effect opens a menu with Stack, Pattern and HTML effect", async () => {
     await mount();
     const open = await menu();
     expect(within(open).getByRole("button", { name: "Stack" })).toBeTruthy();
     expect(within(open).getByRole("button", { name: "Pattern" })).toBeTruthy();
-    expect(within(open).getByRole("button", { name: "Code" })).toBeTruthy();
+    expect(within(open).getByRole("button", { name: "HTML effect" })).toBeTruthy();
     // Nothing else is a first-level choice.
     expect(within(open).getAllByRole("button")).toHaveLength(3);
 
@@ -96,13 +96,13 @@ describe("a new effect", () => {
     setState("html,stock");
   });
 
-  it("Code still opens the chooser with copy and blank", async () => {
+  it("HTML effect still opens the chooser with copy and blank", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "New effect" }));
     const open = await screen.findByRole("dialog", { name: "New effect" });
-    fireEvent.click(within(open).getByRole("button", { name: "Code" }));
+    fireEvent.click(within(open).getByRole("button", { name: "HTML effect" }));
     const chooser = await screen.findByTestId("new-effect");
-    expect(within(chooser).getByRole("heading", { name: "New from code" })).toBeTruthy();
+    expect(within(chooser).getByRole("heading", { name: "New HTML effect" })).toBeTruthy();
     expect(chooser.textContent).toContain("Ink Drop");
     expect(screen.getByRole("button", { name: "Blank effect" })).toBeTruthy();
     // The path says one thing once: no second explanation of what it is.
@@ -119,14 +119,15 @@ describe("a new effect", () => {
     expect(chooser.textContent).not.toContain("Solid");
     fireEvent.click(within(chooser).getByRole("button", { name: "Copy Ink Drop" }));
     await screen.findByTestId("effect-code");
-    const field = screen.getByLabelText("File name") as HTMLInputElement;
-    expect(field.value).toBe("ink-drop copy.html");
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    expect(field.value).toBe("Ink Drop copy");
+    expect(screen.getByText("ink-drop-copy.html")).toBeTruthy();
     expect(await source()).toContain("MIT licence");
     expect(await source()).toContain("<title>Ink Drop copy</title>");
     // Saving reads the file name, imports it, and the library shows the copy.
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // The library says the copy is there: the page does not repeat it as a pop-up (#168).
-    expect(await screen.findByRole("button", { name: "Open Ink Drop copy" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Ink Drop copy" })).toBeTruthy();
   });
 
   it("starts blank from the minimal file and saves it as a new effect", async () => {
@@ -134,30 +135,13 @@ describe("a new effect", () => {
     await newEffect();
     fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
     await screen.findByTestId("effect-code");
-    const field = screen.getByLabelText("File name") as HTMLInputElement;
-    expect(field.value).toBe("my-effect.html");
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    expect(field.value).toBe("My effect");
+    expect(screen.getByText("my-effect.html")).toBeTruthy();
     expect(await source()).toContain("<title>My effect</title>");
     expect(await source()).toContain("<canvas id=\"stage\"");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("button", { name: "Open My effect" })).toBeTruthy();
-  });
-
-  it("asks before replacing a file that exists", async () => {
-    await mount();
-    await newEffect();
-    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
-    await screen.findByTestId("effect-code");
-    const field = screen.getByLabelText("File name") as HTMLInputElement;
-    fireEvent.change(field, { target: { value: "ink-drop.html" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    // The import route's replace prompt, labelled so it is not the preset conflict.
-    expect(await screen.findByText("file exists")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Replace" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await act(async () => undefined);
-    expect(screen.queryByText("file exists")).toBeNull();
-    // Nothing was written: the blank is still the file it was.
-    expect(screen.getByLabelText("File name")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "My effect" })).toBeTruthy();
   });
 
   it("writes a new file without replace, asks on the route's clash, then replaces", async () => {
@@ -170,15 +154,20 @@ describe("a new effect", () => {
     await newEffect();
     fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
     await screen.findByTestId("effect-code");
-    const field = screen.getByLabelText("File name") as HTMLInputElement;
-    fireEvent.change(field, { target: { value: "race.html" } });
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Race" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    // The import route's replace prompt, labelled so it is not the preset conflict, and the
+    // file name is editable there for the name another window took.
     expect(await screen.findByText("file exists")).toBeTruthy();
+    expect((screen.getByLabelText("File name") as HTMLInputElement).value).toBe("race.html");
     expect(imports.map((call) => call.replace)).toEqual([false]);
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    // The second write asks to replace. Wait for it: the editor already shows the name, so a
+    // wait on the name alone can return before Replace has sent anything.
+    await waitFor(() => expect(imports.map((call) => call.replace)).toEqual([false, true]));
     // The library says the effect is there: the page does not repeat it as a pop-up (#168).
-    expect(await screen.findByRole("button", { name: "Open My effect" })).toBeTruthy();
-    expect(imports.map((call) => call.replace)).toEqual([false, true]);
+    expect((await screen.findAllByRole("button", { name: "Race" })).length).toBeGreaterThan(0);
     expect(imports.at(-1)?.file_name).toBe("race.html");
     setState("html,stock");
   });
@@ -202,5 +191,25 @@ describe("a new effect", () => {
     await waitFor(() => expect(row.getAttribute("aria-busy")).toBe("true"));
     await screen.findByTestId("effect-code", {}, { timeout: 5000 });
     setState("html,stock");
+  });
+
+  // Last: saving a second effect titled "Ink Drop" would leave two "Copy Ink Drop" rows
+  // for the chooser tests above, which look the original up by that name.
+  it("shows a free file name and saves without asking when the plain one is taken", async () => {
+    await mount();
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Ink Drop" } });
+    // The plain file name is taken, so the read-only file name underneath is the free one.
+    expect(screen.getByText("ink-drop 2.html")).toBeTruthy();
+    const imports = ((globalThis as { __imports?: { file_name: string; replace: boolean }[] }).__imports ??= []);
+    imports.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull());
+    expect(screen.queryByText("file exists")).toBeNull();
+    expect(imports.at(-1)?.file_name).toBe("ink-drop 2.html");
+    expect(imports.at(-1)?.replace).toBe(false);
   });
 });

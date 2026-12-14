@@ -24,9 +24,11 @@ import { Panel, StateDot } from "@/components/Panel";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { EffectCode } from "@/views/effects/EffectCode";
+import { fileNameForName, fileStem, slugOf, titleOf, withTitle } from "@/views/effects/blankEffect";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, inContext, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, setNavigationGuard } from "@/lib/navigationGuard";
+import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
 import { refreshAll, useSnap } from "@/lib/store";
@@ -56,6 +58,52 @@ const MAX_PREVIEW_RETRY_MS = 30_000;
 /** Used when the daemon's own status leaves the timings out. */
 const HEARTBEAT_FALLBACK_MS = 5_000;
 const LEASE_FALLBACK_MS = 15_000;
+
+/** How long after the last keystroke the editor keeps the draft, so a crash loses at most that. */
+const DRAFT_KEEP_MS = 500;
+
+/** The code kept from an earlier open, and the time it was kept. */
+type KeptDraft = { source: string; at: number };
+
+/** One stored draft per effect; a file never saved shares the key "new". */
+function keptKey(id: string | null): string {
+  return `canvas-rgb.effect-draft.${id ?? "new"}`;
+}
+
+/** The kept draft under a key, or null when there is none or it cannot be read. */
+function readKept(key: string): KeptDraft | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const kept = JSON.parse(raw) as Partial<KeptDraft>;
+    if (typeof kept.source !== "string" || typeof kept.at !== "number") return null;
+    return { source: kept.source, at: kept.at };
+  } catch {
+    return null;
+  }
+}
+
+/** The time of day a kept draft was written, "14:32". */
+function clockOf(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** The width class a show/hide-code choice belongs to: the phone layout is its own. */
+function codeKey(narrow: boolean): string {
+  return `canvas-rgb.effect-editor.code.${narrow ? "narrow" : "wide"}`;
+}
+
+/** The remembered show/hide-code choice for a width class, or null when none is stored. */
+function readCodeChoice(narrow: boolean): boolean | null {
+  try {
+    const stored = window.localStorage.getItem(codeKey(narrow));
+    if (stored === "shown") return true;
+    if (stored === "hidden") return false;
+  } catch {
+    // A refused read leaves the width's own default.
+  }
+  return null;
+}
 
 /** What the preview is doing, in the order a keystroke takes it. */
 type PreviewState = "idle" | "rendering" | "ok" | "error" | "busy";
@@ -102,16 +150,33 @@ export function EffectEditor({
 }) {
   const [source, setSource] = useState(target.source);
   const [savedSource, setSavedSource] = useState(target.source);
-  const [fileName, setFileName] = useState(target.fileName);
+  const [fileName] = useState(target.fileName);
+  // A new effect's one name as typed in its field (#731): the code's <title> is the field's
+  // value while there is one, and this holds what was typed when the code has no title yet,
+  // so Save can insert one from the field instead of losing the typing.
+  const [typedName, setTypedName] = useState("");
   const [values, setValues] = useState<Values>(target.props);
   // The values the effect starts from on disk: a change in the panel is unsaved work too.
   const [savedValues, setSavedValues] = useState<Values>(target.props);
-  const [showCode, setShowCode] = useState(!narrow);
+  // The draft this effect left behind, offered back when it differs from the file on disk.
+  const draftKey = keptKey(target.id);
+  const [recoverable, setRecoverable] = useState<KeptDraft | null>(() => {
+    const kept = readKept(draftKey);
+    return kept && kept.source !== target.source ? kept : null;
+  });
+  // The last show/hide-code choice, with the width class it was made in: a phone layout and a
+  // wide one remember separately, and !narrow is only the default before any choice is stored.
+  const [codeChoice, setCodeChoice] = useState<{ narrow: boolean; shown: boolean } | null>(null);
+  const showCode =
+    codeChoice?.narrow === narrow ? codeChoice.shown : (readCodeChoice(narrow) ?? !narrow);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<Failure | null>(null);
   // A new file whose name is taken: the same replace prompt the import uses, said as "file
   // exists" so it is not mistaken for the preset conflict.
   const [clash, setClash] = useState<string | null>(null);
+  // The file name in the clash prompt, editable there (#731): another window may have taken
+  // the derived name, so the prompt offers a different file name beside replacing.
+  const [clashFileName, setClashFileName] = useState("");
   const [leaving, setLeaving] = useState(false);
   // The line an error row was asked to show, and the line a new error is brought into view on.
   const [focus, setFocus] = useState<{ line: number; nonce: number } | null>(null);
@@ -133,13 +198,24 @@ export function EffectEditor({
   // Saving writes both the code and the panel's values, so both are what "unsaved" means.
   const dirty = source !== savedSource || !sameValues(values, savedValues);
   const isNew = target.id === null;
-  const name = preview?.schema.name ?? target.name;
+  // One name for a new effect (#731): the field shows the code's <title>, and editing that
+  // line in the code updates the field because the field reads it from the source. What was
+  // typed in the field stands in while the code has no title yet.
+  const codeTitle = titleOf(source);
+  const shownName = codeTitle || typedName;
+  const name = isNew ? shownName || (preview?.schema.name ?? target.name) : (preview?.schema.name ?? target.name);
   const schema = preview?.schema ?? target.schema;
   const defs = schema?.properties ?? [];
 
   // Save plays the effect on every group of the active scene: the scene is named so the press
   // is not a surprise on the lights.
   const scenes = useSnap((s) => s.scenes);
+  // The library this editor already holds, for the free file name a new effect derives (#731).
+  const library = useSnap((s) => s.effects);
+  const takenIds = (library ?? []).map((effect) => effect.id);
+  const derivedFileName = isNew
+    ? fileNameForName(shownName || fileStem(target.fileName), takenIds)
+    : fileName;
   const sceneName = scenes?.scenes.find((scene) => scene.id === scenes.active)?.name ?? null;
   const saveScope = sceneName
     ? `Save writes the file and plays it on every group of ${sceneName}.`
@@ -184,6 +260,37 @@ export function EffectEditor({
   useEffect(() => {
     valuesRef.current = values;
   }, [values]);
+
+  const setCodeVisible = useCallback(
+    (next: boolean) => {
+      setCodeChoice({ narrow, shown: next });
+      try {
+        storeLocal(codeKey(narrow), next ? "shown" : "hidden");
+      } catch {
+        // A refused write keeps the choice for this open only.
+      }
+    },
+    [narrow],
+  );
+
+  // The code is kept as it is typed, so a crash, a kill or a power cut loses at most the last
+  // few keystrokes instead of the whole draft (#740). It is cleared when it equals the file on
+  // disk, which is the state Save and Revert leave, and when the person discards it. A kept
+  // draft that is being offered back is not cleared before the person answers.
+  useEffect(() => {
+    if (source === savedSource) {
+      if (!recoverable) removeLocal(draftKey);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        storeLocal(draftKey, JSON.stringify({ source, at: Date.now() } satisfies KeptDraft));
+      } catch {
+        // A refused write costs the crash protection, never the editing.
+      }
+    }, DRAFT_KEEP_MS);
+    return () => clearTimeout(timer);
+  }, [source, savedSource, draftKey, recoverable]);
 
   // Unsaved code is never dropped by an in-app page change: the shell asks this guard first,
   // and the same Save / Discard / Keep editing prompt answers it. Registered only while there
@@ -349,14 +456,28 @@ export function EffectEditor({
     previewState === "rendering"
       ? "Rendering"
       : previewState === "busy"
-        ? "Busy: the daemon is rendering other previews"
+        ? "Busy: two other previews are being drawn. Try again in a moment."
         : stale
           ? "Stale: last good render"
           : previewState === "error"
             ? errors.length > 0
               ? "Preview stopped: the code has an error"
-              : "Preview stopped: the daemon did not answer"
+              : "Preview stopped: the app's background service did not answer."
             : "Preview";
+
+  // What a screen reader hears about the preview. "Rendering" is the transient state of every
+  // keystroke, so it is announced only when it lasts; a finished render, a stale one and a
+  // failure are announced as they land (#729).
+  const [announcedNote, setAnnouncedNote] = useState("");
+  useEffect(() => {
+    // The state is set from a timer, never straight in the effect body: a quick render
+    // clears the timer and announces nothing.
+    const timer = setTimeout(
+      () => setAnnouncedNote(liveNote === "Preview" ? "Preview updated" : liveNote),
+      liveNote === "Rendering" ? 700 : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [liveNote]);
 
   const codeErrors = useMemo(
     () =>
@@ -570,22 +691,46 @@ export function EffectEditor({
     }
   };
 
-  const save = async (replace = false, play = true) => {
+  const save = async (replace = false, play = true, fileOverride?: string) => {
     if (saving) return;
     setSaveError(null);
-    const wanted = fileName.trim();
+    // What is sent is the source as it stands (#731), with one exception: a new effect whose
+    // code has no well-formed, non-empty title yet gets one written from the name it shows,
+    // and that written source is what Save sends and the editor then holds. With no name at
+    // all, or nowhere to write one, Save stops and says so instead of writing in silence.
+    let toSave = source;
+    let wanted = (fileOverride ?? derivedFileName).trim();
+    if (isNew) {
+      const effectiveName = (titleOf(source) || typedName).trim();
+      if (!effectiveName) {
+        setSaveError("Give this effect a name, then save again.");
+        return;
+      }
+      const hasTitle = titleOf(source).trim().length > 0;
+      if (!hasTitle) {
+        const filled = withTitle(source, effectiveName);
+        if (filled === source) {
+          setSaveError("The code has no head section to hold the name. Add one, then save again.");
+          return;
+        }
+        toSave = filled;
+        setSource(filled);
+        sourceRef.current = filled;
+      }
+      wanted = (fileOverride ?? fileNameForName(effectiveName, takenIds)).trim();
+    }
     // An effect that is already on disk is saved over itself. A new file is written without
     // asking to replace: the route answers a clash when another window got the name first,
     // and only then does the prompt ask, and the write retry with replace.
     const replaceOnDisk = !isNew || replace || written.current === wanted;
-    // The values the Properties panel shows are the values the effect runs with: they are
+    // The values the Effect settings panel shows are the values the effect runs with: they are
     // written as its starting values, so a save keeps the tuning and not just the code.
     const tuned = { ...valuesRef.current };
     setSaving(true);
     let savedId: string | null = null;
     let savedName = name;
     try {
-      const answer = await api.importEffect({ file_name: wanted, html: source, replace: replaceOnDisk });
+      const answer = await api.importEffect({ file_name: wanted, html: toSave, replace: replaceOnDisk });
       savedId = answer.effect.id;
       savedName = answer.effect.name;
     } catch (e) {
@@ -593,6 +738,7 @@ export function EffectEditor({
       if (!replaceOnDisk && e instanceof ApiFailure && e.status === 409) {
         clashPlay.current = play;
         setClash(wanted);
+        setClashFileName(wanted);
         return;
       }
       setSaveError(caught(e));
@@ -602,7 +748,9 @@ export function EffectEditor({
     // The file is written: the code on disk is this code, whatever happens to the values next,
     // so Revert and Discard can no longer claim to take it back.
     written.current = wanted;
-    setSavedSource(source);
+    setSavedSource(toSave);
+    // The file on disk is this code now: there is no draft left to recover.
+    removeLocal(draftKey);
     // The values go with it. A failure here leaves the file saved with the old values, which
     // the line says, and the editor stays open so the save can be tried again.
     try {
@@ -700,7 +848,7 @@ export function EffectEditor({
     else onClose();
   };
 
-  // The page reaches the prompt through a ref: the sheet's Back and the editor's Done ask the
+  // The page reaches the prompt through a ref: the sheet's Back and the editor's Close ask the
   // same question, and neither leaves silently (D2.2).
   useImperativeHandle(
     ref,
@@ -714,7 +862,7 @@ export function EffectEditor({
   );
 
   const focusError = (line: number | undefined, index: number) => {
-    setShowCode(true);
+    setCodeVisible(true);
     setFocus({ line: line ?? 1, nonce: index + 1 + (focus?.nonce ?? 0) });
   };
 
@@ -734,7 +882,7 @@ export function EffectEditor({
           <IconButton
             label="Back to the effect"
             icon={<CaretLeft size={18} />}
-            onClick={() => setShowCode(false)}
+            onClick={() => setCodeVisible(false)}
           />
         )}
         {!narrow && <Code size={15} aria-hidden="true" />}
@@ -751,7 +899,7 @@ export function EffectEditor({
             Revert
           </Button>
           {narrow && (
-            // The banner's Save and the prompt's Save are the primary ones while they show.
+            // The Save reachable while the code layer covers the actions behind it.
             <Button
               size="sm"
               variant={leaving || running ? "default" : "primary"}
@@ -814,7 +962,7 @@ export function EffectEditor({
         cancelNavigation();
         return;
       }
-      setShowCode(false);
+      setCodeVisible(false);
     },
   });
 
@@ -823,15 +971,18 @@ export function EffectEditor({
   const leavePrompt = (
     <div className="eff-leave" role="alertdialog" aria-label="Unsaved changes">
       <span>Save your changes before leaving?</span>
-      <div className="row-wrap">
+      <div className={`row-wrap ${styles.leaveActions}`}>
         <Button size="sm" variant="primary" busy={saving} onClick={() => void save()}>
           Save
         </Button>
         <Button
           size="sm"
           variant="danger"
+          className={styles.discardKey}
           disabled={saving}
           onClick={() => {
+            // The draft is given up with the editor: no copy stays behind to offer back.
+            removeLocal(draftKey);
             setLeaving(false);
             // A page change that waited on the prompt goes now.
             goAfterLeave();
@@ -862,16 +1013,45 @@ export function EffectEditor({
       data-narrow={narrow ? "true" : "false"}
       data-leaving={leaving ? "true" : "false"}
     >
+      {recoverable && (
+        <div className={styles.kept} role="region" aria-label="Unsaved draft">
+          <span className={styles.keptText}>
+            An unsaved draft from {clockOf(recoverable.at)} is here.
+          </span>
+          <div className={styles.keptActions}>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setSource(recoverable.source);
+                setRecoverable(null);
+              }}
+            >
+              Recover the unsaved draft from {clockOf(recoverable.at)}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                removeLocal(draftKey);
+                setRecoverable(null);
+              }}
+            >
+              Open the saved file
+            </Button>
+          </div>
+        </div>
+      )}
       {draftState !== "off" && (
         <div className="eff-draft" data-state={draftState} data-draft={draft?.id ?? ""} role="status">
           <span className="eff-draft-mark" data-state={draftState} aria-hidden="true" />
           <span className="eff-draft-text">
             {draftState === "starting"
-              ? "Starting the draft"
+              ? "Trying it on the lights"
               : draftState === "running"
-                ? "Draft on the lights."
+                ? "Trying it on the lights."
                 : draftState === "expiring"
-                  ? `Draft on the lights, expiring in ${expiresIn}s.`
+                  ? `Trying it on the lights, expiring in ${expiresIn}s.`
                   : draftState === "restoring"
                     ? "Restoring the previous effect"
                     : "The previous effect could not be restored."}
@@ -882,15 +1062,9 @@ export function EffectEditor({
                 Retry
               </Button>
             ) : (
-              <>
-                <Button size="sm" variant="ghost" busy={draftState === "restoring"} onClick={() => void stopDraft()}>
-                  Stop
-                </Button>
-                {/* One primary action at a time: the prompt's Save is the primary while it asks. */}
-                <Button size="sm" variant={leaving ? "default" : "primary"} busy={saving} onClick={() => void save()}>
-                  Save
-                </Button>
-              </>
+              <Button size="sm" variant="ghost" busy={draftState === "restoring"} onClick={() => void stopDraft()}>
+                Stop
+              </Button>
             )}
           </span>
         </div>
@@ -916,6 +1090,9 @@ export function EffectEditor({
             >
               {liveNote}
             </span>
+            <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+              {announcedNote}
+            </span>
             {warnings.length > 0 && (
               <ul className="eff-live-warnings" aria-label="Warnings">
                 {warnings.map((warning) => (
@@ -936,78 +1113,109 @@ export function EffectEditor({
                 {name}
               </h2>
               {isNew && <Chip html>New HTML effect</Chip>}
-              {!isNew && <StateDot tone={running ? "work" : "mute"}>{running ? "Draft" : "Editing"}</StateDot>}
+              {!isNew && (
+                <StateDot tone={running ? "work" : "mute"}>
+                  {running ? "On the lights (not saved)" : "Editing"}
+                </StateDot>
+              )}
             </div>
             {isNew ? (
-              <NameField
-                value={fileName}
-                label="File name"
-                placeholder="my-effect.html"
-                maxLength={120}
-                autoFocus={false}
-                invalid={saveError !== null}
-                onChange={(v) => {
-                  setFileName(v);
-                  setSaveError(null);
-                  setClash(null);
-                }}
-                onEnter={() => void save()}
-                onEscape={() => setLeaving(true)}
-              />
+              <>
+                <label className={styles.nameLabel}>
+                  Name
+                  <NameField
+                    value={shownName}
+                    label="Name"
+                    placeholder={slugOf(fileStem(target.fileName))}
+                    maxLength={120}
+                    autoFocus={false}
+                    invalid={saveError !== null}
+                    onChange={(v) => {
+                      setTypedName(v);
+                      setSaveError(null);
+                      setClash(null);
+                      const next = withTitle(source, v);
+                      if (next !== source) setSource(next);
+                    }}
+                    onEnter={() => void save()}
+                    onEscape={() => setLeaving(true)}
+                  />
+                </label>
+                <span className="fig eff-file" title={`Save writes ${derivedFileName}`}>
+                  {derivedFileName}
+                </span>
+              </>
             ) : (
               <span className="fig eff-file" title={`Save writes ${fileName}`}>
                 {fileName}
               </span>
             )}
-            <div className="row-wrap eff-edit-actions">
-              {(draftState === "off" || draftState === "starting") && (
-                <Button
-                  size="sm"
-                  icon={<Lightbulb size={15} />}
-                  busy={draftState === "starting"}
-                  onClick={() => void startDraft()}
-                >
-                  Try on the lights
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Code size={15} />}
-                aria-pressed={showCode}
-                onClick={() => setShowCode((v) => !v)}
-              >
-                {showCode ? "Hide code" : "Show code"}
-              </Button>
-              {/* Not a second primary beside the banner's Save, and not one while the prompt
-                  asks: the prompt's Save is the one to press. */}
-              <Button
-                size="sm"
-                variant={leaving || running ? "default" : "primary"}
-                icon={<FloppyDisk size={15} />}
-                busy={saving}
-                disabled={!canSave && !saving}
-                onClick={() => void save()}
-              >
-                Save
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                busy={saving}
-                disabled={!canSave && !saving}
-                title="Writes the file and its values; the lights keep what they have"
-                onClick={() => void save(false, false)}
-              >
-                Save without playing
-              </Button>
-              {!narrow && (
-                <Button size="sm" variant="ghost" icon={<X size={15} />} onClick={askLeave}>
-                  Done
-                </Button>
-              )}
+            <div className={styles.actionRows}>
+              {/* What changes the view or the lights, on its own row. */}
+              <div className={styles.group}>
+                <div className={`row-wrap ${styles.keyRow}`} data-testid="editor-keys">
+                  {(draftState === "off" || draftState === "starting") && (
+                    <Button
+                      size="sm"
+                      icon={<Lightbulb size={15} />}
+                      busy={draftState === "starting"}
+                      onClick={() => void startDraft()}
+                    >
+                      Try on the lights
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<Code size={15} />}
+                    aria-pressed={showCode}
+                    onClick={() => setCodeVisible(!showCode)}
+                  >
+                    {showCode ? "Hide code" : "Show code"}
+                  </Button>
+                </div>
+              </div>
+              {/* The two ways to keep the work and the way out, together, with what the saves
+                  do to the lights directly under them. */}
+              <div className={styles.group}>
+                <div className={`row-wrap ${styles.saveRow}`} data-testid="editor-saves">
+                  <Button
+                    size="sm"
+                    className={styles.saveKey}
+                    variant={leaving ? "default" : "primary"}
+                    icon={<FloppyDisk size={15} />}
+                    busy={saving}
+                    disabled={!canSave && !saving}
+                    onClick={() => void save()}
+                  >
+                    Save
+                  </Button>
+                  <Button
+                    size="sm"
+                    className={styles.saveKey}
+                    variant="ghost"
+                    busy={saving}
+                    disabled={!canSave && !saving}
+                    title="Writes the file and its values; the lights keep what they have"
+                    onClick={() => void save(false, false)}
+                  >
+                    Save without playing
+                  </Button>
+                  {!narrow && (
+                    <Button
+                      size="sm"
+                      className={styles.saveKey}
+                      variant="ghost"
+                      icon={<X size={15} />}
+                      onClick={askLeave}
+                    >
+                      Close
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <p className={styles.saveNote}>{saveScope}</p>
             </div>
-            <p className={styles.saveNote}>{saveScope}</p>
             {draftState === "off" && draftError && (
               <ErrorState compact error={draftError} />
             )}
@@ -1019,8 +1227,18 @@ export function EffectEditor({
                 <span>
                   <span className="eff-clash-tag">file exists</span> Replace <span className="fig">{clash}</span>?
                 </span>
+                <NameField
+                  value={clashFileName}
+                  label="File name"
+                  placeholder="my-effect.html"
+                  maxLength={120}
+                  autoFocus={false}
+                  onChange={(v) => setClashFileName(v)}
+                  onEnter={() => void save(true, clashPlay.current, clashFileName)}
+                  onEscape={() => setClash(null)}
+                />
                 <div className="row-wrap">
-                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true, clashPlay.current)}>
+                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true, clashPlay.current, clashFileName)}>
                     Replace
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setClash(null)}>
@@ -1068,12 +1286,12 @@ export function EffectEditor({
               </Panel>
             )}
 
-            <Panel title="Properties" className="eff-props">
+            <Panel title="Effect settings" className="eff-props">
               {!schema || defs.length === 0 ? (
                 <p className="dim eff-empty-props">
                   {previewState === "rendering" || previewState === "idle"
                     ? "The controls appear with the first preview."
-                    : "This effect declares no properties."}
+                    : "This effect has no settings to change."}
                 </p>
               ) : (
                 <PropertyControls
