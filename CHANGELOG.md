@@ -63,6 +63,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Undo now names the step it takes back, and the Undo and Redo keys show their shortcuts. (#737)
 - The Scenes header shows the counts instead of naming the scene a third time. (#756)
 - Effect keys show a caret, and device names are set in the body face. (#746, #749)
+- "Continue" on the first screen is now "Continue to setup" (#733)
+- The first screen and the setup checklist count "devices", the app's one noun (#731)
+- The ways out of the first-run screens keep their places and name what they do (#750)
+- The setup checklist keys say whether they return next launch or finish setup for good, and the last one is "Finish setup" (#750, #733)
 
 ### Fixed
 
@@ -225,6 +229,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A refused change on the Scenes page now names the scene and says it was not saved. (#736)
 - The scene menu's Delete is set apart and marked as destructive, and says why it is disabled for the last scene. (#757, #738)
 - The Scenes page keeps its left edge on wide windows, wraps the scene keys on a phone, holds the brightness column steady, and keeps a short sharing-mode word. (#754, #743)
+- The first screen waits for the list of lights before saying none were found, and says when that list itself could not be read (#734)
+- The SignalRGB card says whether the app or its background service is running, and what to stop (#750)
+- "Check again" on the SignalRGB card shows it is checking and says when SignalRGB is still running (#739)
+- A failed rescan now says what to do next (#735)
+- The help fold on the no-lights screen is named for what it holds (#748)
+- The first-run panel keeps one height and Back sits at the upper-left on every step (#749)
+- On narrow windows the first-run panel fills the window with a gutter instead of sitting in the lower-left corner (#754)
+- The setup checklist waits while the header setup is open, and one "Later" defers both (#750)
 
 ## [0.21.3] - 2026-12-13
 
