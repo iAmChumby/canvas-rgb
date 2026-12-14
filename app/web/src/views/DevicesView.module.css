@@ -1,0 +1,53 @@
+/* New styles for the Devices page (the audit-fixes batch). The shared app.css keeps everything
+   that was already there; what this batch adds lives here, with the component it belongs to. */
+
+/* devices-C/F2: the strip preview scales to its grid track. Its 200 x 22 view box kept the
+   200 px as an intrinsic width, so the drawing ran into the LED count beside it whenever the
+   column was narrower. */
+.strip {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+}
+
+/* devices-B/F6 + devices-C/F12: the white-balance key needs the wider of the two columns beside
+   it, and the connection state fits the narrower one ("disconnected" and its dot are ~100 px).
+   The same seven columns, with the last two widths swapped back to front: nothing else moves. */
+.list {
+  --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 104px 96px;
+}
+
+/* devices-C/F12: the tint mark is a round dot, on the key and in the panel, so it cannot read as
+   an unticked check box. Three classes deep because the shared sheet's square rule is two. */
+.devices :global(.wb-swatch)[aria-hidden="true"] {
+  border-radius: 50%;
+}
+
+/* The chevron turns over when the panel opens: the key says it expands a panel below, and the
+   direction says whether it is open. The global reduced-motion block zeroes the duration. */
+.chevron {
+  flex: none;
+  transition: transform 160ms ease-out;
+}
+
+.chevron[data-open="true"] {
+  transform: rotate(180deg);
+}
+
+/* devices-A/F3: the state cell carries one more line while a device is away, or for the one
+   read after it answers again. */
+.stateCell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stateWhy {
+  font-size: var(--t14);
+  line-height: 1.25;
+  color: var(--mute);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

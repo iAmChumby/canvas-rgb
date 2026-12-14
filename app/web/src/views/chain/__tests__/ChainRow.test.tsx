@@ -445,6 +445,24 @@ describe("a header's row on Devices", () => {
     expect(screen.queryByRole("region", SETUP)).toBeNull();
   });
 
+  it("finishes a part's rename when the focus leaves the field", async () => {
+    await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
+
+    const first = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0] as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(first).getByRole("button", { name: "Rename Fan 1" }));
+    });
+    const field = within(first).getByRole("textbox", { name: "Name for Fan 1" }) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(field, { target: { value: "Top intake" } });
+      fireEvent.blur(field);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(api.lights.patch).toHaveBeenCalledWith(`${DEVICE}#z2p1`, { name: "Top intake" });
+    expect(within(first).queryByRole("textbox")).toBeNull();
+  });
+
   it("a part with a kind shows Fan, Strip and Other and sends kind", async () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
 
