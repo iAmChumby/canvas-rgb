@@ -112,7 +112,7 @@ describe("the fan editor panel while the daemon has a reason", () => {
     const region = document.querySelector("[data-slot='fan-status-reason']");
     expect(region?.contains(reason)).toBe(true);
     // The floor note comes first in the page, the reason after it, and the points after both.
-    const floor = [...document.querySelectorAll(".rd-fans-right .rule")].find((e) => e.textContent?.startsWith("Floor"));
+    const floor = [...document.querySelectorAll(".rd-fans-right .rule")].find((e) => e.textContent?.startsWith("Lowest speed"));
     expect(floor).toBeTruthy();
     expect(floor!.compareDocumentPosition(region!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(region!.compareDocumentPosition(document.querySelector(".curve-rows")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -1,0 +1,26 @@
+/* The skip link (#723): out of the layout until it has the keyboard, then the first thing a
+   keyboard user sees. Fixed, so it never takes a column in the shell's flex row. */
+
+.skip {
+  position: fixed;
+  top: var(--s2);
+  left: var(--s2);
+  z-index: 100;
+  transform: translateY(calc(-100% - var(--s4)));
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--ink);
+  font-family: var(--fu);
+  font-size: var(--t14);
+  line-height: 1.2;
+  text-decoration: none;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.skip:focus {
+  transform: none;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

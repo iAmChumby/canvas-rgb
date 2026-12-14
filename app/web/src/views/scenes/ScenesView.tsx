@@ -694,7 +694,7 @@ export function ScenesView() {
             />
           }
         >
-          <div className={s.list} ref={listRef}>
+          <div className={s.list} ref={listRef} data-f6-region="groups" role="region" aria-label="Groups">
             {groups.length === 0 && (
               <EmptyState icon={<SquaresFour size={22} />} title="This scene has no groups yet">
                 Make a group from the devices below and they light up.

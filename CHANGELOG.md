@@ -14,6 +14,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Move up and Move down keys on each device row in a group. (#724)
 - A number box beside the header-length slider, so an exact LED count can be typed. (#715)
 - Devices keeps the last LED order and white balance change: Undo, or Ctrl+Z, puts it back, and says so when the light changed somewhere else. (#715)
+- Press F6 or Shift+F6 to move between the pages rail, the effect gallery and the inspector, and Tab's first stop is now a Skip to workspace link. (#723)
+- Press F6 or Shift+F6 on the Scenes page to move between the pages rail, the scene strip, the groups and the open group sheet. (#723)
 
 ### Changed
 
@@ -67,9 +69,16 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The first screen and the setup checklist count "devices", the app's one noun (#731)
 - The ways out of the first-run screens keep their places and name what they do (#750)
 - The setup checklist keys say whether they return next launch or finish setup for good, and the last one is "Finish setup" (#750, #733)
+- Dialogs work with Alt+letter keys: in the name prompt, Alt+S saves and Alt+C cancels; the unsaved-changes prompt and the effect editor's dialogs and code toolbar answer Alt+S, Alt+D, Alt+K, Alt+R and Alt+C. Only the open dialog answers, and the letters are underlined while Alt is held. (#723)
+- Fan curve points and the "don't exceed" line have larger grab areas (28 px), and the point nearest the pointer wins when two overlap. (#725)
+- The Fans page says "Select headers…", "lowest speed" and "Lowest speed off" in place of "Tick" and "floor", and a bulk report names "the fan service" instead of "the daemon". (#730, #731)
+- Fixed duty is labelled "Set to …" and the measured figure "Running at …", so the request and the reading read apart. (#731)
+- Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
 
+- Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)
+- Effects: when an effect's file cannot be read, the message says why (another program may be using it, or the app may not be allowed to open it) and what to do. (#730)
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
 - The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
 - A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
@@ -237,6 +246,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The first-run panel keeps one height and Back sits at the upper-left on every step (#749)
 - On narrow windows the first-run panel fills the window with a gutter instead of sitting in the lower-left corner (#754)
 - The setup checklist waits while the header setup is open, and one "Later" defers both (#750)
+- Pressing Escape while dragging a fan curve point now cancels the drag and puts the point back, instead of writing the dragged value to the fan. (#724)
+- A removed or moved fan curve point can be undone from a button beside "Add point". (#737)
+- A fan reading 0 RPM under a curve or fixed duty is now marked "Stopped", and the panel says what the mode asks for beside what the header is at. (#741)
+- The empty Temperatures panel now says no temperatures are being read and links to Help. (#747)
 
 ## [0.21.3] - 2026-12-13
 
