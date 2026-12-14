@@ -25,7 +25,7 @@ import { NameField } from "@/components/NameField";
 import { LedOrderControl } from "@/components/LedOrderControl";
 import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
 import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
-import { Panel } from "@/components/Panel";
+import { Panel, StateDot } from "@/components/Panel";
 import { ShapePicker, shapesFor } from "@/components/ShapePicker";
 import { Toggle } from "@/components/Toggle";
 import { InlineSkeleton } from "@/components/Skeleton";
@@ -1006,10 +1006,9 @@ export function DevicesView() {
                     </Button>
                   );
                   const connected = (
-                    <span className={`state ${d.connected ? "" : "down-text"}`} style={{ "--tone": d.connected ? "var(--ok)" : "var(--down)" } as CSSProperties}>
-                      <span className="state-dot" aria-hidden="true" />
+                    <StateDot tone={d.connected ? "ok" : "down"}>
                       {d.connected ? "connected" : "disconnected"}
-                    </span>
+                    </StateDot>
                   );
                   // The one-poll marks sit on their own full-width line under the row, lined up
                   // with the name, so the status column stays one word wide.

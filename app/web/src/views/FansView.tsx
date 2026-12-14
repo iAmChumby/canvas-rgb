@@ -313,7 +313,7 @@ export function FansView() {
           parts={chipFault}
           action={<DismissFault busy={dismissingFault} onDismiss={() => void dismissFault()} />}
         >
-          <ButtonLink href="/help/" size="sm" variant="ghost">
+          <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
             Why isn&apos;t my device here?
           </ButtonLink>
         </FaultNote>

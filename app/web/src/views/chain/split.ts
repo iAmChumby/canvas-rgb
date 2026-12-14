@@ -20,10 +20,10 @@ export interface Run {
  */
 export function evenSplit(len: number, count: number): number[] {
   if (!Number.isInteger(len) || !Number.isInteger(count)) {
-    throw new Error(`a chain of ${len} LEDs cannot be split into ${count} parts`);
+    throw new Error(`a chain of ${len} ${len === 1 ? "LED" : "LEDs"} cannot be split into ${count} parts`);
   }
   if (count < 1) throw new Error("a chain has at least one part");
-  if (count > len) throw new Error(`${count} parts do not fit in ${len} LEDs`);
+  if (count > len) throw new Error(`${count} parts do not fit in ${len} ${len === 1 ? "LED" : "LEDs"}`);
   const base = Math.floor(len / count);
   const remainder = len % count;
   return Array.from({ length: count }, (_, i) => base + (i < remainder ? 1 : 0));

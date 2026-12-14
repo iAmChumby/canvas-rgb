@@ -91,6 +91,33 @@ describe("NumberField", () => {
     expect(input.getAttribute("aria-invalid")).toBe("false");
   });
 
+  it("says the valid range for a number outside it, instead of only a red border", () => {
+    const onCommit = setup();
+    const input = field();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "999" } });
+
+    // The range stands under the field while the draft is out of it.
+    expect(screen.getByText("Devices on JARGB 1 takes a number from 1 to 300.")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBeTruthy();
+
+    // Back in range the sentence goes; Escape would put the value back.
+    fireEvent.change(input, { target: { value: "30" } });
+    expect(screen.queryByText("Devices on JARGB 1 takes a number from 1 to 300.")).toBeNull();
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenCalledWith(30);
+  });
+
+  it("still holds an out-of-range commit at the cap, as its callers settle on", () => {
+    const onCommit = setup();
+    const input = field();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "999" } });
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenCalledWith(300);
+  });
+
   it("clears the draft when its owner takes the number", () => {
     const onCommit = vi.fn(() => true);
     render(<NumberField label="Devices on JARGB 1" min={1} max={300} value={3} onCommit={onCommit} />);

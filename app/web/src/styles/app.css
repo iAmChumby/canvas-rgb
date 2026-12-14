@@ -7967,7 +7967,7 @@ button.chip:active:not(:disabled) {
 }
 
 .peripheral-detail .prop-item[data-kind="number"] {
-  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) 64px;
+  grid-template-columns: minmax(64px, 96px) minmax(0, 1fr) 64px;
 }
 
 .pad-map-row .select-trigger {

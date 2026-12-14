@@ -336,6 +336,10 @@ function DisplayCard({
           className={s.saveError}
           context={failed === "stop" ? "Stop failed:" : "Save failed:"}
           error={error}
+          onRetry={() => {
+            void (failed === "stop" ? stop() : save());
+          }}
+          busy={busy}
         />
       )}
       {/* Stop forgets the saved setup, so it says what it will forget and asks once. */}

@@ -792,11 +792,9 @@ export function PeripheralsView() {
                     {battery}%
                   </span>
                 )}
-                <span
-                  className="state-dot"
-                  style={{ "--tone": p.connected ? "var(--ok)" : "var(--mute)" } as CSSProperties}
-                  aria-hidden="true"
-                />
+                <StateDot tone={p.connected ? "ok" : "mute"}>
+                  <span className="sr-only">{p.connected ? "connected" : "not connected"}</span>
+                </StateDot>
               </button>
             );
           })}
@@ -1071,7 +1069,7 @@ function PeripheralDetail({
                 : `You do not need to change this ${noun}'s settings.`,
             }}
           >
-            <ButtonLink href="/help/" size="sm" variant="ghost">
+            <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
               Why isn&apos;t my peripheral here?
             </ButtonLink>
           </FaultNote>
@@ -1190,7 +1188,7 @@ function DpiPanel({
           grid of equal cells, and a count that cannot fill its last row evenly (four, which would
           be 3 + 1) takes two columns instead. */}
       <div className="dpi-stages" role="group" aria-label="DPI stages" data-stages={stages.length}>
-        {count === null && <UnreadValue label="DPI stages" />}
+        {count === null && <UnreadValue label="DPI stages" words="not read" />}
         {stages.map((s) => (
           <button
             key={s.n}
@@ -1415,7 +1413,7 @@ function ControllerPanel({
               >
                 <span className="pad-map-label">{plainLabel(p.label)}</span>
                 {current === null ? (
-                  <UnreadValue label={`${plainLabel(p.label)} mapping`} />
+                  <UnreadValue label={`${plainLabel(p.label)} mapping`} words="not read" />
                 ) : fixed ? (
                   <span className="read-only">{choiceWord(current)}</span>
                 ) : (

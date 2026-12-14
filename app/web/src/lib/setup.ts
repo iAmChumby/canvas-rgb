@@ -76,7 +76,17 @@ function named(value: string, otherwise: string): string {
 function lights(status: Status | null): Read {
   if (!status) return NOT_READ;
   if ((status.conflicts?.length ?? 0) > 0) {
-    return { state: "todo", value: "SignalRGB has your lights. Quit it from the tray." };
+    // Worded from the same two flags as the onboarding card (HelloStep): the app has a tray
+    // icon, its service does not, so a service-only conflict must not be told to use the tray.
+    // Each sentence is the card's lead cut to the row's two lines.
+    const conflict = status.conflicts?.find((c) => c.kind === "signal_rgb") ?? status.conflicts?.[0];
+    const value =
+      conflict?.service && conflict?.process
+        ? "SignalRGB has your lights. Quit both app and service."
+        : conflict?.service
+          ? "SignalRGB has your lights. Stop its background service."
+          : "SignalRGB has your lights. Quit it from its tray icon.";
+    return { state: "todo", value };
   }
   // An engine that is not answering has no fresh device count: a number it still holds from
   // before the fake server went quiet must not tick the row (#579).

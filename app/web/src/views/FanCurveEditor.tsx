@@ -157,18 +157,30 @@ export function FanCurveEditor({
     // Escape abandons the drag mid-flight (#724): the curve goes back to how it was at the
     // press, the drag is dead, and the release that follows commits nothing.
     const start = press.current.start;
-    const onEsc = (ev: NativeKeyboardEvent) => {
-      if (ev.key !== "Escape" || drag.current === null) return;
-      ev.preventDefault();
-      ev.stopPropagation();
+    // Window blur abandons the drag the same way Escape does: focus has left, the drag is no
+    // longer happening, and a later Escape must not act on it.
+    const abandon = () => {
       escCleanup.current?.();
       escCleanup.current = null;
       drag.current = null;
       press.current = null;
       onChange(start);
     };
+    const onEsc = (ev: NativeKeyboardEvent) => {
+      if (ev.key !== "Escape" || drag.current === null) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      abandon();
+    };
+    const onBlur = () => {
+      if (drag.current !== null) abandon();
+    };
     document.addEventListener("keydown", onEsc, true);
-    escCleanup.current = () => document.removeEventListener("keydown", onEsc, true);
+    window.addEventListener("blur", onBlur);
+    escCleanup.current = () => {
+      document.removeEventListener("keydown", onEsc, true);
+      window.removeEventListener("blur", onBlur);
+    };
   };
 
   const onMove = (e: PointerEvent<SVGCircleElement>) => {
@@ -262,18 +274,28 @@ export function FanCurveEditor({
     e.currentTarget.setPointerCapture(e.pointerId);
     // Escape abandons the hot-line drag the same way it abandons a point drag (#724):
     // the line goes back to the value in force and the release commits nothing.
-    const onEsc = (ev: NativeKeyboardEvent) => {
-      if (ev.key !== "Escape" || !hotDragRef.current) return;
-      ev.preventDefault();
-      ev.stopPropagation();
+    const abandon = () => {
       hotEscCleanup.current?.();
       hotEscCleanup.current = null;
       hotDragRef.current = false;
       hotPress.current = null;
       setHotDrag(null);
     };
+    const onEsc = (ev: NativeKeyboardEvent) => {
+      if (ev.key !== "Escape" || !hotDragRef.current) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      abandon();
+    };
+    const onBlur = () => {
+      if (hotDragRef.current) abandon();
+    };
     document.addEventListener("keydown", onEsc, true);
-    hotEscCleanup.current = () => document.removeEventListener("keydown", onEsc, true);
+    window.addEventListener("blur", onBlur);
+    hotEscCleanup.current = () => {
+      document.removeEventListener("keydown", onEsc, true);
+      window.removeEventListener("blur", onBlur);
+    };
   };
 
   const onHotMove = (e: PointerEvent<SVGRectElement>) => {

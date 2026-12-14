@@ -67,7 +67,7 @@ function SceneLine({ groups, leds }: { groups: number; leds: number | null }) {
   const counts =
     groups === 0
       ? "no groups yet"
-      : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} LEDs`}`;
+      : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} ${leds === 1 ? "LED" : "LEDs"}`}`;
   return (
     <span className="rd-scenes-context">
       <span className="rd-scenes-counts">{counts}</span>

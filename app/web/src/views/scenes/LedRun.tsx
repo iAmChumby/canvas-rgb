@@ -190,7 +190,7 @@ export function runLabel(name: string, lights: LightView[]): string {
     .filter((l) => shownTimes(l) >= 2)
     .map((l) => `, ${l.label} ${shownWords(l)}`)
     .join("");
-  return `${name}: ${lights.length} ${lights.length === 1 ? "device" : "devices"}, ${leds} LEDs${mirrored}${away > 0 ? `, ${away} not connected` : ""}`;
+  return `${name}: ${lights.length} ${lights.length === 1 ? "device" : "devices"}, ${leds} ${leds === 1 ? "LED" : "LEDs"}${mirrored}${away > 0 ? `, ${away} not connected` : ""}`;
 }
 
 /**
