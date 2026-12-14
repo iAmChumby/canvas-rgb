@@ -74,6 +74,28 @@ describe("the Credits page", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("words a failed credits read for a person and retries it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("offline");
+    }));
+    render(<CreditsView />);
+    expect(await screen.findByText("The credits and licences could not be loaded.")).toBeTruthy();
+    expect(
+      screen.getByText("Try again, or check the installed files and report the issue if it keeps happening."),
+    ).toBeTruthy();
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => DATA })));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByText("Talks to the hardware.")).toBeTruthy());
+  });
+
+  it("says so when the browser refuses to open a credit link", async () => {
+    vi.mocked(openExternal).mockRejectedValueOnce(new Error("no browser"));
+    render(<CreditsView />);
+    const link = await screen.findByRole("link", { name: /OpenRGB/ });
+    fireEvent.click(link);
+    expect(await screen.findByText("The link could not be opened in your browser.")).toBeTruthy();
+  });
+
   it("groups the notices by licence with a count and each package's name, version and source", async () => {
     render(<CreditsView />);
     await waitFor(() => expect(screen.getByText("MIT")).toBeTruthy());

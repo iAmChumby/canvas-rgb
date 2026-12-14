@@ -75,7 +75,7 @@ function cpuRow(): HTMLElement {
 }
 
 const unread = (root: HTMLElement, label: string) =>
-  within(root).queryByRole("group", { name: `${label}: not read from the device` });
+  within(root).queryByText(`${label}: not read from the device`);
 
 describe("a header with no reading", () => {
   it("shows the not-read dash for its RPM and duty, never 0", async () => {
@@ -94,6 +94,8 @@ describe("a header with no reading", () => {
     const panel = screen.getByText("CPU fan", { selector: ".panel-title, h2, h3" }).closest(".panel");
     expect(panel).not.toBeNull();
     expect(unread(panel as HTMLElement, "RPM")).not.toBeNull();
+    // "speed not read" stands in the readout, so no unit follows it ("— speed not read RPM").
+    expect((panel as HTMLElement).querySelector(".rpm-readout .unit")).toBeNull();
   });
 
   it("the bulk bar names it as duty not read, never as tach only", async () => {

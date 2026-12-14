@@ -16,6 +16,13 @@ vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children?: React.ReactNode }) => <a href={href}>{children}</a>,
 }));
 
+// #739: Try again must ask the background service again, not only re-read the cached snapshot.
+const { refreshAll } = vi.hoisted(() => ({ refreshAll: vi.fn(async (): Promise<void> => undefined) }));
+vi.mock("@/lib/store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/store")>()),
+  refreshAll,
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
@@ -27,6 +34,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
+  refreshAll.mockClear();
   patchSnap({ status: null, devices: null, fans: null });
 });
 
@@ -73,7 +81,7 @@ describe("the Help checklist opens on the first status answer", () => {
     expect(fanRow().textContent).toContain(fault.cause);
   });
 
-  it("holds that verdict until Try again, even if a later poll changes the store", () => {
+  it("holds that verdict until Try again, even if a later poll changes the store", async () => {
     act(() => {
       patchSnap({ status: statusWithFault(), devices: [], fans: fansWithFault() });
     });
@@ -85,7 +93,39 @@ describe("the Help checklist opens on the first status answer", () => {
     });
     expect(fanRow().getAttribute("data-verdict")).toBe("Problem");
 
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    });
     expect(fanRow().getAttribute("data-verdict")).toBe("Unknown");
+  });
+});
+
+describe("Try again re-reads from the background service (#739)", () => {
+  it("asks for a fresh read and says when it checked", async () => {
+    render(<DeviceChecklist />);
+    // Nothing claims a check before one happened.
+    expect(screen.queryByText(/Checked at/)).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    });
+    expect(refreshAll).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Checked at/)).toBeTruthy();
+  });
+
+  it("is busy while the re-read is out", async () => {
+    let finish!: () => void;
+    refreshAll.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<DeviceChecklist />);
+    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    expect(screen.getByRole("button", { name: /Try again/ }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => {
+      finish();
+    });
+    expect(screen.getByRole("button", { name: /Try again/ }).getAttribute("aria-busy")).toBeNull();
   });
 });

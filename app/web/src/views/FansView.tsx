@@ -354,7 +354,7 @@ export function FansView() {
                     </span>
                     <span className="fig">
                       {c === null ? (
-                        <UnreadValue label={`${t.label} temperature`} />
+                        <UnreadValue label={`${t.label} temperature`} words="not read" />
                       ) : (
                         <>
                           <AnimatedNumber value={c} decimals={1} /> °C
@@ -555,7 +555,7 @@ function FanRow({
       </td>
       <td className="num-col">
         <span className="rpm-big">
-          {header.rpm === null ? <UnreadValue label="RPM" /> : <AnimatedNumber value={header.rpm} />}
+          {header.rpm === null ? <UnreadValue label="RPM" words="speed not read" /> : <AnimatedNumber value={header.rpm} />}
         </span>
       </td>
       <td>
@@ -666,8 +666,9 @@ function FanCard({
       </span>
       <span className="fan-card-readouts">
         <span className="fan-card-rpm">
-          {header.rpm === null ? <UnreadValue label="RPM" /> : <AnimatedNumber value={header.rpm} />}
-          <span className="unit">RPM</span>
+          {header.rpm === null ? <UnreadValue label="RPM" words="speed not read" /> : <AnimatedNumber value={header.rpm} />}
+          {/* "speed not read" already says what is missing: no unit beside the words. */}
+          {header.rpm !== null && <span className="unit">RPM</span>}
         </span>
         <span className="meter" aria-hidden="true" data-unread={duty === null ? "true" : undefined}>
           {duty !== null && (
@@ -1399,8 +1400,9 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
               route says its own thing in the panel's body instead, so it is not here twice. */}
           {!isUnavailable(header) && <HeaderAvailability header={header} />}
           <span className="rpm-readout">
-            {header.rpm === null ? <UnreadValue label="RPM" /> : <AnimatedNumber value={header.rpm} />}
-            <span className="unit">RPM</span>
+            {header.rpm === null ? <UnreadValue label="RPM" words="speed not read" /> : <AnimatedNumber value={header.rpm} />}
+            {/* "speed not read" already says what is missing: no unit beside the words. */}
+            {header.rpm !== null && <span className="unit">RPM</span>}
           </span>
         </span>
       }

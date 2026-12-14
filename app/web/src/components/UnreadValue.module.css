@@ -1,0 +1,9 @@
+/* The words beside an unread dash (#747): the dash says unknown, the words say what is unknown.
+   They sit in a 20 px readout, so they take the body size and keep the readout's own line. */
+.words {
+  margin-left: var(--s2);
+  font-size: var(--t14);
+  font-weight: 400;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
