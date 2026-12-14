@@ -49,7 +49,7 @@ describe("a light's row on Devices", () => {
     });
     render(<DevicesView />);
     await screen.findAllByTestId("device-card");
-    expect(screen.getAllByText("Not sized").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Size unknown").length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toMatch(/\b0 LEDs\b/);
     expect(document.body.textContent).not.toMatch(/\b0–240\b/);
   });

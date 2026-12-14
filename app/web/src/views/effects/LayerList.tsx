@@ -76,7 +76,7 @@ export function LayerList({
   if (count === 0) {
     return (
       <div className="rd-layers-empty">
-        <p>No layers yet. Pick an effect from the library, or start with a stack.</p>
+        <p>No layers yet. Pick an effect from the library, or start with a stack: a set of effect layers that play together.</p>
       </div>
     );
   }
@@ -165,6 +165,7 @@ export function LayerList({
                     <NameField
                       value={renameText}
                       label={`Rename ${layer.name}`}
+                      commitOnBlur
                       maxLength={40}
                       invalid={renameProblem !== null}
                       describedBy="layer-name-error"
@@ -205,7 +206,7 @@ export function LayerList({
                     onOpenMaskPicker(layer.id, event.currentTarget);
                   }}
                 >
-                  <span className="rd-btn-text">Add mask</span>
+                  <span className="rd-btn-text" data-short="Mask">Add mask</span>
                 </Button>
               )}
               <IconButton

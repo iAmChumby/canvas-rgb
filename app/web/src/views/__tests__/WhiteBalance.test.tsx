@@ -75,7 +75,7 @@ describe("SettingsView warmth (#50)", () => {
 
     const slider = screen.getByRole("slider", { name: "Warmth" });
     expect(slider.getAttribute("aria-valuenow")).toBe("6500");
-    expect(screen.getByText("Off")).toBeTruthy();
+    expect(screen.getByText("Off", { selector: ".unit" })).toBeTruthy();
 
     // One step warmer is impossible at the top, so step down instead.
     fireEvent.keyDown(slider, { key: "ArrowDown" });

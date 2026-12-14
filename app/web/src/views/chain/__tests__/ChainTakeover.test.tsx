@@ -152,7 +152,7 @@ async function finish(): Promise<void> {
   await press("Next");
   await press("Next");
   await press("Next");
-  await press("Yes, save these devices");
+  await press("Save");
 }
 
 describe("the chain takeover", () => {
