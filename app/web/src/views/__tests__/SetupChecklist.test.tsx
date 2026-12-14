@@ -146,6 +146,63 @@ describe("the setup checklist", () => {
     expect(fix).toHaveBeenCalled();
   });
 
+  const conflict = { kind: "signal_rgb" as const, process: true, service: false };
+  const lightsRow = () =>
+    screen.getAllByRole("listitem").find((li) => li.getAttribute("data-row") === "lights")!;
+
+  it("shows Check again on the lights row only while SignalRGB conflicts, instead of Fix", () => {
+    patchSnap({ status: status({ conflicts: [conflict] }) });
+    mount();
+    const aside = panel()!;
+    expect(within(lightsRow()).getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(within(aside).queryByRole("button", { name: "Fix" })).toBeNull();
+    expect(lightsRow().textContent).toContain("SignalRGB has your lights.");
+  });
+
+  it("shows no Check again key when there is no conflict", () => {
+    patchSnap({ status: status({ devices_connected: 0 }) });
+    mount();
+    expect(panel()!.querySelector("[data-row='lights']")?.textContent).not.toContain("Check again");
+    expect(within(panel()!).queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("Check again re-reads the status once, waits honestly, and the row updates when the conflict clears", async () => {
+    patchSnap({ status: status({ conflicts: [conflict] }) });
+    const pending: Array<(s: Status) => void> = [];
+    api.status.mockImplementation(() => new Promise<Status>((resolve) => pending.push(resolve)));
+    mount();
+    const key = within(lightsRow()).getByRole("button", { name: "Check again" });
+    const before = api.status.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(key);
+    });
+    // One fresh read, and the key is pending, not pressable again.
+    expect(api.status.mock.calls.length).toBe(before + 1);
+    expect(key.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(key);
+    expect(api.status.mock.calls.length).toBe(before + 1);
+    // The daemon now answers without the conflict: the row ticks and the key goes.
+    await act(async () => {
+      pending.forEach((resolve) => resolve(status({ conflicts: [] })));
+    });
+    expect(lightsRow().textContent).toContain("3 of 3");
+    expect(within(panel()!).queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("Check again stays, with its text, when the conflict remains after the re-read", async () => {
+    patchSnap({ status: status({ conflicts: [conflict] }) });
+    api.status.mockResolvedValue(status({ conflicts: [conflict] }));
+    mount();
+    const before = api.status.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(within(lightsRow()).getByRole("button", { name: "Check again" }));
+    });
+    expect(api.status.mock.calls.length).toBe(before + 1);
+    const key = within(lightsRow()).getByRole("button", { name: "Check again" });
+    expect(key.getAttribute("aria-busy")).toBeNull();
+    expect(lightsRow().textContent).toContain("SignalRGB has your lights.");
+  });
+
   it("is a pill and a sheet on a phone; Escape and the scrim shut it", () => {
     phone = true;
     patchSnap({ status: status() });

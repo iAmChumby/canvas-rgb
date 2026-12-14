@@ -6,6 +6,7 @@
 // Nothing here reads a clock or the network; the hook does the sending.
 
 import { PART_COLOURS } from "@/views/chain/partColours";
+import { ledWord } from "@/lib/format";
 
 /** One coloured run, by LED index inside the zone (canvas-proto `SetupRun`). */
 export interface Run {
@@ -20,10 +21,10 @@ export interface Run {
  */
 export function evenSplit(len: number, count: number): number[] {
   if (!Number.isInteger(len) || !Number.isInteger(count)) {
-    throw new Error(`a chain of ${len} ${len === 1 ? "LED" : "LEDs"} cannot be split into ${count} parts`);
+    throw new Error(`a chain of ${len} ${ledWord(len)} cannot be split into ${count} parts`);
   }
   if (count < 1) throw new Error("a chain has at least one part");
-  if (count > len) throw new Error(`${count} parts do not fit in ${len} ${len === 1 ? "LED" : "LEDs"}`);
+  if (count > len) throw new Error(`${count} parts do not fit in ${len} ${ledWord(len)}`);
   const base = Math.floor(len / count);
   const remainder = len % count;
   return Array.from({ length: count }, (_, i) => base + (i < remainder ? 1 : 0));

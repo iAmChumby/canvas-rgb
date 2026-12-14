@@ -126,6 +126,11 @@ pub enum RescanMiss {
     Unsettled,
 }
 
+/// The word after a count of LEDs in this file's messages: "1 LED", "2 LEDs" — never "1 LEDs".
+fn led_word(count: usize) -> &'static str {
+    if count == 1 { "LED" } else { "LEDs" }
+}
+
 /// Whether a `rescan()` error means "the hardware could not be asked to look again", and which
 /// kind. `None` is a real failure.
 ///
@@ -793,7 +798,7 @@ impl OpenRgbAdapter {
         let led_count = controller.led_count() as usize;
         if colors.len() != led_count {
             return Err(AdapterError::Protocol(format!(
-                "frame has {} colors but {device} has {led_count} LEDs", colors.len())));
+                "frame has {} colors but {device} has {led_count} {}", colors.len(), led_word(led_count))));
         }
         self.send_leds(controller.addr, colors).await
     }
@@ -1753,7 +1758,7 @@ impl DeviceAdapter for OpenRgbAdapter {
         if led >= info.leds_count {
             return Err(AdapterError::Zone {
                 device: device.clone(), zone,
-                reason: format!("LED {led} is outside the zone's {} LEDs", info.leds_count),
+                reason: format!("LED {led} is outside the zone's {} {}", info.leds_count, led_word(info.leds_count as usize)),
             });
         }
         let total = controller.led_count() as usize;
@@ -2864,5 +2869,13 @@ mod progress_tests {
         assert!(!session.detecting, "a 102 for a replaced session marked the new one as detecting");
         assert_eq!(session.detections_started, 0);
         assert_eq!(session.detection_signals, 0);
+    }
+
+    /// The count word in this file's refusal messages, singular at one LED.
+    #[test]
+    fn led_word_is_singular_for_one_led() {
+        assert_eq!(led_word(1), "LED");
+        assert_eq!(led_word(0), "LEDs");
+        assert_eq!(led_word(2), "LEDs");
     }
 }

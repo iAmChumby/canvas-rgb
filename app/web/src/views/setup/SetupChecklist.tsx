@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, EyeSlash } from "@phosphor-icons/react";
+import { ArrowsClockwise, Check, EyeSlash } from "@phosphor-icons/react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { Button } from "@/components/Button";
 import { notify } from "@/components/Notify";
@@ -44,7 +44,25 @@ export function SetupCount({ rows }: { rows: SetupRow[] }) {
   );
 }
 
-function Row({ row, onTroubleshoot }: { row: SetupRow; onTroubleshoot?: () => void }) {
+function Row({
+  row,
+  onTroubleshoot,
+  signalConflict = false,
+}: {
+  row: SetupRow;
+  onTroubleshoot?: () => void;
+  /** SignalRGB holds the lights: the row's key re-reads the status, as the onboarding card's does. */
+  signalConflict?: boolean;
+}) {
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    try {
+      await refreshStatus();
+    } finally {
+      setChecking(false);
+    }
+  };
   return (
     <li className={s.row} data-row={row.id} data-state={row.state}>
       <Led state={row.state} />
@@ -52,10 +70,25 @@ function Row({ row, onTroubleshoot }: { row: SetupRow; onTroubleshoot?: () => vo
         {row.name}
         <span className="sr-only">: {STATE_WORDS[row.state]}</span>
       </span>
-      {row.id === "lights" && row.state === "todo" && onTroubleshoot && (
-        <Button size="sm" variant="ghost" className={s.rowKey} onClick={onTroubleshoot}>
-          Fix
+      {row.id === "lights" && row.state === "todo" && signalConflict ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className={s.rowKey}
+          icon={<ArrowsClockwise size={14} />}
+          busy={checking}
+          onClick={() => void check()}
+        >
+          Check again
         </Button>
+      ) : (
+        row.id === "lights" &&
+        row.state === "todo" &&
+        onTroubleshoot && (
+          <Button size="sm" variant="ghost" className={s.rowKey} onClick={onTroubleshoot}>
+            Fix
+          </Button>
+        )
       )}
       <span className={s.why}>{row.why}</span>
       <span className={s.value}>{row.value}</span>
@@ -80,6 +113,7 @@ export function SetupChecklist({
 }) {
   const status = useSnap((st) => st.status);
   const rows = useSetupRows();
+  const signalConflict = (status?.conflicts?.length ?? 0) > 0;
   const [busy, setBusy] = useState(false);
   const finished = setupFinished(rows);
   const title = finished ? "Set up." : welcomeBack(status, rows) ? "Welcome back" : "Setup checklist";
@@ -108,7 +142,7 @@ export function SetupChecklist({
       </div>
       <ol className={s.rows}>
         {rows.map((row) => (
-          <Row key={row.id} row={row} onTroubleshoot={onTroubleshoot} />
+          <Row key={row.id} row={row} onTroubleshoot={onTroubleshoot} signalConflict={signalConflict} />
         ))}
       </ol>
       {/* The key row wraps rather than clips in the narrow column, and the last key stays on the

@@ -16,6 +16,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Devices keeps the last LED order and white balance change: Undo, or Ctrl+Z, puts it back, and says so when the light changed somewhere else. (#715)
 - Press F6 or Shift+F6 to move between the pages rail, the effect gallery and the inspector, and Tab's first stop is now a Skip to workspace link. (#723)
 - Press F6 or Shift+F6 on the Scenes page to move between the pages rail, the scene strip, the groups and the open group sheet. (#723)
+- The setup checklist's lights row offers Check again while SignalRGB holds the lights, and ticks when the re-read clears it. (#717)
 
 ### Changed
 - Making a group is now one page: pick devices (several at once), the name comes prefilled, the effect playing now is preselected, and nothing is created until Create group; Cancel leaves the scene untouched. (#751)

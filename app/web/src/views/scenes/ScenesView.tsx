@@ -14,6 +14,7 @@ import { NameField } from "@/components/NameField";
 import { Popover } from "@/components/Popover";
 import { PageActions, PageTitle, useBarFlag, useContextInBody } from "@/shell/PageHeader";
 import { effectMissing, effectNameOf } from "@/lib/status";
+import { ledWord } from "@/lib/format";
 import { getSnap, retryScenes, useSnap } from "@/lib/store";
 import { NewGroup } from "@/views/scenes/NewGroup";
 import { GroupRow, UnassignedRow, type LightsState } from "@/views/scenes/GroupRow";
@@ -67,7 +68,7 @@ function SceneLine({ groups, leds }: { groups: number; leds: number | null }) {
   const counts =
     groups === 0
       ? "no groups yet"
-      : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} ${leds === 1 ? "LED" : "LEDs"}`}`;
+      : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} ${ledWord(leds)}`}`;
   return (
     <span className="rd-scenes-context">
       <span className="rd-scenes-counts">{counts}</span>
