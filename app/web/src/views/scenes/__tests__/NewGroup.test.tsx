@@ -170,6 +170,25 @@ describe("the one-page New group (#751)", () => {
     expect(use.calls.edit).toBeUndefined();
   });
 
+  it("the refusal stands at the top of the Devices section, where the focus lands (#751 round 2)", () => {
+    const { onCreateGroup } = mount();
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    const devices = screen.getByRole("region", { name: "Devices" });
+    const alert = within(devices).getByRole("alert");
+    expect(alert.textContent).toBe("Choose at least one device");
+    expect(screen.getByTestId("new-group-devices")).toBe(document.activeElement);
+    expect(onCreateGroup).not.toHaveBeenCalled();
+    // The summary line still says what Create will do.
+    expect(screen.getByText(/starts playing Aurora on Create/)).toBeTruthy();
+  });
+
+  it("the page opens without focusing the name field, so nothing scrolls to it (#751 round 2)", () => {
+    mount();
+    const field = screen.getByRole("textbox", { name: "Group name" }) as HTMLInputElement;
+    expect(document.activeElement).not.toBe(field);
+    expect(field.selectionStart).toBe(field.selectionEnd);
+  });
+
   it("a name left blank falls back to the prefilled Group N", async () => {
     const { onCreateGroup } = mount();
     fireEvent.click(row(DEMO_LIGHTS[0]?.light.id ?? ""));

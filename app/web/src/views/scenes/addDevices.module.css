@@ -70,12 +70,19 @@
 }
 
 /* The confirm row under an existing group's picker: the live count, then Cancel and the
-   primary key that adds every picked device in one change (#751). */
+   primary key that adds every picked device in one change (#751). It sticks to the foot of
+   the sheet's scroll pane, as the New group page's action row does (#751 round 2), on the
+   sheet's own surface under a plain top edge. */
 .footer {
+  position: sticky;
+  bottom: 0;
   display: flex;
   align-items: center;
   gap: var(--s2);
   margin-top: var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line-2);
+  background: var(--panel);
 }
 
 .count {

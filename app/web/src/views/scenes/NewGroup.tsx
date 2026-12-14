@@ -8,8 +8,10 @@
 // devices, typing a name and choosing an effect all stay on this page until it is pressed.
 // Cancel, the sheet's Close and Escape therefore leave nothing half-made behind them.
 //
-// Create stays enabled: with no device picked it answers "Choose at least one device" and
-// moves the focus to the list, and the scene is untouched.
+// Create stays enabled: with no device picked it answers "Choose at least one device" at the
+// top of the Devices section and moves the focus to the list beside it, and the scene is
+// untouched. The name field does not take the focus on open: it sits below the devices, and
+// focusing it scrolled the page away from the list that comes first (#751 round 2).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DotsNine, Moon } from "@phosphor-icons/react";
@@ -79,6 +81,8 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
 
   const toggleLight = useCallback((id: string) => {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+    // A pick answers the refusal: it has said what was missing, and it is no longer missing.
+    setError("");
   }, []);
 
   /**
@@ -146,13 +150,20 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   return (
     <div className={n.page} data-testid="new-group-page">
       <section className={n.section} aria-label="Devices">
-        <div className={n.sectionHead}>
-          <h3 className={s.pickerHeading}>Which devices go in it?</h3>
-          <span className={n.count} aria-live="polite">
-            {selected.length} selected
-          </span>
-        </div>
+        {/* The refusal stands where the focus lands (#751 round 2): at the head of the list it
+            sends the owner to, inside the piece that takes the focus, so both are in view. */}
         <div className={n.listFocus} ref={listRef} tabIndex={-1} data-testid="new-group-devices">
+          {error && (
+            <p className={n.refusal} role="alert">
+              {error}
+            </p>
+          )}
+          <div className={n.sectionHead}>
+            <h3 className={s.pickerHeading}>Which devices go in it?</h3>
+            <span className={n.count} aria-live="polite">
+              {selected.length} selected
+            </span>
+          </div>
           <AddDevices
             groupId="new"
             lights={lights}
@@ -171,6 +182,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
           label="The name of this group"
           caption="Group name"
           placeholder="Group name"
+          autoFocus={false}
           onChange={(v) => {
             setName(v);
             if (error) setError("");
@@ -253,9 +265,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       </section>
 
       <div className={n.actions}>
-        <p className={n.summary} data-error={error ? "true" : undefined} role={error ? "alert" : undefined}>
-          {error || summary}
-        </p>
+        <p className={n.summary}>{summary}</p>
         <div className={n.buttons}>
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
