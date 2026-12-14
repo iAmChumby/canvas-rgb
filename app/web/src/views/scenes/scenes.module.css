@@ -148,6 +148,14 @@
   color: var(--ink);
 }
 
+/* The key's grip (#742): the drag's handle, at rest, in the key's own muted ink. A key that is
+   playing keeps its label's colour, so the grip is a shade quieter there. */
+.strip button.sceneKey .sceneGrip {
+  flex: none;
+  color: var(--mute);
+  opacity: 0.8;
+}
+
 /* The "+" key is pinned to the strip's right edge: when the scene keys outrun the window they slide
    behind it, so the key that makes a scene is always on screen. The gap to its left is its own
    padding, over the page's colour, so keys do not show through beside it. */
@@ -1057,6 +1065,14 @@
   flex-direction: column;
   gap: var(--s1);
   min-width: 0;
+}
+
+/* The picker's own control, above the list (#723): the first thing the keyboard reaches. */
+.pickerTools {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
 }
 
 .pickerHeading {

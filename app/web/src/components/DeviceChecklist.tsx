@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowClockwise, Check, Question, Warning } from "@phosphor-icons/react";
 import { Button, ButtonLink } from "@/components/Button";
 import { Panel } from "@/components/Panel";
-import { getSnap, useSnap } from "@/lib/store";
+import { getSnap, refreshAll, useSnap } from "@/lib/store";
 import { SUPPORTED_DEVICES } from "@/lib/supportedDevices";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { FansStatus } from "@/proto/FansStatus";
@@ -72,7 +72,21 @@ export function DeviceChecklist() {
     devices: liveDevices,
     fans: liveFans,
   };
-  const run = useCallback(() => setSeen(snapshot()), []);
+  const [checking, setChecking] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
+
+  // A press re-reads from the background service first: the cached snapshot alone can be a
+  // few seconds old, so the rows would repaint unchanged and the press would look dead.
+  const run = useCallback(async () => {
+    setChecking(true);
+    try {
+      await refreshAll();
+    } finally {
+      setSeen(snapshot());
+      setCheckedAt(Date.now());
+      setChecking(false);
+    }
+  }, []);
 
   const rows: Row[] = [];
   const openrgb = status?.openrgb ?? null;
@@ -141,8 +155,8 @@ export function DeviceChecklist() {
         ? {
             label: "Fan chip and PawnIO",
             verdict: "Unknown",
-            words: "The fan service has not said whether it checked the chip.",
-            next: "Try again once the fan service answers.",
+            words: "The service has not said whether it checked the chip.",
+            next: "Try again once the service answers.",
           }
         : {
             label: "Fan chip and PawnIO",
@@ -217,9 +231,12 @@ export function DeviceChecklist() {
         ))}
       </ol>
       <div className="help-check-actions">
-        <Button size="sm" icon={<ArrowClockwise size={14} />} onClick={run}>
+        <Button size="sm" icon={<ArrowClockwise size={14} />} busy={checking} onClick={() => void run()}>
           Try again
         </Button>
+        <span className="mute" aria-live="polite">
+          {checkedAt === null ? "" : `Checked at ${new Date(checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+        </span>
       </div>
     </Panel>
   );

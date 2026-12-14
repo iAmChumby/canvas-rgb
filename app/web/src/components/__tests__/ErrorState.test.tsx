@@ -56,9 +56,12 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
-  it("offers no logs key outside the tray", () => {
+  it("keeps the logs key's name outside the tray and says why it is disabled", () => {
     render(<ErrorState error={refusal} />);
-    expect((screen.getByRole("button", { name: "Tray app only" }) as HTMLButtonElement).disabled).toBe(true);
+    const logs = screen.getByRole("button", { name: "Open logs folder" }) as HTMLButtonElement;
+    expect(logs.disabled).toBe(true);
+    expect(logs.getAttribute("title")).toBe("Tray app only");
+    expect(screen.getByText("Tray app only")).toBeTruthy();
   });
 });
 

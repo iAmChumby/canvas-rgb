@@ -355,10 +355,10 @@ describe("the Scenes page", () => {
     expect(use.calls.reorderScenes).toEqual([[["focus", "gaming", "evening"]]]);
   });
 
-  it("the arrow keys on a scene key put the scenes in another order", () => {
+  it("Ctrl+Arrow on a scene key puts the scenes in another order", () => {
     const use = fake();
     mount(use);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Evening" }), { key: "ArrowLeft" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Evening" }), { key: "ArrowLeft", ctrlKey: true });
     expect(use.calls.reorderScenes).toEqual([[["gaming", "evening", "focus"], { coalesce: true }]]);
   });
 
