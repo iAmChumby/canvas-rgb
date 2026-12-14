@@ -233,14 +233,17 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
           const fit = fits.get(id);
           return (
             <li className={s.member} key={id} data-member={id} data-held={held === id ? "true" : undefined}>
-              <Tooltip label={`Move ${name}: drag, or press the arrow keys`} holdOnPress>
+              <Tooltip label={`Move ${name}: drag, or press Ctrl+↑/↓`} holdOnPress>
                 <button
                   type="button"
                   className={`${s.grip} ${s.handle}`}
                   aria-label={`Move ${name}`}
                   onPointerDown={(event) => onGripDown(id, event)}
                   onKeyDown={(event) => {
+                    // Ctrl+Arrow moves the device one place, as on the group grip (#723); a bare
+                    // arrow moves nothing, so looking around the list never reorders it.
                     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
                     event.preventDefault();
                     moveOne(id, event.key === "ArrowUp" ? -1 : 1);
                   }}
@@ -266,7 +269,7 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
                   </span>
                 )}
               </span>
-              {/* The order without a drag (#724): the same move as the grip's arrow keys, as one
+              {/* The order without a drag (#724): the same move as the grip's Ctrl+Arrow, as one
                   press, for a finger or a pointer that does not drag. */}
               <span className={s.memberKeys}>
                 <IconButton

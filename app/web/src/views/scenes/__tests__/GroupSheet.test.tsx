@@ -600,7 +600,7 @@ describe("the open group", () => {
       expect(screen.queryByRole("radiogroup", { name: SHAPE_LABEL })).toBeNull();
     });
 
-    it("the members reorder from the keyboard, and the run follows that order", async () => {
+    it("the members reorder with Ctrl+Arrow, not a bare arrow, and the run follows that order", async () => {
       serve(patternAnswer([]));
       open("g-one");
       await screen.findByRole("radiogroup", { name: SHAPE_LABEL });
@@ -609,7 +609,11 @@ describe("the open group", () => {
         [...document.querySelectorAll<HTMLElement>("[data-member]")].map(
           (row) => row.querySelector("button") as HTMLElement,
         );
+      // A bare arrow moves nothing (#723): looking around the list never reorders it.
       fireEvent.keyDown(grips()[0] as HTMLElement, { key: "ArrowDown" });
+      fireEvent.keyDown(grips()[0] as HTMLElement, { key: "ArrowUp" });
+      expect(api.scenes.put).not.toHaveBeenCalled();
+      fireEvent.keyDown(grips()[0] as HTMLElement, { key: "ArrowDown", ctrlKey: true });
       await waitFor(() => expect(api.scenes.put).toHaveBeenCalled());
       const body = api.scenes.put.mock.calls.at(-1)?.[1] as { scene: Scene };
       expect(body.scene.groups.find((g) => g.id === "g-one")?.members).toEqual([
