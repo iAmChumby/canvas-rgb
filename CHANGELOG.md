@@ -9,6 +9,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Fixed
 
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
+- Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
 
 ## [0.21.3] - 2026-12-13
 
