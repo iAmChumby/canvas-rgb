@@ -75,14 +75,26 @@
    sheet's own surface under a plain top edge. */
 .footer {
   position: sticky;
-  bottom: 0;
+  /* To the pane's own bottom edge, as the New group action row (#751 round 3): bottom: 0
+     sticks to the scroll pane's content edge and leaves its padding uncovered. The negative
+     offset reaches that padding; the negative inline margins reach the side padding too. */
+  bottom: calc(-1 * var(--s4));
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--s2);
-  margin-top: var(--s3);
-  padding-top: var(--s3);
+  margin: var(--s3) calc(-1 * var(--s4)) 0;
+  padding: var(--s3) var(--s4) var(--s4);
   border-top: 1px solid var(--line-2);
   background: var(--panel);
+}
+
+@media (max-width: 720px) {
+  .footer {
+    bottom: calc(-1 * var(--s3));
+    margin: var(--s3) calc(-1 * var(--s3)) 0;
+    padding: var(--s3) var(--s3) var(--s3);
+  }
 }
 
 .count {

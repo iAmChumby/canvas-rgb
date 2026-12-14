@@ -74,13 +74,27 @@
    behind it, under a plain top edge: flat, no glass, no shadow. */
 .actions {
   position: sticky;
-  bottom: 0;
+  /* To the pane's own bottom edge (#751 round 3): bottom: 0 sticks to the scroll pane's
+     content edge, leaving its 16px bottom padding (12px on a phone) uncovered for rows to
+     show through. The negative offset reaches that padding; the negative inline margins
+     reach the pane's side padding too, so the surface covers edge to edge. */
+  bottom: calc(-1 * var(--s4));
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: var(--s2);
-  padding-top: var(--s3);
+  margin: 0 calc(-1 * var(--s4));
+  padding: var(--s3) var(--s4) var(--s4);
   border-top: 1px solid var(--line-2);
   background: var(--panel);
+}
+
+@media (max-width: 720px) {
+  .actions {
+    bottom: calc(-1 * var(--s3));
+    margin: 0 calc(-1 * var(--s3));
+    padding: var(--s3) var(--s3) var(--s3);
+  }
 }
 
 .buttons {

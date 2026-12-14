@@ -182,6 +182,15 @@ describe("the one-page New group (#751)", () => {
     expect(screen.getByText(/starts playing Aurora on Create/)).toBeTruthy();
   });
 
+  it("the alert is still in the document after the focus move it asks for (#751 round 3)", async () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    // The focus move runs after the refusal renders, and the refusal survives it.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("new-group-devices")));
+    expect(screen.getByRole("alert").textContent).toBe("Choose at least one device");
+    expect(screen.getByTestId("new-group-devices").contains(screen.getByRole("alert"))).toBe(true);
+  });
+
   it("the page opens without focusing the name field, so nothing scrolls to it (#751 round 2)", () => {
     mount();
     const field = screen.getByRole("textbox", { name: "Group name" }) as HTMLInputElement;

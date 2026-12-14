@@ -64,6 +64,8 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   const [chosenEffect, setChosenEffect] = useState<string | null>(null);
   /** Why Create refused, in a reserved line: "" while Create has nothing to say. */
   const [error, setError] = useState("");
+  /** How many times Create has refused: the focus move keys off this, not the words alone. */
+  const [refusals, setRefusals] = useState(0);
   /** Create is reading the chosen effect's starting values. */
   const [busy, setBusy] = useState(false);
   /** The device list's landing place, for the refusal's focus move. */
@@ -131,11 +133,20 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       ? `${shownName} · ${countWords} · plays nothing`
       : `${shownName} · ${countWords} · starts playing ${effectName} on Create`;
 
+  /**
+   * The refusal's focus move, after the refusal renders (#751 round 3). Focusing in the click
+   * handler scrolled the list's then-top into view before React inserted the refusal above it,
+   * which left the refusal itself just above the visible pane, unseen.
+   */
+  useEffect(() => {
+    if (error) listRef.current?.focus();
+  }, [error, refusals]);
+
   /** Create: the one key that writes. No device picked answers in words and focuses the list. */
   const create = useCallback(async () => {
     if (selected.length === 0) {
       setError("Choose at least one device");
-      listRef.current?.focus();
+      setRefusals((n) => n + 1);
       return;
     }
     setError("");
