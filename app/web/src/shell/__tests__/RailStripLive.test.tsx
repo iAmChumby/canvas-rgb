@@ -331,6 +331,15 @@ describe("the deck with groups playing different effects", () => {
     expect(screen.queryByRole("button", { name: /^(Pause|Resume)$/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Next effect" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Previous effect" })).toBeTruthy();
+    // The row is the pair alone (#756 follow-up): exactly the two step keys, each filling
+    // its half of the row, and no empty placeholder where Pause was.
+    const transport = document.querySelector(".rail-deck-transport") as HTMLElement;
+    expect(transport.children).toHaveLength(2);
+    expect(Array.from(transport.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Previous effect",
+      "Next effect",
+    ]);
+    for (const child of Array.from(transport.children)) expect(child.querySelector("button")).toBeTruthy();
   });
 
   it("keeps the effect steps when every group plays the same effect", () => {

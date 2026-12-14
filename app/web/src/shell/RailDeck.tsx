@@ -13,6 +13,7 @@ import { getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, useS
 import type { FansStatus } from "@/proto/FansStatus";
 import { RailStrip } from "@/shell/RailStrip";
 import { RunningPresetName } from "@/shell/RunningPresetName";
+import styles from "@/shell/RailDeck.module.css";
 
 /**
  * The deck: what the lights are doing, and what the machine is doing.
@@ -202,8 +203,10 @@ function LightsPanel({
         )}
       </div>
 
-      <div className="rail-deck-transport">
+      {/* The two step keys share the row as a pair (#756 follow-up): no Pause-shaped gap. */}
+      <div className={`rail-deck-transport ${styles.transport}`}>
         <IconButton
+          className={styles.step}
           label={resting ? `Previous effect is unavailable: ${resting}` : "Previous effect"}
           icon={<SkipBack size={16} />}
           disabled={!hasEffects || mixed || nonePlays}
@@ -211,6 +214,7 @@ function LightsPanel({
         />
         {/* The one Pause/Resume key is the top bar's (#756): this row keeps the effect steps. */}
         <IconButton
+          className={styles.step}
           label={resting ? `Next effect is unavailable: ${resting}` : "Next effect"}
           icon={<SkipForward size={16} />}
           disabled={!hasEffects || mixed || nonePlays}
