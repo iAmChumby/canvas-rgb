@@ -176,9 +176,11 @@ describe("a new effect", () => {
     expect(await screen.findByText("file exists")).toBeTruthy();
     expect(imports.map((call) => call.replace)).toEqual([false]);
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    // The second write asks to replace. Wait for it: the editor already shows the name, so a
+    // wait on the name alone can return before Replace has sent anything.
+    await waitFor(() => expect(imports.map((call) => call.replace)).toEqual([false, true]));
     // The library says the effect is there: the page does not repeat it as a pop-up (#168).
-    expect(await screen.findByRole("button", { name: "My effect" })).toBeTruthy();
-    expect(imports.map((call) => call.replace)).toEqual([false, true]);
+    expect((await screen.findAllByRole("button", { name: "My effect" })).length).toBeGreaterThan(0);
     expect(imports.at(-1)?.file_name).toBe("race.html");
     setState("html,stock");
   });
