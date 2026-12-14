@@ -87,6 +87,8 @@ describe("a search that matches nothing", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Clear the search and filters" }));
     expect(search().value).toBe("");
+    // The key that was pressed is gone: the keyboard lands in the search field, not on the page.
+    expect(document.activeElement).toBe(search());
     await waitFor(() =>
       expect(view.container.querySelectorAll(".effect-card-open").length).toBeGreaterThan(1),
     );
@@ -109,6 +111,7 @@ describe("the search field", () => {
     expect(search().value).toBe("solid");
     fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
     expect(search().value).toBe("");
+    expect(document.activeElement).toBe(search());
 
     fireEvent.change(search(), { target: { value: "rain" } });
     fireEvent.keyDown(search(), { key: "Escape" });

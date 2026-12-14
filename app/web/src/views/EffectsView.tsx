@@ -733,8 +733,15 @@ export function EffectsView() {
   ]
     .filter(Boolean)
     .join(" ");
-  const clearFilters = () => {
+  // A clear key disappears once it has done its job: the keyboard goes to the search field
+  // instead of falling to the page.
+  const searchRef = useRef<HTMLInputElement>(null);
+  const clearQuery = () => {
     setQuery("");
+    searchRef.current?.focus();
+  };
+  const clearFilters = () => {
+    clearQuery();
     setCategories([]);
     setFilter("all");
   };
@@ -1595,6 +1602,7 @@ export function EffectsView() {
         <span className="effect-search">
           <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
           <input
+            ref={searchRef}
             className={styles.searchInput}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -1614,7 +1622,7 @@ export function EffectsView() {
                 size="sm"
                 label="Clear the search"
                 icon={<X size={14} aria-hidden="true" />}
-                onClick={() => setQuery("")}
+                onClick={clearQuery}
               />
             </span>
           )}
