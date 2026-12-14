@@ -18,6 +18,9 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Press F6 or Shift+F6 on the Scenes page to move between the pages rail, the scene strip, the groups and the open group sheet. (#723)
 
 ### Changed
+- Making a group is now one page: pick devices (several at once), the name comes prefilled, the effect playing now is preselected, and nothing is created until Create group; Cancel leaves the scene untouched. (#751)
+- Adding devices to a group now picks several at once with a count, then one "Add N devices" key; unassigned devices are listed first. (#751)
+- The "+" key in the scene strip now makes a new empty scene, as its name says; duplicating the playing scene is still in the scene menu. (#751)
 
 - The pattern editor's exit key says Close, the same word the effect editor uses. (#731)
 - The Next key in the scene group sheet sits at the sheet's right edge. (#749)

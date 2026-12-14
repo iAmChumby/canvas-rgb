@@ -1,0 +1,104 @@
+/* The one-page New group (#751, settled design T5): devices, then the name, then what it
+   plays, then the summary and the keys. Nothing is written before Create, so the page is a
+   form over the sheet's own scroll pane; the rows and tiles are the app's existing ones. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+/* The live count of picked devices (#751): it keeps the room of its longest words, so the
+   heading beside it never moves as picks change. */
+.count {
+  flex: none;
+  min-width: 9ch;
+  color: var(--mute);
+  font-size: var(--t14);
+  text-align: right;
+}
+
+/* The list the Create key's refusal moves focus to: the landing place, not a control. It
+   holds the refusal line and the heading too, so the focus brings all three into view. */
+.listFocus {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.listFocus:focus {
+  outline: none;
+}
+
+/* The refusal: printed at the head of the Devices section, in the error ink (#751 round 2). */
+.refusal {
+  margin: 0;
+  color: var(--error-ink);
+  font-size: var(--t14);
+  line-height: 1.3;
+}
+
+/* The summary line: what Create will do, in the words the owner chose. Two lines are reserved
+   and the rest is cut, so the line never grows the page when a name or an effect changes. */
+.summary {
+  display: -webkit-box;
+  min-height: 2.6em;
+  margin: 0;
+  overflow: hidden;
+  color: var(--dim);
+  font-size: var(--t14);
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Cancel beside Create, at the sheet's right edge where a dialog's commit row belongs. It
+   sticks to the foot of the sheet's scroll pane (#751 round 2): the effect list is long, and
+   the keys that end the page must not wait at the bottom of it. The sheet's own surface fills
+   behind it, under a plain top edge: flat, no glass, no shadow. */
+.actions {
+  position: sticky;
+  /* To the pane's own bottom edge (#751 round 3): bottom: 0 sticks to the scroll pane's
+     content edge, leaving its 16px bottom padding (12px on a phone) uncovered for rows to
+     show through. The negative offset reaches that padding; the negative inline margins
+     reach the pane's side padding too, so the surface covers edge to edge. */
+  bottom: calc(-1 * var(--s4));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: 0 calc(-1 * var(--s4));
+  padding: var(--s3) var(--s4) var(--s4);
+  border-top: 1px solid var(--line-2);
+  background: var(--panel);
+}
+
+@media (max-width: 720px) {
+  .actions {
+    bottom: calc(-1 * var(--s3));
+    margin: 0 calc(-1 * var(--s3));
+    padding: var(--s3) var(--s3) var(--s3);
+  }
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+}

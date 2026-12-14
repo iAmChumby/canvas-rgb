@@ -130,7 +130,7 @@ describe("the devices you can add", () => {
     return el;
   };
 
-  it("adding a light that is in another group removes it there", () => {
+  it("adding a light that is in another group removes it there, once the picks are confirmed (#751)", () => {
     const use = fake();
     render(
       <AddDevices
@@ -142,7 +142,11 @@ describe("the devices you can add", () => {
     );
     const pick = row(FIRST?.light.id ?? "");
     expect(within(pick).getByText("In Two devices")).toBeTruthy();
+    // A pick only chooses: nothing is written until the confirm key is pressed (#751 F2).
     fireEvent.click(pick);
+    expect(use.calls.edit).toBeUndefined();
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 device" }));
     const edits = use.calls.edit ?? [];
     expect(edits).toHaveLength(1);
     const [draft] = edits[0] as [Scene];
@@ -318,6 +322,8 @@ describe("the devices you can add", () => {
       />,
     );
     fireEvent.click(row(FOURTH?.light.id ?? ""));
+    expect(use.calls.edit).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 device" }));
     const edits = use.calls.edit ?? [];
     expect(edits).toHaveLength(1);
     const [draft] = edits[0] as [Scene];
@@ -328,5 +334,110 @@ describe("the devices you can add", () => {
     expect(three).toBeUndefined();
     // The page says which group went, so the Undo can bring it back.
     expect(emptied).toHaveBeenCalledWith(["Another one"]);
+  });
+
+  it("several picks go in together in one change, with a live count and nothing written before the confirm (#751)", () => {
+    const use = fake();
+    const emptied = vi.fn();
+    render(
+      <AddDevices
+        groupId="g-two"
+        lights={clone(DEMO_LIGHTS)}
+        use={use}
+        onClose={() => {}}
+        onEmptied={emptied}
+      />,
+    );
+    fireEvent.click(row(FIRST?.light.id ?? ""));
+    fireEvent.click(row(FOURTH?.light.id ?? ""));
+    // The count says what is picked, and the scene is untouched until the confirm.
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    expect(use.calls.edit).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Add 2 devices" }));
+    const edits = use.calls.edit ?? [];
+    expect(edits).toHaveLength(1);
+    const [draft] = edits[0] as [Scene];
+    const two = draft.groups.find((g) => g.id === "g-two");
+    expect(two?.members).toContain(FIRST?.light.id);
+    expect(two?.members).toContain(FOURTH?.light.id);
+    expect(emptied).toHaveBeenCalledWith(["Another one"]);
+  });
+
+  it("a row reads as a choice at rest: it says Add or Move here, and Added once picked (#751)", () => {
+    const use = fake();
+    const freeLight: LightView = {
+      light: {
+        id: "openrgb:free-strip#z0",
+        device_id: "openrgb:free-strip",
+        zone_index: 0,
+        arrangement: "strip",
+        reversed: false,
+      },
+      led_count: 12,
+      connected: true,
+      label: "Free strip",
+    };
+    render(
+      <AddDevices
+        groupId="g-two"
+        lights={[...clone(DEMO_LIGHTS), freeLight]}
+        use={use}
+        onClose={() => {}}
+      />,
+    );
+    const grouped = row(FIRST?.light.id ?? "");
+    expect(within(grouped).getByText("Move here")).toBeTruthy();
+    expect(grouped.getAttribute("aria-pressed")).toBe("false");
+    const free = row(freeLight.light.id);
+    expect(within(free).getByText("Add")).toBeTruthy();
+    fireEvent.click(grouped);
+    expect(grouped.getAttribute("aria-pressed")).toBe("true");
+    expect(within(grouped).getByText("Added")).toBeTruthy();
+    // Pressing again unpicks it.
+    fireEvent.click(grouped);
+    expect(grouped.getAttribute("aria-pressed")).toBe("false");
+    expect(within(grouped).getByText("Move here")).toBeTruthy();
+  });
+
+  it("a picked light that leaves the lights list is unpicked here too (#751 round 4)", () => {
+    const use = fake();
+    const view = render(
+      <AddDevices
+        groupId="g-two"
+        lights={clone(DEMO_LIGHTS)}
+        use={use}
+        onClose={() => {}}
+      />,
+    );
+    fireEvent.click(row(FIRST?.light.id ?? ""));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    view.rerender(
+      <AddDevices
+        groupId="g-two"
+        lights={clone(DEMO_LIGHTS).filter((l) => l.light.id !== FIRST?.light.id)}
+        use={use}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText("No devices selected")).toBeTruthy();
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect((screen.getByRole("button", { name: "Add 0 devices" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("unassigned devices come before devices in other groups, and this group last (#751)", () => {
+    const use = fake();
+    render(
+      <AddDevices
+        groupId="g-two"
+        lights={clone(DEMO_LIGHTS)}
+        use={use}
+        onClose={() => {}}
+      />,
+    );
+    const [free, others, mine] = ["Unassigned devices", "In other groups", "In this group"].map((name) =>
+      screen.getByRole("heading", { name }),
+    );
+    expect(free!.compareDocumentPosition(others as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(others!.compareDocumentPosition(mine as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
