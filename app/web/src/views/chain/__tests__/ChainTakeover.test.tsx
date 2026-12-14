@@ -152,7 +152,7 @@ async function finish(): Promise<void> {
   await press("Next");
   await press("Next");
   await press("Next");
-  await press("Yes, save these devices");
+  await press("Save");
 }
 
 describe("the chain takeover", () => {
@@ -263,7 +263,7 @@ describe("the chain takeover", () => {
       chains: [chain(1, "JARGB 1", "set_up", [part(1, "Fan 1", 120, 0, "fan")], 120), second],
     });
     await finish();
-    await press("Done");
+    await press("Close");
     await flush();
 
     expect(screen.getByText(/MSI MYSTIC LIGHT · JARGB 2/)).toBeTruthy();
@@ -280,7 +280,7 @@ describe("the chain takeover", () => {
       chains: [chain(1, "JARGB 1", "set_up", [part(1, "Fan 1", 120, 0, "fan")], 120), second],
     });
     await finish();
-    await press("Done");
+    await press("Close");
     await flush();
 
     expect(screen.getByText("Next: JARGB 2.")).toBeTruthy();
@@ -319,7 +319,7 @@ describe("the chain takeover", () => {
       chains: [chain(1, "JARGB 1", "empty"), chain(2, "JARGB 2", "set_up", [part(1, "Fan 1", 120, 0, "fan")], 120)],
     });
     await finish();
-    await press("Done");
+    await press("Close");
     await flush();
 
     expect(screen.queryByRole("dialog", SETUP)).toBeNull();

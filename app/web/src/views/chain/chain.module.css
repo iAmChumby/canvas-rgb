@@ -1,14 +1,13 @@
 /*
  * The header setup flow: one instrument. A printed bar names the header; a row of labelled steps
  * says how far along the owner is; the reason the flow exists sits in a recess under it; one stage
- * of fixed height holds the screen; the foot has three slots (Back, Later, the primary key) that
- * keep their boxes on every screen, whether a key is in them or not. Every colour is a token
- * except the devices' own colours, which come from PART_COLOURS because they are the colours the
- * LEDs show.
+ * of fixed height holds the screen; the foot keeps its slots (Later and the primary key) on every
+ * screen, and Back stays in the bar's upper-left. Every colour is a token except the devices' own
+ * colours, which come from PART_COLOURS because they are the colours the LEDs show.
  *
  * Wide (a card of 560 px or more): a device row is one line, colour, name, what it is, its LEDs.
- * Narrow: two lines, the kind under the name, and the foot stacks the primary key above the other
- * two. The card is its own size container, so the window never decides what is inside it.
+ * Narrow: two lines, the kind under the name, and the foot stays one row. The card is its own size
+ * container, so the window never decides what is inside it.
  */
 
 .root {
@@ -46,6 +45,15 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+/* Back's slot keeps its width on every screen, so the header's name does not move when it
+   appears (PW46: Back is always in the upper-left, never in the commit footer). */
+.barBack {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 84px;
 }
 
 .kicker {
@@ -97,24 +105,55 @@
   color: var(--dim);
 }
 
+/* The current step is heavier as well as brighter: weight carries the state when colour cannot (ST-4). */
 .stepLabel[data-now="true"] {
   color: var(--ink);
+  font-weight: 600;
+}
+
+/* A step a mirror does not need keeps its place in the count (PW45); it reads as set aside. */
+.stepLabel[data-skip="true"] {
+  color: var(--mute);
+}
+
+.stepSkipWord {
+  font-size: var(--t14);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .stepDot {
+  flex: none;
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--led-off);
-  transition: background-color var(--dur) var(--ease);
+  transition:
+    background-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
 }
 
 .stepLabel[data-on="true"] .stepDot {
   background: color-mix(in srgb, var(--live) 45%, var(--led-off));
 }
 
+/* A ring around the current dot: a shape, not only a brightness. */
 .stepLabel[data-now="true"] .stepDot {
   background: var(--live);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--live) 32%, transparent);
+}
+
+.stepLabel[data-skip="true"] .stepDot {
+  border: 1px solid var(--led-off);
+  background: transparent;
+  box-shadow: none;
+}
+
+/* A finished step shows a check instead of its dot. */
+.stepCheck {
+  flex: none;
+  color: var(--live);
 }
 
 /* ---------- why the flow exists: a line in the case ---------- */
@@ -251,6 +290,13 @@
 .countWord {
   color: var(--dim);
   font-size: var(--t15);
+}
+
+/* The exact entry sits at the far end of the reading line, away from the big count it repeats. */
+.lengthEntry {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
 }
 
 /* The cap is 14 x 24; the slot answers the pointer over its whole height, which is the hit area.
@@ -557,21 +603,17 @@
   text-wrap: balance;
 }
 
-/* ---------- the foot: three slots whose boxes never change ---------- */
+/* ---------- the foot: Later and the primary key, right-aligned ---------- */
 
 .foot {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) 96px 232px;
-  grid-template-areas: "back . later primary";
+  grid-template-columns: minmax(0, 1fr) 96px 232px;
+  grid-template-areas: ". later primary";
   grid-template-rows: var(--control-h);
   align-items: center;
   gap: var(--s2);
   padding: var(--s3) var(--s5);
   border-top: 1px solid var(--line);
-}
-
-.footBack {
-  grid-area: back;
 }
 
 .footLater {
@@ -582,7 +624,6 @@
   grid-area: primary;
 }
 
-.footBack > :global(.btn),
 .footLater > :global(.btn),
 .footPrimary > :global(.btn) {
   width: 100%;
@@ -613,10 +654,8 @@
 
   .foot {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas:
-      "primary primary"
-      "back later";
-    grid-template-rows: var(--control-h) var(--control-h);
+    grid-template-areas: "later primary";
+    grid-template-rows: var(--control-h);
     padding: var(--s3) var(--s4);
   }
 

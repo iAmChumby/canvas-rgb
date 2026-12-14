@@ -233,13 +233,11 @@
   }
 
   .partTurn {
+    flex-wrap: wrap;
     margin-left: 0;
   }
 
-  /* The words of the switch would crowd the keys: the switch keeps its accessible name. */
-  .partTurn > :global(.mute) {
-    display: none;
-  }
+  /* The words stay: a switch with no visible label is a bare switch (CT-11). The row wraps instead. */
 }
 
 /* A desktop shell can have a page box this narrow while the window is over 720 px: the row must

@@ -386,16 +386,16 @@ describe("a header's row on Devices", () => {
     expect(rowOf("JARGB 1").textContent).toContain("Nothing is plugged into this ARGB header.");
   });
 
-  it("a header sized outside the flow says its length is not checked, without repeating the count", async () => {
+  it("a header sized outside the flow says it is not set up, without repeating the count", async () => {
     // A saved size re-applied at start-up is not a chain record (#470). The count cell already
-    // shows the LEDs, so the state cell names only what is unknown, in short words that keep clear
-    // of the Set up key, and never calls the devices "parts".
+    // shows the LEDs, so the state cell says the one thing that is unknown in the same words as
+    // any other unset header, and never calls the devices "parts".
     await showDevices([chain(1, "JARGB 1", "not_set_up", [], 8)]);
 
     const row = rowOf("JARGB 1");
-    expect(within(row).getByText("Not checked")).toBeTruthy();
+    expect(within(row).getByText("Not set up")).toBeTruthy();
     expect(row.textContent).not.toContain("parts");
-    expect(row.textContent).not.toContain("Not set up");
+    expect(row.textContent).not.toContain("Not checked");
     // The count cell shows the zone's length (120 here, from a different read) and the state cell
     // must not repeat the chain's own 8 LEDs beside it (#486 review).
     expect(row.textContent).toContain("120 LEDs");
@@ -535,7 +535,7 @@ describe("a part a re-setup adds", () => {
       fireEvent.click(screen.getByRole("button", { name: "Next" }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Yes, save these devices" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await vi.advanceTimersByTimeAsync(0);
     });
     await flush();

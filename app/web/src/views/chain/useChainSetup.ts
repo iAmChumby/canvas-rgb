@@ -118,6 +118,8 @@ export interface ChainSetup {
   markEmpty(): Promise<boolean>;
   later(): void;
   error: Failure | null;
+  /** What the error is: a save that failed keeps one Save key and no second Retry (LA46). */
+  failureKind: ChainFailure;
   /** Sends again what failed: a commit, the empty call, or a whole new session. One call at a time. */
   retry(): Promise<void>;
   /** The slider reached the header's own maximum and the header goes on past it. */
@@ -129,6 +131,9 @@ export interface ChainSetup {
   /** The known limits that apply to what was saved, or null. */
   doneNote: string | null;
 }
+
+/** What the last failure was, so Retry knows what to send again. */
+export type ChainFailure = "start" | "commit" | "empty" | "light" | "stale" | null;
 
 interface Live {
   step: ChainStep;
@@ -259,7 +264,14 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   const sentAt = useRef(0);
   const trailing = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** What the last failure was, so Retry knows what to send again. */
-  const failure = useRef<"start" | "commit" | "empty" | "light" | "stale" | null>(null);
+  const failure = useRef<ChainFailure>(null);
+  /** The same, as state: the banner draws from it. */
+  const [failureKind, setFailureKind] = useState<ChainFailure>(null);
+  /** Records a failure in both the ref the callbacks read and the state the screen draws. */
+  const fail = useCallback((kind: ChainFailure) => {
+    failure.current = kind;
+    setFailureKind(kind);
+  }, []);
 
   const stopTrailing = useCallback(() => {
     if (trailing.current !== null) {
@@ -309,7 +321,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       .light(device, zone, { session: id, runs })
       .catch((e: unknown) => {
         if (finished.current) return;
-        failure.current = "light";
+        fail("light");
         setError(caught(e));
         if (e instanceof ApiFailure && e.status === 409) {
           // The daemon ended the session (its timeout, or another window): only a new one goes on.
@@ -320,7 +332,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
           setStep("error");
         }
       });
-  }, [device, zone, runsNow, stopTrailing]);
+  }, [device, zone, runsNow, stopTrailing, fail]);
 
   /** Asks for a light call: at most one every 60 ms, and always with the newest value. */
   const send = useCallback(() => {
@@ -377,7 +389,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     emptying.current = true;
     /** Where the owner pressed from: the checklist, or the introduction's own empty key. */
     const from = live.current.step;
-    failure.current = null;
+    fail(null);
     setError(null);
     try {
       await api.chains.empty(device, zone, { session: id });
@@ -397,7 +409,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
         finished.current = true;
         session.current = null;
         stopTrailing();
-        failure.current = "stale";
+        fail("stale");
         // Retry starts a new session, and that session is a setup: the empty write the owner asked
         // for was never accepted, and repeating a write that keeps them dark is theirs to ask again.
         intentRef.current = "setup";
@@ -409,18 +421,18 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       // The header stays as it was: the screen the key was pressed on shows the daemon's words and
       // Retry, and the session stays open. "Nothing is plugged in here" was never shown a light, so
       // it goes back to the introduction; the checklist would advise about a light nobody saw.
-      failure.current = "empty";
+      fail("empty");
       setError(caught(e));
       apply({ step: from === "starting" ? "intro" : "nothing" });
       return false;
     } finally {
       emptying.current = false;
     }
-  }, [apply, device, stopTrailing, zone]);
+  }, [apply, device, stopTrailing, zone, fail]);
 
   /** Opens the session. What comes next is the intent: count the lights, or mark the header empty. */
   const begin = useCallback(async () => {
-    failure.current = null;
+    fail(null);
     if (session.current !== null) {
       // A session is already open for this flow: the empty call failed and the screen went back to
       // the introduction, so the header is still raised. Starting a second one would leave the
@@ -449,11 +461,11 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       }
       apply({ step: "lit" });
     } catch (e) {
-      failure.current = "start";
+      fail("start");
       setError(caught(e));
       apply({ step: "error" }, { send: false });
     }
-  }, [apply, device, markEmpty, zone]);
+  }, [apply, device, markEmpty, zone, fail]);
 
   const start = useCallback(() => {
     if (live.current.step !== "intro") return;
@@ -620,9 +632,9 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
 
   const tryAgain = useCallback(() => {
     setError(null);
-    failure.current = null;
+    fail(null);
     apply({ step: "lit" });
-  }, [apply]);
+  }, [apply, fail]);
 
   const confirm = useCallback(async () => {
     const id = session.current;
@@ -630,7 +642,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     // tick, where neither has rendered its busy state yet, and the daemon must see one commit.
     if (id === null || finished.current || confirming.current) return;
     confirming.current = true;
-    failure.current = null;
+    fail(null);
     setError(null);
     const at = live.current;
     const parts =
@@ -663,18 +675,18 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
         finished.current = true;
         session.current = null;
         stopTrailing();
-        failure.current = "stale";
+        fail("stale");
         setError(caught(e));
         apply({ step: "error" }, { send: false });
         return;
       }
       // The step stays, and so does the session: the daemon keeps it open for a retry.
-      failure.current = "commit";
+      fail("commit");
       setError(caught(e));
     } finally {
       confirming.current = false;
     }
-  }, [apply, device, stopTrailing, zone]);
+  }, [apply, device, stopTrailing, zone, fail]);
 
   const retry = useCallback(async () => {
     // One retry at a time: the banner and the error screen both offer the key, and two presses in
@@ -782,6 +794,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     markEmpty,
     later,
     error,
+    failureKind,
     retry,
     capped: length >= ceiling,
     doneKind,

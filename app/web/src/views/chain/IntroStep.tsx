@@ -6,6 +6,11 @@
 // The first header of a visit gets the full introduction. The headers after it get a short card,
 // because the owner has read the introduction already: "Next: JARGB 2. Is anything plugged into
 // it?". When the header before was marked empty, the card says so above itself, with the way back.
+//
+// Marking the header empty is final and takes its lights out of every scene, so the key asks
+// once, naming how many lights it affects, before it writes (ER4).
+
+import { useState } from "react";
 
 import { Button } from "@/components/Button";
 import s from "@/views/chain/chain.module.css";
@@ -13,17 +18,21 @@ import s from "@/views/chain/chain.module.css";
 export function IntroStep({
   kind,
   zone,
+  lightCount,
   previousEmpty,
   onEmpty,
 }: {
   kind: "full" | "next";
   /** The header's name as the app shows it. */
   zone: string;
+  /** The lights on this header now: what marking it empty gives up. */
+  lightCount: number;
   /** The header before this one, if the owner marked it empty a moment ago. */
   previousEmpty: string | null;
   /** "Nothing is plugged in here": marks the header empty. */
   onEmpty: () => void;
 }) {
+  const [asking, setAsking] = useState(false);
   return (
     <div className={s.stepWrap}>
       {kind === "next" && previousEmpty !== null ? (
@@ -47,10 +56,35 @@ export function IntroStep({
         </>
       )}
       <div className={s.emptyKey}>
-        <Button variant="default" onClick={onEmpty}>
-          Nothing is plugged in here
-        </Button>
-        <p className={s.note}>Anything plugged in here stays dark and leaves your scenes.</p>
+        {asking ? (
+          <>
+            <p className={s.note}>
+              Mark {zone} empty? The {lightCount} {lightCount === 1 ? "light" : "lights"} on it leave
+              every scene, and their names and splits are lost. You can set the header up again.
+            </p>
+            <div className={s.aside}>
+              <Button variant="ghost" onClick={() => setAsking(false)}>
+                Keep it
+              </Button>
+              <Button variant="default" onClick={onEmpty}>
+                Mark it empty
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Button
+              variant="default"
+              onClick={() => {
+                if (lightCount === 0) onEmpty();
+                else setAsking(true);
+              }}
+            >
+              Nothing is plugged in here
+            </Button>
+            <p className={s.note}>Anything plugged in here stays dark and leaves your scenes.</p>
+          </>
+        )}
       </div>
       <p className={s.caption}>
         Later leaves every light as it is. You can set up this header any time from Devices.

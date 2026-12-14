@@ -94,9 +94,9 @@ function zoneShape(z: ZoneInfo): string {
   return "single";
 }
 
-/** The count cell, in the same place on every row: a zone with no LEDs is "Not sized", never "0 LEDs". */
+/** The count cell, in the same place on every row: a zone with no LEDs says the size is unknown, never "0 LEDs". */
 function ZoneCount({ zone }: { zone: ZoneInfo }) {
-  if (zone.led_count === 0) return <span className="mute">Not sized</span>;
+  if (zone.led_count === 0) return <span className="mute">Size unknown</span>;
   return (
     <>
       <AnimatedNumber value={zone.led_count} /> {zone.led_count === 1 ? "LED" : "LEDs"}

@@ -10,6 +10,7 @@
 import type { KeyboardEvent } from "react";
 
 import { AnimatedNumber } from "@/components/AnimatedNumber";
+import { NumberField } from "@/components/NumberField";
 import { Slider } from "@/components/Slider";
 import s from "@/views/chain/chain.module.css";
 
@@ -51,6 +52,17 @@ export function LengthSlider({
           <AnimatedNumber value={value} />
         </span>
         <span className={s.countWord}>{value === 1 ? "LED" : "LEDs"}</span>
+        {/* The exact entry the fader cannot give: a known count (48, 120) is typed, and both
+            controls read the same value (DM46). */}
+        <span className={s.lengthEntry}>
+          <NumberField
+            value={value}
+            min={1}
+            max={max}
+            label="LEDs on this header, as a number"
+            onCommit={onCommit ?? onChange}
+          />
+        </span>
       </div>
       <Slider
         value={value}
