@@ -16,12 +16,16 @@
   /* surfaces */
   --g1: #0b0c0e;          /* page */
   --sunk: #070809;        /* wells: the preview frame, input tracks */
+  --code-bg: #070809;     /* the code pane's well (#726): a white sheet in the light theme, so 12-14 px code reads on it */
   --panel: #121417;       /* panels */
   --raised: #191c20;      /* controls at rest */
   --skeleton: #353a41;    /* a placeholder for content that has not arrived (#258): 1.6:1 on a panel, 1.8:1 on a well */
   --skeleton-on-sunk: #353a41; /* the same placeholder inside a well (effect pictures) */
   --line: rgba(255, 255, 255, 0.07);
   --line-2: rgba(255, 255, 255, 0.14);
+  /* A control's drawn edge (#727): a field, key or track boundary, at 3:1 or better against the
+     panel, the page, a raised control and a well. --line and --line-2 stay for dividers. */
+  --control-line: #666d7f;
   --hover: rgba(255, 255, 255, 0.05);
   --press: rgba(255, 255, 255, 0.1);
   --dot: rgba(255, 255, 255, 0.15);
@@ -186,8 +190,10 @@
   --rise: 6px;
   --stagger: 26ms;
 
-  /* focus ring: 2 px accent outline, 3 px offset; the live accent, like every primary action */
-  --focus: var(--live);
+  /* focus ring: 2 px accent outline, 3 px offset. It is the fixed blue accent, not the live
+     hue (#718): the live colour falls under 3:1 on a light surface for the warm, green and cyan
+     hues, so the ring stops following the lights in both themes. */
+  --focus: var(--a1);
 }
 
 :root[data-theme="light"] {
@@ -195,12 +201,15 @@
   --pop: 0 12px 32px rgba(15, 18, 24, 0.16);
   --g1: #e8eaef;
   --sunk: #d9dde4;
+  --code-bg: #ffffff;     /* (#726) the code pane's light well: white, so every syntax colour clears 4.5:1 on it */
   --panel: #ffffff;
   --raised: #f0f2f5;
   --skeleton: #c3c8d1;    /* a placeholder: 1.7:1 on a panel, 1.5:1 on a raised control */
   --skeleton-on-sunk: #a8aeb8; /* inside a well (#d9dde4): about 1.5:1, as on the other surfaces */
   --line: rgba(15, 18, 24, 0.16);
   --line-2: rgba(15, 18, 24, 0.26);
+  /* a control's drawn edge (#727): 3.5:1 or better on the panel, page, raised control and well */
+  --control-line: #6b7280;
   --hover: rgba(15, 18, 24, 0.06);
   --press: rgba(15, 18, 24, 0.12);
   --dot: rgba(15, 18, 24, 0.2);
@@ -229,12 +238,12 @@
   --scroll-track: transparent;
   --a1: #2f6fbf;
   --a2: #6a4bc4;
-  --a3: #13877a;
+  --a3: #107a6e;
   --a4: #c2415a;
   --a5: #a8612e;
   --ok: #137f47;
   --work: #2563eb;
-  --warn: #9a6b00;
+  --warn: #7c5300;
   --warn-wash: color-mix(in srgb, var(--warn) 18%, var(--panel));
   --down: #c8283a;
   --error-ink: #a8172a;
@@ -256,12 +265,14 @@
     --pop: 0 12px 32px rgba(15, 18, 24, 0.16);
     --g1: #e8eaef;
     --sunk: #d9dde4;
+    --code-bg: #ffffff;
     --panel: #ffffff;
     --raised: #f0f2f5;
     --skeleton: #c3c8d1;
     --skeleton-on-sunk: #a8aeb8;
     --line: rgba(15, 18, 24, 0.16);
     --line-2: rgba(15, 18, 24, 0.26);
+    --control-line: #6b7280;
     --hover: rgba(15, 18, 24, 0.06);
     --press: rgba(15, 18, 24, 0.12);
     --dot: rgba(15, 18, 24, 0.2);
@@ -290,12 +301,12 @@
     --scroll-track: transparent;
     --a1: #2f6fbf;
     --a2: #6a4bc4;
-    --a3: #13877a;
+    --a3: #107a6e;
     --a4: #c2415a;
     --a5: #a8612e;
     --ok: #137f47;
     --work: #2563eb;
-    --warn: #9a6b00;
+    --warn: #7c5300;
     --warn-wash: color-mix(in srgb, var(--warn) 18%, var(--panel));
     --down: #c8283a;
   --error-ink: #a8172a;
