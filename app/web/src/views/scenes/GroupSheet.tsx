@@ -269,6 +269,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
               value={name}
               label="The name of this group"
               caption="Group name"
+              commitOnBlur
               placeholder="Group name"
               onChange={setName}
               onEnter={() => commitName(name)}

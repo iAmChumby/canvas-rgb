@@ -301,6 +301,28 @@ describe("the name dialog states its rule and keeps its label (#732, #744, #745)
     expect(label?.querySelector("input")).toBeTruthy();
   });
 
+  it("typing a stack name and clicking Cancel saves nothing", () => {
+    const onEnter = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <NameStackDialog
+        nameDraft="Sunset"
+        namingError={null}
+        onChange={vi.fn()}
+        onEnter={onEnter}
+        onEscape={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+    const field = screen.getByRole("textbox", { name: "Stack name" });
+    fireEvent.change(field, { target: { value: "Sunset glow" } });
+    // The browser moves the focus on mousedown, before the click lands: the field blurs first.
+    fireEvent.blur(field);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onEnter).not.toHaveBeenCalled();
+  });
+
   it("the preset name box keeps its label while typing", () => {
     const { container } = render(
       <PresetStrip

@@ -411,6 +411,7 @@ export function ScenesView() {
                 value={sceneName}
                 label="The name of this scene"
                 caption="Scene name"
+                commitOnBlur
                 placeholder="Scene name"
                 onChange={setSceneName}
                 onEnter={() => commitSceneName(sceneName)}
@@ -440,6 +441,7 @@ export function ScenesView() {
               value={sceneName}
               label="The name of this scene"
               caption="Scene name"
+              commitOnBlur
               placeholder="Scene name"
               onChange={setSceneName}
               onEnter={() => commitSceneName(sceneName)}
