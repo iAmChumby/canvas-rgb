@@ -469,7 +469,7 @@ describe("the stack builder", () => {
     await renderEffects("?stack=new&state=complete,stack");
     await screen.findByTestId("stack-builder");
     expect(screen.getByText("Nothing to show yet")).toBeTruthy();
-    expect(screen.getByText("No layers yet. Pick an effect from the library, or start with a stack.")).toBeTruthy();
+    expect(screen.getByText("No layers yet. Pick an effect from the library, or start with a stack: a set of effect layers that play together.")).toBeTruthy();
     expect(screen.queryByText(/painted first/)).toBeNull();
     expect(document.querySelector(".rd-layers-empty ul")).toBeNull();
     const save = screen.getByRole("button", { name: /^Save the stack/ });

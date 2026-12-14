@@ -3133,12 +3133,16 @@ button.chip:active:not(:disabled) {
   align-self: start;
 }
 
-/* The description is one line: the whole sentence is in its tooltip (R8). */
+/* The description wraps to two lines, then cuts: a whole short sentence reads, and the
+   tooltip still holds the rest (AK-51, #755). */
 .rd-effects .rd-eff-desc {
   margin: var(--s2) 0 0;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 /* The description and the note that says what the picture is share a row. */
@@ -3375,6 +3379,21 @@ button.chip:active:not(:disabled) {
   background: var(--sunk);
   image-rendering: pixelated;
   transition: opacity var(--dur-fast) var(--ease);
+}
+
+/* The loop's own stop key sits on the picture's corner: the controls around it are about
+   the draft and the lights, not about the moving picture (AK-56, #729). */
+.eff-live-frame {
+  position: relative;
+  display: flex;
+}
+
+.eff-live-pause {
+  position: absolute;
+  right: var(--s1);
+  bottom: var(--s1);
+  background: var(--raised);
+  border: 1px solid var(--line);
 }
 
 /* Rendering dims the pane; the last good picture stays behind the dim. A stale picture
@@ -9297,7 +9316,7 @@ button.chip:active:not(:disabled) {
 .rd-mask-chip {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--s2);
   padding: 1px;
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
@@ -9332,6 +9351,10 @@ button.chip:active:not(:disabled) {
   height: 18px;
   min-width: 18px;
   padding: 0;
+  /* A divider between the mask's picture and the key that removes it: the remove key is
+     destructive, so it is not one more icon in a cluster (CT-40, #757). */
+  border-left: 1px solid var(--line-2);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
   color: var(--mute);
 }
 
@@ -9392,8 +9415,15 @@ button.chip:active:not(:disabled) {
 }
 
 @media (max-width: 1100px) {
+  /* The row is narrow, but the key keeps a short visible verb beside its glyph: "Mask", not
+     an unlabelled half-circle (CT-113, #743). */
   .rd-layers .layer-row > .btn .rd-btn-text {
-    display: none;
+    font-size: 0;
+  }
+
+  .rd-layers .layer-row > .btn .rd-btn-text::after {
+    content: attr(data-short);
+    font-size: var(--t14);
   }
 }
 
