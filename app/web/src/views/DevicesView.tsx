@@ -188,8 +188,8 @@ const NEUTRAL: WhiteBalance = { red: 1, green: 1, blue: 1 };
  * step applies only while the light still holds it.
  */
 type UndoStep =
-  | { kind: "led"; deviceId: string; lightId: string; label: string; before: number; after: number }
-  | { kind: "wb"; deviceId: string; label: string; before: WhiteBalance; after: WhiteBalance };
+  | { kind: "led"; deviceId: string; lightId: string; name: string; label: string; before: number; after: number }
+  | { kind: "wb"; deviceId: string; name: string; label: string; before: WhiteBalance; after: WhiteBalance };
 
 /** How often the white-on-the-lights flash is renewed: the daemon's identify watchdog is 4 s. */
 const WHITE_RENEW_MS = 2000;
@@ -305,8 +305,12 @@ function WhiteBalanceSection({
   const commit = (channel: Channel) => (pct: number) => {
     const before = saved;
     const after = { ...shown, [channel]: pct / 100 };
+    // A release that changed nothing (a Home at the value already shown) is no step.
+    const changed = before.red !== after.red || before.green !== after.green || before.blue !== after.blue;
     void onPut(device.id, after).then((kept) => {
-      if (kept) onRecord({ kind: "wb", deviceId: device.id, label: `White balance on ${name}`, before, after });
+      if (kept && changed) {
+        onRecord({ kind: "wb", deviceId: device.id, name, label: `White balance on ${name}`, before, after });
+      }
     });
   };
   const drag = (channel: Channel) => (pct: number) => {
@@ -522,14 +526,18 @@ function LightControls({
               const before = first;
               void patch({ first_led: led })
                 .then(() => {
-                  onRecord({
-                    kind: "led",
-                    deviceId: light.device_id,
-                    lightId: light.id,
-                    label: `LED 1 on ${view.label}`,
-                    before,
-                    after: led,
-                  });
+                  // A press that moved nothing (Home at LED 1) is no step.
+                  if (led !== before) {
+                    onRecord({
+                      kind: "led",
+                      deviceId: light.device_id,
+                      lightId: light.id,
+                      name: view.label,
+                      label: `LED 1 on ${view.label}`,
+                      before,
+                      after: led,
+                    });
+                  }
                   identifyFirst(led);
                 })
                 .catch(() => undefined);
@@ -710,10 +718,13 @@ export function DevicesView() {
       });
       setWbError(null);
       // Reset is a wipe, not an undo of one value: that device's steps no longer describe the
-      // light, so they go. Every other device's history stays.
+      // light, so they go. Every other device's history stays. The stack is rebuilt from what is
+      // kept rather than reset to it: a step left on top with an empty past could never be undone
+      // (the Undo key would stay and the next press would skip it).
       setHistory((h) => {
         const kept = h.draft.filter((step) => step.deviceId !== deviceId);
-        return kept.length === h.draft.length ? h : historyOf(kept);
+        if (kept.length === h.draft.length) return h;
+        return kept.reduce((acc, step) => recordStep(acc, [...acc.draft, step]), historyOf<UndoStep[]>([]));
       });
     } catch (e) {
       setWbError(caught(e));
@@ -735,7 +746,11 @@ export function DevicesView() {
     try {
       if (step.kind === "led") {
         const view = lights?.find((l) => l.light.id === step.lightId);
-        const now = view ? effectiveFirstLed(view.light.first_led, view.light.reversed, view.led_count) : null;
+        if (!view) {
+          notify(`Undo skipped: ${step.name} is no longer on this page.`, "warn");
+          return;
+        }
+        const now = effectiveFirstLed(view.light.first_led, view.light.reversed, view.led_count);
         if (now !== step.after) {
           notify(`Undo skipped: ${step.label} was changed elsewhere.`, "warn");
           return;
@@ -744,7 +759,14 @@ export function DevicesView() {
         await refreshLights();
         return;
       }
-      const now = whiteBalances?.devices[step.deviceId] ?? NEUTRAL;
+      // A device the daemon no longer lists has nothing to write: the neutral fallback would have
+      // undone it against a value it never had.
+      const devices = whiteBalances?.devices ?? {};
+      if (!(step.deviceId in devices)) {
+        notify(`Undo skipped: ${step.name} is no longer on this page.`, "warn");
+        return;
+      }
+      const now = devices[step.deviceId]!;
       if (now.red !== step.after.red || now.green !== step.after.green || now.blue !== step.after.blue) {
         notify(`Undo skipped: ${step.label} was changed elsewhere.`, "warn");
         return;

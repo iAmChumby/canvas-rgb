@@ -75,6 +75,8 @@ const DEVICE: DeviceInfo = {
 
 /** The page's copy of the lights: a patch lands here the way the daemon would keep it. */
 let views: LightView[];
+/** The daemon's white balances, kept across the calls of one test. */
+let balances: WhiteBalances;
 
 function lightOf(firstLed?: number): LightView {
   return {
@@ -95,6 +97,7 @@ function lightOf(firstLed?: number): LightView {
 
 beforeEach(() => {
   views = [lightOf(2)];
+  balances = { devices: { [DEVICE.id]: NEUTRAL } };
   patchSnap({
     devices: [DEVICE],
     devicesTotal: 1,
@@ -112,9 +115,17 @@ beforeEach(() => {
     return views[0]!;
   });
   vi.spyOn(api, "identify").mockResolvedValue({ ok: true } as never);
-  vi.spyOn(api, "getWhiteBalance").mockResolvedValue({ devices: { [DEVICE.id]: NEUTRAL } } as WhiteBalances);
-  vi.spyOn(api, "putWhiteBalance").mockImplementation(async (id, wb) => ({ devices: { [id]: wb } }) as WhiteBalances);
-  vi.spyOn(api, "deleteWhiteBalance").mockResolvedValue({ devices: {} } as WhiteBalances);
+  vi.spyOn(api, "getWhiteBalance").mockImplementation(async () => balances);
+  vi.spyOn(api, "putWhiteBalance").mockImplementation(async (id, wb) => {
+    balances = { devices: { ...balances.devices, [id]: wb } };
+    return balances;
+  });
+  vi.spyOn(api, "deleteWhiteBalance").mockImplementation(async (id) => {
+    const devices = { ...balances.devices };
+    delete devices[id];
+    balances = { devices };
+    return balances;
+  });
 });
 
 afterEach(() => {
@@ -124,14 +135,15 @@ afterEach(() => {
   patchSnap({ devices: null, devicesTotal: null, devicesError: null, lights: null, chains: null, status: null });
 });
 
-async function page() {
+async function page(devices: DeviceInfo[] = [DEVICE]) {
+  patchSnap({ devices, devicesTotal: devices.length, lights: [...views] });
   render(
     <>
       <DevicesView />
       <NotifyHost />
     </>,
   );
-  return screen.findByTestId("device-card");
+  return screen.findAllByTestId("device-card");
 }
 
 const notch = () => screen.getByTestId("first-led-notch");
@@ -217,5 +229,104 @@ describe("undo on Devices (#715)", () => {
     await waitFor(() =>
       expect(api.putWhiteBalance).toHaveBeenLastCalledWith(DEVICE.id, { red: 1, green: 1, blue: 1 }),
     );
+  });
+});
+
+const OTHER: DeviceInfo = { ...DEVICE, id: "openrgb:undo-2", name: "Other Strip", serial: "undo-2" };
+
+/** The device's white-balance key; its name gains "(set)" once the device is not neutral. */
+const wbKey = (name: string) =>
+  screen.getByRole("button", { name: new RegExp(`^White balance for ${name}`) });
+
+describe("undo, round 2 (#715 review)", () => {
+  it("Reset on one device leaves another device's step undoable", async () => {
+    balances = { devices: { [DEVICE.id]: NEUTRAL, [OTHER.id]: NEUTRAL } };
+    await page([DEVICE, OTHER]);
+
+    fireEvent.click(wbKey(DEVICE.name));
+    let red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
+    fireEvent.keyDown(red, { key: "Home" });
+    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, { red: 0, green: 1, blue: 1 }));
+
+    fireEvent.click(wbKey(OTHER.name));
+    red = await screen.findByRole("slider", { name: `Red gain for ${OTHER.name}` });
+    fireEvent.keyDown(red, { key: "Home" });
+    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(OTHER.id, { red: 0, green: 1, blue: 1 }));
+    await act(async () => {});
+
+    // The one Reset on the page is the white-balance Reset of the device whose panel is open.
+    fireEvent.click(wbKey(DEVICE.name));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(api.deleteWhiteBalance).toHaveBeenCalledWith(DEVICE.id));
+    await act(async () => {});
+
+    // The other device's step is still on top and still undoable: one press puts it back.
+    const key = screen.getByRole("button", { name: /^Undo White balance on Other Strip/ });
+    await act(async () => {
+      fireEvent.click(key);
+    });
+    await waitFor(() =>
+      expect(api.putWhiteBalance).toHaveBeenLastCalledWith(OTHER.id, { red: 1, green: 1, blue: 1 }),
+    );
+    expect(balances.devices[OTHER.id]).toEqual({ red: 1, green: 1, blue: 1 });
+    expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
+  });
+
+  it("says a light is gone, not changed elsewhere, and writes nothing", async () => {
+    await page();
+    await press("ArrowRight");
+    const patch = vi.mocked(api.lights.patch);
+    const writes = patch.mock.calls.length;
+
+    // The light leaves the page, as an unplugged device does.
+    await act(async () => {
+      patchSnap({ lights: [] });
+    });
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    });
+
+    expect(patch.mock.calls.length).toBe(writes);
+    expect(await screen.findByText(/Undo skipped: Undo Strip · Strip is no longer on this page/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
+  });
+
+  it("writes nothing for a white-balance step whose device is gone", async () => {
+    balances = { devices: { [DEVICE.id]: { red: 0, green: 1, blue: 1 } } };
+    await page();
+    fireEvent.click(wbKey(DEVICE.name));
+    const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
+    expect(red.getAttribute("aria-valuenow")).toBe("0");
+
+    // The answer to this write no longer lists the device: it went while the step was made.
+    vi.mocked(api.putWhiteBalance).mockResolvedValueOnce({ devices: {} });
+    fireEvent.keyDown(red, { key: "End" });
+    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, NEUTRAL));
+    await act(async () => {});
+
+    const calls = vi.mocked(api.putWhiteBalance).mock.calls.length;
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    });
+    // The neutral fallback would have matched and written; the step is skipped instead.
+    expect(vi.mocked(api.putWhiteBalance).mock.calls.length).toBe(calls);
+    expect(await screen.findByText(/is no longer on this page/)).toBeTruthy();
+  });
+
+  it("records no step for an LED press that changes nothing", async () => {
+    views = [lightOf(0)];
+    await page();
+    await press("Home");
+    expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
+  });
+
+  it("records no step for a white-balance release that changes nothing", async () => {
+    await page();
+    fireEvent.click(wbKey(DEVICE.name));
+    const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
+    // Already at 100 %: End commits the value it already has.
+    fireEvent.keyDown(red, { key: "End" });
+    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, NEUTRAL));
+    expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
   });
 });
