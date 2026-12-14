@@ -19,6 +19,7 @@ export function NameField({
   onChange,
   onEnter,
   onEscape,
+  onBlur,
 }: {
   value: string;
   label: string;
@@ -33,6 +34,8 @@ export function NameField({
   onChange: (v: string) => void;
   onEnter: () => void;
   onEscape: () => void;
+  /** The focus left the field: an inline rename finishes with what was typed (Escape cancels). */
+  onBlur?: () => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -55,6 +58,7 @@ export function NameField({
       disabled={disabled}
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      onBlur={onBlur}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
