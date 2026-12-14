@@ -460,7 +460,9 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
     // file, no network access.
     // #636 added api/serve.rs (the daemon's own accept loop with the header-read bound): one
     // file, no network access.
-    assert_eq!(files.len(), 524, "the set of scanned source files moved");
+    // #723 added lib/useRovingList.ts in the editor (the one roving-tabindex helper): one file, no
+    // network access.
+    assert_eq!(files.len(), 525, "the set of scanned source files moved");
     assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(

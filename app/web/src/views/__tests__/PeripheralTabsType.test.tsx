@@ -137,7 +137,7 @@ describe("the tab keys of the app (#373)", () => {
     const view = render(
       <SceneStrip scenes={scenes} active="gaming" onSet={() => {}} onNew={() => {}} />,
     );
-    const strip = view.container.querySelector('[role="group"][aria-label="Scenes"]');
+    const strip = view.container.querySelector('[role="toolbar"][aria-label="Scenes"]');
     expect(strip).not.toBeNull();
     // The pinned "+" key is the one button in the strip that is not a tab: it makes a new scene.
     const keys = buttonsOf(strip as Element).filter((b) => b.closest("[data-pin]") === null);

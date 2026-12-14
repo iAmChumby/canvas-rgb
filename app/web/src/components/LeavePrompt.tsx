@@ -3,8 +3,12 @@
 // The prompt that asks before unsaved work is dropped (#474). The stack builder and the pattern
 // editor use the same one, with the same words: Save keeps the work and goes on, Discard throws
 // it away and leaves, Keep editing stays.
+//
+// The row reads Save, Discard, Keep editing (#749): the affirmative key first, as a Windows
+// commit row does, and every other dialog footer in the app agrees with it. The keyboard still
+// opens on Keep editing, the safe answer, rather than on whichever button is first.
 
-import type { RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { Button } from "@/components/Button";
 
 export function LeavePrompt({
@@ -23,6 +27,21 @@ export function LeavePrompt({
   onDiscard: () => void;
   onSave: () => void;
 }) {
+  const keepRef = useRef<HTMLButtonElement | null>(null);
+
+  // The editors that open this prompt focus the row's first button on open, which is now Save.
+  // One microtask later — after their effect — the focus moves to Keep editing, so Enter or Space
+  // never throws work away by accident (#749).
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) keepRef.current?.focus();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <div className="rd-scrim" role="presentation">
       <div
@@ -39,14 +58,14 @@ export function LeavePrompt({
           </div>
         </div>
         <div className="rd-picker-foot">
-          <Button size="sm" variant="ghost" onClick={onKeepEditing}>
-            Keep editing
+          <Button size="sm" variant="primary" busy={saveState === "saving"} onClick={onSave}>
+            Save
           </Button>
           <Button size="sm" variant="danger" disabled={saveState === "saving"} onClick={onDiscard}>
             Discard
           </Button>
-          <Button size="sm" variant="primary" busy={saveState === "saving"} onClick={onSave}>
-            Save
+          <Button size="sm" variant="ghost" ref={keepRef} onClick={onKeepEditing}>
+            Keep editing
           </Button>
         </div>
       </div>
