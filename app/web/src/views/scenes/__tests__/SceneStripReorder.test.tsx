@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SceneStrip } from "@/views/scenes/SceneStrip";
 import type { Scene } from "@/proto/Scene";
@@ -55,7 +55,7 @@ function place(el: HTMLElement, left: number, width = 100) {
 
 /** The strip and its keys, with their places measured. */
 function measure(root: HTMLElement) {
-  const keys = [...root.querySelectorAll<HTMLElement>("button[data-scene]")];
+  const keys = [...root.querySelectorAll<HTMLButtonElement>("button[data-scene]")];
   const strip = keys[0]?.parentElement as HTMLElement;
   place(strip, 0, 400);
   // The "+" key is pinned at the strip's right end: the keys are all in view, so the strip does
@@ -179,23 +179,93 @@ describe("the scene strip's order", () => {
     expect(onReorder).not.toHaveBeenCalled();
   });
 
-  it("the arrow keys move the key one place, and the page is told where it is", () => {
+  it("Ctrl+Arrow moves the key one place, and the page is told where it is", () => {
     const { keys, onReorder } = setup();
-    fireEvent.keyDown(keys[1]!, { key: "ArrowLeft" });
+    fireEvent.keyDown(keys[1]!, { key: "ArrowLeft", ctrlKey: true });
     expect(onReorder).toHaveBeenCalledTimes(1);
     expect(onReorder).toHaveBeenCalledWith(["b", "a", "c"], { coalesce: true });
     // The keyboard is told where the key is.
     expect(screen.getByRole("status").textContent).toBe("Evening, position 1 of 3.");
   });
 
-  it("the arrow keys say when a key is already at an end", () => {
+  it("Ctrl+Arrow says when a key is already at an end", () => {
     const { keys, onReorder } = setup();
-    fireEvent.keyDown(keys[0]!, { key: "ArrowLeft" });
+    fireEvent.keyDown(keys[0]!, { key: "ArrowLeft", ctrlKey: true });
     expect(onReorder).not.toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("Night is already first.");
-    fireEvent.keyDown(keys[2]!, { key: "ArrowRight" });
+    fireEvent.keyDown(keys[2]!, { key: "ArrowRight", ctrlKey: true });
     expect(onReorder).not.toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("Morning is already last.");
+  });
+
+  it("a bare arrow moves the focus between keys and writes nothing (#723)", () => {
+    const { keys, onReorder, onSet } = setup();
+    keys[0]!.focus();
+    fireEvent.keyDown(keys[0]!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(keys[1]);
+    fireEvent.keyDown(keys[1]!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(keys[2]);
+    fireEvent.keyDown(keys[2]!, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(keys[1]);
+    // Looking around never re-saves the order or switches the scene.
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(onSet).not.toHaveBeenCalled();
+    // The one Tab stop follows the keyboard: Tab back in returns to this key.
+    expect(keys[1]!.tabIndex).toBe(0);
+    expect(keys[0]!.tabIndex).toBe(-1);
+    expect(keys[2]!.tabIndex).toBe(-1);
+  });
+
+  it("the strip is one Tab stop: only the pressed key holds 0", () => {
+    const { keys } = setup();
+    expect(keys.map((k) => k.tabIndex)).toEqual([0, -1, -1]);
+    act(() => keys[2]!.focus());
+    expect(keys.map((k) => k.tabIndex)).toEqual([-1, -1, 0]);
+  });
+
+  it("a pressed key is held until the scene it names is playing (#739)", () => {
+    const { view, keys, onSet } = setup();
+    fireEvent.click(keys[1]!);
+    expect(onSet).toHaveBeenCalledTimes(1);
+    expect(onSet).toHaveBeenCalledWith("b");
+    // The press is echoed at once: the key says it is working.
+    expect(keys[1]!.getAttribute("aria-busy")).toBe("true");
+    expect(keys[1]!.disabled).toBe(true);
+    // A second press while the first is on its way is held, not re-sent.
+    fireEvent.click(keys[1]!);
+    expect(onSet).toHaveBeenCalledTimes(1);
+    // The store answers with the new active scene: the key is free again.
+    view.rerender(
+      <SceneStrip scenes={SCENES} active="b" onSet={onSet} onNew={vi.fn()} onReorder={vi.fn()} />,
+    );
+    expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
+    expect(keys[1]!.disabled).toBe(false);
+    // The press is over. Another scene becoming active later (a new scene, another window)
+    // must not bring it back.
+    view.rerender(
+      <SceneStrip scenes={SCENES} active="c" onSet={onSet} onNew={vi.fn()} onReorder={vi.fn()} />,
+    );
+    expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
+    expect(keys[1]!.disabled).toBe(false);
+  });
+
+  it("a refused switch lets the key go when the page shows the reason (#739)", () => {
+    const view = render(
+      <SceneStrip scenes={SCENES} active="a" onSet={vi.fn()} onNew={vi.fn()} />,
+    );
+    const key = view.container.querySelectorAll<HTMLButtonElement>("button[data-scene]")[1]!;
+    fireEvent.click(key);
+    expect(key.disabled).toBe(true);
+    view.rerender(
+      <SceneStrip
+        scenes={SCENES}
+        active="a"
+        onSet={vi.fn()}
+        onNew={vi.fn()}
+        failure={new Error("the scene could not be changed")}
+      />,
+    );
+    expect(key.disabled).toBe(false);
   });
 
   it("every key keeps the shared tab-key class", () => {
