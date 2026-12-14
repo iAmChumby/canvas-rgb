@@ -3,7 +3,7 @@
 // The frame strip (#468): the pattern's frames in play order, with the way each passes to the next.
 //
 //   [ ◔1 ]─fade 400─[ ◔2 ]─cut─[ ◔3 ]─fade 600─╮ loop        + ⧉ 🗑 ▶   Hold | fps
-//    500ms            300ms        500ms
+//    500 ms            300 ms        500 ms
 //
 // A frame is a key with a thumbnail of its LEDs (a mini ring, line or grid) and its hold under it in
 // mono. The connector between two frames is the transition: click it to choose Cut or Fade, how long
@@ -24,7 +24,6 @@ import { IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { NumberField } from "@/components/NumberField";
 import { Popover } from "@/components/Popover";
-import { useMediaQuery } from "@/components/MediaQuery";
 import { Segmented } from "@/components/Segmented";
 import { Toggle } from "@/components/Toggle";
 import { BLACK_HEX, parseHex } from "@/lib/color";
@@ -45,10 +44,10 @@ const THUMB_H = 40;
 const THUMB_DOTS = 96;
 
 const EASINGS: { value: Easing; label: string }[] = [
-  { value: "linear", label: "Linear" },
-  { value: "ease_in", label: "In" },
-  { value: "ease_out", label: "Out" },
-  { value: "ease_in_out", label: "In-out" },
+  { value: "linear", label: "Even" },
+  { value: "ease_in", label: "Slow start" },
+  { value: "ease_out", label: "Slow end" },
+  { value: "ease_in_out", label: "Slow both ends" },
 ];
 
 export interface FrameStripProps {
@@ -83,8 +82,6 @@ export function FrameStrip(props: FrameStripProps) {
   // Timing: per-frame holds, or one fps for all. Editor state only; the holds are the one truth.
   const [timing, setTiming] = useState<"hold" | "fps">(() => (fps !== null && n > 1 ? "fps" : "hold"));
   const dots = useMemo(() => thumbDots(builtOn), [builtOn]);
-  // A phone: the timing switch is two icons, so the keys and the timing share one row.
-  const phone = useMediaQuery("(max-width: 720px)");
 
   const move = props.onMove;
   const reorder = useFrameReorder(strip, content, move);
@@ -139,7 +136,7 @@ export function FrameStrip(props: FrameStripProps) {
                   <span className={s.frameNo}>{i + 1}</span>
                   <Thumb frame={frame} dots={dots} />
                 </button>
-                <span className={s.frameHold}>{frame.hold}ms</span>
+                <span className={s.frameHold}>{frame.hold} ms</span>
               </div>
               <Connector
                 index={i}
@@ -201,7 +198,6 @@ export function FrameStrip(props: FrameStripProps) {
         <Segmented<"hold" | "fps">
           label="Timing"
           value={timing}
-          iconOnly={phone}
           options={[
             { value: "hold", label: "Hold", icon: <Hourglass size={14} weight="bold" aria-hidden="true" /> },
             { value: "fps", label: "fps", icon: <FilmStrip size={14} weight="bold" aria-hidden="true" /> },
@@ -309,7 +305,7 @@ function Connector({
   const live = !last || loop;
   const fading = kind === "fade" && live;
   // The ramp says Fade; the word says how long, or "cut". After the last frame it says loop or stop.
-  const word = last ? (loop ? "loop" : "stop") : fading ? `${ms}ms` : "cut";
+  const word = last ? (loop ? "loop" : "stop") : fading ? `${ms} ms` : "cut";
   const name = last
     ? `After frame ${index + 1}: ${loop ? `loops to frame 1, ${fading ? `fading ${ms} milliseconds` : "cutting"}` : "stops here"}`
     : `Frame ${index + 1} to ${index + 2}: ${fading ? `fade, ${ms} milliseconds` : "cut"}`;
@@ -385,7 +381,8 @@ function Connector({
             />
           </div>
           <div className={s.transitionRow} data-stack="true" data-off={fading ? "false" : "true"}>
-            <span>Pace</span>
+            <span>Fade pace</span>
+            <span className={s.transitionHint}>How the fade moves: even, or slow at one end.</span>
             <Segmented<Easing>
               label={`Frame ${index + 1} fade pace`}
               value={easing}
