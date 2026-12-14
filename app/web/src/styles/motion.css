@@ -903,10 +903,6 @@
   font-size: var(--t16);
 }
 
-.cmdk-input input:focus {
-  outline: none;
-}
-
 .cmdk-list {
   max-height: 46vh;
   overflow-y: auto;
