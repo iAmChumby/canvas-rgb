@@ -11,11 +11,25 @@
 // the palette owns). A sheet keeps its legacy placement, bubble on document, behind the
 // `capture: false` flag, so its behaviour over the page behind it is unchanged.
 
-import { useEffect, useLayoutEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 /** What Tab reaches inside a dialog, in document order. */
 const FOCUSABLE =
   'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * The open traps, oldest first. One trap acts on Tab and Escape: the newest capture trap if any is
+ * open (the palette is over everything, whenever it opened), otherwise the newest bubble trap. So a
+ * menu opened inside a sheet owns the next Escape even though the sheet's listener was registered
+ * first on the same node (#722). The order is the order the surfaces opened in, not the order their
+ * listeners were last re-registered, so a host re-rendering never jumps ahead of a menu inside it.
+ */
+const openTraps: { token: object; capture: boolean }[] = [];
+
+function ownerOfKeys(): object | undefined {
+  for (let i = openTraps.length - 1; i >= 0; i--) if (openTraps[i]!.capture) return openTraps[i]!.token;
+  return openTraps[openTraps.length - 1]?.token;
+}
 
 /** The elements Tab reaches inside a surface, in document order. */
 export function focusablesIn(root: HTMLElement | null): HTMLElement[] {
@@ -89,10 +103,23 @@ export function useFocusTrap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, panelRef, autoFocus, restoreFocus]);
 
+  const token = useRef<object>({});
+  useEffect(() => {
+    if (!enabled) return;
+    const mine = { token: token.current, capture };
+    openTraps.push(mine);
+    return () => {
+      const at = openTraps.lastIndexOf(mine);
+      if (at >= 0) openTraps.splice(at, 1);
+    };
+  }, [enabled, capture]);
+
   useEffect(() => {
     if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Tab" && event.key !== "Escape") return;
+      // A surface opened over this one owns the key.
+      if (ownerOfKeys() !== token.current) return;
       // A bubble trap follows the page: a control that already used the key (the code editor's
       // Tab indents) keeps it. A capture trap is ahead of everyone and cannot see that yet.
       if (!capture && event.defaultPrevented) return;

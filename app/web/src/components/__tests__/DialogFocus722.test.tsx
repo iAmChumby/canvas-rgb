@@ -147,3 +147,45 @@ describe("the stack name prompt (#722)", () => {
     expect(dialog.isConnected).toBe(false);
   });
 });
+
+/** A sheet with a bubble trap that opened first, and a menu opened inside it later. */
+function SheetWithMenu({ onSheetClose, onMenuClose }: { onSheetClose: () => void; onMenuClose: () => void }) {
+  const sheet = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState(false);
+  // The sheet's Escape closes the sheet whatever is open in it, as the phone Tune sheet's does.
+  useFocusTrap({ panelRef: sheet, onEscape: onSheetClose, capture: false });
+  return (
+    <div ref={sheet} role="dialog" aria-label="Tune">
+      <button ref={trigger} type="button" onClick={() => setMenu(true)}>
+        Choose
+      </button>
+      <Popover
+        anchor={trigger}
+        open={menu}
+        onClose={() => {
+          setMenu(false);
+          onMenuClose();
+        }}
+        label="Choose effect"
+      >
+        <button type="button">Aurora</button>
+      </Popover>
+    </div>
+  );
+}
+
+describe("a menu opened inside a sheet (#722)", () => {
+  it("takes the Escape: the menu closes and the sheet stays open", async () => {
+    const closed: string[] = [];
+    render(<SheetWithMenu onSheetClose={() => closed.push("sheet")} onMenuClose={() => closed.push("menu")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    await screen.findByRole("button", { name: "Aurora" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Aurora" }), { key: "Escape" });
+    expect(closed).toEqual(["menu"]);
+    // The next Escape belongs to the sheet.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Aurora" })).toBeNull());
+    fireEvent.keyDown(screen.getByRole("button", { name: "Choose" }), { key: "Escape" });
+    expect(closed).toEqual(["menu", "sheet"]);
+  });
+});
