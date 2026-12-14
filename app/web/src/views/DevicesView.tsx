@@ -25,7 +25,7 @@ import { NameField } from "@/components/NameField";
 import { LedOrderControl } from "@/components/LedOrderControl";
 import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
 import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
-import { Panel } from "@/components/Panel";
+import { Panel, StateDot } from "@/components/Panel";
 import { ShapePicker, shapesFor } from "@/components/ShapePicker";
 import { Toggle } from "@/components/Toggle";
 import { InlineSkeleton } from "@/components/Skeleton";
@@ -34,6 +34,7 @@ import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { DeviceListShape } from "@/components/LoadShapes";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure, toastText } from "@/lib/errors";
+import { ledWord } from "@/lib/format";
 import { SLOW_POLL_MS, refreshLights, refreshStatus, retryDevices, useSnap } from "@/lib/store";
 import type { Arrangement } from "@/proto/Arrangement";
 import type { LightPatch } from "@/proto/LightPatch";
@@ -104,7 +105,7 @@ function ZoneCount({ zone }: { zone: ZoneInfo }) {
   if (zone.led_count === 0) return <span className="mute">Size unknown</span>;
   return (
     <>
-      <AnimatedNumber value={zone.led_count} /> {zone.led_count === 1 ? "LED" : "LEDs"}
+      <AnimatedNumber value={zone.led_count} /> {ledWord(zone.led_count)}
       {zone.resizable && <span className="mute"> · {zone.min_leds}–{zone.max_leds}</span>}
     </>
   );
@@ -160,7 +161,7 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
   // drawn as the lit bar it is, the way it looks on the desk.
   if (n > 24) {
     return (
-      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} LEDs`}>
+      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} ${ledWord(zone.led_count)}`}>
         <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
         <rect x="0" y="6.5" width="200" height="9" rx="4.5" fill="currentColor" opacity="0.5" />
         <rect x="0" y="9.5" width="200" height="3" rx="1.5" fill="currentColor" />
@@ -173,7 +174,7 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
     dots.push(<circle key={i} cx={(i + 0.5) * step} cy={11} r={r} fill="currentColor" />);
   }
   return (
-    <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} LEDs`}>
+    <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} ${ledWord(zone.led_count)}`}>
       <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
       {dots}
     </svg>
@@ -845,7 +846,7 @@ export function DevicesView() {
               <b>
                 {connectedCount}/{devices.length}
               </b>{" "}
-              connected · {litCount} LEDs
+              connected · {litCount} {ledWord(litCount)}
             </>
           )
         }
@@ -853,7 +854,7 @@ export function DevicesView() {
       {/* #586 R6: the connected count stays in the rail; the LED count belongs to the page. */}
       {devices && (
         <p className="bar-context-mirror fig">
-          {litCount} {litCount === 1 ? "LED" : "LEDs"}
+          {litCount} {ledWord(litCount)}
         </p>
       )}
 
@@ -1006,10 +1007,9 @@ export function DevicesView() {
                     </Button>
                   );
                   const connected = (
-                    <span className={`state ${d.connected ? "" : "down-text"}`} style={{ "--tone": d.connected ? "var(--ok)" : "var(--down)" } as CSSProperties}>
-                      <span className="state-dot" aria-hidden="true" />
+                    <StateDot tone={d.connected ? "ok" : "down"}>
                       {d.connected ? "connected" : "disconnected"}
-                    </span>
+                    </StateDot>
                   );
                   // The one-poll marks sit on their own full-width line under the row, lined up
                   // with the name, so the status column stays one word wide.

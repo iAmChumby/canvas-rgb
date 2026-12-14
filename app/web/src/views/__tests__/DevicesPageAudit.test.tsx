@@ -5,7 +5,7 @@
 // help link's target, and the white balance panel's live writes, its white-lights key and its
 // Close.
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/endpoints";
 import { patchSnap } from "@/lib/store";
@@ -14,6 +14,7 @@ import type { LightView } from "@/proto/LightView";
 import type { WhiteBalances } from "@/proto/WhiteBalances";
 import type { ZoneInfo } from "@/proto/ZoneInfo";
 import { DevicesView } from "@/views/DevicesView";
+import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
 // The help links and the rail use the router; the page itself never navigates in these tests.
 vi.mock("next/navigation", () => ({
@@ -129,6 +130,32 @@ async function openWhiteBalance(d: DeviceInfo): Promise<HTMLElement> {
 }
 
 describe("a Devices row", () => {
+  it("the page header says 1 LED for a one-LED setup, not 1 LEDs", async () => {
+    // The header context portals into the strip slot, so the page is drawn inside its provider.
+    const devices = [device({ zones: [zone(0, "Strip", { type: "linear" }, 1)] })];
+    patchSnap({
+      devices,
+      devicesTotal: devices.length,
+      devicesError: null,
+      lights: [],
+      chains: [],
+      status: null,
+      statusError: null,
+    });
+    render(
+      <StripSlotsProvider>
+        <StripSlot kind="title" />
+        <DevicesView />
+      </StripSlotsProvider>,
+    );
+    await screen.findAllByTestId("device-card");
+    await waitFor(() =>
+      expect(document.querySelector(".rd-context")?.textContent).toContain("connected · 1 LED"),
+    );
+    expect(document.querySelector(".rd-context")?.textContent).toContain("1/1");
+    expect(document.body.textContent).not.toMatch(/\b1 LEDs\b/);
+  });
+
   it("names the kind and the vendor, and keeps the adapter's id out of the detail line", async () => {
     // Two sticks of one model: the address tells them apart, and it lives in the name and the
     // tooltip, not a second time in the line with an adapter index beside it.

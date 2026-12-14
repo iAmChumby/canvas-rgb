@@ -27,6 +27,11 @@ describe("the even split", () => {
   it("refuses more parts than the length has LEDs", () => {
     expect(() => evenSplit(4, 5)).toThrow();
   });
+
+  it("says 1 LED, not 1 LEDs, in the refusal for a one-LED chain", () => {
+    expect(() => evenSplit(1, 2)).toThrow("2 parts do not fit in 1 LED");
+    expect(() => evenSplit(1, 2)).not.toThrow("1 LEDs");
+  });
 });
 
 describe("moving a boundary", () => {

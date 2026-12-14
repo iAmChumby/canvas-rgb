@@ -172,6 +172,21 @@ describe("Stop driving (#737)", () => {
     expect(await screen.findByText("Nothing was saved for this display, so there was nothing to forget.")).toBeTruthy();
     expect(screen.queryByText(/Stop failed/)).toBeNull();
   });
+
+  it("offers Try again on the failed save line, and the key saves again", async () => {
+    const put = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("the write was refused"))
+      .mockResolvedValue(undefined);
+    (api as unknown as Record<string, unknown>).putDisplay = put;
+    page([display({}, null)]);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByText(/Save failed:/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(world.refreshDisplays).toHaveBeenCalled());
+  });
 });
 
 describe("the empty list (#747)", () => {

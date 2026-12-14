@@ -1,14 +1,17 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import { clamp } from "@/lib/format";
+import { ErrorState } from "@/components/ErrorState";
 import { useCounter } from "@/components/Motion";
 import { SpinnerGap } from "@phosphor-icons/react";
 import { useLoadDelay } from "@/lib/loadDelay";
 
 /**
  * A mono number entry. The value is clamped to [min, max] when it is committed (Enter or blur),
- * so a value below a floor cannot be entered. Arrow keys step it. Escape puts the value back and
+ * so a value below a floor cannot be entered — but never quietly: while the draft sits outside
+ * the range the field says the valid range under it, as FigureField does, instead of only a red
+ * border. Arrow keys step it. Escape puts the value back and
  * the key stops at the field, as FigureField's and NameField's do: a number typed into a flow's
  * overlay is never the thing that closes the overlay (#408 review, finding 1).
  */
@@ -59,7 +62,10 @@ export function NumberField({
   const counted = useCounter(value ?? min, decimals).shown;
   const shown = draft ?? (value === null ? "" : focused ? value.toFixed(decimals) : counted.toFixed(decimals));
   const parsed = draft === null ? null : Number(draft);
-  const invalid = rejected || (parsed !== null && (Number.isNaN(parsed) || parsed < min || parsed > max));
+  const rangeInvalid = parsed !== null && (Number.isNaN(parsed) || parsed < min || parsed > max);
+  const invalid = rejected || rangeInvalid;
+  const hintId = useId();
+  const range = `${min.toFixed(decimals)} to ${max.toFixed(decimals)}`;
 
   const commit = () => {
     if (draft === null) return;
@@ -69,6 +75,8 @@ export function NumberField({
     }
     const n = Number(draft);
     if (Number.isNaN(n)) return;
+    // Committing clamps, as callers settle on (a duration past the spine's cap is held at it):
+    // the range sentence has already stood under the field while the draft was out of range.
     const accepted = onCommit(Number(clamp(n, min, max).toFixed(decimals)));
     if (accepted === false) {
       // The text is kept, with the caret available: the owner can fix a digit instead of
@@ -106,12 +114,15 @@ export function NumberField({
   };
 
   return (
-    <span className="row-wrap" style={{ gap: 6 }}>
+    <span style={rangeInvalid ? { display: "flex", flexDirection: "column", gap: 6 } : undefined}>
+      <span className="row-wrap" style={{ gap: 6 }}>
       <input
         type="text"
         inputMode="decimal"
         aria-label={label}
         aria-invalid={invalid}
+        aria-describedby={rangeInvalid ? hintId : undefined}
+        title={rangeInvalid ? `${label} takes a number from ${range}.` : undefined}
         className={invalid ? "num num-invalid" : "num"}
         value={shown}
         placeholder={placeholder}
@@ -137,6 +148,10 @@ export function NumberField({
       />
       {unit &&
         (busy === undefined ? <span className="unit">{unit}</span> : <UnitSlot unit={unit} busy={busy} />)}
+      </span>
+      {rangeInvalid && (
+        <ErrorState compact id={hintId} message={`${label} takes a number from ${range}.`} />
+      )}
     </span>
   );
 }

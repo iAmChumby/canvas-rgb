@@ -98,6 +98,36 @@ describe("the curve chart's drag (#724, #725)", () => {
     expect(first.getAttribute("aria-valuetext")).toBe("30 °C, 30%");
   });
 
+  it("a window blur mid-drag puts the points back, and a later Escape does nothing", () => {
+    const onCommit = vi.fn();
+    function Harness() {
+      const [points, setPoints] = useState<CurvePoint[]>(START.map((p) => ({ ...p })));
+      return (
+        <FanCurveEditor
+          header="cpu_fan"
+          points={points}
+          floor={20}
+          currentTemp={null}
+          currentDuty={null}
+          onChange={setPoints}
+          onCommit={onCommit}
+        />
+      );
+    }
+    const { container } = render(<Harness />);
+    const pad = container.querySelector(".curve-point-pad") as SVGCircleElement;
+    fireEvent.pointerDown(pad, { clientX: 73, clientY: 85, pointerId: 1, pointerType: "mouse", button: 0 });
+    fireEvent.pointerMove(pad, { clientX: 120, clientY: 50, pointerId: 1, pointerType: "mouse" });
+    fireEvent.blur(window);
+    const first = container.querySelector(".curve-point") as SVGCircleElement;
+    expect(first.getAttribute("aria-valuetext")).toBe("30 °C, 30%");
+    // The drag is dead: Escape and the release commit nothing.
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.pointerUp(pad, { clientX: 120, clientY: 50, pointerId: 1, pointerType: "mouse" });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(first.getAttribute("aria-valuetext")).toBe("30 °C, 30%");
+  });
+
   it("the don't-exceed handle is 28 px wide, and Escape abandons its drag too", () => {
     const onHotCommit = vi.fn(async () => true);
     render(
