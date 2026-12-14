@@ -94,7 +94,7 @@ describe("the setup checklist", () => {
     // Each key names its lifetime, and the line under them says where the way back is.
     expect(within(aside).getByRole("button", { name: "Not now (returns next launch)" })).toBeTruthy();
     expect(within(aside).getByRole("button", { name: "Finish setup" })).toBeTruthy();
-    expect(within(aside).getByText("Finish setup ends the checklist; Help & About opens it again.")).toBeTruthy();
+    expect(within(aside).getByText("Finish setup ends the checklist; Help and About opens it again.")).toBeTruthy();
     expect(screen.getByText("the page")).toBeTruthy();
   });
 

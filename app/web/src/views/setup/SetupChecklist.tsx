@@ -66,7 +66,7 @@ function Row({ row, onTroubleshoot }: { row: SetupRow; onTroubleshoot?: () => vo
 /**
  * The checklist: a heading, the count, four rows that never move or change height, and the ways
  * out. "Not now" shuts it, and the header takeover, for this launch. "Finish setup" ends the
- * onboarding for good; Help & About opens the checklist again, and the line under the keys says
+ * onboarding for good; Help and About opens the checklist again, and the line under the keys says
  * both. The second key is never out of reach.
  */
 export function SetupChecklist({
@@ -111,9 +111,8 @@ export function SetupChecklist({
           <Row key={row.id} row={row} onTroubleshoot={onTroubleshoot} />
         ))}
       </ol>
-      {/* One row of fixed height, one key on the right in every state: "Finish setup" arriving
-          moves nothing. Each key names its lifetime; the line under them says where the way back
-          is. */}
+      {/* The key row wraps rather than clips in the narrow column, and the last key stays on the
+          right. Each key names its lifetime; the line under them says where the way back is. */}
       <div className={s.keys}>
         <Button
           size="sm"
@@ -135,7 +134,7 @@ export function SetupChecklist({
           Finish setup
         </Button>
       </div>
-      <p className={s.keysNote}>Finish setup ends the checklist; Help & About opens it again.</p>
+      <p className={s.keysNote}>Finish setup ends the checklist; Help and About opens it again.</p>
     </div>
   );
 }
