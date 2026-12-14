@@ -106,7 +106,8 @@ export function ColorField({
       // An unset field goes back to unset instead: putting the black fallback back would
       // show black as if it were set, and a later untouched close would save it (#745).
       if (openedUnsetRef.current) {
-        if (lastRef.current !== openedRef.current) {
+        // Any pick counts, even one that lands on the black the picker opened with.
+        if (pickedRef.current || lastRef.current !== openedRef.current) {
           lastRef.current = openedRef.current;
           pickedRef.current = false;
           onChange("");

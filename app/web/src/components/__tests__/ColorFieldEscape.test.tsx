@@ -175,6 +175,21 @@ describe("#719: Escape in the colour picker backs out", () => {
     expect(held(container)).toBe("");
   });
 
+  it("with nothing set, a pick of the black the picker opened on is still backed out by Escape", () => {
+    const onCommit = vi.fn();
+    const { container } = render(<HostNone onCommit={onCommit} />);
+    fireEvent.click(container.querySelector(".color-swatch") as HTMLButtonElement);
+    const hex = document.querySelector(".picker-hex") as HTMLInputElement;
+    fireEvent.change(hex, { target: { value: "#000000" } });
+    fireEvent.keyDown(hex, { key: "Enter" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    // Reopen and close untouched: nothing was chosen, so nothing is saved.
+    fireEvent.click(container.querySelector(".color-swatch") as HTMLButtonElement);
+    fireEvent.pointerDown(document.body);
+    expect(onCommit, "black that was picked and backed out is never saved").not.toHaveBeenCalled();
+    expect(shown(container)).toBe("None");
+  });
+
   it("a click outside still commits the colour that was picked", () => {
     const onCommit = vi.fn();
     const { container } = render(<Host onCommit={onCommit} />);
