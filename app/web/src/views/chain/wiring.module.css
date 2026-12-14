@@ -228,8 +228,19 @@
     order: 2;
   }
 
+  /* The key stays on the row, right after the state (#754 note): the strip, the count and
+     the Balance key take the line under it, each a full gap from its neighbour. */
   .key {
-    order: 7;
+    order: 3;
+    margin-left: 0;
+  }
+
+  .head.gridHead :global(.rd-dev-who) {
+    flex: 1 1 96px;
+  }
+
+  .head.gridHead :global(.wb-key) {
+    order: 6;
   }
 
   .partTurn {
@@ -255,8 +266,19 @@
     order: 2;
   }
 
+  /* The key stays on the row, right after the state (#754 note): the strip, the count and
+     the Balance key take the line under it, each a full gap from its neighbour. */
   .key {
-    order: 7;
+    order: 3;
+    margin-left: 0;
+  }
+
+  .head.gridHead :global(.rd-dev-who) {
+    flex: 1 1 96px;
+  }
+
+  .head.gridHead :global(.wb-key) {
+    order: 6;
   }
 }
 

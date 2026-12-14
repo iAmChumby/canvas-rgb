@@ -10,6 +10,8 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { clamp } from "@/lib/format";
+import { ErrorState } from "@/components/ErrorState";
+import styles from "./FigureField.module.css";
 
 export function FigureField({
   value,
@@ -74,11 +76,10 @@ export function FigureField({
       close(byKey);
       return;
     }
-    // Enter on a bad number: the field stays open and marked, and the person is told. A click away
-    // from it reverts, as Escape does: a field left open and unfocused would hold the bad value
-    // with no key to clear it (#257 adversarial review).
+    // Enter or a click away on a bad number: the field stays open and its error stands visible
+    // under it (#745), so the valid range is read where the mistake is, not guessed from a
+    // border. Escape is the way out that puts the value back.
     if (invalid) {
-      if (!byKey) close(false);
       return;
     }
     const next = Number(parsed.toFixed(decimals));
@@ -125,7 +126,7 @@ export function FigureField({
   }
 
   return (
-    <>
+    <span className={styles.open}>
       <input
         type="text"
         inputMode="decimal"
@@ -143,10 +144,8 @@ export function FigureField({
         onKeyDown={onKey}
       />
       {invalid && (
-        <span className="sr-only" id={hintId} role="alert">
-          {label} takes a number from {range}.
-        </span>
+        <ErrorState compact id={hintId} message={`${label} takes a number from ${range}.`} />
       )}
-    </>
+    </span>
   );
 }

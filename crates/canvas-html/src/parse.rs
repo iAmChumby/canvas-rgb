@@ -108,7 +108,9 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
                 if out.title.is_none() {
                     let text = scanner.read_text(html, i, "title");
                     if !text.trim().is_empty() {
-                        out.title = Some(text.trim().to_string());
+                        // The editor writes a typed name into the title escaped (#731), so
+                        // the text is unescaped once, as attribute values already are.
+                        out.title = Some(unescape(text.trim()));
                     }
                 }
             }
@@ -488,6 +490,18 @@ mod tests {
     fn comments_are_skipped() {
         let p = parse("<!-- <title>No</title> --><title>Yes</title>");
         assert_eq!(p.title.as_deref(), Some("Yes"));
+    }
+
+    #[test]
+    fn title_entities_are_unescaped_once() {
+        // #731: a name typed in the editor is written into the title escaped, so the
+        // library must read it back whole, and a title with no entities is unchanged.
+        let p = parse("<title>Fish &amp; Chips &lt;hot&gt;</title>");
+        assert_eq!(p.title.as_deref(), Some("Fish & Chips <hot>"));
+        let plain = parse("<title>Plain Name</title>");
+        assert_eq!(plain.title.as_deref(), Some("Plain Name"));
+        let escaped_escape = parse("<title>A &amp;lt; B</title>");
+        assert_eq!(escaped_escape.title.as_deref(), Some("A &lt; B"));
     }
 
     #[test]

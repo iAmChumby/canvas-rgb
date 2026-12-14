@@ -37,11 +37,17 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
+- A new effect has one Name: type it in the Name field (or edit the `<title>` in the code) and the file name under it is worked out from that name, so the name you typed is the name in the library. (#731)
+- The stack builder's Try states use one name: "Trying on the lights" and "On the lights" (#731).
+- The stack builder's Save says it puts the stack on the lights, and the stage foot names what is running there (#740).
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
 - Tray items that only open a page no longer end in an ellipsis. (#753)
 
 ### Fixed
 
+- A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
+- The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
+- A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
 - Scenes: tabbing through the effect picker no longer changes the lights; "Preview as I move" turns that on when you want it. (#723)
@@ -122,6 +128,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A search or filter that matches nothing now says what is on and offers one key to clear it, and the title keeps the library's count. (#747)
 - The effect count says "1 effect" instead of "1 effects". (#732)
 - Deleting an effect asks with its name and says that its file is removed for good. (#732)
+- Navigation rows now run to the left edge of the window, and at medium window widths every page name stays drawn under its icon instead of appearing only on hover (#743, #754)
+- Effect settings now line up in one column of labels and controls, stacking cleanly on a phone, with the editor's title and captions at their intended sizes (#754, #755)
+- Opening an effect to edit it now gives the editor the whole page instead of leaving a strip of unusable tiles and live filters beside it (#755)
+- On a phone, attached device names wrap into view instead of scrolling sideways out of sight (#754)
+- When saving a stack fails on a phone, the error and its Try again / Copy error keys stay reachable by scrolling, and the effect library at medium window widths shows all its tiles without sideways scrolling (#755)
 - The tray icon now shows whether your lights are on, paused, or not being driven at all, and a fan problem has its own warning shape instead of a recoloured stripe. (#753)
 - A greyed-out tray row or submenu now says why it cannot be used. (#753)
 - "Check for updates" now shows that it is checking, and whether you are up to date or the server could not be reached, in the menu and the tooltip. (#753)
@@ -140,12 +151,39 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A device that drops off says what to check, and its return is marked "Back just now". (#741)
 - "Why isn't my device here?" opens the checklist itself. (#748)
 - The setup flow's last key is called Close. (#733)
+- A stack is defined where it first appears: "A stack is a set of effect layers that play together." (#731).
+- The taken-name notice starts with a capital: "Name exists" (#732).
+- A failed stack save explains the problem in plain words instead of a file name and an OS error (#730).
+- The stack preview has a Pause/Play key, and it honours reduced motion (#729).
+- A stopped preview is drawn as an error and offers "Try the preview again" (#735).
+- The Try key keeps a short visible label on narrow screens and says what it does when enabled (#743).
+- The stack builder has one Save; the draft foot keeps Stop (#756).
+- The stack builder's Undo key names the layer a delete removed ("Undo delete Heat") (#737).
+- Escape abandons a stage drag or resize, a handle drag, or a rectangle being drawn (#724).
+- When another window takes the preview, the builder says so and offers to take it back (#741).
+- Revert in the stack builder can be undone with Ctrl+Z (#737).
+- Layer rows can be renamed with the new rename button or F2, and moved with new up/down buttons; folding an inspector section now shows what it holds. (#724, #746)
+- Deleting a layer no longer happens from a single Delete keypress on its row, and every deletion shows a "Layer X deleted" message with Undo. (#737)
+- The area picker answers a drag or a device click in any mode, its rectangle can be moved and resized by its corners, and a rectangle can be set from the keyboard or the X/Y/width/height fields. (#742, #724)
+- Out-of-range numbers typed beside a slider now say the valid range in visible text instead of a red border alone. (#745)
+- The name-this-stack dialog states the allowed characters up front and keeps its field label visible while typing; the preset name box does the same. (#745, #732, #744)
+- The choose-effect list now says when effects are loading, when none match, and when the list could not be read, with a Retry key. (#734)
+- The library search shows its magnifier and names its scope ("Search effects" / "Search masks"). (#746)
+- Delete in the layer inspector stands apart from Duplicate behind a divider, and the layer grip's keyboard hint prints the arrow keys. (#757, #732)
+- On phones the mask chip's thumbnail and remove key keep separate touch bands. (#725)
 - The Effects page says when a change to an effect's starting values is saving, saved, or failed, and offers a retry when it failed. (#740)
 - Deleting an effect can be undone from the message (the file comes back; presets deleted with it do not), and its panel closes with it. A file that did not load asks before it is deleted. (#737, #735)
 - Effect tiles and the effect's detail say "paused" instead of "running" while the lights are paused. (#741)
 - The name of an effect tile starts with the effect's name, so voice control can say what is on screen. (#729)
 - A file that did not load now offers Replace file and Delete file beside the reason. (#735)
 - "Delete effect" and "Delete pattern" stand apart from the edit keys, in the danger look. (#757)
+- A thumbnail that is still loading now says so, with a sweep and the word "Loading", instead of looking like a tile with no picture. (#716)
+- The preset name field keeps a visible "Preset name" (or "New name") caption after you type, and the effects search keeps its "Search effects" caption. (#744)
+- Deleting a preset no longer asks first; the eight-second Undo in the notification lane is the way back. (#737)
+- The Play on key now says "Play on …" and the running count is its own line, so the action is never cut off. (#755)
+- Clearing a ticked group in Play on now leaves the other groups ticked instead of narrowing to that one group. (#746)
+- The New effect menu's "Code" choice is now "HTML effect", its chooser is "New HTML effect", and the empty copy panel no longer points at a button in another panel. (#731, #747)
+- Play on's popover has a real heading and its Play key sits at the right edge of the dialog. (#729, #749)
 
 ## [0.21.3] - 2026-12-13
 

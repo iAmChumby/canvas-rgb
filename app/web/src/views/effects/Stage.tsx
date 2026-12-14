@@ -12,7 +12,7 @@
 // never re-renders the picture.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { ArrowClockwise, ArrowCounterClockwise } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, Pause, Play } from "@phosphor-icons/react";
 import { cancelPress, refuseDragStart } from "@/lib/pressDrag";
 import { EDGE_HANDLE_MIN_PX, hitTest, type HandleDef, type HitPart, type PartRef, type PointerKind } from "@/lib/hitTest";
 import type { DropTarget } from "@/lib/dropTargets";
@@ -20,8 +20,10 @@ import { Chip } from "@/components/Chip";
 import { IconButton } from "@/components/Button";
 import { Toggle } from "@/components/Toggle";
 import { useCanvasWait } from "@/components/Skeleton";
+import { useMotionOff } from "@/components/Motion";
 import { FrameHandles } from "@/views/effects/Handles";
 import { onStackFrame, setStackPreviewStack, startStackPreview, stopStackPreview } from "@/lib/stackPreview";
+import type { Frame } from "@/lib/preview";
 import { areaBox, type CanvasLight, type GroupCanvas } from "@/lib/groupCanvas";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { LayerArea } from "@/proto/LayerArea";
@@ -100,21 +102,29 @@ export function StageTools({
   canRedo,
   onUndo,
   onRedo,
+  undoLabel,
   parts,
   onParts,
+  paused,
+  onPause,
 }: {
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  /** What the undo key would take back ("Undo delete Sparkles"): the plain name when unknown. */
+  undoLabel?: string;
   parts: boolean;
   onParts: (next: boolean) => void;
+  /** The preview is stopped by hand: the key plays it again. */
+  paused?: boolean;
+  onPause?: () => void;
 }) {
   return (
     <span className="rd-stage-meta">
       <span className="rd-stage-tools">
         <IconButton
-          label="Undo the last change"
+          label={undoLabel ?? "Undo the last change"}
           shortcut="Ctrl+Z"
           size="sm"
           icon={<ArrowCounterClockwise size={16} />}
@@ -129,6 +139,14 @@ export function StageTools({
           disabled={!canRedo}
           onClick={onRedo}
         />
+        {onPause && (
+          <IconButton
+            label={paused ? "Play preview" : "Pause preview"}
+            size="sm"
+            icon={paused ? <Play size={16} /> : <Pause size={16} />}
+            onClick={onPause}
+          />
+        )}
       </span>
       <span className="rd-stage-parts">
         <span className="mute">LEDs</span>
@@ -148,6 +166,7 @@ export function Stage({
   onSelect,
   onAreaChange,
   onAreaChangeEnd,
+  onAreaCancel,
   schema,
   onPropChange,
   onPropChangeEnd,
@@ -158,6 +177,7 @@ export function Stage({
   drop,
   dragging: libraryDrag,
   feedFailed = false,
+  paused = false,
 }: {
   stack: Stack;
   canvas: GroupCanvas | null;
@@ -173,6 +193,8 @@ export function Stage({
   onAreaChange?: (area: LayerArea, run: string, hold: boolean) => void;
   /** The gesture is over: the next change is a new undo step. */
   onAreaChangeEnd?: () => void;
+  /** Escape during a stage drag: the draft goes back to how it was before the drag began. */
+  onAreaCancel?: () => void;
   /** The picked effect's schema: its direction and speed handles are read from it. */
   schema?: PropertySchema | null;
   /** A prop changed by a handle: one gesture is one undo step (`run`). */
@@ -192,6 +214,8 @@ export function Stage({
   /** The preview feed was refused (another window shows a stack preview): the canvas's wait ends
    *  as failed, so it is no longer busy and the stage's own note says why. */
   feedFailed?: boolean;
+  /** The picture is stopped by hand: no new frames paint until it plays again. */
+  paused?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ledsRef = useRef<HTMLCanvasElement>(null);
@@ -207,6 +231,20 @@ export function Stage({
   const [stageW, setStageW] = useState(0);
   /** The first frame from the stack preview feed: the canvas's wait is over once one lands. */
   const [framed, setFramed] = useState(false);
+  // AK-53: the OS reduced-motion setting stops the loop. One frame of each stack state still
+  // paints, so the picture is crisp and current, and it moves again on the next change.
+  const motionOff = useMotionOff();
+  const still = useRef(paused);
+  const motionOffRef = useRef(motionOff);
+  const repaintOnce = useRef(true);
+  useEffect(() => {
+    still.current = paused;
+    motionOffRef.current = motionOff;
+  }, [paused, motionOff]);
+  // A change to the stack, or to the group it is drawn for, earns one repaint from the feed.
+  useEffect(() => {
+    repaintOnce.current = true;
+  }, [stack, canvas]);
   const empty = stack.layers.length === 0;
   // The wait before the first frame: the canvas stays dark, but it says it is waiting and, after
   // the delay, wears the skeleton tone like every other canvas in the editor.
@@ -243,9 +281,15 @@ export function Stage({
 
   useEffect(
     () =>
-      onStackFrame((frame) => {
+      onStackFrame((frame: Frame) => {
         // The first frame is in: the wait is over, whatever the paint below does with it.
         setFramed(true);
+        // A stopped picture (the Pause key) or reduced motion paints one frame per stack state
+        // and holds it; a running one paints every frame (AK-53, AK-56).
+        if (still.current || motionOffRef.current) {
+          if (!repaintOnce.current) return;
+          repaintOnce.current = false;
+        }
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
@@ -454,6 +498,27 @@ export function Stage({
     if (drag.current?.id === e.pointerId) finishDrag();
   };
 
+  // DM14: Escape abandons a drag or resize in progress. The draft goes back to how it was before
+  // the gesture, no step is left behind (the caller restores its own history snapshot), and the
+  // key does not also clear the pick.
+  const dragEnders = useRef({ onAreaCancel, onAreaChangeEnd, onDragActive });
+  dragEnders.current = { onAreaCancel, onAreaChangeEnd, onDragActive };
+  useEffect(() => {
+    if (!dragging) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || !drag.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragEnders.current.onAreaCancel?.();
+      drag.current = null;
+      setDragging(false);
+      dragEnders.current.onDragActive?.(false);
+      dragEnders.current.onAreaChangeEnd?.();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [dragging]);
+
   /** A press on the picture itself: pick the smallest frame under it, or clear the pick. */
   const onStageDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button > 0) return;
@@ -558,6 +623,7 @@ export function Stage({
                 place an effect goes, so an empty builder is a stage rather than a prose list. */}
             <span className="rd-canvas-drop">Drag an effect here</span>
             <strong>Nothing to show yet</strong>
+            <span>A stack is a set of effect layers that play together.</span>
             <span>Or start with a stack below.</span>
           </div>
         )}

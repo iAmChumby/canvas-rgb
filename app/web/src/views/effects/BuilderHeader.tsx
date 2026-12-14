@@ -43,7 +43,10 @@ export function BuilderHeader({
         title={name}
         userTitle
         context={
-          <span className="rd-stacks-context">
+          <span
+            className="rd-stacks-context"
+            title="A stack is a set of effect layers that play together."
+          >
             Stack · {count} {count === 1 ? "layer" : "layers"}
           </span>
         }
@@ -88,6 +91,7 @@ export function BuilderHeader({
           variant="ghost"
           icon={<ArrowCounterClockwise size={14} />}
           disabled={!dirty || saveState === "saving"}
+          title="Discard every unsaved change. Undo brings them back."
           onClick={onRevert}
         >
           <span className="rd-btn-text">Revert</span>
@@ -99,8 +103,8 @@ export function BuilderHeader({
           size="sm"
           variant="primary"
           icon={<FloppyDisk size={14} />}
-          aria-label={dirty ? "Save the stack, unsaved changes" : "Save the stack"}
-          title="Save the stack"
+          aria-label={dirty ? "Save the stack and show it on the lights, unsaved changes" : "Save the stack and show it on the lights"}
+          title="Save the stack and show it on the lights"
           busy={saveState === "saving"}
           disabled={!canSave}
           onClick={onSave}
@@ -116,7 +120,7 @@ export function BuilderHeader({
               <span className="rd-btn-text">{groupName ? `Back to ${groupName}` : "Back to the scene"}</span>
             </ButtonLink>
           )}
-          <Button variant="ghost" size="sm" icon={<ArrowCounterClockwise size={14} />} disabled={!dirty || saveState === "saving"} onClick={onRevert}>
+          <Button variant="ghost" size="sm" icon={<ArrowCounterClockwise size={14} />} disabled={!dirty || saveState === "saving"} title="Discard every unsaved change. Undo brings them back." onClick={onRevert}>
             <span className="rd-btn-text">Revert</span>
           </Button>
         </BarOverflow>
