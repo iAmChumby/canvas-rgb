@@ -73,14 +73,25 @@ export interface GradientState {
 export const HISTORY_DEPTH = 100;
 
 /**
- * The light a shape change wrote, and the arrangement it was in before and after (#481). The light's
- * arrangement lives on the light, not in the pattern, so undoing or redoing the pattern's shape means
- * writing the light back too.
+ * The fields of a light this editor wrote, and their values (#481, #740): the arrangement for a
+ * shape change, the first LED and the direction for the LED-order keys. Every field is optional:
+ * a step carries only what its own change wrote.
  */
-export interface ShapeStep {
+export interface LightFields {
+  arrangement?: Arrangement;
+  first_led?: number;
+  reversed?: boolean;
+}
+
+/**
+ * A light write in the history: the light, and the values at both ends. Undo writes `from`, redo
+ * writes `to`. The light's values live on the light, not in the pattern, so undoing the pattern's
+ * shape or LED order means writing the light back too.
+ */
+export interface LightStep {
   light: string;
-  from: Arrangement;
-  to: Arrangement;
+  from: LightFields;
+  to: LightFields;
 }
 
 /** The colour a pattern starts with when every LED of it is off: white, from the colour model. */
@@ -89,6 +100,8 @@ const WHITE = hsvToHex({ h: 0, s: 0, v: 1 });
 export interface PatternEditorState {
   /** The document the draft and a save carry: the loaded pattern with this frame's colours, its shape and its motion. */
   pattern: Pattern;
+  /** The document as it stands now, read from the refs: after an awaited write, the one the light has. */
+  patternNow(): Pattern;
   /** What the pattern is built on now: the loaded shape until the owner picks another. */
   builtOn: BuiltOn;
   /** How the frames move now: the loaded motion until the owner changes it. */
@@ -97,7 +110,10 @@ export interface PatternEditorState {
   setMotion(motion: Motion): void;
   /** Lays the pattern out as another shape; a grid takes the cells the zone reports. `step` is the
    *  light the shape change wrote, so undoing it writes the light back too (#481). */
-  setShape(shape: Shape, grid?: GridSize, step?: ShapeStep | null): void;
+  setShape(shape: Shape, grid?: GridSize, step?: LightStep | null): void;
+  /** A light change made outside the document (the LED order) enters the history as one step,
+   *  so Undo and Redo write the light back (#740). */
+  recordLight(step: LightStep, label: string): void;
   /** The Gradient tool's stops and wrap, or null until the tool has been picked. */
   gradient: GradientState | null;
   /** A slider press, key step or drag has begun: the motion changes until its end are one entry (#491). */
@@ -170,18 +186,17 @@ export function usePatternEditor(
   opts: {
     onDraft(pattern: Pattern): void;
     /**
-     * Writes a light's arrangement, for a shape change's undo or redo (#481). One that fails leaves
-     * the history where it was; the owner names the reason in its own row.
+     * Writes a light's fields, for a shape or LED-order change's undo or redo (#481, #740). One
+     * that fails leaves the history where it was; the owner names the reason in its own row.
      */
-    onShapeLight?(lightId: string, arrangement: Arrangement): Promise<void>;
+    onLightWrite?(lightId: string, fields: LightFields): Promise<void>;
     /**
-     * The light's arrangement now, when the owner can read it. An undo or redo writes only while the
-     * light is still where the shape change left it: a change made in Devices is not overwritten
-     * (#491).
+     * The light's fields now, when the owner can read them. An undo or redo writes only while the
+     * light still holds what the change left: a change made in Devices is not overwritten (#491).
      */
-    getShapeLight?(lightId: string): Arrangement | undefined;
+    getLight?(lightId: string): LightFields | undefined;
     /** The owner says why a write was skipped because the light had changed elsewhere (#491). */
-    onShapeSkipped?(step: ShapeStep, expected: Arrangement, current: Arrangement): void;
+    onLightSkipped?(expected: LightFields, current: LightFields): void;
     /**
      * True while the owner plays the frames in time. The draft carries the whole timeline then, and
      * the selected frame alone otherwise, so painting frame 2 never animates the lights (#481).
@@ -248,21 +263,21 @@ export function usePatternEditor(
     draft.current = opts.onDraft;
   }, [opts.onDraft]);
 
-  /** The owner's writer for a shape change's light, kept current without re-making the history. */
-  const shapeLight = useRef(opts.onShapeLight);
+  /** The owner's writer for a light, kept current without re-making the history. */
+  const lightWriter = useRef(opts.onLightWrite);
   useEffect(() => {
-    shapeLight.current = opts.onShapeLight;
-  }, [opts.onShapeLight]);
+    lightWriter.current = opts.onLightWrite;
+  }, [opts.onLightWrite]);
 
-  /** The light's arrangement as the owner sees it, and the note for a write it must skip (#491). */
-  const currentShapeLight = useRef(opts.getShapeLight);
-  const skippedShape = useRef(opts.onShapeSkipped);
+  /** The light's fields as the owner sees them, and the note for a write it must skip (#491). */
+  const currentLight = useRef(opts.getLight);
+  const skippedLight = useRef(opts.onLightSkipped);
   useEffect(() => {
-    currentShapeLight.current = opts.getShapeLight;
-  }, [opts.getShapeLight]);
+    currentLight.current = opts.getLight;
+  }, [opts.getLight]);
   useEffect(() => {
-    skippedShape.current = opts.onShapeSkipped;
-  }, [opts.onShapeSkipped]);
+    skippedLight.current = opts.onLightSkipped;
+  }, [opts.onLightSkipped]);
 
   /** Whether the lights play the whole timeline now, kept current without re-making the callbacks. */
   const playingNow = useRef(opts.isPlaying);
@@ -279,7 +294,7 @@ export function usePatternEditor(
 
   /** Puts the document as it stands on the history, before a change to it (#481). `label` names
    *  the change, so Undo can say what it takes back (#737). */
-  const pushUndo = useCallback((label: string, shapeStep: ShapeStep | null = null) => {
+  const pushUndo = useCallback((label: string, lightStep: LightStep | null = null) => {
     const next = [
       ...undoRef.current,
       {
@@ -288,7 +303,7 @@ export function usePatternEditor(
         builtOn: builtOnRef.current,
         motion: motionRef.current,
         label,
-        shapeStep,
+        lightStep,
         // The Gradient tool's wrap is part of the shape: undo puts it back with the shape (#491).
         gradientWrap: gradientRef.current?.wrap ?? null,
       },
@@ -534,7 +549,7 @@ export function usePatternEditor(
   }, []);
 
   const setShape = useCallback(
-    (shape: Shape, grid?: GridSize, step?: ShapeStep | null) => {
+    (shape: Shape, grid?: GridSize, step?: LightStep | null) => {
       const was = builtOnRef.current;
       const light = step ?? null;
       if (was.arrangement === shape && (shape !== "grid" || grid === undefined) && light === null) return;
@@ -550,6 +565,14 @@ export function usePatternEditor(
       else present(docRef.current);
     },
     [applyGradient, present, pushUndo],
+  );
+
+  /** A light change made outside the document enters the history as one step (#740). */
+  const recordLight = useCallback(
+    (step: LightStep, label: string) => {
+      pushUndo(label, step);
+    },
+    [pushUndo],
   );
 
   const beginStroke = useCallback(() => {
@@ -626,20 +649,20 @@ export function usePatternEditor(
   );
 
   /**
-   * Writes one end of a shape step's light. `target` is the arrangement to put on the light,
-   * `expected` the one it must still be in for the write to be ours to make. A light the owner
-   * changed in Devices is left alone and named in the note row (#491). "ok" is the only result that
-   * lets a history step move: a failed or skipped write leaves the shape and the step where they
-   * were, so the light and the pattern never come apart.
+   * Writes one end of a light step. `target` is what to put on the light, `expected` what it must
+   * still hold for the write to be ours to make. A light the owner changed in Devices is left
+   * alone and named in the note row (#491). "ok" is the only result that lets a history step move:
+   * a failed or skipped write leaves the light and the step where they were, so they never come
+   * apart.
    */
-  const writeShapeArrangement = useCallback(
-    async (step: ShapeStep, target: Arrangement, expected: Arrangement): Promise<"ok" | "failed" | "skipped"> => {
-      const current = currentShapeLight.current?.(step.light);
-      if (current !== undefined && current !== expected) {
-        skippedShape.current?.(step, expected, current);
+  const writeLightEnd = useCallback(
+    async (step: LightStep, target: LightFields, expected: LightFields): Promise<"ok" | "failed" | "skipped"> => {
+      const current = currentLight.current?.(step.light);
+      if (current !== undefined && !fieldsMatch(current, expected)) {
+        skippedLight.current?.(expected, current);
         return "skipped";
       }
-      const write = shapeLight.current;
+      const write = lightWriter.current;
       if (!write) return "ok";
       try {
         await write(step.light, target);
@@ -652,12 +675,10 @@ export function usePatternEditor(
   );
 
   /** Undo writes `from` (a light must be at `to`); redo writes `to` (a light must be at `from`). */
-  const writeShapeLight = useCallback(
-    (step: ShapeStep, end: "from" | "to") =>
-      end === "from"
-        ? writeShapeArrangement(step, step.from, step.to)
-        : writeShapeArrangement(step, step.to, step.from),
-    [writeShapeArrangement],
+  const writeLight = useCallback(
+    (step: LightStep, end: "from" | "to") =>
+      end === "from" ? writeLightEnd(step, step.from, step.to) : writeLightEnd(step, step.to, step.from),
+    [writeLightEnd],
   );
 
   /**
@@ -718,8 +739,8 @@ export function usePatternEditor(
           motion: motionRef.current,
           // Redo puts back what this undo took away, so it carries the same name.
           label: previous.label,
-          // The redo puts the light back to the arrangement this step made.
-          shapeStep: previous.shapeStep,
+          // The redo puts the light back to the values this step wrote.
+          lightStep: previous.lightStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
         },
       ];
@@ -743,7 +764,7 @@ export function usePatternEditor(
           motion: motionRef.current,
           // Undo puts back what this redo changed, so it carries the same name.
           label: next.label,
-          shapeStep: next.shapeStep,
+          lightStep: next.lightStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
         },
       ];
@@ -761,13 +782,13 @@ export function usePatternEditor(
         done();
         return;
       }
-      const step = previous.shapeStep;
+      const step = previous.lightStep;
       if (!step) {
         finishUndo(previous);
         done();
         return;
       }
-      void writeShapeLight(step, "from").then((ok) => {
+      void writeLight(step, "from").then((ok) => {
         // A closed editor has no state to move: no history pop, no setter, no draft (#491).
         if (ok !== "ok" || !mounted.current) {
           done();
@@ -776,14 +797,18 @@ export function usePatternEditor(
         if (undoRef.current[undoRef.current.length - 1] !== previous) {
           // An edit landed during the write. The step is abandoned, so the pattern keeps its shape;
           // put the light back to that shape too, or it is a ring under a strip (#491).
-          void writeShapeArrangement(step, builtOnRef.current.arrangement, step.from).then(() => done());
+          if (step.from.arrangement === undefined) {
+            done();
+            return;
+          }
+          void writeLightEnd(step, { arrangement: builtOnRef.current.arrangement }, step.from).then(() => done());
           return;
         }
         finishUndo(previous);
         done();
       });
     });
-  }, [enqueueHistory, finishUndo, writeShapeArrangement, writeShapeLight]);
+  }, [enqueueHistory, finishUndo, writeLight, writeLightEnd]);
 
   const redo = useCallback(() => {
     enqueueHistory((done) => {
@@ -792,27 +817,31 @@ export function usePatternEditor(
         done();
         return;
       }
-      const step = next.shapeStep;
+      const step = next.lightStep;
       if (!step) {
         finishRedo(next);
         done();
         return;
       }
-      void writeShapeLight(step, "to").then((ok) => {
+      void writeLight(step, "to").then((ok) => {
         if (ok !== "ok" || !mounted.current) {
           done();
           return;
         }
         if (redoRef.current[redoRef.current.length - 1] !== next) {
           // Mirror of undo: the light was written to `to`, but the pattern kept the shape it shows.
-          void writeShapeArrangement(step, builtOnRef.current.arrangement, step.to).then(() => done());
+          if (step.to.arrangement === undefined) {
+            done();
+            return;
+          }
+          void writeLightEnd(step, { arrangement: builtOnRef.current.arrangement }, step.to).then(() => done());
           return;
         }
         finishRedo(next);
         done();
       });
     });
-  }, [enqueueHistory, finishRedo, writeShapeArrangement, writeShapeLight]);
+  }, [enqueueHistory, finishRedo, writeLight, writeLightEnd]);
 
   // ---- frames (#468). Each change is one history entry and goes to the lights at once.
 
@@ -899,6 +928,7 @@ export function usePatternEditor(
     built_on: builtOn,
     motion,
   };
+  const patternNow = useCallback(() => compose(docRef.current), [compose]);
 
   const canUndo = undoStack.length > 0;
   const canRedo = redoStack.length > 0;
@@ -919,10 +949,12 @@ export function usePatternEditor(
 
   return {
     pattern,
+    patternNow,
     builtOn,
     motion,
     setMotion,
     setShape,
+    recordLight,
     gradient,
     beginMotionDrag,
     endMotionDrag,
@@ -971,7 +1003,7 @@ export function usePatternEditor(
 }
 
 /** One entry of the history: the frames (and Loop), the shape, the motion, the selected frame and,
- *  for a shape change, the light it wrote (#481). */
+ *  for a light change, the light it wrote (#481, #740). */
 interface Snapshot {
   doc: FrameDoc;
   selected: number;
@@ -979,9 +1011,14 @@ interface Snapshot {
   motion: Motion;
   /** What the change was ("colour stroke", "add frame"): Undo and Redo name it (#737). */
   label: string;
-  shapeStep: ShapeStep | null;
+  lightStep: LightStep | null;
   /** The Gradient tool's wrap at the time of the change, restored with the shape (#491). */
   gradientWrap: boolean | null;
+}
+
+/** True when `current` holds every field `expected` names: the light has not been changed elsewhere. */
+function fieldsMatch(current: LightFields, expected: LightFields): boolean {
+  return (Object.keys(expected) as (keyof LightFields)[]).every((key) => current[key] === expected[key]);
 }
 
 /** Motion is a small JSON value; equality by value keeps a re-pick off the history. */
