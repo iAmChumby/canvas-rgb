@@ -76,11 +76,13 @@ export function UpdatesPanel() {
           Check now
         </Button>
       </Field>
+      {/* The reason sits with the controls it governs (#738), not three rows below them. */}
+      {!acts && <p className="mute upd-note">Update checks run in the tray app only.</p>}
       <Field label="Experimental builds" hint="Unstable test builds, offered early">
         <Toggle
           label="Experimental builds"
           checked={prefs?.channel === "experimental"}
-          disabled={!prefs}
+          disabled={!prefs || !acts}
           onChange={setChannel}
         />
       </Field>
@@ -105,7 +107,6 @@ export function UpdatesPanel() {
           <span className="mute upd-note" aria-busy={(acts && !u) || undefined}>{acts && !u ? <InlineSkeleton width="18ch" /> : "—"}</span>
         )}
       </div>
-      {!acts && <p className="mute upd-note">Tray app only</p>}
       {err && <ErrorState compact error={err} />}
     </>
   );
