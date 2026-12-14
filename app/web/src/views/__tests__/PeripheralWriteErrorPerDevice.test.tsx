@@ -188,7 +188,7 @@ describe("a read that lands after an edit", () => {
 
     // The edit is still staged: Apply is still there, counting the change.
     expect(screen.queryByRole("button", { name: "Apply" })).toBeTruthy();
-    expect(screen.queryByText(/1 change not sent/)).toBeTruthy();
+    expect(screen.queryByText(/1 edit not sent/)).toBeTruthy();
   });
 });
 
@@ -344,7 +344,7 @@ describe("unsent edits", () => {
 
     // The edit made while it was out is still staged.
     expect(screen.getByRole("switch", { name: "Breathe" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.queryByText(/1 change not sent/)).toBeTruthy();
+    expect(screen.queryByText(/1 edit not sent/)).toBeTruthy();
   });
 });
 
@@ -359,7 +359,7 @@ describe("a failed access change", () => {
     await settle();
     await screen.findByRole("button", { name: "Apply" });
 
-    fireEvent.click(screen.getByRole("switch", { name: "Change settings on the device" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Change settings on this peripheral" }));
     await screen.findByText("the access was not saved");
 
     // The next read of the device lands: the LED edit is still staged.
