@@ -14,7 +14,7 @@
 // Revert.
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleDashed, CirclesThree, CopySimple, DotsThree, LineSegment, Moon, PencilSimple, Plus, Sparkle, Trash, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CaretRight, CircleDashed, CirclesThree, CopySimple, DotsThree, LineSegment, Moon, PencilSimple, Plus, Sparkle, Trash, X } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { useMediaQuery } from "@/components/MediaQuery";
@@ -202,13 +202,19 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
     [edit, group?.name, groupId, setRenaming],
   );
 
-  /** The group goes: the scene keeps its other groups. */
+  /** The group goes: the scene keeps its other groups. The toast offers it back. */
   const deleteGroup = useCallback(() => {
+    const gone = group?.name;
     edit((draft) => {
       draft.groups = draft.groups.filter((g) => g.id !== groupId);
     }, "Delete the group");
     onClose();
-  }, [edit, groupId, onClose]);
+    notify(
+      gone ? `Deleted ${gone}.` : "Deleted the group.",
+      "warn",
+      { label: "Undo", onClick: () => undo() },
+    );
+  }, [edit, group?.name, groupId, onClose, undo]);
 
   /** The groups of the scene, in their order, and where this one is in it. */
   const groupIds = (scene?.groups ?? []).map((g) => g.id);
@@ -369,8 +375,9 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
             >
               Move down
             </Button>
+            <hr className={s.menuDivider} aria-hidden="true" />
             <Button
-              variant="ghost"
+              variant="danger"
               size="sm"
               icon={<Trash size={16} />}
               onClick={() => {
@@ -422,6 +429,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
               >
                 <span className="one-line">{effectName}</span>
                 {pattern && <Chip>Pattern</Chip>}
+                <CaretRight className={s.caret} size={14} aria-hidden="true" />
               </Button>
               {!pattern && (
                 <Segmented<GroupMode>

@@ -371,6 +371,21 @@ describe("the open group", () => {
     expect(back.scene.groups.map((g) => g.id)).toEqual(["g-one", "g-two"]);
   });
 
+  it("deleting a group says so with an Undo, and the item is set apart in the danger ink", async () => {
+    open("g-one");
+    fireEvent.click(await screen.findByRole("button", { name: "More about this group" }));
+    const del = await screen.findByRole("button", { name: "Delete group" });
+    expect(del.className).toContain("btn-danger");
+    expect(del.previousElementSibling?.tagName).toBe("HR");
+    fireEvent.click(del);
+    await waitFor(() => expect(api.scenes.put).toHaveBeenCalled());
+    expect(notifySpy).toHaveBeenCalledWith(
+      "Deleted One device.",
+      "warn",
+      expect.objectContaining({ label: "Undo" }),
+    );
+  });
+
   it("the menu offers a move and a copy, and both are disabled with one scene", async () => {
     open("g-one");
     fireEvent.click(await screen.findByRole("button", { name: "More about this group" }));
@@ -588,9 +603,11 @@ describe("the open group", () => {
       serve(patternAnswer([]));
       open("g-one");
       await screen.findByRole("radiogroup", { name: SHAPE_LABEL });
-      const grips = () => [...document.querySelectorAll<HTMLElement>("[data-member] button")].filter((b) =>
-        (b.getAttribute("aria-label") ?? "").startsWith("Move "),
-      );
+      // The first key of a member row is its grip: the row also holds the up, down and take-out keys.
+      const grips = () =>
+        [...document.querySelectorAll<HTMLElement>("[data-member]")].map(
+          (row) => row.querySelector("button") as HTMLElement,
+        );
       fireEvent.keyDown(grips()[0] as HTMLElement, { key: "ArrowDown" });
       await waitFor(() => expect(api.scenes.put).toHaveBeenCalled());
       const body = api.scenes.put.mock.calls.at(-1)?.[1] as { scene: Scene };

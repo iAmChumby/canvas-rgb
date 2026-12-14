@@ -62,16 +62,15 @@ function ScenesShape({ rows }: { rows: number }) {
   );
 }
 
-/** The scene line: its name, unless something above already says it, and what is in it. */
-function SceneLine({ name, groups, leds }: { name: string | null; groups: number; leds: number | null }) {
+/** The scene line: what is in the scene. The scene's name is the strip's and the rail's to say. */
+function SceneLine({ groups, leds }: { groups: number; leds: number | null }) {
   const counts =
     groups === 0
       ? "no groups yet"
       : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} LEDs`}`;
   return (
     <span className="rd-scenes-context">
-      {name !== null && <b>{name}</b>}
-      <span className="rd-scenes-counts">{name === null ? counts : ` · ${counts}`}</span>
+      <span className="rd-scenes-counts">{counts}</span>
     </span>
   );
 }
@@ -171,9 +170,11 @@ export function ScenesView() {
   }, [fresh, chains]);
 
   // A refused write says so in the toast lane, which floats: the page does not move for it.
+  // The message names the scene and says the change was not saved (#736): the bare failure
+  // sentence ("Changed in another window") could not be tied to anything on the page.
   useEffect(() => {
-    if (error) notify(toastText(error), "down");
-  }, [error]);
+    if (error) notify(toastText(error, `${scene?.name ?? "The scene"} was not saved:`), "down");
+  }, [error, scene?.name]);
 
   // Ctrl+Z and Ctrl+Shift+Z are the undo and redo of every change on this page. A key in a text
   // field is the field's own: the browser undoes the typing there.
@@ -244,6 +245,22 @@ export function ScenesView() {
     use.renameScene(scene.id, clean);
   };
 
+  /**
+   * Deletes the scene that plays. The daemon makes another scene play at once, so the toast says
+   * which one, and offers the delete back (#737).
+   */
+  const deleteScene = () => {
+    if (!scene) return;
+    const gone = scene.name;
+    // The first scene left is the one the daemon makes play.
+    const next = use.scenes.find((x) => x.id !== scene.id)?.name ?? null;
+    use.remove(scene.id);
+    notify(next ? `${gone} deleted. ${next} is playing now.` : `${gone} deleted.`, "warn", {
+      label: "Undo",
+      onClick: () => undo(),
+    });
+  };
+
   /** An id no group of the scene has. */
   const freshGroupId = (): string => {
     const taken = new Set((scene?.groups ?? []).map((g) => g.id));
@@ -274,14 +291,11 @@ export function ScenesView() {
   /** Where the scene that plays is in the order of the keys. */
   const sceneAt = use.scenes.findIndex((s) => s.id === scene?.id);
 
-  // The strip names what is playing; where that is this scene and the rail's deck is collapsed,
-  // the scene line leaves the name out, so it is on screen once (#586 B11). The body's status line
-  // is the name's home when the strip could not hold it.
-  const namedInStrip = useBarFlag("nowWhere", "strip");
-  const namedInBody = useBarFlag("nowWhere", "body");
-  const playingName = useSnap((x) => x.status?.active_scene?.name);
-  const nameSaid = (namedInStrip || namedInBody) && scene !== undefined && scene !== null && scene.name === playingName;
-  // Undo and Redo are secondary keys: a bar that cannot hold them keeps them in the scene's menu.
+  /** What the next Undo takes back, in its own words (#737): the step's name, or the bare word. */
+  const undoName = use.undoLabel ? `Undo ${use.undoLabel}` : "Undo";
+
+  // The strip names what is playing, and so does the rail row: the header's line adds what
+  // neither can show, the numbers (#756).
   const keysInMenu = useBarFlag("barSecondary", "menu");
 
   // The rename field stands where the scene line is. When the strip moves that line between the
@@ -416,7 +430,7 @@ export function ScenesView() {
                 onEscape={() => setRenaming(false)}
               />
             ) : (
-              <SceneLine name={nameSaid ? null : scene.name} groups={groups.length} leds={lightsState === "ready" ? totalLeds : null} />
+              <SceneLine groups={groups.length} leds={lightsState === "ready" ? totalLeds : null} />
             )
           ) : state === "loading" ? (
             <span className="rd-scenes-context">
@@ -444,14 +458,15 @@ export function ScenesView() {
               onEscape={() => setRenaming(false)}
             />
           ) : (
-            <SceneLine name={nameSaid ? null : scene.name} groups={groups.length} leds={lightsState === "ready" ? totalLeds : null} />
+            <SceneLine groups={groups.length} leds={lightsState === "ready" ? totalLeds : null} />
           )}
         </div>
       )}
       <PageActions>
         <span className="rd-secondary">
           <IconButton
-            label="Undo"
+            label={undoName}
+            shortcut="Ctrl+Z"
             icon={<ArrowCounterClockwise size={18} />}
             size="sm"
             disabled={!use.canUndo}
@@ -459,6 +474,7 @@ export function ScenesView() {
           />
           <IconButton
             label="Redo"
+            shortcut="Ctrl+Shift+Z"
             icon={<ArrowClockwise size={18} />}
             size="sm"
             disabled={!use.canRedo}
@@ -494,7 +510,8 @@ export function ScenesView() {
                   undo();
                 }}
               >
-                Undo
+                {undoName}
+                <span className={`${s.menuHint} fig`}>Ctrl+Z</span>
               </Button>
               <Button
                 variant="ghost"
@@ -507,6 +524,7 @@ export function ScenesView() {
                 }}
               >
                 Redo
+                <span className={`${s.menuHint} fig`}>Ctrl+Shift+Z</span>
               </Button>
             </>
           )}
@@ -574,14 +592,16 @@ export function ScenesView() {
           >
             Move later
           </Button>
+          <hr className={s.menuDivider} aria-hidden="true" />
           <Button
-            variant="ghost"
+            variant="danger"
             size="sm"
             icon={<Trash size={16} />}
             disabled={!scene || use.scenes.length <= 1}
+            title={use.scenes.length <= 1 ? "The last scene is kept." : undefined}
             onClick={() => {
               setSceneMenu(false);
-              if (scene) use.remove(scene.id);
+              deleteScene();
             }}
           >
             Delete

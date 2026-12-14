@@ -2,13 +2,14 @@
 
 // The devices in one group, in the order the owner put them.
 //
-// A member is dragged by its grip to another place; the lights follow as it moves, because the
-// order is the group's own. The keyboard can do the same with the arrow keys on the grip.
+// A member is dragged by its grip to another place; the order previews under the pointer and is
+// saved once, on release, as one undoable change. Escape calls the drag off. The up and down keys
+// on each row (and the arrow keys on the grip) do the same with a click.
 // Taking a device out sends it to Unassigned. Taking the last one out takes the group with it:
 // a group with no devices is not a group, and the undo toast brings it back.
 
 import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { DotsSixVertical, X } from "@phosphor-icons/react";
+import { ArrowDown, ArrowUp, DotsSixVertical, X } from "@phosphor-icons/react";
 import { IconButton } from "@/components/Button";
 import { notify } from "@/components/Notify";
 import { shownWords } from "@/views/chain/limits";
@@ -40,10 +41,18 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
   const listRef = useRef<HTMLUListElement>(null);
   /** The member the pointer is holding. */
   const [held, setHeld] = useState<string | null>(null);
+  /**
+   * The order the drag is showing, before it is saved: null when nothing is dragged. The list
+   * follows it, so the rows preview the drag; the scene is written once, on release.
+   */
+  const [preview, setPreview] = useState<string[] | null>(null);
+  const previewRef = useRef<string[] | null>(null);
   const drag = useRef<{ id: string; pointerId: number } | null>(null);
 
   const byId = new Map(lights.map((l) => [l.light.id, l]));
   const members = useMemo(() => group?.members ?? [], [group?.members]);
+  /** What the list shows: the drag's preview while it lasts, the group's order otherwise. */
+  const shown = preview ?? members;
   /**
    * How the group's pattern lands on each device, from the daemon (`group_states[].fits`). Empty
    * for a canvas effect, so a canvas group's devices carry no flag and no room for one.
@@ -53,27 +62,29 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
     return new Map((state?.fits ?? []).map((f) => [f.light, f.fit]));
   }, [use.states, groupId]);
 
-  /**
-   * Moves one member to another place in the group. `at` is the place in the group *without*
-   * that member, so the member lands where the pointer is and stays there: the row under the
-   * pointer moves as the member does.
-   */
-  const move = useCallback(
-    (id: string, at: number) => {
-      const from = members.indexOf(id);
-      if (from < 0) return;
-      const rest = members.filter((m) => m !== id);
-      const target = Math.max(0, Math.min(rest.length, at));
-      if (target === from) return;
+  /** Saves one order of the group's members: one change, one undo step. */
+  const saveOrder = useCallback(
+    (order: string[]) => {
       edit((draft) => {
         const g = draft.groups.find((x) => x.id === groupId);
-        if (!g) return;
-        const others = g.members.filter((m) => m !== id);
-        const place = Math.max(0, Math.min(others.length, at));
-        g.members = [...others.slice(0, place), id, ...others.slice(place)];
+        if (g) g.members = order;
       }, "Move a device in its group");
     },
-    [edit, groupId, members],
+    [edit, groupId],
+  );
+
+  /** Moves one member one place: the path of the arrow keys and of the row's own keys. */
+  const moveOne = useCallback(
+    (id: string, delta: number) => {
+      const from = members.indexOf(id);
+      const to = from + delta;
+      if (from < 0 || to < 0 || to >= members.length) return;
+      const order = [...members];
+      order.splice(from, 1);
+      order.splice(to, 0, id);
+      saveOrder(order);
+    },
+    [members, saveOrder],
   );
 
   /**
@@ -100,24 +111,57 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
       if (event.button > 0) return;
       drag.current = { id, pointerId: event.pointerId };
       setHeld(id);
+      previewRef.current = [...members];
+      setPreview(previewRef.current);
+
+      /** Ends the drag: the preview goes, and the order is saved only when it changed. */
+      const finish = (save: boolean) => {
+        const start = drag.current;
+        drag.current = null;
+        const order = previewRef.current;
+        previewRef.current = null;
+        setPreview(null);
+        setHeld(null);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", onBlur);
+        if (!start || !save || !order) return;
+        if (order.join("|") === members.join("|")) return;
+        saveOrder(order);
+      };
       const onMove = (e: PointerEvent) => {
         if (e.pointerId !== drag.current?.pointerId) return;
         const at = indexAt(e.clientY, id);
         if (at === null) return;
-        move(id, at);
+        const current = previewRef.current;
+        if (!current) return;
+        const rest = current.filter((m) => m !== id);
+        const target = Math.max(0, Math.min(rest.length, at));
+        const next = [...rest.slice(0, target), id, ...rest.slice(target)];
+        if (next.join("|") === current.join("|")) return;
+        previewRef.current = next;
+        setPreview(next);
       };
-      const onUp = () => {
-        drag.current = null;
-        setHeld(null);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
+      const onUp = () => finish(true);
+      const onCancel = () => finish(false);
+      // Escape calls the drag off. It is heard in the capture phase, before the sheet's own
+      // Escape, so the sheet stays open and only the drag is called off.
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        finish(false);
       };
+      const onBlur = () => finish(false);
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
+      window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("keydown", onKey, true);
+      window.addEventListener("blur", onBlur);
     },
-    [indexAt, move],
+    [indexAt, members, saveOrder],
   );
 
   /** Takes a device out of the group. The last one out takes the group with it. */
@@ -139,7 +183,7 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
   return (
     <div className={s.members}>
       <ul className={s.memberList} ref={listRef} aria-label="The devices in this group">
-        {members.map((id) => {
+        {shown.map((id, at) => {
           const light = byId.get(id);
           const name = light?.label ?? id;
           const fit = fits.get(id);
@@ -155,8 +199,7 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
                 onKeyDown={(event) => {
                   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
                   event.preventDefault();
-                  const from = members.indexOf(id);
-                  move(id, from + (event.key === "ArrowUp" ? -1 : 1));
+                  moveOne(id, event.key === "ArrowUp" ? -1 : 1);
                 }}
               />
               <span className={s.memberName}>
@@ -166,6 +209,9 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
                     ? `${light.led_count} ${light.led_count === 1 ? "LED" : "LEDs"}${shownWords(light) ? ` · ${shownWords(light)}` : ""}`
                     : "not read"}
                 </span>
+                {/* A device that is away stays in the list and says so here, in the same amber
+                    the group row counts it in (#741): the row is the device the count means. */}
+                {light && !light.connected && <span className={s.away}>not connected</span>}
                 {/* A pattern group says what the pattern does to this device. Nothing is refused,
                     so every device of the group that the daemon flags says so. */}
                 {fit && (
@@ -174,11 +220,29 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
                   </span>
                 )}
               </span>
-              <IconButton
-                label={`Take ${name} out of this group`}
-                icon={<X size={16} />}
-                onClick={() => remove(id)}
-              />
+              {/* The order without a drag (#724): the same move as the grip's arrow keys, as one
+                  press, for a finger or a pointer that does not drag. */}
+              <span className={s.memberKeys}>
+                <IconButton
+                  label={`Move ${name} up`}
+                  size="sm"
+                  icon={<ArrowUp size={14} />}
+                  disabled={preview !== null || at === 0}
+                  onClick={() => moveOne(id, -1)}
+                />
+                <IconButton
+                  label={`Move ${name} down`}
+                  size="sm"
+                  icon={<ArrowDown size={14} />}
+                  disabled={preview !== null || at === shown.length - 1}
+                  onClick={() => moveOne(id, 1)}
+                />
+                <IconButton
+                  label={`Take ${name} out of this group`}
+                  icon={<X size={16} />}
+                  onClick={() => remove(id)}
+                />
+              </span>
             </li>
           );
         })}

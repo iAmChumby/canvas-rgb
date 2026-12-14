@@ -2,10 +2,11 @@
 
 import type { CSSProperties, DragEvent, KeyboardEvent, PointerEvent } from "react";
 import { useRef, useState } from "react";
-import { ArrowsHorizontal, CopySimple, DotsSixVertical, Moon, Sparkle, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowsHorizontal, CaretDown, CopySimple, DotsSixVertical, Moon, Sparkle, WarningCircle, X } from "@phosphor-icons/react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { useMediaQuery } from "@/components/MediaQuery";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { Popover } from "@/components/Popover";
 import { Slider } from "@/components/Slider";
@@ -47,7 +48,7 @@ export function memberSummary(
 function Summary({ lights, state }: { lights: LightView[]; state: LightsState }) {
   if (state === "loading") {
     return (
-      <span className={`${s.summary} fig`} aria-busy="true">
+      <span className={s.summary} aria-busy="true">
         <InlineSkeleton width="9ch" />
         <InlineSkeleton width="7ch" />
       </span>
@@ -55,14 +56,14 @@ function Summary({ lights, state }: { lights: LightView[]; state: LightsState })
   }
   if (state === "failed") {
     return (
-      <span className={`${s.summary} fig`}>
+      <span className={s.summary}>
         <span className={s.away}>Devices not read</span>
       </span>
     );
   }
   const { who, leds, away, shown } = memberSummary(lights);
   return (
-    <span className={`${s.summary} fig`}>
+    <span className={s.summary}>
       <span className="one-line" title={who}>{who}</span>
       <span className={s.leds}>
         <AnimatedNumber value={leds} /> {leds === 1 ? "LED" : "LEDs"}
@@ -127,6 +128,14 @@ export function GroupRow({
   // A pattern plays the whole pattern on every device of the group, so the mode means nothing
   // for it: the words are kept for a screen reader's silence and the cell's own width.
   const pattern = effectId !== undefined && isPatternEffect(effectId);
+  // On a phone the two words do not fit beside the fader (#743): the icon keeps a short word
+  // beside it, and the full phrase stays the tooltip.
+  const narrow = useMediaQuery("(max-width: 520px)");
+  const modeWords = narrow
+    ? group.mode === "flow_across"
+      ? "Across"
+      : "Same"
+    : MODE_WORDS[group.mode];
   const ModeIcon = group.mode === "flow_across" ? ArrowsHorizontal : CopySimple;
   const [picking, setPicking] = useState(false);
   const pickerAnchor = useRef<HTMLButtonElement>(null);
@@ -183,6 +192,7 @@ export function GroupRow({
         >
           <span className="one-line">{effectName}</span>
           {pattern && <Chip>Pattern</Chip>}
+          <CaretDown className={s.caret} size={14} aria-hidden="true" />
         </Button>
         <span
           className={`${s.mode} fig`}
@@ -191,7 +201,7 @@ export function GroupRow({
           data-hidden={pattern ? "true" : undefined}
         >
           <ModeIcon size={16} aria-hidden="true" />
-          <span className={`one-line ${s.modeText}`}>{MODE_WORDS[group.mode]}</span>
+          <span className={`one-line ${s.modeText}`}>{modeWords}</span>
         </span>
         <div className={s.fader}>
           <Slider
