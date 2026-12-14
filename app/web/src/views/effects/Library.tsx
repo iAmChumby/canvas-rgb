@@ -5,7 +5,7 @@
 // two columns of Thumb tiles; the masks list leads with the six that read best as masks. The last
 // tile opens the code flow. A tile adds on a click or a tap, and lifts on a drag or Space/Enter.
 
-import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
 import { Code, MagnifyingGlass } from "@phosphor-icons/react";
 import { Segmented } from "@/components/Segmented";
 import { Thumb } from "@/components/Thumb";
@@ -14,6 +14,7 @@ import { addLayerRefusal, isHtmlEffect, MASK_LEAD_EFFECTS } from "@/views/effect
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
+import { useRovingList } from "@/lib/useRovingList";
 import s from "@/views/effects/Library.module.css";
 
 export type LibraryMode = "rail" | "tray" | "tab";
@@ -61,6 +62,21 @@ export function Library({
       .sort((a, b) => (b.match.score ?? 0) - (a.match.score ?? 0));
   }, [effects, query, tab]);
 
+  /**
+   * The tiles are one Tab stop (#723): Tab enters the grid once, the arrows cross it, and
+   * crossing adds nothing. A tile that refuses (the stack is full) is disabled and holds no
+   * stop: the arrows pass over it. Space and Enter keep their lift, on the tile itself. The
+   * count is the tiles as rendered and enabled — the search-filtered rows that do not refuse,
+   * plus the code tile — so the stop can never sit past the last tile Tab can reach.
+   */
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const roving = useRovingList({
+    container: gridRef,
+    count: rows.filter(({ effect }) => addLayerRefusal(layers, effect.id) === null).length + 1,
+    axis: "grid",
+    item: "[data-roving-item]:not([disabled])",
+  });
+
   return (
     <div className="rd-library" data-mode={mode} ref={containerRef}>
       <div className="rd-library-head">
@@ -98,7 +114,7 @@ export function Library({
         <p className="rd-library-note">The six that read best as a mask come first.</p>
       )}
       <div className="rd-library-scroll">
-        <div className="rd-library-grid">
+        <div className="rd-library-grid" ref={gridRef} onKeyDown={roving.onKeyDown}>
           {rows.map(({ effect, match }) => {
             const refusal = addLayerRefusal(layers, effect.id);
             return (
@@ -106,6 +122,8 @@ export function Library({
                 key={effect.id}
                 type="button"
                 className="rd-library-tile"
+                data-roving-item=""
+                tabIndex={refusal ? -1 : undefined}
                 data-lib-tile="true"
                 data-effect={effect.id}
                 aria-label={`Add ${effect.name}`}
@@ -136,6 +154,7 @@ export function Library({
           <button
             type="button"
             className="rd-library-tile rd-library-code"
+            data-roving-item=""
             data-lib-tile="true"
             onClick={onWriteCode}
           >
