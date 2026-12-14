@@ -1,0 +1,7 @@
+/* The line under the actions that says what Save does to the lights, so the press is not a
+   surprise on every group of the scene. */
+.saveNote {
+  margin: 0;
+  font-size: var(--t14);
+  color: var(--dim);
+}

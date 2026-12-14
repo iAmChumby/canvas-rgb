@@ -11,6 +11,12 @@
 // Before #423 the key's ink was --on-accent, one value per theme. The fallback below reads it
 // when the ink tokens are absent, so the test states the old worst case (2.16:1) on the old code
 // rather than a missing-token error.
+//
+// The primary key no longer takes the live face (#726, PW81): a commit key painted in the hue
+// of the running lights reads as an error on a red scene, so it fills with the fixed accent
+// --a1 and reads --on-accent, at rest, on hover and while busy. The faces that stay live — the
+// drop strip and the tick box — still read --on-live, and the hue sweep below still guards
+// them, so this file keeps its name and its machinery.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -155,11 +161,12 @@ describe("the live key's ink (#423)", () => {
     expect(hex(rootPaper, "--on-live-paper")).toEqual(LIVE_PAPER);
   });
 
-  it("the primary key and every other text on a live-coloured face read --on-live", () => {
+  it("the primary key reads --on-accent on the fixed accent; other text on a live face reads --on-live", () => {
     const primary = rules(strip(read("src/styles/app.css"))).find((r) =>
       r.selectors.includes(".btn-primary"),
     );
-    expect(decl(primary?.body ?? "", "color")).toBe("var(--on-live)");
+    expect(decl(primary?.body ?? "", "background")).toBe("var(--a1)");
+    expect(decl(primary?.body ?? "", "color")).toBe("var(--on-accent)");
 
     const drop = rules(strip(read("src/styles/app.css"))).find((r) =>
       r.selectors.includes('.rd-drop-strip[data-over="true"]'),
@@ -169,7 +176,8 @@ describe("the live key's ink (#423)", () => {
     const busy = rules(strip(read("src/styles/loading.css"))).find((r) =>
       r.selectors.includes('.btn.btn-primary[aria-busy="true"]'),
     );
-    expect(decl(busy?.body ?? "", "color")).toBe("var(--on-live)");
+    expect(decl(busy?.body ?? "", "background-color")).toBe("var(--a1)");
+    expect(decl(busy?.body ?? "", "color")).toBe("var(--on-accent)");
 
     const tick = rules(strip(read("src/styles/motion.css"))).find((r) =>
       r.selectors.includes('.tick[aria-checked="true"] .tick-box'),
@@ -177,7 +185,7 @@ describe("the live key's ink (#423)", () => {
     expect(decl(tick?.body ?? "", "color")).toBe("var(--on-live)");
   });
 
-  it("hover and press move the face away from the ink, so both states only raise the contrast", () => {
+  it("hover and press deepen the fixed accent toward black, so both states only raise the contrast", () => {
     const hardware = rules(strip(read("src/styles/hardware.css")));
     for (const [selector, share] of [
       [".btn-primary:not(:disabled):hover", "90%"],
@@ -186,7 +194,7 @@ describe("the live key's ink (#423)", () => {
       const rule = hardware.find((r) => r.selectors.includes(selector));
       expect({ selector, background: decl(rule?.body ?? "", "background-color") }).toEqual({
         selector,
-        background: `color-mix(in srgb, var(--live) ${share}, var(--on-live-away))`,
+        background: `color-mix(in srgb, var(--a1) ${share}, black)`,
       });
     }
   });
