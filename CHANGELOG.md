@@ -37,6 +37,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
+- A new effect has one Name: type it in the Name field (or edit the `<title>` in the code) and the file name under it is worked out from that name, so the name you typed is the name in the library. (#731)
 - The stack builder's Try states use one name: "Trying on the lights" and "On the lights" (#731).
 - The stack builder's Save says it puts the stack on the lights, and the stage foot names what is running there (#740).
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
@@ -46,6 +47,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
 - The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
 
+- A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
 - Scenes: tabbing through the effect picker no longer changes the lights; "Preview as I move" turns that on when you want it. (#723)
