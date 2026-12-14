@@ -1389,6 +1389,25 @@
   -webkit-user-select: none;
 }
 
+/* The group row's grip is a handle, not a key: no press look and no background, the grab cursor
+   through a press, and the arrow-key hint in its tooltip (last round's dead click read as a
+   broken control). MemberList's device grip keeps the plain .grip. */
+.handle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--mute);
+}
+
+.handle:hover {
+  color: var(--dim);
+}
+
 /* The handle's column in a placeholder row: the room the handle takes, so the name and the
    controls of the real row stand where the placeholder's do. */
 .gripSpace {

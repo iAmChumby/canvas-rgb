@@ -142,6 +142,19 @@ describe("the library", () => {
     const tiles = [...document.querySelectorAll<HTMLElement>(".rd-library [data-lib-tile]")];
     expect(tiles.at(-1)?.textContent).toContain("New HTML effect");
   });
+
+  it("keeps its search's name on screen once a query is typed", async () => {
+    await openBuilder();
+    const box = screen.getByRole("searchbox", { name: "Search effects" }) as HTMLInputElement;
+    // The caption is there before typing, and it stays when the placeholder goes.
+    expect(screen.getByText("Search effects")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "sol" } });
+    expect(box.value).toBe("sol");
+    expect(screen.getByText("Search effects")).toBeTruthy();
+    // The masks tab says what that search searches.
+    fireEvent.click(screen.getByRole("radio", { name: "Masks" }));
+    expect(screen.getByText("Search masks")).toBeTruthy();
+  });
 });
 
 describe("the keyboard sensor", () => {

@@ -1,0 +1,17 @@
+/* The builder library's search: its name stays on screen while a query is typed, as the
+   Effects page's search does (#746). A grid, so the field inside keeps its own width rules and
+   the caption's line is reserved from the first render: typing never shifts the layout. */
+
+.searchField {
+  display: grid;
+  gap: 4px;
+}
+
+.searchLabel {
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}

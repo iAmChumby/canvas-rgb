@@ -14,6 +14,7 @@ import { addLayerRefusal, isHtmlEffect, MASK_LEAD_EFFECTS } from "@/views/effect
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
+import s from "@/views/effects/Library.module.css";
 
 export type LibraryMode = "rail" | "tray" | "tab";
 type LibraryTab = "effects" | "masks";
@@ -75,16 +76,23 @@ export function Library({
       </div>
       {/* The same search shape as the Effects page (#746): a leading magnifier says the
           typing filters at once, and the prompt names what it searches. */}
-      <span className="effect-search" style={{ width: "100%" }}>
-        <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
-        <input
-          className="text-in rd-library-search"
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={tab === "masks" ? "Search masks" : "Search effects"}
-          aria-label={tab === "masks" ? "Search masks" : "Search effects"}
-        />
+      {/* The search's name stays on screen while a query is typed, as the Effects page's does
+          (#746): a caption above the field, never only the placeholder. */}
+      <span className={s.searchField}>
+        <span className={s.searchLabel} aria-hidden="true">
+          {tab === "masks" ? "Search masks" : "Search effects"}
+        </span>
+        <span className="effect-search" style={{ width: "100%" }}>
+          <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
+          <input
+            className="text-in rd-library-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={tab === "masks" ? "Search masks" : "Search effects"}
+            aria-label={tab === "masks" ? "Search masks" : "Search effects"}
+          />
+        </span>
       </span>
       {tab === "masks" && (
         <p className="rd-library-note">The six that read best as a mask come first.</p>
