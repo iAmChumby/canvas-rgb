@@ -1,0 +1,248 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { api } from "@/lib/endpoints";
+import { getSnap, patchSnap, refreshFans } from "@/lib/store";
+import type { CurvePoint } from "@/proto/CurvePoint";
+import type { FanMode } from "@/proto/FanMode";
+import type { FansStatus } from "@/proto/FansStatus";
+import { FanCurveEditor } from "@/views/FanCurveEditor";
+import { FansView } from "@/views/FansView";
+import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
+
+// B19 (#724, #725, #731, #736, #737, #741, #747): Escape cancels a curve drag, the grab pads
+// are 28 px, a removed point can be undone where it was removed, a stopped fan is said stopped,
+// "Saved" stands beside the keys until the next change, and the panel words say the thing.
+
+// The empty Temperatures panel's Help link asks the router to open Help. There is no router here.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => undefined, replace: () => undefined }),
+  usePathname: () => "/fans/",
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.classList.contains("content") ? 1100 : 0;
+    },
+  });
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
+  Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
+  Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
+  // jsdom has no pointer capture: the chart asks for it on a press, as a browser allows.
+  Element.prototype.setPointerCapture = () => {};
+  Element.prototype.releasePointerCapture = () => {};
+  Element.prototype.hasPointerCapture = () => false;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanup();
+  window.history.replaceState({}, "", "/fans/");
+  patchSnap({ fans: null, fansError: null });
+});
+
+const START: CurvePoint[] = [
+  { temp_c: 30, percent: 30 },
+  { temp_c: 50, percent: 45 },
+  { temp_c: 70, percent: 70 },
+];
+
+describe("the curve chart's drag (#724, #725)", () => {
+  it("Escape mid-drag puts the points back and the release commits nothing", () => {
+    const onCommit = vi.fn();
+    function Harness() {
+      const [points, setPoints] = useState<CurvePoint[]>(START.map((p) => ({ ...p })));
+      return (
+        <FanCurveEditor
+          header="cpu_fan"
+          points={points}
+          floor={20}
+          currentTemp={null}
+          currentDuty={null}
+          onChange={setPoints}
+          onCommit={onCommit}
+        />
+      );
+    }
+    const { container } = render(<Harness />);
+    const pad = container.querySelector(".curve-point-pad") as SVGCircleElement;
+    expect(pad.getAttribute("r")).toBe("14");
+    fireEvent.pointerDown(pad, { clientX: 73, clientY: 85, pointerId: 1, pointerType: "mouse", button: 0 });
+    fireEvent.pointerMove(pad, { clientX: 120, clientY: 50, pointerId: 1, pointerType: "mouse" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.pointerUp(pad, { clientX: 120, clientY: 50, pointerId: 1, pointerType: "mouse" });
+    expect(onCommit).not.toHaveBeenCalled();
+    const first = container.querySelector(".curve-point") as SVGCircleElement;
+    expect(first.getAttribute("aria-valuetext")).toBe("30 °C, 30%");
+  });
+
+  it("the don't-exceed handle is 28 px wide, and Escape abandons its drag too", () => {
+    const onHotCommit = vi.fn(async () => true);
+    render(
+      <FanCurveEditor
+        header="CPU"
+        points={START}
+        floor={20}
+        currentTemp={null}
+        currentDuty={null}
+        hot={{ kind: "cpu", limit_c: 74, user_set: false, auto_c: 74, rated_max_c: 89, ceiling_c: 84, max_settable_c: 82 }}
+        onChange={vi.fn()}
+        onCommit={vi.fn()}
+        onHotCommit={onHotCommit}
+      />,
+    );
+    const line = screen.getByRole("slider", { name: "Don't exceed temperature line" });
+    expect(line.getAttribute("width")).toBe("28");
+    fireEvent.pointerDown(line, { clientX: 180, clientY: 60, pointerId: 1, pointerType: "mouse", button: 0 });
+    fireEvent.pointerMove(line, { clientX: 120, clientY: 60, pointerId: 1, pointerType: "mouse" });
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.pointerUp(line, { clientX: 120, clientY: 60, pointerId: 1, pointerType: "mouse" });
+    expect(onHotCommit).not.toHaveBeenCalled();
+    expect(line.getAttribute("aria-valuenow")).toBe("74");
+  });
+});
+
+const CURVE: FanMode = {
+  mode: "curve",
+  source: { type: "cpu" },
+  points: [
+    { temp_c: 30, percent: 30 },
+    { temp_c: 50, percent: 45 },
+    { temp_c: 70, percent: 70 },
+    { temp_c: 85, percent: 100 },
+  ],
+};
+
+let service: { modes: Record<string, FanMode>; profile: string };
+let base: FansStatus;
+
+function answer(): FansStatus {
+  return {
+    ...base,
+    active_profile: service.profile,
+    headers: base.headers.map((h) => {
+      const mode = service.modes[h.id] ?? { mode: "bios" as const };
+      return { ...h, mode, on_bios: mode.mode === "bios" };
+    }),
+  };
+}
+
+/** The fans page on the CPU fan, the service answering `service`. */
+async function page(modes: Record<string, FanMode> = {}) {
+  window.history.replaceState({}, "", "/fans/");
+  base = await api.fans();
+  service = { modes, profile: "Default" };
+  vi.spyOn(api, "fans").mockImplementation(async () => answer());
+  await act(async () => {
+    await refreshFans();
+  });
+  render(
+    <StripSlotsProvider>
+      <header data-testid="strip">
+        <StripSlot kind="title" />
+        <StripSlot kind="actions" />
+      </header>
+      <main className="content">
+        <FansView />
+      </main>
+    </StripSlotsProvider>,
+  );
+  await screen.findByRole("radiogroup", { name: "CPU fan mode" });
+}
+
+describe("the fans page words and states (B19)", () => {
+  it("says Select, lowest speed, and gives the empty Temperatures panel a cause and a route", async () => {
+    await page({ cpu_fan: CURVE });
+    expect(screen.getByText(/Select headers to set several at once\./)).toBeTruthy();
+    expect(screen.queryByText(/Tick headers/)).toBeNull();
+    expect(screen.getByTestId("strip").textContent).toContain("lowest speed");
+    expect(document.querySelector(".fan-floor-note")?.textContent).toContain("Lowest speed 30%.");
+
+    const fans = getSnap().fans!;
+    act(() => {
+      patchSnap({ fans: { ...fans, temps: [] } });
+    });
+    expect(await screen.findByText(/No temperatures are being read, so curves have nothing to follow\./)).toBeTruthy();
+    const help = screen.getByRole("link", { name: "open Help" });
+    expect(help.getAttribute("href")).toBe("/help");
+  });
+
+  it("a removed point can be put back where it was removed, through the same send", async () => {
+    await page({ cpu_fan: CURVE });
+    const sent: FanMode[] = [];
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      return {} as never;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Remove point 2" }));
+    const undo = await screen.findByRole("button", { name: "Undo remove point 2" });
+    fireEvent.click(undo);
+    await waitFor(() =>
+      expect(
+        sent.some((m) => m.mode === "curve" && m.points.length === 4 && m.points[1]?.temp_c === 50 && m.points[1]?.percent === 45),
+      ).toBe(true),
+    );
+  });
+
+  it("a fan at 0 RPM under a curve is Stopped, and the panel sentence follows the measured duty", async () => {
+    await page({ cpu_fan: CURVE });
+    const fans = getSnap().fans!;
+    act(() => {
+      patchSnap({
+        fans: {
+          ...fans,
+          headers: fans.headers.map((h) => (h.id === "cpu_fan" ? { ...h, rpm: 0, pwm_percent: 0 } : h)),
+        },
+      });
+    });
+    await waitFor(() => expect(screen.getAllByText("Stopped").length).toBeGreaterThan(0));
+    const region = document.querySelector("[data-slot='fan-status-reason']")!;
+    expect(region.textContent).toMatch(/The curve asks for \d+%; this header is at 0%\./);
+    expect(region.textContent).not.toContain("nothing is overriding it");
+  });
+
+  it("fixed duty is labelled by role: set to, and running at", async () => {
+    await page({ cpu_fan: { mode: "fixed", percent: 40 } });
+    expect(await screen.findByText(/Set to 40%/)).toBeTruthy();
+    expect(screen.getByText(/Running at/)).toBeTruthy();
+  });
+
+  it("Saved stands beside the keys after a save and clears on the next change", async () => {
+    await page({ cpu_fan: CURVE });
+    vi.spyOn(api, "putFanProfile").mockResolvedValue({ name: "Default", headers: {}, rev: 9 } as never);
+    fireEvent.click(screen.getByRole("button", { name: "Save Default" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    const fans = getSnap().fans!;
+    act(() => {
+      patchSnap({
+        fans: {
+          ...fans,
+          headers: fans.headers.map((h) => (h.id === "cpu_fan" ? { ...h, mode: { mode: "fixed", percent: 77 } as FanMode } : h)),
+        },
+      });
+    });
+    await waitFor(() => expect(screen.queryByText("Saved")).toBeNull());
+  });
+});

@@ -2,7 +2,7 @@
 
 import { storeLocal } from "@/lib/storage";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { ArrowClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton, WaitMark } from "@/components/Button";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { Checkbox } from "@/components/Checkbox";
@@ -107,6 +107,11 @@ function tempTone(c: number): string {
   if (c < 50) return "var(--a3)";
   if (c < 72) return "var(--warn)";
   return "var(--down)";
+}
+
+/** A header reading 0 RPM while its mode asks it to run (#741): stopped, not idle by choice. */
+function isStopped(header: FanHeaderStatus): boolean {
+  return header.rpm === 0 && header.mode.mode !== "bios" && !isUnavailable(header);
 }
 
 function defaultCurve(floor: number): CurvePoint[] {
@@ -288,7 +293,7 @@ export function FansView() {
         context={
           fans ? (
             <>
-              {fans.chip ?? "No chip"} · floor <AnimatedNumber value={fans.floor_percent} />%
+              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
             </>
           ) : undefined
         }
@@ -299,7 +304,7 @@ export function FansView() {
           body. CSS shows one copy: the strip decides from its own content box. */}
       {fans && (
         <p className="bar-context-mirror fig">
-          {fans.chip ?? "No chip"} · floor <AnimatedNumber value={fans.floor_percent} />%
+          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
         </p>
       )}
       {chipFault && !chipFault.dismissed && (
@@ -332,7 +337,15 @@ export function FansView() {
       <div className="rd-fans-grid">
         <div className="rd-fans-left" inert={sheetOpen || undefined}>
           <Panel title="Temperatures">
-            {fans.temps.length === 0 && <p className="mute">No temperature sources reported.</p>}
+            {fans.temps.length === 0 && (
+              <p className="mute">
+                No temperatures are being read, so curves have nothing to follow. Check the fan connection, or{" "}
+                <ButtonLink href="/help/" size="sm" variant="ghost">
+                  open Help
+                </ButtonLink>
+                .
+              </p>
+            )}
             <div className="rd-temp-row">
               {fans.temps.map((t) => {
                 const c = t.celsius;
@@ -550,6 +563,7 @@ function FanRow({
           {!unavailable && duty === null && (
             <Chip className="rd-hdr-chip">{tachOnly ? "tach only" : "duty not read"}</Chip>
           )}
+          {isStopped(header) && <Chip className="rd-hdr-chip">Stopped</Chip>}
           <Handoff header={header} ticked={checked} />
         </div>
       </td>
@@ -662,6 +676,7 @@ function FanCard({
         )}
         {selectMode && tach && <span className="fan-card-editing">Tach only, cannot be set</span>}
         {selectMode && unreadDuty && <span className="fan-card-editing">Duty not read, cannot be set</span>}
+        {isStopped(header) && <span className="fan-card-editing">Stopped</span>}
         <Handoff header={header} ticked={selectMode && checked} />
       </span>
       <span className="fan-card-readouts">
@@ -700,6 +715,9 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   // profiles popover, which is shut when Save is pressed, so a refused save used to say nothing;
   // this stands on the page under the strip, where the key is. The popover keeps its copy.
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  // The profile and headers as they stood at the last save that landed (#736): "Saved" beside
+  // the keys is shown only while the page still holds exactly that, so the next change clears it.
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   // The profile whose delete is waiting for an inline confirm.
   const [confirming, setConfirming] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -716,6 +734,9 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
   const current = (): Record<string, FanMode> =>
     Object.fromEntries(fans.headers.map((h) => [h.id, h.mode]));
+
+  const snapshotOf = (): string => `${fans.active_profile}\n${JSON.stringify(current())}`;
+  const isSaved = savedSnapshot !== null && savedSnapshot === snapshotOf();
 
   /** The revision a save of `name` names: the newer of the status's and this window's last save. */
   const revFor = (name: string): number | undefined => {
@@ -740,7 +761,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
       const saved = await api.putFanProfile(name, { name, headers: current() }, revFor(name));
       remember(saved);
       await refreshFans();
-      notify(`${name} saved`);
+      setSavedSnapshot(snapshotOf());
     } catch (e) {
       const stale = staleWriteOf<FanProfile>(e);
       if (!stale) {
@@ -810,6 +831,11 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         {/* "Save" says what the key does; the profile selected beside it says which one. */}
         <span className="rd-btn-text" data-short="Save">Save</span>
       </Button>
+      {/* The persistent word beside the keys it confirms (#736): reserved room either way, so
+          appearing and clearing move nothing, and it holds until the next change. */}
+      <span className={sheetS.saved} role="status">
+        {isSaved ? "Saved" : ""}
+      </span>
       <span ref={moreRef} className="row-wrap">
         <IconButton
           label="The fan profiles"
@@ -1126,6 +1152,15 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   const [percent, setPercent] = useState(header.mode.mode === "fixed" ? header.mode.percent : Math.max(base, 50));
   const [points, setPoints] = useState<CurvePoint[]>(header.mode.mode === "curve" ? header.mode.points : defaultCurve(base));
   const [source, setSource] = useState<TempSource>(header.mode.mode === "curve" ? header.mode.source : { type: "cpu" });
+  // Undo for the curve (#737): each commit's previous point list, newest last, with the words
+  // that name the step. The history lives and dies with this editor (keyed on header and
+  // profile), so an undo can never land in another profile.
+  const [curveUndo, setCurveUndo] = useState<{ points: CurvePoint[]; label: string }[]>([]);
+  // The last point list actually committed. A drag updates the draft (`onChange`) step by step
+  // without committing, so the previous list for a drag's commit is this, not the mid-drag draft.
+  const committedPoints = useRef<CurvePoint[]>(
+    (header.mode.mode === "curve" ? header.mode.points : defaultCurve(base)).map((p) => ({ ...p })),
+  );
   const pointsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The curve edit waiting for that timer, with the profile it was made in. Picking another header
   // closes this editor, so the edit is sent then instead of dropped with the timer (issue #295
@@ -1150,6 +1185,8 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     if (adopted !== serverKey) {
       setAdopted(serverKey);
       if (serverKey !== sentKey) {
+        // Set elsewhere: the draft is replaced, and any undo of this editor's own edits goes with it.
+        setCurveUndo([]);
         setChosen(mode.mode);
         if (mode.mode === "fixed") setPercent(mode.percent);
         if (mode.mode === "curve") {
@@ -1159,6 +1196,12 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
       }
     }
   }
+
+  // The last committed list follows the service's curve when the service's curve changes (#737):
+  // an adopted curve (or the confirmation of our own commit) is what an undo would replace.
+  useEffect(() => {
+    if (mode.mode === "curve") committedPoints.current = mode.points.map((p) => ({ ...p }));
+  }, [serverKey]); // eslint-disable-line react-hooks/exhaustive-deps -- serverKey names the mode
 
   useEffect(
     () => () => {
@@ -1203,6 +1246,8 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
 
   const setMode = (m: "bios" | "fixed" | "curve") => {
     cancelCurve();
+    // A mode switch ends the curve edits an undo could name (#737).
+    setCurveUndo([]);
     setChosen(m);
     if (m === "bios") void apply({ mode: "bios" });
     if (m === "fixed") {
@@ -1211,6 +1256,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     }
     if (m === "curve") {
       const pts = points.length >= MIN_POINTS ? points : defaultCurve(base);
+      committedPoints.current = pts.map((p) => ({ ...p }));
       setPoints(pts);
       void apply({ mode: "curve", source, points: pts });
     }
@@ -1223,7 +1269,15 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     void apply({ mode: "fixed", percent: p });
   };
 
-  const commitCurve = (pts: CurvePoint[]) => {
+  const commitCurve = (pts: CurvePoint[], undoLabel?: string, viaUndo = false) => {
+    // Remember the list this commit replaces, unless the commit is the undo itself (#737).
+    if (!viaUndo) {
+      const prev = committedPoints.current.map((p) => ({ ...p }));
+      if (JSON.stringify(prev) !== JSON.stringify(pts)) {
+        setCurveUndo((h) => [...h.slice(-9), { points: prev, label: undoLabel ?? "Undo the last curve change" }]);
+      }
+    }
+    committedPoints.current = pts.map((p) => ({ ...p }));
     setPoints(pts);
     cancelCurve();
     setUnsent(true);
@@ -1235,6 +1289,21 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
       setUnsent(false);
       void send();
     }, 250);
+  };
+
+  /** A chart commit (a drag or an arrow key), named for the point it moved (#737). */
+  const commitCurveFromChart = (pts: CurvePoint[]) => {
+    const prev = [...committedPoints.current].sort((a, b) => a.temp_c - b.temp_c);
+    const changed = pts.findIndex((p, j) => !prev[j] || p.temp_c !== prev[j].temp_c || p.percent !== prev[j].percent);
+    commitCurve(pts, changed >= 0 ? `Undo the move of point ${changed + 1}` : "Undo the last curve change");
+  };
+
+  /** Puts the previous point list back through the same commit path (#737). */
+  const undoCurve = () => {
+    const last = curveUndo[curveUndo.length - 1];
+    if (!last) return;
+    setCurveUndo((h) => h.slice(0, -1));
+    commitCurve(last.points, undefined, true);
   };
 
   const sourceOptions = fans.temps.map((t) => ({ value: sourceKey(t.source), label: t.label }));
@@ -1300,11 +1369,21 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   // "Applying" fill room that is already reserved, so a commit or a hot floor never grows the
   // panel, never flashes its scrollbar and never moves the points (#109). It stands under the
   // control it explains: the chart, the duty or the mode note.
-  const quiet = {
-    bios: "The BIOS is in charge of this fan.",
-    fixed: "Fixed duty is in charge; nothing is overriding it.",
-    curve: "The curve is in charge; nothing is overriding it.",
-  }[chosen];
+  // A fan stopped under a mode that asks it to run is said by its measured duty, never as
+  // all-normal (#741): the asks-for figure is the draft's, the at figure is the header's.
+  const stoppedAsk =
+    isStopped(header) && chosen !== "bios"
+      ? chosen === "fixed"
+        ? `Fixed asks for ${Math.round(percent)}%; this header is at ${header.pwm_percent ?? 0}%.`
+        : `The curve asks for ${Math.round(currentDuty ?? base)}%; this header is at ${header.pwm_percent ?? 0}%.`
+      : null;
+  const quiet =
+    stoppedAsk ??
+    {
+      bios: "The BIOS is in charge of this fan.",
+      fixed: "Fixed duty is in charge; nothing is overriding it.",
+      curve: "The curve is in charge; nothing is overriding it.",
+    }[chosen];
   const status = (
     <div className="fan-status" data-slot="fan-status">
       <StatusReason text={reasonText} warn={handedBack} quiet={quiet} />
@@ -1440,14 +1519,14 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
         ) : (
         <>
         {chosen === "bios" && (
-          <p className="mute">Chip auto control. Floors off.</p>
+          <p className="mute">Chip auto control. Lowest speed off.</p>
         )}
         {chosen === "bios" && status}
 
         {manual && (
           <div className="rule fan-floor-note">
             <span>
-              Floor <span className="fig" style={{ color: "var(--ink)" }}><AnimatedNumber value={base} />%</span>. {hotIdle ? hotRuleShortText(hotRow?.limit_c, hotRow?.ceiling_c) : hotRuleText(hotRow?.limit_c, hotSourceName, hotRow?.ceiling_c)}
+              Lowest speed <span className="fig" style={{ color: "var(--ink)" }}><AnimatedNumber value={base} />%</span>. {hotIdle ? hotRuleShortText(hotRow?.limit_c, hotRow?.ceiling_c) : hotRuleText(hotRow?.limit_c, hotSourceName, hotRow?.ceiling_c)}
             </span>
             {hotControls}
             {hotIdleWarning}
@@ -1456,7 +1535,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
         )}
 
         {chosen === "fixed" && (
-          <Field label="Duty">
+          <Field label={`Set to ${Math.round(percent)}%`}>
             <div className="row-wrap field-slider">
               <Slider
                 label={`${header.label} duty`}
@@ -1492,6 +1571,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                   onChange={(k) => {
                     const s = sourceFromKey(k);
                     cancelCurve();
+                    setCurveUndo([]);
                     setSource(s);
                     void apply({ mode: "curve", source: s, points });
                   }}
@@ -1506,7 +1586,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
               currentDuty={currentDuty}
               hot={hotRow}
               onChange={setPoints}
-              onCommit={commitCurve}
+              onCommit={commitCurveFromChart}
               onHotCommit={(v) => commitHot(v)}
               aspect={curveAspect}
             />
@@ -1523,7 +1603,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     unit="°C"
                     onCommit={(v) => {
                       const next = points.map((q, j) => (j === i ? { ...q, temp_c: v } : q));
-                      commitCurve([...next].sort((a, b) => a.temp_c - b.temp_c));
+                      commitCurve([...next].sort((a, b) => a.temp_c - b.temp_c), `Undo the move of point ${i + 1}`);
                     }}
                   />
                   <NumberField
@@ -1534,7 +1614,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     unit="%"
                     onCommit={(v) => {
                       const next = points.map((q, j) => (j === i ? { ...q, percent: v } : q));
-                      commitCurve(next);
+                      commitCurve(next, `Undo the move of point ${i + 1}`);
                     }}
                   />
                   <IconButton
@@ -1542,7 +1622,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     size="sm"
                     disabled={points.length <= MIN_POINTS}
                     icon={<X size={14} />}
-                    onClick={() => commitCurve(points.filter((_, j) => j !== i))}
+                    onClick={() => commitCurve(points.filter((_, j) => j !== i), `Undo remove point ${i + 1}`)}
                   />
                 </div>
               ))}
@@ -1554,11 +1634,16 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                   onClick={() => {
                     const last = points[points.length - 1];
                     const t = last ? Math.min(100, last.temp_c + 10) : 50;
-                    commitCurve([...points, { temp_c: t, percent: Math.max(base, 100) }].sort((a, b) => a.temp_c - b.temp_c));
+                    commitCurve([...points, { temp_c: t, percent: Math.max(base, 100) }].sort((a, b) => a.temp_c - b.temp_c), "Undo add point");
                   }}
                 >
                   Add point
                 </Button>
+                {curveUndo.length > 0 && (
+                  <Button size="sm" variant="ghost" icon={<ArrowCounterClockwise size={14} />} onClick={undoCurve}>
+                    {curveUndo[curveUndo.length - 1]?.label}
+                  </Button>
+                )}
                 <span className="mute fig" style={{ fontSize: 14 }}>
                   <AnimatedNumber value={points.length} /> of {MAX_POINTS} points
                 </span>
@@ -1569,7 +1654,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
 
         {chosen === "fixed" && (
           <p className="mute" style={{ fontSize: 14 }}>
-            Duty{" "}
+            Running at{" "}
             <Figure unit="%">
               {header.pwm_percent === null ? <UnreadValue label="Duty" /> : <AnimatedNumber value={header.pwm_percent} />}
             </Figure>
