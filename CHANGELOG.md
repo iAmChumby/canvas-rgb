@@ -6,9 +6,19 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
+
+### Changed
+
+- Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
+
 ### Fixed
 
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
+- Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
+- Scenes: tabbing through the effect picker no longer changes the lights; "Preview as I move" turns that on when you want it. (#723)
 - Effect code editor: Save keeps the values set in the Properties panel as the effect's starting values. (#720)
 - Effect code editor: Save now says it plays the effect on every group of the scene, and Save without playing writes the file and leaves the lights as they are. (#720)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
@@ -25,6 +35,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Devices: a device that drops off says what to check, and its return is marked "Back just now". (#741)
 - Devices: "Why isn't my device here?" opens the checklist itself. (#748)
 - Devices: the setup flow's last key is called Close. (#733)
+- Keyboard focus is easy to see everywhere: the ring keeps its strength whatever colour the lights are showing, text and number fields keep the full ring, fan-curve points and the temperature limit line draw their own ring, and effect tiles show the ring around the tile. (#718)
+- Warning signs, pattern labels, the failed-file warning and the code editor's text are easier to read in the light theme, and red Delete and Discard words stay readable in the dark theme. Save and the other main buttons are always the same blue instead of taking the colour of the lights, so a red scene no longer makes Save look like a warning. (#726)
+- Buttons, tick boxes, sliders and text fields have a clearer edge in both themes, and the layer being edited carries a blue bar down its side. (#727)
+- The unsaved-changes prompt reads Save, Discard, Keep editing left to right, and the keyboard still opens on Keep editing. (#749)
 
 ## [0.21.3] - 2026-12-13
 

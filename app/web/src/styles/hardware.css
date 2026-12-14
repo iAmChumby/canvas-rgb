@@ -63,7 +63,7 @@
 .btn,
 .select-trigger,
 .chip {
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   background-color: var(--raised);
   background-image: none;
   box-shadow: 0 var(--skirt-h) 0 var(--skirt);
@@ -109,20 +109,23 @@ button.chip:active > * {
   transition-duration: var(--press-in);
 }
 
-/* The primary key is the live colour, on a skirt of the same colour, darker. */
+/* The primary key is the fixed blue accent (#726): the commit key's colour is part of what it
+   means, so it never takes the live hue, which can fall in the red or amber status band. The
+   lights keep the fills elsewhere: the LED dots, the slider fill and the thin status marks. */
 .btn-primary {
   border-color: transparent;
-  background-color: var(--live);
-  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--live) 55%, black);
+  background-color: var(--a1);
+  color: var(--on-accent);
+  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--a1) 55%, black);
 }
 
 .btn-primary:not(:disabled):hover {
-  background-color: color-mix(in srgb, var(--live) 90%, var(--on-live-away));
+  background-color: color-mix(in srgb, var(--a1) 90%, black);
 }
 
 .btn-primary:active:not(:disabled) {
-  background-color: color-mix(in srgb, var(--live) 86%, var(--on-live-away));
-  box-shadow: 0 0 0 color-mix(in oklab, var(--live) 55%, black);
+  background-color: color-mix(in srgb, var(--a1) 86%, black);
+  box-shadow: 0 0 0 color-mix(in oklab, var(--a1) 55%, black);
 }
 
 .btn-ghost,
@@ -224,7 +227,7 @@ button.chip::before,
 
 .chip[aria-pressed="true"],
 .chip-on {
-  border-color: var(--line-2);
+  border-color: var(--control-line);
   background-color: color-mix(in oklab, var(--raised) 92%, black);
   box-shadow: 0 0 0 var(--skirt);
   color: var(--ink);
@@ -236,7 +239,7 @@ button.chip::before,
 .num,
 .text-in,
 .effect-search {
-  border-color: var(--line);
+  border-color: var(--control-line);
   background: var(--sunk);
   box-shadow: var(--well);
 }
@@ -250,10 +253,11 @@ button.chip::before,
   border-radius: var(--r-md);
 }
 
+/* A focused field keeps the shared 2 px ring (#718): only its border shifts to the accent, so
+   the ring and the accent edge read together instead of a 1 px edge replacing the ring. */
 .num:focus-visible,
 .text-in:focus-visible {
-  border-color: var(--live);
-  outline: none;
+  border-color: var(--focus);
 }
 
 /* The selected segment is a key sitting in the well. It travels with a stretch: the leading edge
@@ -410,7 +414,7 @@ button.chip::before,
   left: 0;
   right: 0;
   background: var(--sunk);
-  box-shadow: var(--well), inset 0 0 0 1px var(--line);
+  box-shadow: var(--well), inset 0 0 0 1px var(--control-line);
 }
 
 /* The fill runs from the slot's end to the cap, so the two always meet. */
@@ -446,7 +450,7 @@ button.chip::before,
   width: var(--cap-w);
   height: 24px;
   transform: translate(-50%, -50%);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: 4px;
   background-color: var(--raised);
   background-image: linear-gradient(var(--live), var(--live));
@@ -491,7 +495,7 @@ button.chip::before,
 /* ---------- the swatch: a chip of the colour it names ---------- */
 
 .color-swatch {
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
   background-color: var(--c);
   background-image: none;
