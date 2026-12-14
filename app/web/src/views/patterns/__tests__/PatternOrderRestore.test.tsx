@@ -21,7 +21,7 @@ const { api, apiConfig } = vi.hoisted(() => ({
   apiConfig: vi.fn(),
 }));
 
-vi.mock("@/lib/endpoints", () => ({ api }));
+vi.mock("@/lib/endpoints", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/endpoints")>()), api }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   apiConfig,
