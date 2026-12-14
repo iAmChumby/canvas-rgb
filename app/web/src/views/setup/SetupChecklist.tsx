@@ -9,7 +9,7 @@ import { Figure } from "@/components/Readout";
 import { api } from "@/lib/endpoints";
 import { toastText } from "@/lib/errors";
 import { doneCount, setupFinished, setupRows, type SetupRow } from "@/lib/setup";
-import { refreshStatus, useSnap } from "@/lib/store";
+import { getSnap, refreshStatus, useSnap } from "@/lib/store";
 import { closeSetup, putOffAllSetup, welcomeBack } from "@/views/editor/flow";
 import s from "@/views/setup/setup.module.css";
 
@@ -55,14 +55,19 @@ function Row({
   signalConflict?: boolean;
 }) {
   const [checking, setChecking] = useState(false);
+  // A re-read that did not reach the service says so in the row, so it never looks like a
+  // re-read that found SignalRGB still running.
+  const [checkMissed, setCheckMissed] = useState(false);
   const check = async () => {
     setChecking(true);
     try {
       await refreshStatus();
+      setCheckMissed(getSnap().statusError !== null);
     } finally {
       setChecking(false);
     }
   };
+  const showMissed = checkMissed && row.id === "lights" && row.state === "todo" && signalConflict;
   return (
     <li className={s.row} data-row={row.id} data-state={row.state}>
       <Led state={row.state} />
@@ -90,7 +95,9 @@ function Row({
           </Button>
         )
       )}
-      <span className={s.why}>{row.why}</span>
+      <span className={s.why} aria-live="polite">
+        {showMissed ? "The check did not reach canvas-rgb. Press Check again." : row.why}
+      </span>
       <span className={s.value}>{row.value}</span>
     </li>
   );

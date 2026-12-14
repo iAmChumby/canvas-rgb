@@ -203,6 +203,26 @@ describe("the setup checklist", () => {
     expect(lightsRow().textContent).toContain("SignalRGB has your lights.");
   });
 
+  it("Check again says so in the row when the re-read does not reach the service", async () => {
+    patchSnap({ status: status({ conflicts: [conflict] }) });
+    api.status.mockRejectedValueOnce(new Error("connect ECONNREFUSED"));
+    mount();
+    const why = () => lightsRow().textContent ?? "";
+    expect(why()).not.toContain("did not reach");
+    await act(async () => {
+      fireEvent.click(within(lightsRow()).getByRole("button", { name: "Check again" }));
+    });
+    expect(why()).toContain("The check did not reach canvas-rgb.");
+    expect(within(lightsRow()).getByRole("button", { name: "Check again" }).getAttribute("aria-busy")).toBeNull();
+    // A re-read that does answer puts the row's own sentence back.
+    api.status.mockResolvedValueOnce(status({ conflicts: [conflict] }));
+    await act(async () => {
+      fireEvent.click(within(lightsRow()).getByRole("button", { name: "Check again" }));
+    });
+    expect(why()).not.toContain("did not reach");
+    expect(why()).toContain("SignalRGB has your lights.");
+  });
+
   it("is a pill and a sheet on a phone; Escape and the scrim shut it", () => {
     phone = true;
     patchSnap({ status: status() });
