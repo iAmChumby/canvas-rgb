@@ -582,6 +582,20 @@ describe("the Scenes page", () => {
     expect((del as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("a rename opened from the More dialog keeps its field, focused, after the dialog closes", async () => {
+    mount(fake());
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    const menu = screen.getByRole("dialog", { name: "More about this scene" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Rename" }));
+
+    // The dialog's focus goes back to its opener, not into the new field, and the mirrored copy
+    // of the field can take the focus too: neither is the person leaving the field.
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "More about this scene" })).toBeNull());
+    const fields = screen.getAllByRole("textbox", { name: "The name of this scene" });
+    expect(fields.length).toBeGreaterThan(0);
+    await waitFor(() => expect(fields).toContain(document.activeElement));
+  });
+
   it("Ctrl+Z calls undo and Ctrl+Shift+Z calls redo", () => {
     const use = fake();
     mount(use);

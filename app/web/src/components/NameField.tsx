@@ -77,8 +77,12 @@ export function NameField({
           settled.current = false;
           onChange(e.target.value);
         }}
-        onBlur={() => {
+        onBlur={(e) => {
           if (settled.current) return;
+          // A mirrored copy of this same field (the bar and the body can draw one rename twice)
+          // taking the focus is not the person leaving: the rename stays open.
+          const next = e.relatedTarget as HTMLElement | null;
+          if (next !== null && next !== e.currentTarget && next.getAttribute("aria-label") === label) return;
           settled.current = true;
           // A caller that handles the blur itself (an inline rename) keeps that behaviour; every
           // other field commits the typed name rather than leaving it on screen unsaved.
