@@ -1,7 +1,7 @@
 // The builder's stage (#257 phase 1) against the demo backend: every layer's frame is drawn, a
-// press picks the smallest one under it, Tab and Escape walk the pick, Delete removes the picked
-// layer, Ctrl+D copies it, the Make-rectangle key converts an area by name, and undo and redo
-// take a whole drag back in one press.
+// press picks the smallest one under it, Tab and Escape walk the pick, Ctrl+Delete removes the
+// picked layer, Ctrl+D copies it, the Make-rectangle key converts an area by name, and undo and
+// redo take a whole drag back in one press.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { plainEntry } from "@/test/historyGuard";
