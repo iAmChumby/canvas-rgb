@@ -1,0 +1,18 @@
+/* The key's state, kept apart from its action: the label says what pressing does, this line says
+   how many groups play the effect now. It wraps rather than ellipsizes, so the count is always
+   readable in the narrow inspector (AK-51). */
+
+.status {
+  display: block;
+  color: var(--dim);
+  font-size: var(--t14);
+  line-height: 1.3;
+  white-space: normal;
+}
+
+/* The popover's commit row: the key sits at the right edge, as a dialog's does (PW32). */
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
