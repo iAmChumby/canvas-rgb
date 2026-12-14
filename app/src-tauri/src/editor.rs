@@ -5,7 +5,7 @@
 //! prefs file that still names it is ignored (#202).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,8 @@ use url::Url;
 
 use canvas_proto::tauri::{EditorChoice, NavigatePayload, EVT_NAVIGATE, EVT_STATE_CHANGED};
 
-use crate::{log, update};
+use crate::state_file::Loaded;
+use crate::{log, state_file, update};
 
 pub const EDITOR_LABEL: &str = "editor";
 
@@ -200,7 +201,9 @@ fn open_on_main<R: Runtime>(app: &AppHandle<R>, page: Option<String>) {
         return;
     }
 
-    let builder = match editor_builder(app, page) {
+    let saved = load_window_state(&window_state_path());
+    let at = saved.value.as_ref().and_then(|saved| place(saved, &monitor_rects(app)));
+    let builder = match editor_builder_with(app, page, at.clone()) {
         Ok(builder) => builder,
         Err(e) => {
             log::append(&e);
@@ -210,7 +213,7 @@ fn open_on_main<R: Runtime>(app: &AppHandle<R>, page: Option<String>) {
     match builder.build() {
         Ok(window) => {
             harden_webview(&window);
-            remember_window_place(&window);
+            remember_window_place(&window, at, !saved.blocked);
         }
         Err(e) => log::append(&format!("could not create the editor window: {e}")),
     }
@@ -219,7 +222,13 @@ fn open_on_main<R: Runtime>(app: &AppHandle<R>, page: Option<String>) {
 /// Where the editor window was and how big it was the last time it closed (#753). Kept in the
 /// tray's own folder, beside its preferences.
 const WINDOW_STATE_FILE: &str = "window.json";
+/// A place is a handful of numbers. Anything larger is not one: it is never read into memory and
+/// never replaced.
+const WINDOW_STATE_MAX: u64 = 64 * 1024;
 
+/// The saved place, in **logical** pixels. The window builder takes logical ones, so the scale
+/// factor is applied exactly once, on the way in and out, and the monitor work areas are turned
+/// into the same unit before they are compared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct WindowState {
     x: i32,
@@ -232,7 +241,19 @@ struct WindowState {
     monitor: Option<String>,
 }
 
-/// A screen rectangle in physical pixels: a window or a monitor's work area.
+/// The logical rectangle of a physical position and size at `scale`. This is the one conversion
+/// both the saved place and the monitor work areas go through.
+fn logical_rect(
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+    scale: f64,
+) -> (i32, i32, u32, u32) {
+    let position = position.to_logical::<i32>(scale);
+    let size = size.to_logical::<u32>(scale);
+    (position.x, position.y, size.width, size.height)
+}
+
+/// A screen rectangle in logical pixels: a window or a monitor's work area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Rect {
     x: i32,
@@ -310,10 +331,8 @@ fn place(saved: &WindowState, monitors: &[MonitorRect]) -> Option<WindowState> {
 
 fn monitor_rect(monitor: &tauri::Monitor) -> MonitorRect {
     let area = monitor.work_area();
-    MonitorRect {
-        name: monitor.name().cloned(),
-        area: Rect { x: area.position.x, y: area.position.y, width: area.size.width, height: area.size.height },
-    }
+    let (x, y, width, height) = logical_rect(area.position, area.size, monitor.scale_factor());
+    MonitorRect { name: monitor.name().cloned(), area: Rect { x, y, width, height } }
 }
 
 /// Every monitor's work area, the primary first.
@@ -337,22 +356,52 @@ fn window_state_path() -> PathBuf {
     crate::onboard::tray_data_dir().join(WINDOW_STATE_FILE)
 }
 
-fn load_window_state(path: &Path) -> Option<WindowState> {
-    let text = std::fs::read_to_string(path).ok()?;
-    match serde_json::from_str(&text) {
-        Ok(state) => Some(state),
-        Err(e) => {
+/// Reads the place with a size cap. A missing file is `None`; one that cannot be read is kept and
+/// blocks the save; a damaged one is copied aside first, the way `prefs.rs` does (#638).
+fn load_window_state(path: &Path) -> Loaded<Option<WindowState>> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.len() > WINDOW_STATE_MAX => {
             log::append(&format!(
-                "editor window: {} does not parse ({e}); using the default place",
+                "editor window: {} is larger than {WINDOW_STATE_MAX} bytes; leaving it as it is",
                 path.display()
             ));
-            None
+            return Loaded { value: None, blocked: true };
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::new(None),
+        Err(e) => {
+            log::append(&format!(
+                "editor window: {} could not be read ({e}); leaving it as it is",
+                path.display()
+            ));
+            return Loaded { value: None, blocked: true };
+        }
+    }
+    match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str(&text) {
+            Ok(state) => Loaded::new(Some(state)),
+            Err(e) => state_file::after_parse_error(path, &e.to_string(), "editor window"),
+        },
+        Err(e) => {
+            log::append(&format!(
+                "editor window: {} could not be read ({e}); leaving it as it is",
+                path.display()
+            ));
+            Loaded { value: None, blocked: true }
         }
     }
 }
 
-/// Writes next to the file, then renames over it, so a crash never leaves half a file.
-fn save_window_state(path: &Path, state: &WindowState) {
+/// Writes next to the file, then renames over it, so a crash never leaves half a file. Refuses
+/// when the file could not be read: its bytes stay.
+fn save_window_state(path: &Path, state: &WindowState, blocked: bool) {
+    if blocked {
+        log::append(&format!(
+            "editor window: {} could not be read; leaving it as it is",
+            path.display()
+        ));
+        return;
+    }
     if let Some(dir) = path.parent() {
         if let Err(e) = std::fs::create_dir_all(dir) {
             log::append(&format!("editor window: could not create {}: {e}", dir.display()));
@@ -372,26 +421,80 @@ fn save_window_state(path: &Path, state: &WindowState) {
     }
 }
 
-/// The window's shape while it is neither maximised nor minimised: kept so a maximised close
-/// still restores the shape the person built.
-type NormalRect = Option<(i32, i32, u32, u32)>;
+/// The shape to save as the window's normal one. A maximised window's rectangle is the screen,
+/// not the shape the person chose, so it is never saved as normal; with none seen, nothing is
+/// saved and the next open is the default.
+fn place_to_save(
+    normal: Option<(i32, i32, u32, u32)>,
+    current: Option<(i32, i32, u32, u32)>,
+    maximized: bool,
+) -> Option<(i32, i32, u32, u32)> {
+    normal.or(if maximized { None } else { current })
+}
+
+/// The last normal shape (logical pixels) and whether the place file may be replaced. One editor
+/// window at a time, so one keeper serves both the window events and the quit path.
+struct KeptPlace {
+    normal: Option<(i32, i32, u32, u32)>,
+    can_save: bool,
+}
+
+static KEPT: Mutex<KeptPlace> = Mutex::new(KeptPlace { normal: None, can_save: true });
 
 fn current_rect<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Option<(i32, i32, u32, u32)> {
+    let scale = window.scale_factor().ok()?;
     let position = window.outer_position().ok()?;
     let size = window.inner_size().ok()?;
-    Some((position.x, position.y, size.width, size.height))
+    Some(logical_rect(position, size, scale))
 }
 
 fn is_normal<R: Runtime>(window: &tauri::WebviewWindow<R>) -> bool {
     !window.is_maximized().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
 }
 
+/// Saves the kept place for `window`, now. Used by the close event and by Quit, which ends the
+/// event loop without one.
+fn save_kept_place<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    let maximized = window.is_maximized().unwrap_or(false);
+    let current = is_normal(window).then(|| current_rect(window)).flatten();
+    let (normal, can_save) = {
+        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(rect) = current {
+            kept.normal = Some(rect);
+        }
+        (kept.normal, kept.can_save)
+    };
+    if let Some((x, y, width, height)) = place_to_save(normal, current, maximized) {
+        let monitor = window.current_monitor().ok().flatten().and_then(|m| m.name().cloned());
+        save_window_state(
+            &window_state_path(),
+            &WindowState { x, y, width, height, maximized, monitor },
+            can_save,
+        );
+    }
+}
+
 /// Keeps the last normal shape as the window moves and resizes, and saves it (with the maximised
 /// flag) when the window closes. The window is destroyed on close, so this is the only chance.
-fn remember_window_place<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+/// `restored` is the place it opened at, so an open that starts maximised still knows its normal
+/// shape.
+fn remember_window_place<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    restored: Option<WindowState>,
+    can_save: bool,
+) {
     let app = window.app_handle().clone();
-    let normal: Arc<Mutex<NormalRect>> =
-        Arc::new(Mutex::new(if is_normal(window) { current_rect(window) } else { None }));
+    {
+        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+        kept.can_save = can_save;
+        kept.normal = if is_normal(window) {
+            current_rect(window)
+        } else if window.is_maximized().unwrap_or(false) {
+            restored.filter(|r| r.maximized).map(|r| (r.x, r.y, r.width, r.height))
+        } else {
+            None
+        };
+    }
     window.on_window_event(move |event| {
         let Some(window) = app.get_webview_window(EDITOR_LABEL) else {
             return;
@@ -400,53 +503,37 @@ fn remember_window_place<R: Runtime>(window: &tauri::WebviewWindow<R>) {
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                 if is_normal(&window) {
                     if let Some(rect) = current_rect(&window) {
-                        *normal.lock().unwrap_or_else(|p| p.into_inner()) = Some(rect);
+                        KEPT.lock().unwrap_or_else(|p| p.into_inner()).normal = Some(rect);
                     }
                 }
             }
-            tauri::WindowEvent::CloseRequested { .. } => {
-                let maximized = window.is_maximized().unwrap_or(false);
-                let current = current_rect(&window);
-                let mut normal = normal.lock().unwrap_or_else(|p| p.into_inner());
-                if is_normal(&window) {
-                    if let Some(rect) = current {
-                        *normal = Some(rect);
-                    }
-                }
-                if let Some((x, y, width, height)) = normal.or(current) {
-                    let monitor = window.current_monitor().ok().flatten().and_then(|m| m.name().cloned());
-                    save_window_state(
-                        &window_state_path(),
-                        &WindowState { x, y, width, height, maximized, monitor },
-                    );
-                }
-            }
+            tauri::WindowEvent::CloseRequested { .. } => save_kept_place(&window),
             _ => {}
         }
     });
 }
 
-/// The editor window's builder: its size and place (the last ones, or the default), its icon, its
-/// page request and the one address policy every navigation and new-window request goes through
-/// (#641, #753).
-fn editor_builder<'a, R: Runtime>(
-    app: &'a AppHandle<R>,
-    page: Option<String>,
-) -> Result<WebviewWindowBuilder<'a, R, AppHandle<R>>, String> {
-    let saved = load_window_state(&window_state_path());
-    editor_builder_with(app, page, saved)
+/// Saves the editor's place now. Quit ends the event loop with no close event for the window, so
+/// the tray calls this before it exits.
+pub fn save_place_now<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(EDITOR_LABEL) {
+        save_kept_place(&window);
+    }
 }
 
-/// [`editor_builder`] with the saved place given, so a test never reads the person's file.
+/// The editor window's builder: its size and place (the last ones, or the default), its icon, its
+/// page request and the one address policy every navigation and new-window request goes through
+/// (#641, #753). `at` is already placed in logical pixels; a test passes it directly, so it never
+/// reads the person's file.
 fn editor_builder_with<'a, R: Runtime>(
     app: &'a AppHandle<R>,
     page: Option<String>,
-    saved: Option<WindowState>,
+    at: Option<WindowState>,
 ) -> Result<WebviewWindowBuilder<'a, R, AppHandle<R>>, String> {
     let mut builder = WebviewWindowBuilder::new(app, EDITOR_LABEL, WebviewUrl::App("index.html".into()))
         .title("canvas-rgb")
         .min_inner_size(900.0, 600.0);
-    match saved.and_then(|saved| place(&saved, &monitor_rects(app))) {
+    match at {
         Some(at) => {
             builder = builder
                 .inner_size(at.width as f64, at.height as f64)
@@ -630,14 +717,111 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_place_is_one_unit_at_every_scale() {
+        // The builder multiplies a logical value by the scale factor. Saving divides by it once,
+        // so the same window comes back at 100%, 125% and 150%.
+        let logical = (120, 90, 960, 720);
+        for scale in [1.0, 1.25, 1.5] {
+            let position = tauri::LogicalPosition::new(logical.0, logical.1).to_physical::<i32>(scale);
+            let size = tauri::LogicalSize::new(logical.2, logical.3).to_physical::<u32>(scale);
+            assert_eq!(logical_rect(position, size, scale), logical, "scale {scale}");
+            if scale == 1.5 {
+                // The physical values the builder would really produce at 150%.
+                assert_eq!((position.x, position.y, size.width, size.height), (180, 135, 1440, 1080));
+            }
+        }
+    }
+
+    #[test]
+    fn the_work_area_clamp_runs_in_the_same_unit_as_the_saved_place() {
+        // A 3840x2160 monitor at 150% is 2560x1440 logical, the unit the place is saved in.
+        let monitors = [monitor(Some("PRIMARY"), 0, 0, 2560, 1440)];
+        let saved = window(3000, 100, 3000, 1200, Some("GONE"));
+        let at = place(&saved, &monitors).unwrap();
+        assert_eq!((at.width, at.height), (2560, 1200), "shrunk to the logical work area");
+        assert_eq!((at.x, at.y), (0, 100));
+    }
+
+    #[test]
+    fn a_maximised_close_saves_the_last_normal_shape_not_the_screen() {
+        let normal = Some((100, 80, 1000, 700));
+        assert_eq!(place_to_save(normal, Some((0, 0, 1920, 1080)), true), normal);
+    }
+
+    #[test]
+    fn a_maximised_close_with_no_normal_shape_saves_nothing() {
+        assert_eq!(place_to_save(None, Some((0, 0, 1920, 1080)), true), None);
+    }
+
+    #[test]
+    fn a_normal_or_minimised_close_keeps_the_last_normal_shape() {
+        assert_eq!(place_to_save(None, Some((10, 20, 800, 600)), false), Some((10, 20, 800, 600)));
+        assert_eq!(place_to_save(Some((1, 2, 900, 700)), None, false), Some((1, 2, 900, 700)));
+    }
+
+    fn temp_window_dir(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("canvas-rgb-window-{tag}-{}", std::process::id()))
+    }
+
+    #[test]
     fn the_window_place_survives_a_save_and_a_load() {
-        let dir = std::env::temp_dir().join(format!("canvas-rgb-window-state-{}", std::process::id()));
+        let dir = temp_window_dir("state");
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("window.json");
         let saved = window(120, 90, 1024, 768, Some("DISPLAY1"));
-        save_window_state(&path, &saved);
-        assert_eq!(load_window_state(&path), Some(saved));
+        save_window_state(&path, &saved, false);
+        assert_eq!(load_window_state(&path).value, Some(saved));
         assert!(!path.with_extension("json.tmp").exists(), "no temp file left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_window_place_is_kept_aside_before_it_is_replaced() {
+        let dir = temp_window_dir("damaged");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("window.json");
+        std::fs::write(&path, "{ not json").unwrap();
+        let loaded = load_window_state(&path);
+        assert_eq!(loaded.value, None);
+        assert!(!loaded.blocked, "a damaged file can be replaced once it is kept");
+        assert_eq!(std::fs::read_to_string(dir.join("window.json.corrupt")).unwrap(), "{ not json");
+        save_window_state(&path, &window(1, 2, 800, 600, None), loaded.blocked);
+        assert_eq!(load_window_state(&path).value, Some(window(1, 2, 800, 600, None)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_oversized_window_place_is_not_read_or_replaced() {
+        let dir = temp_window_dir("large");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("window.json");
+        std::fs::write(&path, vec![b' '; (WINDOW_STATE_MAX + 1) as usize]).unwrap();
+        let loaded = load_window_state(&path);
+        assert!(loaded.blocked);
+        save_window_state(&path, &window(1, 2, 800, 600, None), loaded.blocked);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), WINDOW_STATE_MAX + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #638: a file that exists but cannot be read is not a missing one.
+    #[cfg(windows)]
+    #[test]
+    fn an_unreadable_window_place_is_left_alone() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_window_dir("blocked");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("window.json");
+        let original = r#"{"x":1,"y":2,"width":800,"height":600,"maximized":false}"#;
+        std::fs::write(&path, original).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let loaded = load_window_state(&path);
+        drop(held);
+        assert!(loaded.blocked);
+        save_window_state(&path, &window(9, 9, 900, 700, None), loaded.blocked);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

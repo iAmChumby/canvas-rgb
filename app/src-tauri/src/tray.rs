@@ -344,13 +344,13 @@ enum TrayIcon {
     Paused,
     /// The background service is not running, so nothing is driving the lights.
     Offline,
-    /// The fan service was lost: the fans are on BIOS control. Takes precedence over the rest,
-    /// because it is the one state that needs the person.
+    /// A fan fault or a SignalRGB conflict: something stands in the way. Takes precedence over
+    /// the rest, because it is the state that needs the person.
     Warning,
 }
 
 fn icon_kind(snap: &Snapshot) -> TrayIcon {
-    if snap.fan_service_down {
+    if snap.fan_service_down || snap.signalrgb {
         TrayIcon::Warning
     } else if !snap.daemon {
         TrayIcon::Offline
@@ -575,7 +575,12 @@ fn quit<R: Runtime>(app: &AppHandle<R>) {
             log::append(&format!("quit: the daemon did not confirm the quit: {e}"));
         }
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || handle.exit(0));
+        // Quit ends the event loop with no close event for the editor window, so save its place
+        // here, on the thread that owns the window, before the exit.
+        let _ = app.run_on_main_thread(move || {
+            editor::save_place_now(&handle);
+            handle.exit(0);
+        });
     });
 }
 
@@ -716,6 +721,22 @@ mod tests {
         assert_eq!(icon_kind(&fault), TrayIcon::Warning);
         let paused_fault = Snapshot { running: false, fan_service_down: true, ..snap() };
         assert_eq!(icon_kind(&paused_fault), TrayIcon::Warning);
+    }
+
+    #[test]
+    fn a_signalrgb_conflict_shows_the_warning_icon() {
+        let conflict = Snapshot { signalrgb: true, ..snap() };
+        assert_eq!(icon_kind(&conflict), TrayIcon::Warning);
+    }
+
+    #[test]
+    fn quitting_saves_the_editor_place_before_it_exits() {
+        let source = include_str!("tray.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let quit = &production[production.find("fn quit<").expect("quit")..];
+        let save = quit.find("editor::save_place_now(").expect("quit no longer saves the editor place");
+        let exit = quit.find(".exit(0)").expect("quit no longer exits");
+        assert!(save < exit, "the place is saved before the exit");
     }
 
     #[test]
