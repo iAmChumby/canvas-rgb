@@ -29,6 +29,12 @@ export function ReportIssue({
   );
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [openFailed, setOpenFailed] = useState(false);
+
+  const openIssue = () => {
+    setOpenFailed(false);
+    void openExternal(built.url).catch(() => setOpenFailed(true));
+  };
 
   const copy = () => {
     void navigator.clipboard
@@ -66,8 +72,14 @@ export function ReportIssue({
         <p className={s.warn}>Hardware was dropped to fit the address. Add it by hand; Copy report has the full text.</p>
       ) : null}
       {built.truncated ? <p className={s.warn}>What happened was truncated. Copy report has the full text.</p> : null}
+      {!report ? (
+        <p className={s.note}>
+          The system report has not loaded, so these fields say not collected. You can still open an issue
+          and add what you know.
+        </p>
+      ) : null}
       <div className={s.keys}>
-        <Button icon={<ArrowSquareOut size={16} />} onClick={() => void openExternal(built.url)} disabled={!report}>
+        <Button icon={<ArrowSquareOut size={16} />} onClick={openIssue}>
           Report issue
         </Button>
         <Button variant="ghost" icon={copied ? <Check size={16} /> : <Copy size={16} />} onClick={copy}>
@@ -76,6 +88,11 @@ export function ReportIssue({
         {!compact ? <span className={s.learn}>Logs are not carried in an address: drag the diagnostics zip into the issue.</span> : null}
       </div>
       {failed ? <p className={s.warn}>The clipboard refused the copy.</p> : null}
+      {openFailed ? (
+        <p className={s.warn}>
+          The link could not be opened in your browser. Copy report instead, and paste it into the issue.
+        </p>
+      ) : null}
     </div>
   );
 }
