@@ -2,7 +2,7 @@
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { DownloadSimple, FolderOpen, Info, Lifebuoy, UploadSimple } from "@phosphor-icons/react";
 import { Button, ButtonLink, FileButton } from "@/components/Button";
 import { ColorField } from "@/components/ColorField";
@@ -17,7 +17,6 @@ import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { exportConfig, importConfigFile } from "@/lib/config-transfer";
-import { BLACK_HEX } from "@/lib/color";
 import { openLogsFolder, tauriHost } from "@/lib/host";
 import { SLOW_POLL_MS, getSnap, patchSnap, refreshAll, refreshSettings, retrySettings, useSnap } from "@/lib/store";
 import { fmt1 } from "@/lib/format";
@@ -43,11 +42,22 @@ export function SettingsView() {
   const retrying = useSnap((s) => s.pending.includes("settings"));
   const status = useSnap((s) => s.status);
   const [fps, setFps] = useState<number | null>(null);
-  const [brightness, setBrightness] = useState<number | null>(null);
   const [warmth, setWarmth] = useState<number | null>(null);
+  // One error slot per card (#736): a failure is read beside the control that failed it,
+  // never in the unrelated Setup card.
   const [err, setErr] = useState<Failure | null>(null);
   const [renderErr, setRenderErr] = useState<Failure | null>(null);
+  const [lockErr, setLockErr] = useState<Failure | null>(null);
+  const [versionErr, setVersionErr] = useState<Failure | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+    },
+    [],
+  );
   const [theme, setTheme] = useState<Theme>(() => readTheme());
   const [motion, setMotion] = useState<MotionPref>(() => readMotion());
   const [bootDraft, setBootDraft] = useState<string | null>(null);
@@ -75,11 +85,18 @@ export function SettingsView() {
   }
 
   const shownFps = fps ?? settings.fps;
-  const shownBrightness = brightness ?? settings.brightness;
   const shownWarmth = warmth ?? settings.warmth;
 
-  const save = async (patch: Partial<Settings>) => {
-    setErr(null);
+  // The quiet saved marker (#740): the line says changes save automatically, and flashes
+  // "Saved" in the same place when a save lands.
+  const flashSaved = () => {
+    setSaved(true);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setSaved(false), 2500);
+  };
+
+  const save = async (patch: Partial<Settings>, failError: Dispatch<SetStateAction<Failure | null>> = setErr) => {
+    failError(null);
     setNote(null);
     // The document as the store holds it, with its `rev` (#473): the save names the revision the
     // page is showing, so another window's save is refused instead of overwritten.
@@ -88,8 +105,9 @@ export function SettingsView() {
     const next: Settings = { ...base, ...patch };
     patchSnap({ settings: next });
     try {
-      const saved = await api.putSettings(next, base.rev);
-      patchSnap({ settings: saved });
+      const savedDoc = await api.putSettings(next, base.rev);
+      patchSnap({ settings: savedDoc });
+      flashSaved();
       await refreshSettings();
     } catch (e) {
       const stale = staleWriteOf<Settings>(e);
@@ -103,6 +121,7 @@ export function SettingsView() {
           try {
             const retried = await api.putSettings({ ...stale.current, ...patch }, stale.current.rev);
             patchSnap({ settings: retried });
+            flashSaved();
           } catch {
             // The second save is refused too: the page keeps the daemon's document, and the
             // control sits on the value that is stored.
@@ -111,31 +130,17 @@ export function SettingsView() {
         await refreshSettings();
         return;
       }
-      setErr(caught(e));
+      failError(caught(e));
       await refreshSettings();
     }
   };
 
   const commitFps = async (v: number) => {
     // The settings route is where the frame rate lives now (#310: the layout's render route is
-    // gone, and the scene's scale and sampling are fixed). `save` shows a refusal and puts the
-    // control back on the daemon's value.
+    // gone, and the scene's scale and sampling are fixed). `save` shows a refusal here, in
+    // Rendering, and puts the control back on the daemon's value (#736).
     setFps(null);
-    await save({ fps: v });
-  };
-
-  const commitBrightness = async (v: number) => {
-    setRenderErr(null);
-    try {
-      const out = await api.patchOutput({ power: null, brightness: v, warmth: null });
-      const cur = getSnap().settings;
-      if (cur) patchSnap({ settings: { ...cur, brightness: out.brightness } });
-      setBrightness(null);
-      await refreshSettings();
-    } catch (e) {
-      setBrightness(null);
-      setRenderErr(caught(e));
-    }
+    await save({ fps: v }, setRenderErr);
   };
 
   const commitWarmth = async (v: number) => {
@@ -145,6 +150,7 @@ export function SettingsView() {
       const cur = getSnap().settings;
       if (cur) patchSnap({ settings: { ...cur, warmth: out.warmth } });
       setWarmth(null);
+      flashSaved();
       await refreshSettings();
     } catch (e) {
       setWarmth(null);
@@ -168,7 +174,8 @@ export function SettingsView() {
     setNote(null);
     try {
       await importConfigFile(file);
-      setNote(`Imported ${file.name}`);
+      // The bundle carries more than settings (#733): the note names what it replaced.
+      setNote(`Imported ${file.name}. Settings, scenes, effects and fans were replaced.`);
       await refreshAll();
     } catch (e) {
       setErr(caught(e));
@@ -187,6 +194,12 @@ export function SettingsView() {
         everyMs={SLOW_POLL_MS}
         onRetry={() => void retrySettings()}
       />
+
+      {/* Every control here saves on change; the line says so, and flashes "Saved" when a
+          save lands (#740). It always takes its line, so nothing moves when it changes. */}
+      <p className="mute" role="status" style={{ fontSize: 14, margin: "0 0 8px" }}>
+        {saved ? "Saved" : "Changes save automatically"}
+      </p>
 
       {/* The pane the panels scroll in when the window is too short for them (R1). */}
       <div className="rd-settings-scroll">
@@ -208,19 +221,8 @@ export function SettingsView() {
                 <NumberField label="Frame rate value" min={10} max={60} value={shownFps} unit="fps" onCommit={commitFps} />
               </span>
             </Field>
-            <Field label="Brightness">
-              <span className="row-wrap field-slider">
-                <Slider
-                  label="Brightness"
-                  min={0}
-                  max={100}
-                  value={shownBrightness}
-                  onChange={setBrightness}
-                  onCommit={commitBrightness}
-                />
-                <NumberField label="Brightness value" min={0} max={100} value={shownBrightness} unit="%" onCommit={commitBrightness} />
-              </span>
-            </Field>
+            {/* No Brightness row (#756): the shell's fader is the one home for output
+                brightness, on every screen. Warmth stays: it is a rendering preference. */}
             <Field label="Warmth">
               <span className="row-wrap field-slider">
                 <Slider
@@ -257,6 +259,7 @@ export function SettingsView() {
                 onChange={(t) => {
                   setTheme(t);
                   applyTheme(t);
+                  flashSaved();
                 }}
               />
             </Field>
@@ -271,6 +274,7 @@ export function SettingsView() {
                 onChange={(m) => {
                   setMotion(m);
                   applyMotion(m);
+                  flashSaved();
                 }}
               />
             </Field>
@@ -281,7 +285,7 @@ export function SettingsView() {
               <Toggle
                 label="Black on lock and monitors off"
                 checked={settings.black_on_lock}
-                onChange={(v) => void save({ black_on_lock: v })}
+                onChange={(v) => void save({ black_on_lock: v }, setLockErr)}
               />
             </Field>
             <Field label="On quit">
@@ -292,39 +296,58 @@ export function SettingsView() {
                   { value: "black", label: "Black" },
                   { value: "leave_last_frame", label: "Leave last frame" },
                 ]}
-                onChange={(v) => void save({ on_quit: v })}
+                onChange={(v) => void save({ on_quit: v }, setLockErr)}
               />
             </Field>
             <Field label="Boot colour">
               <span className="row-wrap">
                 <ColorField
                   label="Boot colour"
-                  value={bootDraft ?? settings.boot_color ?? BLACK_HEX}
+                  value={bootDraft ?? settings.boot_color ?? ""}
+                  noneLabel="None"
                   onChange={setBootDraft}
                   onCommit={(hex) => {
                     setBootDraft(null);
-                    if (hex !== settings.boot_color) void save({ boot_color: hex });
+                    if (hex !== settings.boot_color) void save({ boot_color: hex }, setLockErr);
                   }}
                 />
-                <Button size="sm" variant="ghost" disabled={settings.boot_color === null} onClick={() => void save({ boot_color: null })}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={settings.boot_color === null}
+                  title={settings.boot_color === null ? "No colour to clear" : undefined}
+                  onClick={() => void save({ boot_color: null }, setLockErr)}
+                >
                   Clear
                 </Button>
+                {settings.boot_color === null && (
+                  <span className="mute" style={{ fontSize: 14 }}>
+                    No colour set
+                  </span>
+                )}
               </span>
             </Field>
+            {lockErr && <ErrorState compact error={lockErr} style={{ marginTop: 8 }} />}
           </Panel>
 
           <Panel title="Setup">
-            <Field label="Export">
+            {/* The bundle carries settings, scenes, effects, layouts and fans (#733), so
+                the buttons name the whole scope, not settings alone. */}
+            <Field label="Export everything">
               <Button icon={<DownloadSimple size={16} />} onClick={() => void doExport()}>
-                Export
+                Export everything
               </Button>
             </Field>
-            <Field label="Import">
+            <Field label="Import everything">
               <FileButton accept="application/json,.json" icon={<UploadSimple size={16} />} onFile={(f) => void doImport(f)}>
-                Import
+                Import everything
               </FileButton>
             </Field>
-            {note && <StateDot tone="ok">{note}</StateDot>}
+            {note && (
+              <span role="status">
+                <StateDot tone="ok">{note}</StateDot>
+              </span>
+            )}
             {err && <ErrorState compact error={err} style={{ marginTop: 8 }} />}
           </Panel>
 
@@ -341,14 +364,15 @@ export function SettingsView() {
                 icon={<FolderOpen size={16} />}
                 disabled={!inTray}
                 onClick={() => {
-                  setErr(null);
-                  openLogsFolder().catch((e: unknown) => setErr(caught(e)));
+                  setVersionErr(null);
+                  openLogsFolder().catch((e: unknown) => setVersionErr(caught(e)));
                 }}
               >
                 Open logs folder
               </Button>
               {!inTray && <span className="mute" style={{ fontSize: 14 }}>Tray app only</span>}
             </div>
+            {versionErr && <ErrorState compact error={versionErr} style={{ marginTop: 8 }} />}
           </Panel>
       </div>
       </div>
