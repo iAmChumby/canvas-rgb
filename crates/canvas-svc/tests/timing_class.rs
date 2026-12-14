@@ -127,6 +127,7 @@ const SLEEP_ASSERT_ALLOWED: &[(&str, &str, &str)] = &[
     ("canvas-svc/src/openrgb_tests.rs", "sleep(between)", "open: a real sleep between two steps that run on synthetic clocks, to let the fake OpenRGB server see the first write; whether a stalled runner needs longer is not traced (UNKNOWN)"),
     ("canvas-svc/src/update_install_tests.rs", "sleep(Duration::from_millis(10))", "safe: the poll loop of a killed child, with a 10 s deadline that fails"),
     ("canvas-svc/src/update_install_tests.rs", "sleep(Duration::from_millis(300))", "safe: asserts a suspended setup has NOT run"),
+    ("app/src-tauri/src/update/tests.rs", "sleep(Duration::from_millis(500))", "safe: the settle window after an aborted download; the assert checks that the fake server wrote NO more bytes during it, which a slower runner can only make more true, #752"),
 ];
 
 #[derive(Debug, PartialEq, Eq)]
