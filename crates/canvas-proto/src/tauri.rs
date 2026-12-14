@@ -142,6 +142,10 @@ pub const CMD_UPDATE_CHECK_NOW: &str = "update_check_now";
 /// Command: downloads, checks and runs the installer for the available version. Progress
 /// arrives as [`EVT_UPDATE_STATE`].
 pub const CMD_UPDATE_INSTALL: &str = "update_install";
+/// Command: Cancel download. Stops the download that [`CMD_UPDATE_INSTALL`] started and puts the
+/// phase back to `Available`; nothing resumes, so a new install starts from zero. Returns
+/// [`UpdateState`]. Does nothing outside `Downloading`.
+pub const CMD_UPDATE_CANCEL: &str = "update_cancel";
 /// Command: Later. Hides the editor banner until the next automatic check.
 pub const CMD_UPDATE_LATER: &str = "update_later";
 /// Command: Skip this version.

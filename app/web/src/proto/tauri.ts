@@ -6,6 +6,7 @@ export const EVT_STATE_CHANGED = "canvas://state-changed";
 export const CMD_UPDATE_STATE = "update_state";
 export const CMD_UPDATE_CHECK_NOW = "update_check_now";
 export const CMD_UPDATE_INSTALL = "update_install";
+export const CMD_UPDATE_CANCEL = "update_cancel";
 export const CMD_UPDATE_LATER = "update_later";
 export const CMD_UPDATE_SKIP = "update_skip";
 export const CMD_UPDATE_UNSKIP = "update_unskip";
