@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowsLeftRight, Crosshair, FloppyDisk, X } from "@phosphor-icons/react";
-import { Button } from "@/components/Button";
+import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { LedOrderControl } from "@/components/LedOrderControl";
 import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
@@ -36,7 +36,7 @@ import { kindWords } from "@/lib/patternFit";
 import { draftDocument, timingKey } from "@/lib/patternDraft";
 import { isStill, timelineOf } from "@/lib/patternPlay";
 import { spinOf } from "@/lib/spin";
-import { refreshLights, useSnap } from "@/lib/store";
+import { useSnap } from "@/lib/store";
 import { cameFromApp, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { DotCanvas } from "@/views/patterns/DotCanvas";
 import { FrameStrip } from "@/views/patterns/FrameStrip";
@@ -44,8 +44,8 @@ import { GradientStops } from "@/views/patterns/GradientStops";
 import { MotionControl } from "@/views/patterns/MotionControl";
 import { PatternTools } from "@/views/patterns/PatternTools";
 import { gridOfZone, choosableLights, shapesOf, zoneOf } from "@/views/patterns/shapeLight";
-import { usePatternEditor, type ShapeStep } from "@/views/patterns/usePatternEditor";
-import type { Arrangement } from "@/proto/Arrangement";
+import { orderOf, useLightOrder } from "@/views/patterns/useLightOrder";
+import { usePatternEditor, type LightFields, type LightStep } from "@/views/patterns/usePatternEditor";
 import type { LightView } from "@/proto/LightView";
 import type { Pattern } from "@/proto/Pattern";
 import s from "@/views/patterns/patterns.module.css";
@@ -94,6 +94,8 @@ export function PatternEditor({
   const [problem, setProblem] = useState<Failure | null>(null);
   /** A shape change or its undo that did not reach the light: the pattern keeps the shape it shows. */
   const [shapeProblem, setShapeProblem] = useState<Failure | null>(null);
+  /** What a restore found changed somewhere else: the light keeps the other window's value (#740). */
+  const [orderNote, setOrderNote] = useState<string | null>(null);
   /** A save that did not land: the document on the lights is not the saved one. */
   const [saveProblem, setSaveProblem] = useState<Failure | null>(null);
   /** How many answers in a row said this editor's stroke is not on the lights. */
@@ -198,45 +200,54 @@ export function PatternEditor({
     [send],
   );
 
-  // The lights and devices the daemon lists: which light a shape change writes, and the state of
-  // that light before an undo tries to write it again (#491).
+  // The lights and devices the daemon lists: which light a shape or LED-order change writes, and
+  // the state of that light before an undo tries to write it again (#491).
   const lights = useSnap((state) => state.lights);
   const devices = useSnap((state) => state.devices);
+  // The record of what this editor wrote to each light, and the one restore every leave runs
+  // (#740). It keeps browser storage so a closed window's change is offered on the next open.
+  const order = useLightOrder();
+  /** The record's writer, a stable function: the history keeps it without re-making itself. */
+  const orderWrite = order.write;
 
   /**
-   * Writes a light's arrangement through the lights route, for a shape change and for its undo or
-   * redo (#481). A failure is named in the note row and thrown, so an undo leaves its history step
-   * where it was instead of moving the pattern's shape away from the light's.
+   * Writes a light's fields through the lights route, for a shape or LED-order change and for its
+   * undo or redo (#481, #740). A failure is named in the note row and thrown, so an undo leaves its
+   * history step where it was instead of moving the light away from what the pattern shows.
    */
-  const writeShape = useCallback(async (lightId: string, arrangement: Arrangement) => {
-    setShapeProblem(null);
-    try {
-      await api.lights.patch(lightId, { arrangement });
-      await refreshLights();
-    } catch (error) {
-      // The note row is gone with the editor: no state update after the unmount (#491).
-      if (alive.current) setShapeProblem(caught(error));
-      throw error;
-    }
-  }, []);
+  const writeLight = useCallback(
+    async (lightId: string, fields: LightFields, after?: () => void) => {
+      setShapeProblem(null);
+      try {
+        await orderWrite(lightId, fields, after);
+      } catch (error) {
+        // The note row is gone with the editor: no state update after the unmount (#491).
+        if (alive.current) setShapeProblem(caught(error));
+        throw error;
+      }
+    },
+    [orderWrite],
+  );
 
   /**
-   * The light's arrangement as the daemon last listed it. An undo or redo reads this before writing
-   * the light: a change made in Devices since the shape change is not overwritten (#491).
+   * The light's fields as the daemon last listed it. An undo or redo reads this before writing the
+   * light: a change made in Devices since is not overwritten (#491).
    */
-  const getShapeLight = useCallback(
-    (lightId: string) => lights?.find((l) => l.light.id === lightId)?.light.arrangement,
+  const getLight = useCallback(
+    (lightId: string): LightFields | undefined => {
+      const view = lights?.find((l) => l.light.id === lightId);
+      if (!view) return undefined;
+      const now = orderOf(view);
+      return { arrangement: now.arrangement, first_led: now.first_led, reversed: now.reversed };
+    },
     [lights],
   );
-  const onShapeSkipped = useCallback(
-    (_step: ShapeStep, expected: Arrangement, current: Arrangement) => {
-      if (!alive.current) return;
-      setShapeProblem(
-        `the light is a ${current} now, not the ${expected} this change needs; it was changed elsewhere, so the pattern kept its shape`,
-      );
-    },
-    [],
-  );
+  const onLightSkipped = useCallback((expected: LightFields, current: LightFields) => {
+    if (!alive.current) return;
+    setShapeProblem(
+      `the light is ${describeFields(current)} now, not the ${describeFields(expected)} this change needs; it was changed elsewhere, so this change was not written`,
+    );
+  }, []);
 
   // Play (#468, #481): whether the lights play the whole timeline. Read by the editor when it
   // drafts, so a stroke made while it plays goes out as the whole timeline and one made otherwise as
@@ -247,9 +258,9 @@ export function PatternEditor({
 
   const editor = usePatternEditor(pattern, {
     onDraft: draft,
-    onShapeLight: writeShape,
-    getShapeLight,
-    onShapeSkipped,
+    onLightWrite: writeLight,
+    getLight,
+    onLightSkipped,
     isPlaying,
   });
 
@@ -300,29 +311,33 @@ export function PatternEditor({
   const chooseShape = async (shape: Shape) => {
     setShapeProblem(null);
     // The light keeps its own arrangement, so the step records both ends for the history (#481).
-    const step =
+    const step: LightStep | null =
       light && light.light.arrangement !== shape
-        ? { light: light.light.id, from: light.light.arrangement, to: shape }
+        ? { light: light.light.id, from: { arrangement: light.light.arrangement }, to: { arrangement: shape } }
         : null;
     if (step) {
       try {
-        await writeShape(step.light, step.to);
+        // The pattern takes the shape inside the light's queued step, so a save that drains the
+        // queue afterwards carries the shape the light has, never an older one.
+        await writeLight(step.light, step.to, () => {
+          // The light PATCH can land after the editor closed. Do not change the pattern, or
+          // schedule a draft, from an editor that is gone (#491).
+          if (alive.current) editor.setShape(shape, gridOfZone(zone), step);
+        });
       } catch {
         // The light did not change, so neither does the pattern's shape: the header says why.
-        return;
       }
+      return;
     }
-    // The shape PATCH can land after the editor closed. Do not change the pattern, or schedule a
-    // draft, from an editor that is gone (#491).
     if (!alive.current) return;
-    editor.setShape(shape, gridOfZone(zone), step);
+    editor.setShape(shape, gridOfZone(zone), null);
   };
 
   // The LED order of the light this pattern plays on (#468). The notch writes `first_led` and the
   // arrow writes `reversed` through the same lights route as the shape. A set that lands identifies
   // the physical LED on the real device, so the owner can see which one is LED 1. These are light
-  // properties, not pattern colours: they take effect at once and sit outside the pattern's colour
-  // undo history, which is all this editor's history holds.
+  // properties, not pattern colours: they take effect at once (#740). What they changed is recorded
+  // so a leave puts it back, and each change is one step of the same history as a stroke.
   // The light's own LED count is the run `first_led` counts in and the daemon checks it against.
   // `choosableLights` only returns lights whose count equals the pattern's, so the two cannot differ
   // while a light is found; the light's count is used so the notch never depends on the picture.
@@ -341,29 +356,28 @@ export function PatternEditor({
       })
       .catch(() => undefined);
   };
-  const setFirstLed = async (led: number) => {
-    if (!light) return;
-    setShapeProblem(null);
+  /** One LED-order change: written at once, then one step of the history, so Undo writes it back. */
+  const changeOrder = async (to: LightFields, label: string): Promise<boolean> => {
+    if (!light || !alive.current) return false;
+    const from: LightFields = {};
+    if (to.arrangement !== undefined) from.arrangement = light.light.arrangement;
+    if (to.first_led !== undefined) from.first_led = firstLed;
+    if (to.reversed !== undefined) from.reversed = reversed;
     try {
-      await api.lights.patch(light.light.id, { first_led: led });
-      await refreshLights();
-      identifyFirst(led);
-    } catch (error) {
-      setShapeProblem(caught(error));
+      await writeLight(light.light.id, to);
+    } catch {
+      return false;
     }
+    if (!alive.current) return false;
+    editor.recordLight({ light: light.light.id, from, to }, label);
+    return true;
+  };
+  const setFirstLed = async (led: number) => {
+    if (await changeOrder({ first_led: led }, "first LED")) identifyFirst(led);
   };
   const setReversed = async (next: boolean) => {
     if (!light) return;
-    setShapeProblem(null);
-    try {
-      await api.lights.patch(
-        light.light.id,
-        directionPatch(next, light.light.first_led, reversed, lightLeds),
-      );
-      await refreshLights();
-    } catch (error) {
-      setShapeProblem(caught(error));
-    }
+    await changeOrder(directionPatch(next, light.light.first_led, reversed, lightLeds), "direction");
   };
 
   // The draft opens with the editor and closes with it. The heartbeat is the spine's own: a PUT
@@ -393,14 +407,19 @@ export function PatternEditor({
   const name = pattern.id.startsWith(PATTERN_ID_PREFIX) ? pattern.id.slice(PATTERN_ID_PREFIX.length) : pattern.id;
   const leds = editor.builtOn.led_count;
   const lit = editor.colours.filter((colour) => (parseHex(colour) ?? BLACK_HEX) !== BLACK_HEX).length;
-  const failure = saveProblem ?? shapeProblem ?? problem;
+  // An LED-order change is unsaved work too: the light changed, and a leave would put it back (#740).
+  const dirty = editor.dirty || order.dirty;
+  // The LED-order keys are locked while a restore puts the light back or a save settles it: a
+  // press then could land after the write that was meant to be the last.
+  const orderLocked = saving || order.restoring;
+  const failure = saveProblem ?? shapeProblem ?? order.problem ?? problem;
   const line = daemonNote ?? (note && note.length > 0 ? note : null);
 
   // The guard: the shell asks it before it changes page, the browser's Back lands on an entry
   // of the editor's own, and the browser is warned when the window closes. The editor asks
   // wherever it stands: on its own page and in the effects view's panel alike.
   const { allowBack, dropSentinel } = useLeaveGuard({
-    dirty: editor.dirty,
+    dirty,
     sentinel: PATTERN_GUARD,
     onAsk: (reason) => setLeaving(reason),
     isLeaving: () => pendingLeave.current,
@@ -418,9 +437,15 @@ export function PatternEditor({
     setSaving(true);
     let landed = false;
     try {
-      await onSave(editor.pattern);
+      // The light's writes land first: the document saved is the one the light shows.
+      await order.settle();
+      const document = editor.patternNow();
+      await onSave(document);
       setSaveProblem(null);
       editor.markSaved();
+      // Only what the saved document holds is settled. The first LED and direction are light
+      // properties it does not carry, so a record that changed them stays, and stays unsaved.
+      await order.clear(document.built_on.arrangement);
       landed = true;
     } catch (error) {
       // The save failed, so the editor is not leaving after all.
@@ -430,6 +455,11 @@ export function PatternEditor({
     setSaving(false);
     if (landed) then?.();
   };
+
+  /** A restore of the light is running: a second leave press must not start it twice. */
+  const restoringLeave = useRef(false);
+  /** The leave a restore stopped (it failed, or a light changed elsewhere): its key carries it out. */
+  const stayedLeave = useRef<LeaveReason | null>(null);
 
   /**
    * Carries out the leave the prompt was asked about, as it was asked: a Back the guard caught is
@@ -447,7 +477,8 @@ export function PatternEditor({
    * Both leftovers carry the guard's state key, and `PatternEditorPage` opens no editor for an
    * entry that has it: a Forward onto one lands on the effects page.
    */
-  const goAfterLeave = (reason: LeaveReason) => {
+  const leaveNow = (reason: LeaveReason) => {
+    stayedLeave.current = null;
     pendingLeave.current = true;
     allowBack();
     if (reason === "back" && openedInApp.current) {
@@ -472,6 +503,40 @@ export function PatternEditor({
     dropSentinel(() => onCancel?.());
   };
 
+  /**
+   * Puts the light back, then carries out the leave (#740). Cancel, Discard, Back and a rail link
+   * all run this one restore; the editor going away runs the record's own. A restore that failed
+   * keeps the editor open with its reason in the note row and a retry; a field another window
+   * changed is named there too, and the leave can go on.
+   */
+  const goAfterLeave = (reason: LeaveReason) => {
+    if (restoringLeave.current) return;
+    restoringLeave.current = true;
+    setOrderNote(null);
+    void order.restore().then((result) => {
+      restoringLeave.current = false;
+      if (result.outcome === "failed") {
+        stayedLeave.current = reason;
+        return;
+      }
+      if (result.changed.length > 0) {
+        stayedLeave.current = reason;
+        setOrderNote(
+          `${result.changed.join("; ")} ${result.changed.length === 1 ? "was" : "were"} changed elsewhere, so ${
+            result.changed.length === 1 ? "it was" : "they were"
+          } left alone`,
+        );
+        return;
+      }
+      leaveNow(reason);
+    });
+  };
+
+  /** The retry of a restore that failed: the same leave again. */
+  const retryLeave = () => goAfterLeave(stayedLeave.current ?? "close");
+  /** A field another window changed is not ours to put back: leave with it as it is. */
+  const leaveAnyway = () => leaveNow(stayedLeave.current ?? "close");
+
   /** Keep editing: the prompt closes, the held page change is dropped, and the strokes stay. */
   const keepEditing = useCallback(() => {
     setLeaving(false);
@@ -493,9 +558,9 @@ export function PatternEditor({
     void save(() => goAfterLeave(reason));
   };
 
-  /** The Cancel key: with strokes to lose, it asks first. */
+  /** The Cancel key: with strokes or a light change to lose, it asks first. */
   const cancel = () => {
-    if (editor.dirty) {
+    if (dirty) {
       setLeaving("close");
       return;
     }
@@ -530,6 +595,7 @@ export function PatternEditor({
           label={`What ${light ? light.label : name} is`}
           value={editor.builtOn.arrangement}
           shapes={shapesOf(editor.builtOn, zone)}
+          disabled={orderLocked}
           onChange={(shape) => void chooseShape(shape)}
         />
         {choosable.length > 1 && (
@@ -537,6 +603,7 @@ export function PatternEditor({
             label="Which light the shape change writes to"
             value={light?.light.id ?? ""}
             options={choosable.map((l) => ({ value: l.light.id, label: lightLabel(l, choosable) }))}
+            disabled={orderLocked}
             onChange={setChosenId}
           />
         )}
@@ -548,18 +615,18 @@ export function PatternEditor({
           <span className={s.tallyWords}>
             of {leds} on
           </span>
-          <span className={s.dirtyMark} data-on={editor.dirty ? "true" : "false"} aria-hidden="true" />
+          <span className={s.dirtyMark} data-on={dirty ? "true" : "false"} aria-hidden="true" />
           {/* The dot's LED, and beside it the word: a 5 px colour change alone is not a state a
               person can read (#741). The word keeps its room so the head never moves. */}
           <span className={s.dirtyWords}>
-            {editor.dirty ? (
+            {dirty ? (
               <>
                 <span className={s.dirtyLong}>Unsaved changes</span>
                 <span className={s.dirtyShort}>Unsaved</span>
               </>
             ) : null}
           </span>
-          {!editor.dirty && <span className="sr-only">No unsaved changes</span>}
+          {!dirty && <span className="sr-only">No unsaved changes</span>}
         </div>
         <div className={s.headKeys}>
           {onCancel && (
@@ -581,8 +648,8 @@ export function PatternEditor({
       </header>
 
       {/* The daemon's own sentence (no device of this kind, another window has the lights), a
-          save that did not land, or why the preview cannot play. The row keeps its height either
-          way, so the device never moves when a sentence arrives. */}
+          save or restore that did not land, or why the preview cannot play. The row keeps its
+          height either way, so the device never moves when a sentence arrives. */}
       <div className={s.noteRow} role="status">
         {failure !== null ? (
           <ErrorState compact className={s.problem} error={failure} />
@@ -592,6 +659,52 @@ export function PatternEditor({
             {/* The disabled Play key says why here too: a disabled key takes no hover, and a
                 touch screen has none (#738). */}
             {cannotPlay !== null && <span className={s.note}>{cannotPlay}</span>}
+            {/* The shape and LED-order keys write the light at once, unlike the colours beside
+                them, which wait for Save (#740). While a leave puts the light back or a save
+                settles it, they wait. */}
+            {order.restoring ? (
+              <span className={s.note}>
+                <WaitMark busy label="Putting the light back" /> Putting the light back
+              </span>
+            ) : saving ? (
+              <span className={s.note}>
+                <WaitMark busy label="Saving the pattern" /> Saving the pattern
+              </span>
+            ) : (
+              light !== null && <span className={s.note}>Shape and LED order change the light at once.</span>
+            )}
+          </>
+        )}
+        {order.problem !== null && failure === order.problem && (
+          <Chip label="Try putting the light back again" testId="led-order-retry" onClick={retryLeave}>
+            <span className={s.keyWord}>Try again</span>
+          </Chip>
+        )}
+        {order.offer.length > 0 && (
+          <>
+            <span className={s.note}>
+              {order.offer.map((entry) => entry.label).join(", ")}{" "}
+              {order.offer.length === 1 ? "has" : "have"} the LED order from before the window closed.
+            </span>
+            <Chip label="Put the LED order back" testId="led-order-put-back" onClick={() => void order.putBack()}>
+              <span className={s.keyWord}>Put it back</span>
+            </Chip>
+            <Chip label="Keep the LED order" testId="led-order-keep" onClick={order.keep}>
+              <span className={s.keyWord}>Keep it</span>
+            </Chip>
+          </>
+        )}
+        {order.elsewhere.length > 0 && (
+          <span className={s.note}>
+            {order.elsewhere.join(", ")} changed elsewhere, so it was left alone.
+          </span>
+        )}
+        {orderNote !== null && (
+          <>
+            <span className={s.note}>{orderNote}.</span>
+            <Chip label="Leave anyway" testId="led-order-leave-anyway" onClick={leaveAnyway}>
+              <span className={s.keyWord}>Leave anyway</span>
+            </Chip>
           </>
         )}
       </div>
@@ -618,6 +731,7 @@ export function PatternEditor({
                 width={Math.max(1, box.width)}
                 height={Math.max(1, box.height)}
                 dots={dots}
+                disabled={orderLocked}
                 onFirstLed={(led) => void setFirstLed(led)}
               />
             </div>
@@ -636,13 +750,15 @@ export function PatternEditor({
           }
         />
         {/* The two LED-order keys, worded and in the stage's own top band: the notch says where the
-            run starts, these say which way it goes and light that LED on the device. */}
-        <div className={s.orderKeys} role="group" aria-label="LED order">
+            run starts, these say which way it goes and light that LED on the device. They write
+            the light at once, as the note row says (#740). */}
+        <div className={s.orderKeys} role="group" aria-label="LED order, applied to the light at once">
           <Chip
             icon={<Crosshair size={14} weight="bold" aria-hidden="true" />}
             label={`Find LED ${firstLed + 1}`}
             title="Light the first LED on the device"
             testId="led-order-identify"
+            disabled={orderLocked}
             onClick={() => identifyFirst(firstLed)}
           >
             <span className={s.keyWord}>Find LED {firstLed + 1}</span>
@@ -653,6 +769,7 @@ export function PatternEditor({
             title="Run the LEDs the other way round"
             testId="led-order-direction"
             pressed={reversed}
+            disabled={orderLocked}
             onClick={() => void setReversed(!reversed)}
           >
             <span className={s.keyWord}>Reverse</span>
@@ -690,8 +807,10 @@ export function PatternEditor({
       <PatternTools
         tool={editor.tool}
         colour={editor.colour}
-        canUndo={editor.canUndo}
-        canRedo={editor.canRedo}
+        // Undo and Redo of a shape or LED-order step write the light: while a save or a restore
+        // owns the lights, they wait like the LED-order keys (#740).
+        canUndo={editor.canUndo && !orderLocked}
+        canRedo={editor.canRedo && !orderLocked}
         undoLabel={editor.undoLabel}
         redoLabel={editor.redoLabel}
         gradient={editor.gradient}
@@ -720,8 +839,16 @@ export function PatternEditor({
   );
 }
 
-/** A chooser row: two lights can share a label (two DRAM sticks), so number the duplicates. */
-function lightLabel(view: LightView, all: LightView[]): string {
+/** A light's fields in words, for a note: "ring, first LED 4, backwards". */
+function describeFields(fields: LightFields): string {
+  const words: string[] = [];
+  if (fields.arrangement !== undefined) words.push(fields.arrangement);
+  if (fields.first_led !== undefined) words.push(`first LED ${fields.first_led + 1}`);
+  if (fields.reversed !== undefined) words.push(fields.reversed ? "backwards" : "forwards");
+  return words.join(", ");
+}
+
+/** A chooser row: two lights can share a label (two DRAM sticks), so number the duplicates. */function lightLabel(view: LightView, all: LightView[]): string {
   const base = view.label || view.light.id;
   const peers = all.filter((l) => (l.label || l.light.id) === base);
   return peers.length > 1 ? `${base} (${peers.indexOf(view) + 1})` : base;

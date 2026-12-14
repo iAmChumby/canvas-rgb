@@ -16,6 +16,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The Next key in the scene group sheet sits at the sheet's right edge. (#749)
 - A stack is explained where it first appears: a set of effect layers that play together. (#731)
 
+- The effect controls are headed "Starting values", and a readout above them shows what each group of the playing scene actually runs where it differs. (#741)
+- The effect preview says whether it is live or not. (#741)
 - The fade pace is named by what the fade does: Even, Slow start, Slow end, Slow both ends. (#731)
 - The colour picker sits with the paint keys instead of at the far end of the row. (#742)
 - Help & About names the local program "the service" everywhere, says which layer a last run failed in, and gives the in-app release notes no external-link arrow. (#730 #746)
@@ -45,6 +47,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The stack builder's Save says it puts the stack on the lights, and the stage foot names what is running there (#740).
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
 - Tray items that only open a page no longer end in an ellipsis. (#753)
+- Pattern editor: the shape, first LED and Reverse keys are now one group that says it changes the light at once, their changes count as unsaved, and Undo takes them back. (#740)
 
 ### Fixed
 
@@ -193,6 +196,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - On a narrow window the Add mask key keeps a short visible "Mask" label instead of becoming a bare icon. (#743)
 - Dialog keys read in the Windows order, main action first: Save then Cancel, Use this area then Cancel. (#749)
 - The drag ghost's tag says Mask, with a capital M. (#732)
+- Pattern editor: Cancel, Discard, Back and closing the window put a light's shape, first LED and direction back after an LED-order change, unless another window changed them meanwhile. (#740)
 
 ## [0.21.3] - 2026-12-13
 
