@@ -722,6 +722,9 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     setErr(null);
+    // Any other profile action changes what the page shows, so the Save key's refusal no longer
+    // describes it: the line goes with the state it was about.
+    setSaveErr(null);
     try {
       await fn();
       await refreshFans();

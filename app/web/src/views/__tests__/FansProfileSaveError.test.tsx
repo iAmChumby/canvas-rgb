@@ -100,4 +100,15 @@ describe("a fan profile that fails to save (#721)", () => {
     fireEvent.click(saveKey());
     await waitFor(() => expect(screen.queryByText(REFUSAL)).toBeNull());
   });
+
+  it("drops the line when another profile is chosen, so it never describes a page it is not about", async () => {
+    await page();
+    vi.spyOn(api, "putFanProfile").mockRejectedValueOnce(new ApiFailure(409, "conflict", "the fan service is busy"));
+
+    fireEvent.click(saveKey());
+    expect(await screen.findByText(REFUSAL)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Quiet" }));
+    await waitFor(() => expect(screen.queryByText(REFUSAL)).toBeNull());
+  });
 });
