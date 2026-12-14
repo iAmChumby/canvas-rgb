@@ -135,9 +135,11 @@ describe("the stack name prompt (#722)", () => {
     const field = screen.getByRole("textbox", { name: "Stack name" });
     expect(document.activeElement).toBe(field);
 
+    // The last key is Cancel (Save | Cancel, #749): Tab from it wraps to the first, Close.
     const save = screen.getByRole("button", { name: "Save" });
-    save.focus();
-    fireEvent.keyDown(save, { key: "Tab" });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: "Tab" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
 
     save.focus();
