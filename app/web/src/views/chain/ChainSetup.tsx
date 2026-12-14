@@ -10,7 +10,7 @@
 // does.
 //
 // Leaving is the hook's business: Back from the first question and Later both end the session, so
-// the header goes back to the length it had, and then this screen closes. Done closes it after the
+// the header goes back to the length it had, and then this screen closes. Close closes it after the
 // commit has already ended the session.
 
 import type { ReactNode } from "react";
@@ -338,7 +338,7 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
           later: null,
           primary: (
             <Button variant="primary" onClick={onClose}>
-              Done
+              Close
             </Button>
           ),
         };

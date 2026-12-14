@@ -157,6 +157,10 @@ export interface PatternEditorState {
   markSaved(): void;
   canUndo: boolean;
   canRedo: boolean;
+  /** What the next Undo would take back ("colour stroke", "add frame"), or null with nothing to undo. */
+  undoLabel: string | null;
+  /** What the next Redo would put back, or null with nothing to redo. */
+  redoLabel: string | null;
   /** The colours differ from the loaded (or last saved) ones. */
   dirty: boolean;
 }
@@ -273,8 +277,9 @@ export function usePatternEditor(
     if (next) draft.current(next);
   }, []);
 
-  /** Puts the document as it stands on the history, before a change to it (#481). */
-  const pushUndo = useCallback((shapeStep: ShapeStep | null = null) => {
+  /** Puts the document as it stands on the history, before a change to it (#481). `label` names
+   *  the change, so Undo can say what it takes back (#737). */
+  const pushUndo = useCallback((label: string, shapeStep: ShapeStep | null = null) => {
     const next = [
       ...undoRef.current,
       {
@@ -282,6 +287,7 @@ export function usePatternEditor(
         selected: selectedRef.current,
         builtOn: builtOnRef.current,
         motion: motionRef.current,
+        label,
         shapeStep,
         // The Gradient tool's wrap is part of the shape: undo puts it back with the shape (#491).
         gradientWrap: gradientRef.current?.wrap ?? null,
@@ -364,10 +370,10 @@ export function usePatternEditor(
       if (inMotionDrag.current) {
         if (!motionPushed.current) {
           motionPushed.current = true;
-          pushUndo();
+          pushUndo(next.type === "spin" ? "spin" : "spin off");
         }
       } else {
-        pushUndo();
+        pushUndo(next.type === "spin" ? "spin" : "spin off");
       }
       motionRef.current = next;
       setMotionState(next);
@@ -400,10 +406,10 @@ export function usePatternEditor(
       const changed = !sameColours(colours, coloursRef.current);
       // Push before `setGradient`, so the snapshot holds the wrap the user was looking at, not the
       // one being moved to. Push only for a change that reaches the frame (#491).
-      if (changed && entry === "new") pushUndo();
+      if (changed && entry === "new") pushUndo("gradient");
       else if (changed && entry === "drag" && !inStopDrag.current) {
         inStopDrag.current = true;
-        pushUndo();
+        pushUndo("gradient");
       }
       setGradient(next);
       if (!changed) return;
@@ -532,7 +538,7 @@ export function usePatternEditor(
       const was = builtOnRef.current;
       const light = step ?? null;
       if (was.arrangement === shape && (shape !== "grid" || grid === undefined) && light === null) return;
-      pushUndo(light);
+      pushUndo("shape", light);
       const { grid: oldGrid, ...rest } = was;
       const cells = shape === "grid" ? (grid ?? oldGrid) : undefined;
       const next: BuiltOn = { ...rest, arrangement: shape, ...(cells ? { grid: cells } : {}) };
@@ -558,7 +564,7 @@ export function usePatternEditor(
     const current = coloursRef.current;
     const value = toolRef.current === "off" ? BLACK_HEX : colourRef.current;
     if (current.every((c) => c === value)) return;
-    pushUndo();
+    pushUndo("fill");
     commit(Array.from({ length: current.length }, () => value));
   }, [commit, pushUndo]);
 
@@ -593,7 +599,7 @@ export function usePatternEditor(
       if (!changed) return;
       if (!inStroke.current) {
         inStroke.current = true;
-        pushUndo();
+        pushUndo("colour stroke");
       }
       commit(next);
     },
@@ -710,6 +716,8 @@ export function usePatternEditor(
           selected: selectedRef.current,
           builtOn: builtOnRef.current,
           motion: motionRef.current,
+          // Redo puts back what this undo took away, so it carries the same name.
+          label: previous.label,
           // The redo puts the light back to the arrangement this step made.
           shapeStep: previous.shapeStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
@@ -733,6 +741,8 @@ export function usePatternEditor(
           selected: selectedRef.current,
           builtOn: builtOnRef.current,
           motion: motionRef.current,
+          // Undo puts back what this redo changed, so it carries the same name.
+          label: next.label,
           shapeStep: next.shapeStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
         },
@@ -808,9 +818,9 @@ export function usePatternEditor(
 
   /** A frame edit: the history takes the document as it was, then the new one is the document. */
   const edit = useCallback(
-    (next: FrameDoc | null, at: number) => {
+    (next: FrameDoc | null, at: number, label: string) => {
       if (next === null || next === docRef.current) return;
-      pushUndo();
+      pushUndo(label);
       inStroke.current = false;
       applyDoc(next, at);
     },
@@ -843,44 +853,44 @@ export function usePatternEditor(
 
   const addFrame = useCallback(() => {
     const made = addFrameTo(docRef.current, selectedRef.current);
-    if (made) edit(made.doc, made.selected);
+    if (made) edit(made.doc, made.selected, "add frame");
   }, [edit]);
 
   const duplicateFrame = useCallback(() => {
     const made = duplicateFrameIn(docRef.current, selectedRef.current);
-    if (made) edit(made.doc, made.selected);
+    if (made) edit(made.doc, made.selected, "duplicate frame");
   }, [edit]);
 
   const deleteFrame = useCallback(() => {
     const made = deleteFrameFrom(docRef.current, selectedRef.current);
-    if (made) edit(made.doc, made.selected);
+    if (made) edit(made.doc, made.selected, "delete frame");
   }, [edit]);
 
   const moveFrame = useCallback(
     (from: number, to: number) => {
-      edit(moveFrameIn(docRef.current, from, to), selectedAfterMove(selectedRef.current, from, to));
+      edit(moveFrameIn(docRef.current, from, to), selectedAfterMove(selectedRef.current, from, to), "move frame");
     },
     [edit],
   );
 
   const setHold = useCallback(
-    (index: number, ms: number) => edit(setHoldOf(docRef.current, index, ms), selectedRef.current),
+    (index: number, ms: number) => edit(setHoldOf(docRef.current, index, ms), selectedRef.current, "hold"),
     [edit],
   );
 
   const setTransition = useCallback(
     (index: number, patch: Partial<Transition>) =>
-      edit(setTransitionOf(docRef.current, index, patch), selectedRef.current),
+      edit(setTransitionOf(docRef.current, index, patch), selectedRef.current, "transition"),
     [edit],
   );
 
   const setLoop = useCallback(
-    (loop: boolean) => edit(setLoopOf(docRef.current, loop), selectedRef.current),
+    (loop: boolean) => edit(setLoopOf(docRef.current, loop), selectedRef.current, "loop"),
     [edit],
   );
 
   const applyFps = useCallback(
-    (fps: number) => edit(applyFpsTo(docRef.current, fps), selectedRef.current),
+    (fps: number) => edit(applyFpsTo(docRef.current, fps), selectedRef.current, "fps"),
     [edit],
   );
 
@@ -892,6 +902,9 @@ export function usePatternEditor(
 
   const canUndo = undoStack.length > 0;
   const canRedo = redoStack.length > 0;
+  /** What each history key would do, for the key's own name (#737). */
+  const undoLabel = undoStack.length > 0 ? (undoStack[undoStack.length - 1]?.label ?? null) : null;
+  const redoLabel = redoStack.length > 0 ? (redoStack[redoStack.length - 1]?.label ?? null) : null;
 
   const markSaved = useCallback(() => {
     setSaved(docKey(docRef.current));
@@ -948,6 +961,8 @@ export function usePatternEditor(
     markSaved,
     canUndo,
     canRedo,
+    undoLabel,
+    redoLabel,
     dirty:
       key !== saved ||
       builtOn.arrangement !== savedShape.arrangement ||
@@ -962,6 +977,8 @@ interface Snapshot {
   selected: number;
   builtOn: BuiltOn;
   motion: Motion;
+  /** What the change was ("colour stroke", "add frame"): Undo and Redo name it (#737). */
+  label: string;
   shapeStep: ShapeStep | null;
   /** The Gradient tool's wrap at the time of the change, restored with the shape (#491). */
   gradientWrap: boolean | null;
