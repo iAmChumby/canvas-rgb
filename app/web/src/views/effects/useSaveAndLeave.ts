@@ -204,7 +204,7 @@ export function useSaveAndLeave({
     else onClose();
   };
 
-  /** The library's "New from code" tile: the code flow, once a dirty builder has left. */
+  /** The library's "New HTML effect" tile: the code flow, once a dirty builder has left. */
   const writeCode = () => {
     if (dirty) {
       pendingCode.current = true;

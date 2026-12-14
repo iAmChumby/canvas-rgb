@@ -43,6 +43,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Tray items that only open a page no longer end in an ellipsis. (#753)
 
 ### Fixed
+- A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
+- The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
 
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
