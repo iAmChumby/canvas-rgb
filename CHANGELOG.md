@@ -7,8 +7,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ## [Unreleased]
 
 ### Added
-- Updates: Cancel download stops a download in progress; the version stays on offer, and Update now starts it again from the beginning. (#752)
 
+- Updates: Cancel download stops a download in progress; the version stays on offer, and Update now starts it again from the beginning. (#752)
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
 - The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
 - Move up and Move down keys on each device row in a group. (#724)
