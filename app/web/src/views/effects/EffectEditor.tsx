@@ -12,6 +12,7 @@ import {
   Code,
   FloppyDisk,
   Lightbulb,
+  Pause,
   Play,
   Warning,
   X,
@@ -187,6 +188,8 @@ export function EffectEditor({
   // source text itself, so a later failure can say whether the loop still matches the draft.
   const [lastGood, setLastGood] = useState<{ thumb: Thumb; hash: string; source: string } | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>("idle");
+  /** The person stopped the preview loop: it keeps one frame and runs no timer. */
+  const [previewPaused, setPreviewPaused] = useState(false);
   const [previewError, setPreviewError] = useState<Failure | null>(null);
 
   const [draft, setDraft] = useState<DraftStatus | null>(null);
@@ -1081,7 +1084,24 @@ export function EffectEditor({
       <div className="eff-edit-main" data-code={showCode && !narrow ? "true" : "false"}>
         <div className="eff-edit-side">
           <div className="eff-live" data-preview={previewState}>
-            <LoopPreview thumb={thumb} label={`Preview of ${name}`} failed={previewState === "error" && thumb === null} />
+            <div className="eff-live-frame">
+              <LoopPreview
+                thumb={thumb}
+                label={`Preview of ${name}`}
+                failed={previewState === "error" && thumb === null}
+                paused={previewPaused}
+              />
+              {/* The loop runs until the person stops it: a moving picture beside code is
+                  distraction for anyone who has not turned motion off (AK-56, #729). */}
+              <IconButton
+                className="eff-live-pause"
+                size="sm"
+                label={previewPaused ? "Play preview" : "Pause preview"}
+                pressed={!previewPaused}
+                icon={previewPaused ? <Play size={14} weight="fill" /> : <Pause size={14} weight="fill" />}
+                onClick={() => setPreviewPaused((running) => !running)}
+              />
+            </div>
             <span
               className="eff-live-note"
               data-tone={previewState === "error" ? "warn" : undefined}

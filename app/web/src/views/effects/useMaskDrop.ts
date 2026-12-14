@@ -40,7 +40,7 @@ export function useMaskDrop({
   historyMoves: { current: number };
   maskProblem: string | null;
   setMaskProblem: (words: string | null) => void;
-  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean) => void;
+  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean, label?: string) => void;
   setSchemas: (update: (current: Record<string, PropertySchema | null>) => Record<string, PropertySchema | null>) => void;
   setAnnounce: (words: string) => void;
 }) {
@@ -48,6 +48,8 @@ export function useMaskDrop({
   /** The row the mask picker's keyboard cursor is on: an index into leads + rest (#256). */
   const [maskActive, setMaskActive] = useState(0);
   const maskAnchor = useRef<HTMLElement | null>(null);
+
+  const layerName = (id: string) => draftRef.current.layers.find((entry) => entry.id === id)?.name ?? "the layer";
 
   /** The mask picker's list (#256): the six effects that read well as masks, then every other. */
   const maskList = useMemo(() => {
@@ -98,11 +100,11 @@ export function useMaskDrop({
 
   const removeMask = (id: string) => {
     setMaskProblem(null);
-    setDraft((current) => ({ ...current, layers: setLayerMask(current.layers, id, null) }));
+    setDraft((current) => ({ ...current, layers: setLayerMask(current.layers, id, null) }), undefined, false, `remove mask from ${layerName(id)}`);
   };
 
   const patchMaskDraft = (id: string, change: Partial<LayerMask>, run?: string) => {
-    setDraft((current) => ({ ...current, layers: patchMask(current.layers, id, change) }), run);
+    setDraft((current) => ({ ...current, layers: patchMask(current.layers, id, change) }), run, false, `mask of ${layerName(id)}`);
   };
 
   /** One mask property changed: a functional patch, so two quick changes cannot drop one (#256). */
@@ -117,6 +119,8 @@ export function useMaskDrop({
         ),
       }),
       `mask:${id}:${key}`,
+      false,
+      `mask ${key} of ${layerName(id)}`,
     );
   };
 
@@ -159,7 +163,7 @@ export function useMaskDrop({
     setDraft((current) => ({
       ...current,
       layers: setLayerMask(current.layers, id, makeMask(effect, schema, props)),
-    }));
+    }), undefined, false, `mask on ${layerName(id)}`);
     closeMaskPicker();
   };
 
@@ -192,7 +196,7 @@ export function useMaskDrop({
     setDraft((current) => ({
       ...current,
       layers: setLayerMask(current.layers, id, makeMask(effect, schema, props)),
-    }));
+    }), undefined, false, `mask on ${layerName(id)}`);
     return true;
   };
 

@@ -163,6 +163,14 @@ describe("the effect editor after the audit", () => {
     expect(screen.getByRole("heading", { name: "Effect settings" })).toBeTruthy();
   });
 
+  it("stops and restarts the live preview loop (#729)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Pause preview" }));
+    expect(screen.getByRole("button", { name: "Play preview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Play preview" }));
+    expect(screen.getByRole("button", { name: "Pause preview" })).toBeTruthy();
+  });
+
   it("announces the preview status politely, but not every Rendering beat (#729)", async () => {
     window.history.replaceState({}, "", "/effects/?state=html,preview-late-error");
     await openEditor();

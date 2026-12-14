@@ -81,11 +81,11 @@ export function NameStackDialog({
           <ErrorState compact id="stack-name-error" error={namingError} />
         )}
         <div className="rd-picker-foot">
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
           <Button variant="primary" onClick={onEnter}>
             Save
+          </Button>
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
           </Button>
         </div>
       </div>
@@ -282,7 +282,7 @@ export function DragGhost({ drag }: { drag: DragState }) {
         <Thumb id={source.effect} size="sm" label={source.name} live />
       )}
       <span className="rd-drag-ghost-name">{source.name}</span>
-      {source.kind === "mask" && <span className="rd-drag-ghost-tag">mask</span>}
+      {source.kind === "mask" && <span className="rd-drag-ghost-tag">Mask</span>}
     </div>
   );
 }

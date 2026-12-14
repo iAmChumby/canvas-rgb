@@ -141,7 +141,7 @@ describe("leaving the pattern editor", () => {
     await mount();
     await dirty();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(await prompt()).toBeTruthy();
     // The page has not gone: the strokes are still the editor's.
     expect(push).not.toHaveBeenCalled();
@@ -214,7 +214,7 @@ describe("leaving the pattern editor", () => {
     await mount();
     await dirty();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     const dialog = await prompt();
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
 
@@ -228,7 +228,7 @@ describe("leaving the pattern editor", () => {
     await mount();
     await dirty();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     const dialog = await prompt();
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
@@ -240,7 +240,7 @@ describe("leaving the pattern editor", () => {
 
   it("leaves at once when there is nothing to lose", async () => {
     await mount();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/effects/"));
     expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull();
   });
@@ -249,7 +249,7 @@ describe("leaving the pattern editor", () => {
     await mount();
     await dirty();
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     const dialog = await prompt();
     expect(within(dialog).getByText("Save your changes?")).toBeTruthy();
     expect(
@@ -533,9 +533,9 @@ describe.each(SHAPES)("the pattern page, $name", ({ behind }) => {
     else await waitFor(() => expect(here()).toBe(behind));
   }
 
-  it.each(["Discard", "Save"] as const)("Cancel, then %s, leaves the effects page and no guard entry", async (choice) => {
+  it.each(["Discard", "Save"] as const)("Close, then %s, leaves the effects page and no guard entry", async (choice) => {
     await ready();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await answer(choice);
     // The editor's own entry became the effects page. The guard's copy of the editor is still
     // ahead, so the whole list says so: it is the entry the next test walks onto.
@@ -544,9 +544,9 @@ describe.each(SHAPES)("the pattern page, $name", ({ behind }) => {
     await backOnce();
   });
 
-  it.each(["Discard", "Save"] as const)("Cancel, then %s, leaves no entry ahead that reopens the editor", async (choice) => {
+  it.each(["Discard", "Save"] as const)("Close, then %s, leaves no entry ahead that reopens the editor", async (choice) => {
     await ready();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await answer(choice);
     await settled([...before, "/effects/", editor + GUARD], before.length);
     // Forward onto the guard's old copy of the editor: it opens no editor and lands on the effects page.
@@ -616,9 +616,9 @@ describe.each(SHAPES)("the pattern page, $name", ({ behind }) => {
     }
   });
 
-  it.each(["Cancel", "a rail link", "Back"])("%s, then Keep editing, keeps the editor and its guard", async (way) => {
+  it.each(["Close", "a rail link", "Back"])("%s, then Keep editing, keeps the editor and its guard", async (way) => {
     await ready();
-    if (way === "Cancel") fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    if (way === "Close") fireEvent.click(screen.getByRole("button", { name: "Close" }));
     else if (way === "a rail link") fireEvent.click(screen.getByRole("link", { name: /^Devices/ }));
     else window.history.back();
     await answer("Keep editing");
@@ -683,9 +683,9 @@ describe.each(SHAPES.filter((shape) => shape.name !== "opened from Effects"))(
       else await waitFor(() => expect(here()).toBe(behind));
     }
 
-    it.each(["Discard", "Save"] as const)("Cancel, then %s, closes the panel and leaves no guard entry", async (choice) => {
+    it.each(["Discard", "Save"] as const)("Close, then %s, closes the panel and leaves no guard entry", async (choice) => {
       const editor = await ready();
-      fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
       await answer(choice);
       await waitFor(() => expect(panelOpen()).toBe(false));
       await settled([...before, page, page + GUARD], before.length);
@@ -693,9 +693,9 @@ describe.each(SHAPES.filter((shape) => shape.name !== "opened from Effects"))(
       await backOnce();
     });
 
-    it.each(["Discard", "Save"] as const)("Cancel, then %s, leaves no entry ahead that reopens the panel", async (choice) => {
+    it.each(["Discard", "Save"] as const)("Close, then %s, leaves no entry ahead that reopens the panel", async (choice) => {
       const editor = await ready();
-      fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
       await answer(choice);
       await waitFor(() => expect(panelOpen()).toBe(false));
       await settled([...before, page, page + GUARD], before.length);
@@ -740,9 +740,9 @@ describe.each(SHAPES.filter((shape) => shape.name !== "opened from Effects"))(
       await backOnce();
     });
 
-    it.each(["Cancel", "a rail link", "Back"])("%s, then Keep editing, keeps the panel and its guard", async (way) => {
+    it.each(["Close", "a rail link", "Back"])("%s, then Keep editing, keeps the panel and its guard", async (way) => {
       const editor = await ready();
-      if (way === "Cancel") fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+      if (way === "Close") fireEvent.click(within(editor).getByRole("button", { name: "Close" }));
       else if (way === "a rail link") fireEvent.click(screen.getByRole("link", { name: /^Devices/ }));
       else window.history.back();
       await answer("Keep editing");

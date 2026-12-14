@@ -152,7 +152,7 @@ const notch = () => screen.getByTestId("first-led-notch");
 const arrow = (key: string) => act(async () => { fireEvent.keyDown(notch(), { key }); });
 const undo = () => screen.getByRole("button", { name: /^Undo/ });
 const leaveWith = async (key: string) => {
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: key }));
   });
@@ -189,7 +189,7 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     expect(api.lights.patch).toHaveBeenLastCalledWith("fake:a#z0", { reversed: false, first_led: 2 });
     // Back where it started: nothing unsaved is left, so Cancel asks nothing.
     expect(screen.queryByText("Unsaved changes")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
@@ -252,7 +252,7 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     await arrow("ArrowRight");
     expect(api.lights.patch).toHaveBeenCalledTimes(2);
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
     await settle();
     // The late write has not landed, so the restore waits: it would be undone by it.
@@ -418,7 +418,7 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
         };
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
     await settle();
 
@@ -566,7 +566,7 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     await act(async () => { fireEvent.keyDown(notch(), { key: "ArrowRight" }); });
     // The write has not landed, and the change already counts as unsaved.
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("alertdialog")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     await act(async () => { land(); await Promise.resolve(); });

@@ -31,6 +31,13 @@ export interface History<T> {
   future: T[];
   /** The run the last change was part of, or null when the last change was a step of its own. */
   merge: MergeState | null;
+  /**
+   * What each step in `past` was, oldest first, one entry per step: the last is what Undo takes
+   * back. A step recorded with no name is "" (the key falls back to its plain wording).
+   */
+  pastLabels: string[];
+  /** What each step in `future` was, newest first: the first is what Redo puts back. */
+  futureLabels: string[];
 }
 
 export interface RecordOptions {
@@ -40,11 +47,13 @@ export interface RecordOptions {
   hold?: boolean;
   /** The clock, for tests and for a caller that already read it. */
   now?: number;
+  /** What the change is, in a few words ("delete Sparkles"): the Undo key names it (#737). */
+  label?: string;
 }
 
 /** A draft with no steps behind it. */
 export function historyOf<T>(draft: T): History<T> {
-  return { draft, past: [], future: [], merge: null };
+  return { draft, past: [], future: [], merge: null, pastLabels: [], futureLabels: [] };
 }
 
 export function canUndo<T>(history: History<T>): boolean {
@@ -62,7 +71,7 @@ export function canRedo<T>(history: History<T>): boolean {
  */
 export function record<T>(history: History<T>, next: T, opts: RecordOptions = {}): History<T> {
   if (Object.is(next, history.draft)) return history;
-  const { run, hold = false, now = Date.now() } = opts;
+  const { run, hold = false, now = Date.now(), label } = opts;
   const merge = history.merge;
   const continues =
     run !== undefined &&
@@ -70,13 +79,19 @@ export function record<T>(history: History<T>, next: T, opts: RecordOptions = {}
     merge.run === run &&
     (merge.hold || now - merge.at <= MERGE_GAP_MS);
   if (continues) {
-    return { ...history, draft: next, merge: { run: run as string, at: now, hold: merge.hold || hold } };
+    // One gesture is one step: its name stays the one the first change gave it, unless a later
+    // change names the step more precisely.
+    const pastLabels = history.pastLabels.slice();
+    if (label !== undefined && pastLabels.length > 0) pastLabels[pastLabels.length - 1] = label;
+    return { ...history, draft: next, merge: { run: run as string, at: now, hold: merge.hold || hold }, pastLabels };
   }
   return {
     draft: next,
     past: [...history.past, history.draft].slice(-HISTORY_MAX),
     future: [],
     merge: run === undefined ? null : { run, at: now, hold },
+    pastLabels: [...history.pastLabels, label ?? ""].slice(-HISTORY_MAX),
+    futureLabels: [],
   };
 }
 
@@ -88,22 +103,28 @@ export function endRun<T>(history: History<T>): History<T> {
 export function undo<T>(history: History<T>): History<T> {
   const prev = history.past[history.past.length - 1];
   if (prev === undefined) return history;
+  const label = history.pastLabels[history.pastLabels.length - 1] ?? "";
   return {
     draft: prev,
     past: history.past.slice(0, -1),
     future: [history.draft, ...history.future].slice(0, HISTORY_MAX),
     merge: null,
+    pastLabels: history.pastLabels.slice(0, -1),
+    futureLabels: [label, ...history.futureLabels].slice(0, HISTORY_MAX),
   };
 }
 
 export function redo<T>(history: History<T>): History<T> {
   const next = history.future[0];
   if (next === undefined) return history;
+  const label = history.futureLabels[0] ?? "";
   return {
     draft: next,
     past: [...history.past, history.draft].slice(-HISTORY_MAX),
     future: history.future.slice(1),
     merge: null,
+    pastLabels: [...history.pastLabels, label].slice(-HISTORY_MAX),
+    futureLabels: history.futureLabels.slice(1),
   };
 }
 

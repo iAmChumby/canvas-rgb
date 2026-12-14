@@ -54,7 +54,7 @@ export function useStackEdits({
   draftRef: DraftMirror;
   mounted: { current: boolean };
   historyMoves: { current: number };
-  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean) => number;
+  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean, label?: string) => number;
   pick: (id: string | null) => void;
   setSheetOpen: (open: boolean) => void;
   setSchemas: (update: (current: Record<string, PropertySchema | null>) => Record<string, PropertySchema | null>) => void;
@@ -72,8 +72,28 @@ export function useStackEdits({
   /** The starters waiting in `addChain` or being built: a second click on the same one is the same add. */
   const starterQueued = useRef(new Set<string>());
 
+  const nameOf = (id: string) => draftRef.current.layers.find((entry) => entry.id === id)?.name ?? "the layer";
+
+  /** What a layer change is called for the Undo key (#737): the step, in a few words. */
+  const stepName = (change: Partial<StackLayer>, name: string): string => {
+    if (change.name !== undefined) return `rename ${name}`;
+    if (change.opacity !== undefined) return `opacity of ${name}`;
+    if (change.area !== undefined) return `area change on ${name}`;
+    if (change.blend !== undefined) return `blend of ${name}`;
+    if (change.effect !== undefined) return `effect of ${name}`;
+    if (change.mask !== undefined) return `mask on ${name}`;
+    if (change.visible !== undefined) return `${change.visible ? "show" : "hide"} ${name}`;
+    return `change to ${name}`;
+  };
+
   const patch = (id: string, change: Partial<StackLayer>, run?: string, hold = false) => {
-    setDraft((current) => ({ ...current, layers: patchLayer(current.layers, id, change) }), run, hold);
+    const name = nameOf(id);
+    setDraft(
+      (current) => ({ ...current, layers: patchLayer(current.layers, id, change) }),
+      run,
+      hold,
+      stepName(change, name),
+    );
   };
 
   /**
@@ -173,7 +193,7 @@ export function useStackEdits({
       layers:
         place?.at === undefined ? addLayer(layers, layer) : insertLayerAt(layers, layer, place.at),
     };
-    const at = setDraft(next);
+    const at = setDraft(next, undefined, false, `add ${layer.name}`);
     draftRef.write(next, at);
     pick(id);
   };
@@ -275,7 +295,7 @@ export function useStackEdits({
         }
         if (added.length === 0) return;
         const next = { ...draftRef.current, layers: working };
-        const at = setDraft(next);
+        const at = setDraft(next, undefined, false, `add ${starter.name}`);
         draftRef.write(next, at);
         pick(added[added.length - 1]!.id);
       } finally {
@@ -290,7 +310,7 @@ export function useStackEdits({
     const index = draft.layers.findIndex((layer) => layer.id === id);
     const gone = draft.layers[index];
     const next = removeLayer(draft.layers, id);
-    setDraft((current) => ({ ...current, layers: next }));
+    setDraft((current) => ({ ...current, layers: next }), undefined, false, gone ? `delete ${gone.name}` : undefined);
     if (picked === id) {
       pick(next[Math.min(index, next.length - 1)]?.id ?? null);
       // The sheet is the removed layer's: it closes rather than showing the next one unsought.
@@ -302,13 +322,17 @@ export function useStackEdits({
       notify(`Layer ${gone.name} deleted`, "info", {
         label: "Undo",
         onClick: () => {
-          setDraft((current) =>
-            current.layers.some((layer) => layer.id === gone.id)
-              ? current
-              : {
-                  ...current,
-                  layers: insertLayerAt(current.layers, gone, Math.min(index, current.layers.length)),
-                },
+          setDraft(
+            (current) =>
+              current.layers.some((layer) => layer.id === gone.id)
+                ? current
+                : {
+                    ...current,
+                    layers: insertLayerAt(current.layers, gone, Math.min(index, current.layers.length)),
+                  },
+            undefined,
+            false,
+            `restore ${gone.name}`,
           );
           pick(gone.id);
         },
@@ -327,12 +351,12 @@ export function useStackEdits({
       return;
     }
     setLayerProblem(null);
-    setDraft((current) => ({ ...current, layers: answer.layers }));
+    setDraft((current) => ({ ...current, layers: answer.layers }), undefined, false, `duplicate ${nameOf(id)}`);
     pick(answer.id);
   };
 
   const reorder = (id: string, to: number) => {
-    setDraft((current) => ({ ...current, layers: moveLayer(current.layers, id, to) }));
+    setDraft((current) => ({ ...current, layers: moveLayer(current.layers, id, to) }), undefined, false, `reorder ${nameOf(id)}`);
   };
 
   const beginRename = (layer: StackLayer) => {
