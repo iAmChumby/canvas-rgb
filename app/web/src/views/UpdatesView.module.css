@@ -1,0 +1,14 @@
+/* The state line (#728): the left edge is always reserved, so a failure taking the
+   down colour never moves the words under it. */
+.stateLine {
+  border-left: 3px solid transparent;
+  padding-left: var(--s3);
+}
+
+.stateDown {
+  border-left-color: var(--down);
+}
+
+.stateWarn {
+  border-left-color: var(--warn);
+}

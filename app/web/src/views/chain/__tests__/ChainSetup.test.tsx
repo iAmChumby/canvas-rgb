@@ -315,7 +315,7 @@ describe("the header setup screens", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("the last header marked empty says so and waits for Done", async () => {
+  it("the last header marked empty says so and waits for Close", async () => {
     const { onClose } = await show(notSetUp(), { intro: "full", more: false });
 
     await press("Nothing is plugged in here");
@@ -324,7 +324,7 @@ describe("the header setup screens", () => {
       screen.getByText("Marked empty. Set it up again from Devices, then add its lights to your scenes."),
     ).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
-    await press("Done");
+    await press("Close");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -744,15 +744,16 @@ describe("the header setup screens", () => {
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
   });
 
-  it("Done closes", async () => {
+  it("Close closes", async () => {
     const { onClose } = await show();
     await toCheck(36, 3);
     await press("Yes, save these devices");
 
-    await press("Done");
+    await press("Close");
 
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    // The saved screen has nothing left to save: its one key only closes.
+    expect(screen.queryByRole("button", { name: "Yes, save these devices" })).toBeNull();
   });
 
   // ---- the ways out ---------------------------------------------------------------------
@@ -791,7 +792,7 @@ describe("the header setup screens", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("Mark this header empty on the last header says so and waits for Done", async () => {
+  it("Mark this header empty on the last header says so and waits for Close", async () => {
     const { onClose } = await show();
     await press("Nothing lit up");
 
@@ -1127,6 +1128,36 @@ describe("the header setup screens", () => {
     await press("Next");
     expect(slots()).toEqual([["Back"], ["Later"], ["Yes, save these devices"]]);
     await press("Yes, save these devices");
-    expect(slots()).toEqual([[""], [""], ["Done"]]);
+    expect(slots()).toEqual([[""], [""], ["Close"]]);
+  });
+
+  // #722: the setup flow is the window's while it is open.
+  it("is a modal that takes the keyboard, keeps Tab inside, and gives it back on Escape", async () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Set up";
+    document.body.append(opener);
+    opener.focus();
+    const view = await show(notSetUp(), { intro: "full" });
+    const dialog = screen.getByRole("dialog", { name: "Light setup" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    // The primary key is the likely next action, and it has the focus.
+    expect(document.activeElement?.textContent).toContain("Start");
+
+    // The same set Tab reaches: a Tab from the last key wraps to the first.
+    const items = [
+      ...dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
+    const first = items[0]!;
+    items[items.length - 1]!.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(view.onClose).toHaveBeenCalled();
+    view.unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
   });
 });

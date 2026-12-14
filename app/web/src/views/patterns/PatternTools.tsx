@@ -27,6 +27,8 @@ export function PatternTools({
   colour,
   canUndo,
   canRedo,
+  undoLabel,
+  redoLabel,
   gradient,
   onTool,
   onColour,
@@ -41,6 +43,10 @@ export function PatternTools({
   colour: string;
   canUndo: boolean;
   canRedo: boolean;
+  /** What the next Undo takes back ("colour stroke", "add frame"): the key names it (#737). */
+  undoLabel: string | null;
+  /** What the next Redo puts back, when there is one. */
+  redoLabel: string | null;
   /** The Gradient tool's stops, once it has been picked. */
   gradient: GradientState | null;
   onTool: (tool: Tool) => void;
@@ -80,6 +86,13 @@ export function PatternTools({
         <Chip icon={<Gradient size={14} weight="bold" aria-hidden="true" />} label="Gradient" pressed={tool === "gradient"} onClick={() => onTool("gradient")}>
           <span className={s.toolWord}>Gradient</span>
         </Chip>
+        {/* The colour every stroke uses sits with the keys that use it, not at the far end of the
+            row: the pointer's trip to change it is short (#742). */}
+        <ColorField
+          value={colour}
+          label={live ? `Stop ${(gradient?.selected ?? 0) + 1} colour` : "Colour"}
+          onChange={onColour}
+        />
       </div>
       {/* The Gradient tool's own keys keep their room when the tool is not in the hand (dimmed,
           never removed), so picking it moves nothing. */}
@@ -102,23 +115,18 @@ export function PatternTools({
       </div>
       <div className={s.historyKeys}>
         <IconButton
-          label="Undo"
+          label={undoLabel ? `Undo ${undoLabel}` : "Undo"}
           icon={<ArrowCounterClockwise size={16} weight="bold" aria-hidden="true" />}
           disabled={!canUndo}
           onClick={onUndo}
         />
         <IconButton
-          label="Redo"
+          label={redoLabel ? `Redo ${redoLabel}` : "Redo"}
           icon={<ArrowClockwise size={16} weight="bold" aria-hidden="true" />}
           disabled={!canRedo}
           onClick={onRedo}
         />
       </div>
-      <ColorField
-        value={colour}
-        label={live ? `Stop ${(gradient?.selected ?? 0) + 1} colour` : "Colour"}
-        onChange={onColour}
-      />
     </div>
   );
 }

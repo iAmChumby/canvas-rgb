@@ -3,10 +3,9 @@ import { ErrorState } from "@/components/ErrorState";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { SpeakerHigh } from "@phosphor-icons/react";
-import { Button } from "@/components/Button";
+import { Button, WaitMark } from "@/components/Button";
 import { Field, Panel } from "@/components/Panel";
 import { Select, type SelectGroup, type SelectOption } from "@/components/Select";
-import { InlineSkeleton } from "@/components/Skeleton";
 import { Toggle } from "@/components/Toggle";
 import { Popover } from "@/components/Popover";
 import { useMediaQuery } from "@/components/MediaQuery";
@@ -61,15 +60,15 @@ export function audioStatusWords(state: AudioTestState | null): string {
 }
 
 /**
- * The state line. While the device has not answered it is a skeleton line (after the load delay),
- * with the words kept for a screen reader; every other state is its words.
+ * The state line. While the device has not answered, the words stay on screen beside the
+ * wait mark (#734): the value is known ("Waiting for the device"), so it is shown, not
+ * held behind a skeleton only a screen reader can read.
  */
 function StateWords({ words, waiting }: { words: string; waiting: boolean }) {
   if (!waiting) return <>{words}</>;
   return (
     <>
-      <InlineSkeleton width="22ch" />
-      <span className="sr-only">{words}</span>
+      <WaitMark busy label={words} /> {words}
     </>
   );
 }

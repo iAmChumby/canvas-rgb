@@ -131,7 +131,7 @@ describe("the Help & About page", () => {
 
   it("is a navigation door at every width", () => {
     const help = NAV.find((item) => item.href === "/help/");
-    expect(help?.label).toBe("Help & About");
+    expect(help?.label).toBe("Help and About");
   });
 
   it("wraps every Go-to address and keeps the full URL in its name", async () => {

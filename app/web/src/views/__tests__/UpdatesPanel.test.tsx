@@ -53,14 +53,13 @@ describe("the Experimental builds switch", () => {
     expect(screen.getByText("Unstable test builds, offered early")).toBeTruthy();
   });
 
-  it("works on the demo stub in a browser, with no tray behind it", async () => {
+  it("is disabled in a browser, with the reason beside the update controls (#738)", async () => {
     render(<UpdatesPanel />);
     const sw = await screen.findByRole("switch", { name: SWITCH });
-    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("false"));
-    await act(async () => {
-      fireEvent.click(sw);
-    });
-    await waitFor(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect((sw as HTMLButtonElement).disabled).toBe(true));
+    expect(screen.getByText("Update checks run in the tray app only.")).toBeTruthy();
+    const checkNow = screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement;
+    expect(checkNow.disabled).toBe(true);
   });
 
   it("asks the tray for the channel and tells it the new one", async () => {

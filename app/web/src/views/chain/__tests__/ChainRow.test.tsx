@@ -278,7 +278,7 @@ describe("a header's row on Devices", () => {
 
     // A flow opened from the row skips the introduction: the session opens at once.
     expect(api.chains.start).toHaveBeenCalledWith(DEVICE, 2);
-    const setup = screen.getByRole("region", SETUP);
+    const setup = screen.getByRole("dialog", SETUP);
     expect(within(setup).getByText(/JARGB 2/)).toBeTruthy();
     expect(screen.queryByText("Tell the app about your lights.")).toBeNull();
     // It stands over the page (the takeover's overlay), not inside the row: the rows below stay put.
@@ -312,14 +312,14 @@ describe("a header's row on Devices", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await flush();
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
 
     await act(async () => {
       fireEvent.keyDown(window, { key: "Escape" });
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     // Later: the session ends, so the header goes back to the length it had.
     expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
     // The row writes no "Later" for the launch: a row's close is not the takeover's.
@@ -331,7 +331,7 @@ describe("a header's row on Devices", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await flush();
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
   });
 
   it("Escape inside the device count puts the value back and leaves the overlay open", async () => {
@@ -363,7 +363,7 @@ describe("a header's row on Devices", () => {
 
     // Escape was the field's own: the overlay is still open, the typed value is gone and the
     // session was never cancelled.
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
     expect(count.value).toBe("1");
     expect(api.chains.cancel).not.toHaveBeenCalled();
   });
@@ -442,7 +442,25 @@ describe("a header's row on Devices", () => {
 
     expect(api.lights.patch).toHaveBeenCalledWith(`${DEVICE}#z2p1`, { name: "Top intake" });
     expect(api.chains.start).not.toHaveBeenCalled();
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
+  });
+
+  it("finishes a part's rename when the focus leaves the field", async () => {
+    await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
+
+    const first = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0] as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(first).getByRole("button", { name: "Rename Fan 1" }));
+    });
+    const field = within(first).getByRole("textbox", { name: "Name for Fan 1" }) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(field, { target: { value: "Top intake" } });
+      fireEvent.blur(field);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(api.lights.patch).toHaveBeenCalledWith(`${DEVICE}#z2p1`, { name: "Top intake" });
+    expect(within(first).queryByRole("textbox")).toBeNull();
   });
 
   it("a part with a kind shows Fan, Strip and Other and sends kind", async () => {
@@ -466,13 +484,13 @@ describe("a header's row on Devices", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await flush();
-    expect(screen.getByRole("region", SETUP)).toBeTruthy();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
 
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Later" }));
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(screen.queryByRole("region", SETUP)).toBeNull();
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
 
     // The header was on screen: the app does not offer it by itself on the next visit to Scenes.
     expect(offeredChains().has(chainKey(DEVICE, 1))).toBe(true);

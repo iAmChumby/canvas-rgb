@@ -100,7 +100,7 @@ async function mount(active: string) {
     </>,
   );
   // Pick the effect under test from the library, and wait for its detail.
-  fireEvent.click(await screen.findByRole("button", { name: `Open ${selected?.name ?? active}` }));
+  fireEvent.click(await screen.findByRole("button", { name: selected?.name ?? active }));
   await screen.findByRole("heading", { name: selected?.name ?? active });
 }
 

@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState, type CSSProperties } from "react";
 import { SkipBack, SkipForward, Sun } from "@phosphor-icons/react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
-import { Button, IconButton, Swap } from "@/components/Button";
+import { IconButton } from "@/components/Button";
 import { Segmented } from "@/components/Segmented";
 import { Slider } from "@/components/Slider";
 import { notify } from "@/components/Notify";
@@ -13,13 +13,14 @@ import { getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, useS
 import type { FansStatus } from "@/proto/FansStatus";
 import { RailStrip } from "@/shell/RailStrip";
 import { RunningPresetName } from "@/shell/RunningPresetName";
+import styles from "@/shell/RailDeck.module.css";
 
 /**
  * The deck: what the lights are doing, and what the machine is doing.
  *
  * Two tabs over one well. The Lights tab holds the running effect's own colours, the effect
- * and how many devices it is on, the transport (the effect before, the pause, the effect
- * after) and the brightness. The System tab holds the machine: the two temperatures, the
+ * and how many devices it is on, the transport (the effect before and after; the one
+ * Pause/Resume key is the top bar's, #756) and the brightness. The System tab holds the machine: the two temperatures, the
  * fans and the frame rate, each as a number and a bar of ten.
  *
  * Every control here is the app's own: the same segmented control, the same fader, the same
@@ -76,21 +77,6 @@ export function RailDeck() {
     [],
   );
 
-  // The pause: the output's own power, the same route the strip uses.
-  const toggle = useCallback(async () => {
-    const snap = getSnap().status;
-    if (!snap) return;
-    const wasPaused = snap.power === "paused";
-    try {
-      await api.patchOutput({ power: wasPaused ? "running" : "paused", brightness: null, warmth: null });
-      patchSnap({ status: { ...snap, power: wasPaused ? "running" : "paused" } });
-      // The pause is saved in the settings too: this window must hold their new `rev` (#473).
-      await refreshAfterOutput();
-    } catch (e) {
-      notify(messageOf(e), "down");
-    }
-  }, []);
-
   return (
     <section className="rail-deck" aria-label="The deck">
       <div className="rail-deck-tabs">
@@ -119,7 +105,6 @@ export function RailDeck() {
           known={status !== null}
           hasEffects={(effects?.length ?? 0) > 0}
           onStep={step}
-          onToggle={toggle}
         />
       ) : (
         <SystemPanel
@@ -145,7 +130,6 @@ function LightsPanel({
   known,
   hasEffects,
   onStep,
-  onToggle,
 }: {
   paused: boolean;
   activeId: string | null;
@@ -164,7 +148,6 @@ function LightsPanel({
   known: boolean;
   hasEffects: boolean;
   onStep: (dir: -1 | 1) => Promise<void>;
-  onToggle: () => Promise<void>;
 }) {
   const status = useSnap((s) => s.status);
   // The brightness while the fader is being dragged, and the value the daemon has.
@@ -220,22 +203,18 @@ function LightsPanel({
         )}
       </div>
 
-      <div className="rail-deck-transport">
+      {/* The two step keys share the row as a pair (#756 follow-up): no Pause-shaped gap. */}
+      <div className={`rail-deck-transport ${styles.transport}`}>
         <IconButton
+          className={styles.step}
           label={resting ? `Previous effect is unavailable: ${resting}` : "Previous effect"}
           icon={<SkipBack size={16} />}
           disabled={!hasEffects || mixed || nonePlays}
           onClick={() => void onStep(-1)}
         />
-        <Button
-          className="rail-deck-pause"
-          disabled={!known}
-          onClick={() => void onToggle()}
-          icon={<span className="rail-led" data-on={paused ? "warn" : "off"} aria-hidden="true" />}
-        >
-          <Swap labels={["Pause", "Resume"]} at={paused ? 1 : 0} />
-        </Button>
+        {/* The one Pause/Resume key is the top bar's (#756): this row keeps the effect steps. */}
         <IconButton
+          className={styles.step}
           label={resting ? `Next effect is unavailable: ${resting}` : "Next effect"}
           icon={<SkipForward size={16} />}
           disabled={!hasEffects || mixed || nonePlays}

@@ -172,7 +172,7 @@ describe("#491 the unmount guard", () => {
     );
     api.lights.list.mockResolvedValue({ lights: [fanLight("strip")] });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     const patchesBefore = api.lights.patch.mock.calls.length;
     view.unmount();
@@ -204,10 +204,10 @@ describe("#491 the unmount guard", () => {
     await frames();
     // Undo it, so the redo stack holds the shape step.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
-    expect((screen.getByRole("button", { name: "Redo" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Redo/ }) as HTMLButtonElement).disabled).toBe(false);
 
     let land: () => void = () => {};
     api.lights.patch.mockReset().mockImplementation(
@@ -218,7 +218,7 @@ describe("#491 the unmount guard", () => {
     );
     api.lights.list.mockResolvedValue({ lights: [fanLight("ring")] });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Redo/ }));
     });
     const patchesBefore = api.lights.patch.mock.calls.length;
     view.unmount();
@@ -261,8 +261,8 @@ describe("#491 the unmount guard", () => {
     api.lights.list.mockResolvedValue({ lights: [fanLight("ring")] });
     // Two presses inside one PATCH round trip: the first writes, the second waits in the lane.
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     const patchesBefore = api.lights.patch.mock.calls.length;
     expect(patchesBefore).toBe(1);

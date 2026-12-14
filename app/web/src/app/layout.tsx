@@ -16,7 +16,9 @@ import { RAIL_EARLY_SCRIPT } from "@/lib/railWidth";
 import { PREVIEW_EARLY_SCRIPT } from "@/lib/previewMode";
 
 export const metadata: Metadata = {
-  title: "canvas-rgb",
+  // The shell writes the current page into document.title ("Scenes — canvas-rgb", #749);
+  // the template here is the form a page title takes when a route ever exports its own.
+  title: { default: "canvas-rgb", template: "%s — canvas-rgb" },
   description: "Lighting and fan controller: scenes, effects, devices, fans and settings.",
 };
 
