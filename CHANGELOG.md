@@ -14,6 +14,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Move up and Move down keys on each device row in a group. (#724)
 - A number box beside the header-length slider, so an exact LED count can be typed. (#715)
 - Devices keeps the last LED order and white balance change: Undo, or Ctrl+Z, puts it back, and says so when the light changed somewhere else. (#715)
+- `Press F6 or Shift+F6 to move between the pages rail, the effect gallery and the inspector, and Tab's first stop is now a Skip to workspace link. (#723)`
 
 ### Changed
 
@@ -63,6 +64,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Undo now names the step it takes back, and the Undo and Redo keys show their shortcuts. (#737)
 - The Scenes header shows the counts instead of naming the scene a third time. (#756)
 - Effect keys show a caret, and device names are set in the body face. (#746, #749)
+- `Dialogs work with Alt+letter keys: in the name prompt, Alt+S saves and Alt+C cancels, and the letters show their underline while Alt is held. (#723)`
 
 ### Fixed
 
