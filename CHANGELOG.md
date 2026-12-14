@@ -44,9 +44,9 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Tray items that only open a page no longer end in an ellipsis. (#753)
 
 ### Fixed
+
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
 - The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
-
 - A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
@@ -184,6 +184,15 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Clearing a ticked group in Play on now leaves the other groups ticked instead of narrowing to that one group. (#746)
 - The New effect menu's "Code" choice is now "HTML effect", its chooser is "New HTML effect", and the empty copy panel no longer points at a button in another panel. (#731, #747)
 - Play on's popover has a real heading and its Play key sits at the right edge of the dialog. (#729, #749)
+- Fixed: Looping effect previews in the code editor have a Pause preview key, so the picture can be stopped while you read or type. (#729)
+- Fixed: Effect names, pattern descriptions and device names wrap to two lines instead of being cut to fragments. (#755)
+- Fixed: A layer's mask chip puts space and a divider between its picture and the key that removes it. (#757)
+- Fixed: On a narrow window the Add mask key keeps a short visible "Mask" label instead of becoming a bare icon. (#743)
+- Fixed: Dialog keys read in the Windows order, main action first: Save then Cancel, Use this area then Cancel. (#749)
+- Changed: The pattern editor's exit key says Close, the same word the effect editor uses. (#731)
+- Changed: The Next key in the scene group sheet sits at the sheet's right edge. (#749)
+- Changed: A stack is explained where it first appears: a set of effect layers that play together. (#731)
+- Fixed: The drag ghost's tag says Mask, with a capital M. (#732)
 
 ## [0.21.3] - 2026-12-13
 
