@@ -57,6 +57,7 @@ import { stackLayerNames } from "@/lib/stackLayers";
 import { kindWords } from "@/lib/patternFit";
 import { appliedName, runningOf, setApplied, setShown } from "@/lib/runningPreset";
 import { useRovingList } from "@/lib/useRovingList";
+import s from "@/views/EffectsSearch.module.css";
 import type { BuiltOn } from "@/proto/BuiltOn";
 import type { EffectDetail } from "@/proto/EffectDetail";
 import type { Pattern } from "@/proto/Pattern";
@@ -1813,33 +1814,40 @@ export function EffectsView() {
             </Chip>
           ))}
         </span>
-        <span className="effect-search">
-          <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
-          <input
-            ref={searchRef}
-            className={styles.searchInput}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              // The field's own Escape clears it, as the clear key does (CT-69).
-              if (e.key === "Escape" && query !== "") {
-                e.preventDefault();
-                setQuery("");
-              }
-            }}
-            placeholder="Search effects"
-            aria-label="Search effects"
-          />
-          {query !== "" && (
-            <span className={styles.searchClear}>
-              <IconButton
-                size="sm"
-                label="Clear the search"
-                icon={<X size={14} aria-hidden="true" />}
-                onClick={clearQuery}
-              />
-            </span>
-          )}
+        {/* The field keeps its name on screen after a query is typed; the prompt is an example
+            of what can be typed, not the label (LA14). */}
+        <span className={s.searchField}>
+          <span className={s.searchLabel} aria-hidden="true">
+            Search effects
+          </span>
+          <span className="effect-search">
+            <MagnifyingGlass className="effect-search-icon" size={14} aria-hidden="true" />
+            <input
+              ref={searchRef}
+              className={styles.searchInput}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // The field's own Escape clears it, as the clear key does (CT-69).
+                if (e.key === "Escape" && query !== "") {
+                  e.preventDefault();
+                  setQuery("");
+                }
+              }}
+              placeholder="Name or description"
+              aria-label="Search effects"
+            />
+            {query !== "" && (
+              <span className={styles.searchClear}>
+                <IconButton
+                  size="sm"
+                  label="Clear the search"
+                  icon={<X size={14} aria-hidden="true" />}
+                  onClick={clearQuery}
+                />
+              </span>
+            )}
+          </span>
         </span>
         {/* The files that did not load: a key that says how many, and the list behind it. */}
         {failed.length > 0 && (

@@ -87,12 +87,16 @@ describe("FigureField", () => {
     expect(onCommit).toHaveBeenCalledWith(99);
   });
 
-  it("reverts a bad number on a click away instead of staying open and unfocused (#257 adversarial review)", () => {
+  it("keeps a bad number open with its error showing on a click away, until Escape (#745)", () => {
     const onCommit = setup();
     const field = open();
     fireEvent.change(field, { target: { value: "150" } });
     fireEvent.blur(field);
     expect(onCommit).not.toHaveBeenCalled();
+    // The field stays, and the range is said out loud where the mistake is: not a border alone.
+    expect(screen.getByRole("textbox", { name: "Intensity value" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Intensity takes a number from 0 to 100.");
+    fireEvent.keyDown(field, { key: "Escape" });
     expect(screen.queryByRole("textbox", { name: "Intensity value" })).toBeNull();
     expect(readout().textContent).toContain("72");
   });

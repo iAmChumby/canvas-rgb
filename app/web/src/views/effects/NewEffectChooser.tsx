@@ -1,9 +1,9 @@
 "use client";
 
-// New from code: the "Code" branch of New effect. A blank file is the second key, a copy of an
-// existing HTML effect the first. A Rust built-in has no HTML source to copy (the route answers
-// 404), so only `html:` effects are offered. Reading a copy's source has its own wait and its own
-// error.
+// New HTML effect: the "HTML effect" branch of New effect. A blank file is the second key, a copy
+// of an existing HTML effect the first. A Rust built-in has no HTML source to copy (the route
+// answers 404), so only `html:` effects are offered. Reading a copy's source has its own wait and
+// its own error.
 
 import { CaretLeft, CopySimple, FilePlus } from "@phosphor-icons/react";
 import { BusyIcon, Button, IconButton } from "@/components/Button";
@@ -39,7 +39,7 @@ export function NewEffectChooser({
         {narrow ? (
           <IconButton label="Back to the effects" icon={<CaretLeft size={18} />} onClick={onCancel} />
         ) : null}
-        <h2 className="effect-title">New from code</h2>
+        <h2 className="effect-title">New HTML effect</h2>
         {!narrow && (
           <span className="eff-choose-cancel">
             <Button size="sm" variant="ghost" onClick={onCancel}>
@@ -53,8 +53,10 @@ export function NewEffectChooser({
         <p className="dim eff-choose-sub">
           An HTML effect from your library. Its author and licence line stay at the top of the file.
         </p>
+        {/* When there is nothing to copy, only the fact: the Blank effect key is in the next
+            panel, so this must not name an action it cannot carry (EM4). */}
         {html.length === 0 ? (
-          <p className="dim eff-choose-empty">There is no HTML effect to copy yet. Start blank instead.</p>
+          <p className="dim eff-choose-empty">No HTML effects to copy yet.</p>
         ) : (
           <div className="eff-choose-list">
             {html.map((effect) => (
@@ -97,7 +99,7 @@ export function NewEffectChooser({
 
   if (!narrow) return body;
   return (
-    <div className="eff-layer" role="dialog" aria-label="New from code">
+    <div className="eff-layer" role="dialog" aria-label="New HTML effect">
       <div className="eff-layer-body eff-layer-chooser">{body}</div>
     </div>
   );

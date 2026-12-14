@@ -30,7 +30,7 @@ export function BuilderNotices({
       {clash && (
         <div className="import-note" data-tone="ask" role="alert">
           <span>
-            <span className="eff-clash-tag">name exists</span> A stack named <span className="fig">{clash}</span>{" "}
+            <span className="eff-clash-tag">Name exists</span> A stack named <span className="fig">{clash}</span>{" "}
             already exists. Replace it with this stack? Its layers are overwritten; its presets and favourite stay. If
             it is running, the lights change to this stack.
           </span>

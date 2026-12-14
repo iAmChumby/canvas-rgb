@@ -422,7 +422,7 @@ DELETE /api/v1/effects/html:sample-effect
 
 ## Edit an effect's code in the app
 
-The Effects page has a **More** menu with **New from code** under "Advanced". *Copy* starts from
+The Effects page has a **More** menu with **HTML effect** under "Advanced". *Copy* starts from
 any HTML effect in the library, a user one or a stock one the daemon ships, and keeps that file's
 author and licence comment at the top. *Blank* starts from the smallest file that runs: the
 structure above, two properties and a draw loop that moves. A Rust built-in has no HTML file, so

@@ -1,0 +1,17 @@
+/* The name field keeps its caption beside it, in the strip's fixed 36 px line: the caption takes
+   the room, the field gives it. The prompt inside is only an example. */
+
+.naming {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.namingLabel {
+  flex: none;
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.2;
+}

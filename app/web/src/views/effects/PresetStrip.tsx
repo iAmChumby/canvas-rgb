@@ -37,7 +37,7 @@ export function PresetStrip({
 }) {
   return (
     <Panel className="rd-presets">
-      <InspectorSection title="Presets">
+      <InspectorSection title="Presets" summary={appliedPreset ?? "Custom values"}>
         <div className="preset-chips" role="group" aria-label="Presets">
         {builtIn.map((preset) => (
           <Chip
@@ -72,15 +72,18 @@ export function PresetStrip({
       )}
       {presetName !== null && (
         <div className="preset-save">
-          <NameField
-            value={presetName}
-            label="Preset name"
-            placeholder="Preset name"
-            maxLength={40}
-            onChange={onName}
-            onEnter={onSave}
-            onEscape={onEscape}
-          />
+          {/* The label stays written while typing (#744), not only inside the box. */}
+          <label className="layer-field">
+            <span>Preset name</span>
+            <NameField
+              value={presetName}
+              label="Preset name"
+              maxLength={40}
+              onChange={onName}
+              onEnter={onSave}
+              onEscape={onEscape}
+            />
+          </label>
           <Button size="sm" variant="primary" onClick={onSave}>
             Save
           </Button>
