@@ -328,12 +328,48 @@ describe("the white balance panel", () => {
 
     const sent = flash.mock.calls.length;
     fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: true });
     // Nothing is renewed once the panel is gone.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(4100);
     });
     expect(flash).toHaveBeenCalledTimes(sent + 1);
+  });
+
+  it("sends the stop after a renew that is still on its way, so white cannot come back", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    let settleRenew!: () => void;
+    const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
+    const panel = await openWhiteBalance(d);
+    vi.useFakeTimers();
+    fireEvent.click(within(panel).getByRole("button", { name: "Show white on the lights" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // The next renew hangs on its way to the daemon.
+    flash.mockImplementationOnce(() => new Promise((resolve) => (settleRenew = () => resolve({ ok: true }))));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    const renewAt = flash.mock.calls.length;
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: false });
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // The stop waits for the renew: sent before it, the renew would turn white back on.
+    expect(flash).toHaveBeenCalledTimes(renewAt);
+    await act(async () => {
+      settleRenew();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(flash).toHaveBeenCalledTimes(renewAt + 1);
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: true });
   });
 
   it("sends the release write after the live write that is still on its way", async () => {

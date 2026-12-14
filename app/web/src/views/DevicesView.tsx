@@ -253,22 +253,35 @@ function WhiteBalanceSection({
   useEffect(() => {
     lightIds.current = allLights;
   });
+  // Every flash request goes out after the one before it has landed: a renew still on its way
+  // when the key goes off would otherwise reach the daemon after the stop and turn white back on.
+  // With nothing on its way, a request goes out at once.
+  const flashQueue = useRef<Promise<unknown> | null>(null);
+  const sendFlash = useCallback((stop: boolean) => {
+    const send = () => api.lights.flash({ lights: lightIds.current, stop });
+    const sent = flashQueue.current ? flashQueue.current.then(send) : send();
+    const settled = sent.catch(() => undefined).then(() => {
+      if (flashQueue.current === settled) flashQueue.current = null;
+    });
+    flashQueue.current = settled;
+    return sent;
+  }, []);
   useEffect(() => {
     if (!white) return;
     const every = setInterval(() => {
-      void api.lights.flash({ lights: lightIds.current, stop: false }).catch(() => undefined);
+      void sendFlash(false).catch(() => undefined);
     }, WHITE_RENEW_MS);
     return () => {
       clearInterval(every);
       // Off, closed or unmounted: white ends here instead of with the watchdog.
-      void api.lights.flash({ lights: lightIds.current, stop: true }).catch(() => undefined);
+      void sendFlash(true).catch(() => undefined);
     };
-  }, [white]);
+  }, [white, sendFlash]);
   const toggleWhite = () => {
     const next = !white;
     setWhite(next);
     if (next) {
-      void api.lights.flash({ lights: lightIds.current, stop: false }).catch(() => {
+      void sendFlash(false).catch(() => {
         // The lights did not change: the key goes back, and the tracks still work.
         setWhite(false);
       });
