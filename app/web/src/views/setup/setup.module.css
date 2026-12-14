@@ -165,13 +165,27 @@
   transition: none;
 }
 
-/* One height with or without "Done". */
+/* The keys wrap instead of clipping: in the 340 px column the two labels are wider than the
+   panel together. The last key stays on the right of its own line when they wrap. */
 .keys {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s3);
+  gap: var(--s2) var(--s3);
   min-height: 40px;
+}
+
+.keys > :last-child {
+  margin-left: auto;
+}
+
+/* The lifetime line under the keys: which key ends the checklist and where it opens again. */
+.keysNote {
+  margin: 0;
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.45;
 }
 
 /* A band above the page takes two rows side by side only while each stays wide enough. */

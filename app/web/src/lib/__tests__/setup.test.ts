@@ -57,7 +57,7 @@ describe("the setup rows", () => {
 
   it("says not yet for no lights, and can't check while the light engine is not up", () => {
     const none = status({ devices_connected: 0 });
-    expect(row(read({ status: none }), "lights")).toMatchObject({ state: "todo", value: "No lights found" });
+    expect(row(read({ status: none }), "lights")).toMatchObject({ state: "todo", value: "No devices found" });
     for (const openrgb of ["connecting", "down"] as const) {
       expect(row(read({ status: { ...none, openrgb } }), "lights").state).toBe("unknown");
     }

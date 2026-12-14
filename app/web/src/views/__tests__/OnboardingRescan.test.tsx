@@ -61,9 +61,11 @@ describe("the onboarding's Rescan", () => {
     });
 
     const line = await screen.findByText(/Rescan failed: OpenRGB did not answer in time/);
-    expect(line.className).toContain("error-line");
-    // The reason is said once: the daemon's text carries no "could not rescan" of its own.
-    expect(line.textContent).not.toMatch(/rescan.*rescan/i);
+    const row = line.closest(".error-line") as HTMLElement;
+    expect(row).toBeTruthy();
+    // The service's own words once, then the next step written for this failure.
+    expect(row.textContent?.match(/OpenRGB did not answer in time/g)).toHaveLength(1);
+    expect(row.textContent).toMatch(/Restart canvas-rgb from the tray, then press Rescan/);
     expect(screen.queryByText("Still no lights.")).toBeNull();
     expect(getSnap().devices).toEqual([]);
     expect(getSnap().devicesTotal).toBe(0);

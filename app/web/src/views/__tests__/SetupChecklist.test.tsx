@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The checklist on the page (#579): beside Scenes while the onboarding is not finished, a pill and
-// a sheet on a phone, "Set up later", "Done", and Help's way back.
+// a sheet on a phone, the two keys with their lifetimes, and Help's way back.
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
@@ -24,7 +24,8 @@ const { api } = vi.hoisted(() => ({ api: { completeOnboarding: vi.fn(), status: 
 vi.mock("@/lib/endpoints", () => ({ api }));
 
 import { patchSnap } from "@/lib/store";
-import { markHelloSeen, offerSetupAgain, shouldOpen } from "@/views/editor/flow";
+import { chainLaterThisLaunch, markHelloSeen, offerSetupAgain, shouldOpen } from "@/views/editor/flow";
+import { setHeaderTakeover } from "@/views/editor/takeover";
 import { SetupHelpRow } from "@/views/setup/SetupHelpRow";
 import { SetupLayout } from "@/views/setup/SetupLayout";
 import type { Status } from "@/proto/Status";
@@ -77,7 +78,7 @@ afterEach(() => {
   patchSnap({ status: null, fans: null });
 });
 
-// In order: "Set up later" holds for the page's life until Help asks again. This page was loaded
+// In order: "Not now" holds for the page's life until Help asks again. This page was loaded
 // with no hello seen, so it is a first launch throughout (`SetupReturning.test.tsx` is the next one).
 describe("the setup checklist", () => {
   it("never says Welcome back on a first launch, even once the hello is left", async () => {
@@ -90,11 +91,14 @@ describe("the setup checklist", () => {
     expect(within(aside).getByRole("heading", { name: "Setup checklist" })).toBeTruthy();
     expect(within(aside).getAllByRole("listitem")).toHaveLength(4);
     expect(within(aside).getByTestId("setup-count").textContent).toBe("2/4");
-    expect(within(aside).queryByRole("button", { name: "Done" })).toBeNull();
+    // Each key names its lifetime, and the line under them says where the way back is.
+    expect(within(aside).getByRole("button", { name: "Not now (returns next launch)" })).toBeTruthy();
+    expect(within(aside).getByRole("button", { name: "Finish setup" })).toBeTruthy();
+    expect(within(aside).getByText("Finish setup ends the checklist; Help and About opens it again.")).toBeTruthy();
     expect(screen.getByText("the page")).toBeTruthy();
   });
 
-  it("ticks in place: the rows keep their order, and Done ends the onboarding", async () => {
+  it("ticks in place: the rows keep their order, and Finish setup ends the onboarding", async () => {
     patchSnap({ status: status() });
     api.status.mockResolvedValue(status({ onboarding_complete: true, active_effects: ["fire"] }));
     mount();
@@ -104,33 +108,32 @@ describe("the setup checklist", () => {
       patchSnap({ status: status({ active_effects: ["fire"] }) });
     });
     expect(order()).toEqual(before);
-    // The fan service is away: that row cannot be checked and does not hold Done back.
+    // The fan service is away: that row cannot be checked and does not hold Finish setup back.
     expect(screen.getByRole("heading", { name: "Set up." })).toBeTruthy();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
     });
     expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
     expect(panel()).toBeNull();
   });
 
-  // Every state that keeps "Done" away still has a way to end the onboarding.
+  // Every state still has the one key that ends the onboarding, whatever the rows say.
   it.each([
     ["no lights", { devices_connected: 0, devices_total: 0, active_effects: ["fire"] }],
     ["safe start", { safe_start: { active: true, reason: "user_chose" as const, unclean_streak: 0 } }],
     ["Aurora kept", {}],
-  ])("offers Hide checklist and no Done with %s", async (name, over) => {
+  ])("ends the onboarding from Finish setup with %s", async (name, over) => {
     patchSnap({ status: status(over) });
     api.status.mockResolvedValue(status({ ...over, onboarding_complete: true }));
     mount();
-    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     if (name === "Aurora kept") {
-      // Why there is no "Done" is on the page, beside the key that is there instead.
+      // Why the key is not the primary one is on the page, beside it.
       const effectRow = screen.getAllByRole("listitem").find((li) => li.getAttribute("data-row") === "effect")!;
       expect(effectRow.textContent).toContain("Aurora, the first-run effect");
       expect(effectRow.textContent).toContain("Pick any other effect on Scenes to tick this.");
     }
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Hide checklist" }));
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
     });
     expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
     expect(panel()).toBeNull();
@@ -152,7 +155,7 @@ describe("the setup checklist", () => {
     expect(pill.textContent).toContain("2/4");
     fireEvent.click(pill);
     const sheet = screen.getByRole("dialog", { name: "Setup checklist" });
-    expect(within(sheet).getByRole("button", { name: "Hide checklist" })).toBeTruthy();
+    expect(within(sheet).getByRole("button", { name: "Finish setup" })).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByTestId("setup-pill"));
@@ -175,17 +178,34 @@ describe("the setup checklist", () => {
     expect(document.activeElement).toBe(pill);
   });
 
-  it("stays shut after Set up later, and Help opens it again", async () => {
+  it("stays shut after Not now, and Help opens it again", async () => {
     patchSnap({ status: status() });
     mount();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Set up later" }));
+      fireEvent.click(screen.getByRole("button", { name: "Not now (returns next launch)" }));
     });
     expect(panel()).toBeNull();
     expect(shouldOpen(status())).toBe(false);
+    // One Later covers both setup surfaces (#750): the header takeover is put off as well.
+    expect(chainLaterThisLaunch()).toBe(true);
     expect(api.completeOnboarding).not.toHaveBeenCalled();
     await act(async () => {
       offerSetupAgain();
+    });
+    expect(panel()).not.toBeNull();
+  });
+
+  // One setup surface at a time (#750): the checklist waits while the header takeover is up.
+  it("is not drawn while the header takeover is up, and comes back after it", async () => {
+    patchSnap({ status: status() });
+    mount();
+    expect(panel()).not.toBeNull();
+    await act(async () => {
+      setHeaderTakeover(true);
+    });
+    expect(panel()).toBeNull();
+    await act(async () => {
+      setHeaderTakeover(false);
     });
     expect(panel()).not.toBeNull();
   });

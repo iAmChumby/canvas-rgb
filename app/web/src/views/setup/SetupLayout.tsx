@@ -9,6 +9,7 @@ import { useFocusTrap } from "@/components/useFocusTrap";
 import { PHONE_QUERY } from "@/lib/MediaQuery";
 import { useSnap } from "@/lib/store";
 import { useSetupVisible } from "@/views/editor/flow";
+import { useHeaderTakeover } from "@/views/editor/takeover";
 import { Led, SetupChecklist, SetupCount, useSetupRows } from "@/views/setup/SetupChecklist";
 import s from "@/views/setup/setup.module.css";
 
@@ -70,7 +71,9 @@ function SetupSurface({ onTroubleshoot }: { onTroubleshoot: () => void }) {
  */
 export function SetupLayout({ children, onTroubleshoot }: { children: ReactNode; onTroubleshoot: () => void }) {
   const status = useSnap((st) => st.status);
-  const visible = useSetupVisible(status);
+  // One setup surface at a time (#750): the checklist waits while the header takeover is up.
+  const headerTakeover = useHeaderTakeover();
+  const visible = useSetupVisible(status) && !headerTakeover;
   return (
     <div className={s.frame} data-setup={visible ? "on" : "off"}>
       <div className={s.page}>{children}</div>

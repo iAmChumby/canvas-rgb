@@ -41,7 +41,7 @@ import type { LightView } from "@/proto/LightView";
 import type { Status } from "@/proto/Status";
 import { StandingNotices } from "@/shell/GlobalBanners";
 import { ChainTakeover } from "@/views/chain/ChainTakeover";
-import { chainLaterThisLaunch } from "@/views/editor/flow";
+import { chainLaterThisLaunch, laterThisLaunch } from "@/views/editor/flow";
 import { cancelNavigation, hasPendingNavigation, setNavigationGuard } from "@/lib/navigationGuard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -239,6 +239,8 @@ describe("the chain takeover", () => {
     expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
     expect(screen.queryByRole("dialog", SETUP)).toBeNull();
     expect(chainLaterThisLaunch()).toBe(true);
+    // The same Later covers the checklist (#750): its launch mark is written too.
+    expect(laterThisLaunch()).toBe(true);
     first.unmount();
 
     // The same launch, a reload: the list is read again and the takeover stays shut.
