@@ -434,7 +434,8 @@ export function PatternEditor({
       setSaveProblem(null);
       editor.markSaved();
       // The layout on the light is the one that was saved: nothing is left to put back (#740).
-      order.clear();
+      // The queue drains first, so a write in flight is covered by the save or kept.
+      await order.clear();
       landed = true;
     } catch (error) {
       // The save failed, so the editor is not leaving after all.
@@ -584,6 +585,7 @@ export function PatternEditor({
           label={`What ${light ? light.label : name} is`}
           value={editor.builtOn.arrangement}
           shapes={shapesOf(editor.builtOn, zone)}
+          disabled={order.restoring}
           onChange={(shape) => void chooseShape(shape)}
         />
         {choosable.length > 1 && (
@@ -591,6 +593,7 @@ export function PatternEditor({
             label="Which light the shape change writes to"
             value={light?.light.id ?? ""}
             options={choosable.map((l) => ({ value: l.light.id, label: lightLabel(l, choosable) }))}
+            disabled={order.restoring}
             onChange={setChosenId}
           />
         )}
@@ -647,8 +650,12 @@ export function PatternEditor({
                 touch screen has none (#738). */}
             {cannotPlay !== null && <span className={s.note}>{cannotPlay}</span>}
             {/* The shape and LED-order keys write the light at once, unlike the colours beside
-                them, which wait for Save (#740). */}
-            {light !== null && <span className={s.note}>Shape and LED order change the light at once.</span>}
+                them, which wait for Save (#740). While a leave puts the light back, they wait. */}
+            {order.restoring ? (
+              <span className={s.note}>Putting the light back…</span>
+            ) : (
+              light !== null && <span className={s.note}>Shape and LED order change the light at once.</span>
+            )}
           </>
         )}
         {order.problem !== null && failure === order.problem && (
@@ -707,6 +714,7 @@ export function PatternEditor({
                 width={Math.max(1, box.width)}
                 height={Math.max(1, box.height)}
                 dots={dots}
+                disabled={order.restoring}
                 onFirstLed={(led) => void setFirstLed(led)}
               />
             </div>
@@ -733,6 +741,7 @@ export function PatternEditor({
             label={`Find LED ${firstLed + 1}`}
             title="Light the first LED on the device"
             testId="led-order-identify"
+            disabled={order.restoring}
             onClick={() => identifyFirst(firstLed)}
           >
             <span className={s.keyWord}>Find LED {firstLed + 1}</span>
@@ -743,6 +752,7 @@ export function PatternEditor({
             title="Run the LEDs the other way round"
             testId="led-order-direction"
             pressed={reversed}
+            disabled={order.restoring}
             onClick={() => void setReversed(!reversed)}
           >
             <span className={s.keyWord}>Reverse</span>

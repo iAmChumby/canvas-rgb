@@ -179,8 +179,10 @@ function writeStored(records: Map<string, LightRecord>): void {
 export function useLightOrder(): {
   write(lightId: string, patch: LightPatch): Promise<void>;
   restore(opts?: { quiet?: boolean }): Promise<RestoreResult>;
-  clear(): void;
+  clear(): Promise<void>;
   dirty: boolean;
+  /** A restore is putting the light back: the LED-order keys are disabled while it runs. */
+  restoring: boolean;
   problem: Failure | null;
   offer: { light: string; label: string }[];
   elsewhere: string[];
@@ -199,6 +201,7 @@ export function useLightOrder(): {
   const mounted = useRef(true);
   const restoring = useRef<Promise<RestoreResult> | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [restoringNow, setRestoringNow] = useState(false);
   const [problem, setProblem] = useState<Failure | null>(null);
   const [offer, setOffer] = useState<{ light: string; label: string }[]>([]);
   const offerRef = useRef<{ light: string; label: string }[]>([]);
@@ -233,8 +236,17 @@ export function useLightOrder(): {
   }, []);
 
   const write = useCallback(
-    (lightId: string, patch: LightPatch): Promise<void> =>
-      enqueue(lightId, async () => {
+    (lightId: string, patch: LightPatch): Promise<void> => {
+      // While the restore owns the lights, a write could land after it and leave the light
+      // changed with no record of what it was: the keys are disabled for this, and the history's
+      // own writes are refused too.
+      if (restoring.current) {
+        return Promise.reject(new Error("the light is being put back; try again in a moment"));
+      }
+      // The light is changing from this press on, even before the answer: a leave during the
+      // write must ask like any other unsaved change (#740).
+      if (mounted.current) setDirty(true);
+      const queued = enqueue(lightId, async () => {
         const view = lightsRef.current?.find((light) => light.light.id === lightId);
         let record = records.current?.get(lightId);
         // A write on a light whose last session's change is still on offer keeps that change:
@@ -263,34 +275,48 @@ export function useLightOrder(): {
           setDirty((records.current?.size ?? 0) > 0);
           setProblem(null);
         }
-      }),
+      });
+      return queued.catch((error: unknown) => {
+        // The press changed nothing after all: the mark goes back to what the records hold.
+        if (mounted.current) setDirty((records.current?.size ?? 0) > 0);
+        throw error;
+      });
+    },
     [enqueue],
   );
 
   const restore = useCallback(
     (opts?: { quiet?: boolean }): Promise<RestoreResult> => {
       if (restoring.current) return restoring.current;
+      if (!opts?.quiet && mounted.current) setRestoringNow(true);
       const run = (async (): Promise<RestoreResult> => {
         await drain();
         if ((records.current?.size ?? 0) === 0) return { outcome: "clean", changed: [] };
         const changed: string[] = [];
         try {
-          // Fresh from the daemon: a field another window changed is not overwritten from a
-          // picture this page drew before that change.
-          const fresh = (await api.lights.list()).lights;
-          for (const [id, record] of [...(records.current ?? new Map())]) {
-            const view = fresh.find((light) => light.light.id === id);
-            // A light that is gone has nothing to put back.
-            if (!view) {
+          for (const id of [...(records.current ?? new Map()).keys()]) {
+            // One queued step per light, and the plan is made inside it: a write pressed while
+            // the restore was starting has landed by now, and `record.last` holds its value, so
+            // the restore covers it rather than being overwritten by it.
+            await enqueue(id, async () => {
+              const record = records.current?.get(id);
+              if (!record) return;
+              const now = (await api.lights.list()).lights.find((light) => light.light.id === id);
+              // A light that is gone has nothing to put back.
+              if (!now) {
+                records.current?.delete(id);
+                writeStored(records.current ?? new Map());
+                return;
+              }
+              // The plan from the light as it is now, field by field, only what is still ours.
+              const plan = restorePlan(record.original, record.last, orderOf(now));
+              for (const field of plan.changed) changed.push(`${now.label}: ${field}`);
+              if (plan.patch) await api.lights.patch(id, plan.patch);
+              // Only after this light's write: a record is never dropped while a write it does
+              // not cover is still pending (the queue runs them one at a time).
               records.current?.delete(id);
               writeStored(records.current ?? new Map());
-              continue;
-            }
-            const plan = restorePlan(record.original, record.last, orderOf(view));
-            for (const field of plan.changed) changed.push(`${view.label}: ${field}`);
-            if (plan.patch) await api.lights.patch(id, plan.patch);
-            records.current?.delete(id);
-            writeStored(records.current ?? new Map());
+            });
           }
           await refreshLights();
           if (mounted.current && !opts?.quiet) {
@@ -305,20 +331,24 @@ export function useLightOrder(): {
       })();
       restoring.current = run.finally(() => {
         restoring.current = null;
+        if (!opts?.quiet && mounted.current) setRestoringNow(false);
       });
       return restoring.current;
     },
-    [drain],
+    [drain, enqueue],
   );
 
-  const clear = useCallback(() => {
+  const clear = useCallback(async (): Promise<void> => {
+    // The queue first: a write in flight at Save is either on the light the saved document has,
+    // or stays in the record for a later restore.
+    await drain();
     records.current?.clear();
     writeStored(records.current ?? new Map());
     setDirty(false);
     setProblem(null);
     setOffer([]);
     setElsewhere([]);
-  }, []);
+  }, [drain]);
 
   /** Reads a record a closed window left: put back what is still ours, name what is not. */
   useEffect(() => {
@@ -383,5 +413,5 @@ export function useLightOrder(): {
     };
   }, [restore]);
 
-  return { write, restore, clear, dirty, problem, offer, elsewhere, putBack, keep };
+  return { write, restore, clear, dirty, restoring: restoringNow, problem, offer, elsewhere, putBack, keep };
 }

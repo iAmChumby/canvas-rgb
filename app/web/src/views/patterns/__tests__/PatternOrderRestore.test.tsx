@@ -400,4 +400,98 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     expect(screen.getByText("Shape and LED order change the light at once.")).toBeTruthy();
     expect(screen.getByRole("group", { name: "LED order, applied to the light at once" })).toBeTruthy();
   });
+
+  it("a restore in flight owns the light: the keys are off and a press cannot land after it (guard 3)", async () => {
+    views = [light(0)];
+    const { onCancel } = show();
+    await settle();
+    await act(async () => { fireEvent.click(screen.getByTestId("led-order-direction")); });
+    expect(api.lights.patch).toHaveBeenLastCalledWith("fake:a#z0", { reversed: true, first_led: 0 });
+
+    // The restore's own PATCH is held open: everything below happens while it is in flight.
+    let land: () => void = () => {};
+    api.lights.patch.mockImplementationOnce((id: string, patch: LightPatch) =>
+      new Promise((resolve) => {
+        land = () => {
+          views = views.map((view) => (view.light.id === id ? applied(view, patch) : view));
+          resolve(views[0]!);
+        };
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Discard" })); });
+    await settle();
+
+    // The LED-order keys are off while the light is being put back, and the record is kept.
+    expect((screen.getByTestId("led-order-direction") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("first-led-notch").getAttribute("tabindex")).toBe("-1");
+    expect(screen.getByTestId("first-led-notch").getAttribute("aria-disabled")).toBe("true");
+    expect((screen.getByRole("radio", { name: "Line" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(window.localStorage.getItem(ORDER_KEY)).not.toBeNull();
+    const before = api.lights.patch.mock.calls.length;
+    fireEvent.click(screen.getByTestId("led-order-direction"));
+    expect(api.lights.patch.mock.calls.length).toBe(before);
+
+    // Released: the light ends at its original values and the record is gone.
+    await act(async () => {
+      land();
+      await Promise.resolve();
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+    expect(views[0]!.light.first_led ?? 0).toBe(0);
+    expect(views[0]!.light.reversed).toBe(false);
+    expect(window.localStorage.getItem(ORDER_KEY)).toBeNull();
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  it("Save waits for a light write in flight before it clears the record (guard 5)", async () => {
+    views = [light(0)];
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    show(vi.fn(), onSave);
+    await settle();
+
+    let land: () => void = () => {};
+    api.lights.patch.mockImplementationOnce((id: string, patch: LightPatch) =>
+      new Promise((resolve) => {
+        land = () => {
+          views = views.map((view) => (view.light.id === id ? applied(view, patch) : view));
+          resolve(views[0]!);
+        };
+      }),
+    );
+    await act(async () => { fireEvent.keyDown(notch(), { key: "ArrowRight" }); });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    expect(onSave).toHaveBeenCalled();
+    // The write is still in flight, so the record is still there: nothing is lost if it fails.
+    expect(window.localStorage.getItem(ORDER_KEY)).not.toBeNull();
+
+    await act(async () => { land(); await Promise.resolve(); });
+    await settle();
+    expect(window.localStorage.getItem(ORDER_KEY)).toBeNull();
+  });
+
+  it("the unsaved mark is on as soon as a light write is pressed, not when it lands (guard 4)", async () => {
+    views = [light(0)];
+    show();
+    await settle();
+    let land: () => void = () => {};
+    api.lights.patch.mockImplementationOnce((id: string, patch: LightPatch) =>
+      new Promise((resolve) => {
+        land = () => {
+          views = views.map((view) => (view.light.id === id ? applied(view, patch) : view));
+          resolve(views[0]!);
+        };
+      }),
+    );
+    await act(async () => { fireEvent.keyDown(notch(), { key: "ArrowRight" }); });
+    // The write has not landed, and the change already counts as unsaved.
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    await act(async () => { land(); await Promise.resolve(); });
+    await settle();
+  });
 });
