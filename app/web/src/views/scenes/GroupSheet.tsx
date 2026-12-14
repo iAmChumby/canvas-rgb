@@ -75,6 +75,11 @@ export interface GroupSheetProps {
   onClose: () => void;
   /** The sheet opens on this step: the group, its name, the effect or the devices. */
   initial?: "group" | "name" | "effect" | "devices";
+  /**
+   * The group was deleted: the page offers it back, while its undo step is still the top one.
+   * The sheet is closing, so the offer lives where the page does.
+   */
+  onDeleted?: (name: string) => void;
 }
 
 /**
@@ -126,7 +131,7 @@ export function Sheet({
 /** The sheet's own step: the group, its name, the effect, the devices or the move. */
 type Step = "group" | "name" | "effect" | "devices" | "move";
 
-export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupSheetProps) {
+export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }: GroupSheetProps) {
   const { edit, setProps, setBrightness, undo } = use;
   const effects = useSnap((st) => st.effects);
   const phone = useMediaQuery("(max-width: 720px)");
@@ -202,19 +207,15 @@ export function GroupSheet({ groupId, use, lights, onClose, initial }: GroupShee
     [edit, group?.name, groupId, setRenaming],
   );
 
-  /** The group goes: the scene keeps its other groups. The toast offers it back. */
+  /** The group goes: the scene keeps its other groups. The page offers it back. */
   const deleteGroup = useCallback(() => {
     const gone = group?.name;
     edit((draft) => {
       draft.groups = draft.groups.filter((g) => g.id !== groupId);
     }, "Delete the group");
     onClose();
-    notify(
-      gone ? `Deleted ${gone}.` : "Deleted the group.",
-      "warn",
-      { label: "Undo", onClick: () => undo() },
-    );
-  }, [edit, group?.name, groupId, onClose, undo]);
+    onDeleted?.(gone ?? "the group");
+  }, [edit, group?.name, groupId, onClose, onDeleted]);
 
   /** The groups of the scene, in their order, and where this one is in it. */
   const groupIds = (scene?.groups ?? []).map((g) => g.id);

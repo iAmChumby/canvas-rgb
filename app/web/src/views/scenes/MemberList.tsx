@@ -8,7 +8,7 @@
 // Taking a device out sends it to Unassigned. Taking the last one out takes the group with it:
 // a group with no devices is not a group, and the undo toast brings it back.
 
-import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowDown, ArrowUp, DotsSixVertical, X } from "@phosphor-icons/react";
 import { IconButton } from "@/components/Button";
 import { notify } from "@/components/Notify";
@@ -48,6 +48,8 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
   const [preview, setPreview] = useState<string[] | null>(null);
   const previewRef = useRef<string[] | null>(null);
   const drag = useRef<{ id: string; pointerId: number } | null>(null);
+  /** Takes the drag's listeners off the window: cleared when the drag ends or the list goes. */
+  const stopListening = useRef<(() => void) | null>(null);
 
   const byId = new Map(lights.map((l) => [l.light.id, l]));
   const members = useMemo(() => group?.members ?? [], [group?.members]);
@@ -62,12 +64,23 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
     return new Map((state?.fits ?? []).map((f) => [f.light, f.fit]));
   }, [use.states, groupId]);
 
-  /** Saves one order of the group's members: one change, one undo step. */
+  /**
+   * Saves one order of the group's members: one change, one undo step.
+   *
+   * The order is the drag's, but the group can have changed while it lasted (another window adds
+   * or removes a device). The draft is the current one, so the order is applied to the members
+   * that are still there, in their own slots: a device that went stays gone, and one that
+   * arrived keeps its place.
+   */
   const saveOrder = useCallback(
     (order: string[]) => {
       edit((draft) => {
         const g = draft.groups.find((x) => x.id === groupId);
-        if (g) g.members = order;
+        if (!g) return;
+        const kept = g.members.filter((m) => order.includes(m));
+        const wished = order.filter((m) => kept.includes(m));
+        let i = 0;
+        g.members = g.members.map((m) => (order.includes(m) ? (wished[i++] ?? m) : m));
       }, "Move a device in its group");
     },
     [edit, groupId],
@@ -108,11 +121,24 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
 
   const onGripDown = useCallback(
     (id: string, event: ReactPointerEvent<HTMLButtonElement>) => {
-      if (event.button > 0) return;
+      // One drag at a time: a second pointer (a second finger, a second button) neither takes
+      // the held member nor ends the drag that is running.
+      if (drag.current || event.button > 0) return;
       drag.current = { id, pointerId: event.pointerId };
       setHeld(id);
       previewRef.current = [...members];
       setPreview(previewRef.current);
+
+      /** Takes the drag's listeners off the window. */
+      const off = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("blur", onBlur);
+        if (stopListening.current === off) stopListening.current = null;
+      };
+      stopListening.current = off;
 
       /** Ends the drag: the preview goes, and the order is saved only when it changed. */
       const finish = (save: boolean) => {
@@ -122,11 +148,7 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
         previewRef.current = null;
         setPreview(null);
         setHeld(null);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onCancel);
-        window.removeEventListener("keydown", onKey, true);
-        window.removeEventListener("blur", onBlur);
+        off();
         if (!start || !save || !order) return;
         if (order.join("|") === members.join("|")) return;
         saveOrder(order);
@@ -144,8 +166,15 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
         previewRef.current = next;
         setPreview(next);
       };
-      const onUp = () => finish(true);
-      const onCancel = () => finish(false);
+      // Only the pointer that began the drag ends it.
+      const onUp = (e: PointerEvent) => {
+        if (e.pointerId !== drag.current?.pointerId) return;
+        finish(true);
+      };
+      const onCancel = (e: PointerEvent) => {
+        if (e.pointerId !== drag.current?.pointerId) return;
+        finish(false);
+      };
       // Escape calls the drag off. It is heard in the capture phase, before the sheet's own
       // Escape, so the sheet stays open and only the drag is called off.
       const onKey = (e: KeyboardEvent) => {
@@ -163,6 +192,20 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
     },
     [indexAt, members, saveOrder],
   );
+
+  // The list goes away while a drag lasts: its listeners come off the window with it.
+  useEffect(() => () => stopListening.current?.(), []);
+
+  /**
+   * Puts the focus on a row's grip. A Move key at the end of the list is disabled after its press,
+   * and a disabled key drops the focus to the page: the grip keeps the keyboard in the row.
+   */
+  const focusGrip = useCallback((id: string) => {
+    const row = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-member]") ?? [])].find(
+      (r) => r.dataset.member === id,
+    );
+    row?.querySelector<HTMLElement>("button")?.focus();
+  }, []);
 
   /** Takes a device out of the group. The last one out takes the group with it. */
   const remove = useCallback(
@@ -228,14 +271,22 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
                   size="sm"
                   icon={<ArrowUp size={14} />}
                   disabled={preview !== null || at === 0}
-                  onClick={() => moveOne(id, -1)}
+                  onClick={() => {
+                    // The key goes disabled when the row is first: the grip keeps the focus.
+                    moveOne(id, -1);
+                    if (at === 1) focusGrip(id);
+                  }}
                 />
                 <IconButton
                   label={`Move ${name} down`}
                   size="sm"
                   icon={<ArrowDown size={14} />}
                   disabled={preview !== null || at === shown.length - 1}
-                  onClick={() => moveOne(id, 1)}
+                  onClick={() => {
+                    // The key goes disabled when the row is last: the grip keeps the focus.
+                    moveOne(id, 1);
+                    if (at === shown.length - 2) focusGrip(id);
+                  }}
                 />
                 <IconButton
                   label={`Take ${name} out of this group`}

@@ -9,7 +9,7 @@ import { writeListeners } from "@/lib/api";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { Skeleton, InlineSkeleton } from "@/components/Skeleton";
-import { notify } from "@/components/Notify";
+import { dismissNotification, notify } from "@/components/Notify";
 import { NameField } from "@/components/NameField";
 import { Popover } from "@/components/Popover";
 import { PageActions, PageTitle, useBarFlag, useContextInBody } from "@/shell/PageHeader";
@@ -114,6 +114,10 @@ export function ScenesView() {
   const [newSceneName, setNewSceneName] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null);
   const sceneMenuAnchor = useRef<HTMLButtonElement>(null);
+  /** The last delete's toast: the undo step it belongs to, so it can go when that is not the top. */
+  const deleteOffer = useRef<{ id: string; label: string } | null>(null);
+  /** The label of the top undo step, for the toast's Undo to check when it is pressed. */
+  const topStep = useRef<string | null>(null);
   /** The id a group made here gets. */
   const groupSeq = useRef(0);
   /** The active scene before this render: a new scene is the one that changed it. */
@@ -246,6 +250,50 @@ export function ScenesView() {
   };
 
   /**
+   * Offers a delete back in the toast lane.
+   *
+   * An Undo takes the top step of the history back, so the offer is only honest while the delete
+   * is that step (the contract in `useScene.ts`). The toast is taken away as soon as another
+   * change comes, and the Undo checks once more when it is pressed, so a press that races the
+   * change takes nothing back.
+   */
+  const offerDelete = useCallback(
+    (text: string, label: string) => {
+      if (deleteOffer.current) dismissNotification(deleteOffer.current.id);
+      const id = notify(
+        text,
+        "warn",
+        {
+          label: "Undo",
+          onClick: () => {
+            if (topStep.current !== label) return;
+            undo();
+          },
+        },
+        {
+          onClose: () => {
+            if (deleteOffer.current?.id === id) deleteOffer.current = null;
+          },
+        },
+      );
+      deleteOffer.current = { id, label };
+      // The delete just pushed its step: it is the top one until something else is.
+      topStep.current = label;
+    },
+    [undo],
+  );
+
+  // Another change after a delete makes its toast's Undo dishonest: it would take that change
+  // back instead. The toast goes, as the move toast does (`useScene.ts`).
+  useEffect(() => {
+    topStep.current = use.undoLabel;
+    const offer = deleteOffer.current;
+    if (!offer || use.undoLabel === offer.label) return;
+    deleteOffer.current = null;
+    dismissNotification(offer.id);
+  }, [use.undoLabel]);
+
+  /**
    * Deletes the scene that plays. The daemon makes another scene play at once, so the toast says
    * which one, and offers the delete back (#737).
    */
@@ -255,10 +303,7 @@ export function ScenesView() {
     // The first scene left is the one the daemon makes play.
     const next = use.scenes.find((x) => x.id !== scene.id)?.name ?? null;
     use.remove(scene.id);
-    notify(next ? `${gone} deleted. ${next} is playing now.` : `${gone} deleted.`, "warn", {
-      label: "Undo",
-      onClick: () => undo(),
-    });
+    offerDelete(next ? `${gone} deleted. ${next} is playing now.` : `${gone} deleted.`, "Delete the scene");
   };
 
   /** An id no group of the scene has. */
@@ -744,6 +789,7 @@ export function ScenesView() {
             lights={lights ?? []}
             initial={sheetStep}
             onClose={() => setOpenId(null)}
+            onDeleted={(name) => offerDelete(`Deleted ${name}.`, "Delete the group")}
           />
         )}
         {making && (

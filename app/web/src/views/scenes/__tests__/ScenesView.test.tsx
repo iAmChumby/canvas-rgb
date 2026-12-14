@@ -609,14 +609,28 @@ describe("the Scenes page", () => {
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(use.calls.remove).toEqual([["gaming"]]);
-    expect(notified).toHaveBeenCalledWith(
-      "Gaming deleted. Focus is playing now.",
-      "warn",
-      expect.objectContaining({ label: "Undo" }),
-    );
+    const call = notified.mock.calls.find((c) => c[0] === "Gaming deleted. Focus is playing now.") as unknown[];
+    expect(call?.[1]).toBe("warn");
+    expect(call?.[2]).toMatchObject({ label: "Undo" });
     const action = notified.mock.calls.at(-1)?.[2] as { onClick: () => void };
     action.onClick();
     expect(use.calls.undo).toEqual([[]]);
+  });
+
+  it("the toast of a delete takes nothing back once another change came after it", () => {
+    const use = fake();
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const action = (notified.mock.calls.at(-1) as [string, string, { onClick: () => void }])[2];
+    // The delete's step is the top one, as the hook publishes it after the delete.
+    use.undoLabel = "Delete the scene";
+    view.rerender(tree());
+    // A brightness change comes after it: the toast's Undo would take that back instead.
+    use.undoLabel = "Set the brightness";
+    view.rerender(tree());
+    action.onClick();
+    expect(use.calls.undo).toBeUndefined();
   });
 
   it("a refused write names the scene and says it was not saved", () => {
