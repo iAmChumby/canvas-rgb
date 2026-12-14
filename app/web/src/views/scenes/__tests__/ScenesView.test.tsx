@@ -941,6 +941,8 @@ describe("the order of the groups inside a scene", () => {
     // The bare arrows are the page's: the handle reorders on Ctrl+Arrow (#723).
     fireEvent.keyDown(grip, { key: "ArrowUp" });
     expect(use.calls.reorderGroups).toBeUndefined();
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(use.calls.reorderGroups).toBeUndefined();
     fireEvent.keyDown(grip, { key: "ArrowUp", ctrlKey: true });
     expect(use.calls.reorderGroups).toEqual([[["g-ram", "g-case", "g-gpu", "g-desk"]]]);
     // The keyboard is told where the group is.

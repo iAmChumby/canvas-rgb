@@ -359,7 +359,7 @@ export function ScenesView() {
   /**
    * The groups of the scene, in another order (#384).
    *
-   * The rows are dragged by their handle, and the arrow keys on the handle move a group one
+   * The rows are dragged by their handle, and Ctrl+Arrow on the handle moves a group one
    * place. The order shows at once and the whole scene goes to the daemon in one write.
    */
   const reorder = useGroupReorder(groups, listRef, (order) => use.reorderGroups(order));

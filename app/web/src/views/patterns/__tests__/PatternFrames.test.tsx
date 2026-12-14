@@ -243,6 +243,11 @@ describe("the frame strip", () => {
     expect(document.body.textContent).toContain("Frame 1 moved to position 2 of 3.");
     // The selection followed the frame it was on.
     expect(key(2).getAttribute("aria-pressed")).toBe("true");
+    // One Tab stop, on the frame that moved, and the focus went with it.
+    const stops = keys().filter((k) => k.tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]).toBe(key(2));
+    expect(document.activeElement).toBe(key(2));
     fireEvent.keyDown(key(2), { key: "ArrowRight", ctrlKey: true });
     await frames();
     expect(heads()).toEqual([GREEN, BLUE, RED]);

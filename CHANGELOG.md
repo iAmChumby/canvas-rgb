@@ -18,7 +18,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Press F6 or Shift+F6 on the Scenes page to move between the pages rail, the scene strip, the groups and the open group sheet. (#723)
 
 ### Changed
-- Ctrl+Arrow moves a scene group, an effect layer or a pattern frame; the bare arrows move focus and change nothing. Layer rows and the frame strip take one Tab stop. (#723)
+- Ctrl+Arrow moves a scene group, an effect layer or a pattern frame; a bare arrow no longer moves anything. Layer rows and the frame strip take one Tab stop, and the arrow keys move between them. (#723)
 - Making a group is now one page: pick devices (several at once), the name comes prefilled, the effect playing now is preselected, and nothing is created until Create group; Cancel leaves the scene untouched. (#751)
 - Adding devices to a group now picks several at once with a count, then one "Add N devices" key; unassigned devices are listed first. (#751)
 - The "+" key in the scene strip now makes a new empty scene, as its name says; duplicating the playing scene is still in the scene menu. (#751)

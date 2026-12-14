@@ -148,17 +148,27 @@ export function LayerList({
                 onPointerDown={(event) => onGripDown(layer, event)}
                 onKeyDown={(event) => {
                   if (isLifted()) return;
-                  if (event.ctrlKey) {
-                    if (event.key === "ArrowUp" && index < count - 1) {
-                      event.preventDefault();
-                      onReorder(layer.id, index + 1);
-                    } else if (event.key === "ArrowDown" && index > 0) {
-                      event.preventDefault();
-                      onReorder(layer.id, index - 1);
-                    }
+                  // Ctrl+Arrow is the grip's own key, with nothing else held: the plain arrows
+                  // are the list's (they move the focus) and the other chords are the page's.
+                  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+                    onGripKey(layer, event);
                     return;
                   }
-                  onGripKey(layer, event);
+                  if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
+                    onGripKey(layer, event);
+                    return;
+                  }
+                  // At an end there is no write, but the key is still the grip's.
+                  event.preventDefault();
+                  const at = drawn.findIndex((l) => l.id === layer.id);
+                  if (event.key === "ArrowUp" && index < count - 1) {
+                    onReorder(layer.id, index + 1);
+                    // The Tab stop goes with the row: Tab comes back to where it moved.
+                    roving.stopAt(at - 1);
+                  } else if (event.key === "ArrowDown" && index > 0) {
+                    onReorder(layer.id, index - 1);
+                    roving.stopAt(at + 1);
+                  }
                 }}
               >
                 <DotsSixVertical size={16} aria-hidden="true" />

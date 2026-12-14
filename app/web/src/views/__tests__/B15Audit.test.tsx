@@ -96,11 +96,11 @@ const handlers = () => ({
   onOpenMaskPicker: vi.fn(),
 });
 
-function renderList(layers: StackLayer[], h = handlers()) {
-  render(
+function listElements(layers: StackLayer[], h = handlers(), picked: string | null = layers[0]?.id ?? null) {
+  return (
     <LayerList
       layers={layers}
-      picked={layers[0]?.id ?? null}
+      picked={picked}
       statuses={{}}
       schemas={{}}
       effects={[effect("rain", "Rain")]}
@@ -113,8 +113,12 @@ function renderList(layers: StackLayer[], h = handlers()) {
       renameText=""
       renameProblem={null}
       {...h}
-    />,
+    />
   );
+}
+
+function renderList(layers: StackLayer[], h = handlers()) {
+  render(listElements(layers, h));
   return h;
 }
 
@@ -190,6 +194,29 @@ describe("layer rows: rename and move are buttons, Delete is not a key (#724, #7
     expect(h.onReorder).not.toHaveBeenCalled();
     fireEvent.keyDown(grip, { key: "ArrowDown", ctrlKey: true });
     expect(h.onReorder).toHaveBeenCalledWith("l2", 0);
+  });
+
+  it("moves the rows' Tab stop with the layer it reorders", () => {
+    const h = handlers();
+    const bottom = layer("l1", "Bottom");
+    const top = layer("l2", "Top");
+    // Drawn top first: Top, then Bottom. The picked layer is Bottom.
+    const view = render(listElements([bottom, top], h, "l1"));
+    // Tab enters the rows on the picked one (Bottom), then goes on to its grip.
+    const stopsRow = document.querySelector<HTMLElement>('.layer-row[data-layer-id="l1"]')!;
+    stopsRow.focus();
+    screen.getByRole("button", { name: "Reorder Bottom" }).focus();
+    const grip = screen.getByRole("button", { name: "Reorder Bottom" });
+    fireEvent.keyDown(grip, { key: "ArrowUp", ctrlKey: true });
+    expect(h.onReorder).toHaveBeenCalledWith("l1", 1);
+    // The page puts the moved layer in its new place.
+    view.rerender(listElements([top, bottom], h, "l1"));
+    const rows = [...document.querySelectorAll<HTMLElement>(".layer-row")];
+    expect(rows.map((row) => row.getAttribute("data-layer-id"))).toEqual(["l1", "l2"]);
+    const stops = rows.filter((row) => row.tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    // The stop is on the layer that moved, not on its neighbour.
+    expect(stops[0]!.getAttribute("data-layer-id")).toBe("l1");
   });
 
   it("keeps one Tab stop on the rows: ArrowDown moves the focus and writes nothing", () => {
