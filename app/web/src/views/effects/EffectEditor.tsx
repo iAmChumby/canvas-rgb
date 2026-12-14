@@ -170,6 +170,11 @@ export function EffectEditor({
   // A Save whose activate failed and whose draft could not be stopped: the result waits for
   // the Retry that ends the draft before the editor closes.
   const pendingSaved = useRef<SavedEffect | null>(null);
+  // The clash prompt's Replace finishes the save that was asked for: it plays only if that one did.
+  const clashPlay = useRef(true);
+  // The file name this editor has already written. A retry of its own save replaces that file
+  // without asking: the prompt is for somebody else's file.
+  const written = useRef<string | null>(null);
   const previewRef = useRef<(retried?: boolean) => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -571,7 +576,7 @@ export function EffectEditor({
     // An effect that is already on disk is saved over itself. A new file is written without
     // asking to replace: the route answers a clash when another window got the name first,
     // and only then does the prompt ask, and the write retry with replace.
-    const replaceOnDisk = !isNew || replace;
+    const replaceOnDisk = !isNew || replace || written.current === wanted;
     // The values the Properties panel shows are the values the effect runs with: they are
     // written as its starting values, so a save keeps the tuning and not just the code.
     const tuned = { ...valuesRef.current };
@@ -585,6 +590,7 @@ export function EffectEditor({
     } catch (e) {
       setSaving(false);
       if (!replaceOnDisk && e instanceof ApiFailure && e.status === 409) {
+        clashPlay.current = play;
         setClash(wanted);
         return;
       }
@@ -592,8 +598,12 @@ export function EffectEditor({
       setClash(null);
       return;
     }
-    // The file is written; the values go with it. A failure here leaves it saved with the old
-    // values, which the line says, and the editor stays open so the save can be tried again.
+    // The file is written: the code on disk is this code, whatever happens to the values next,
+    // so Revert and Discard can no longer claim to take it back.
+    written.current = wanted;
+    setSavedSource(source);
+    // The values go with it. A failure here leaves the file saved with the old values, which
+    // the line says, and the editor stays open so the save can be tried again.
     try {
       await api.patchEffectDefaults(savedId, tuned);
     } catch (e) {
@@ -601,8 +611,7 @@ export function EffectEditor({
       setSaveError(inContext("Saved, but its values were not kept:", e));
       return;
     }
-    // The source and the values are on disk now: nothing on this screen is unsaved any more.
-    setSavedSource(source);
+    // The values are on disk too now: nothing on this screen is unsaved any more.
     setSavedValues(tuned);
     await refreshAll();
 
@@ -991,7 +1000,7 @@ export function EffectEditor({
                   <span className="eff-clash-tag">file exists</span> Replace <span className="fig">{clash}</span>?
                 </span>
                 <div className="row-wrap">
-                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true)}>
+                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true, clashPlay.current)}>
                     Replace
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setClash(null)}>

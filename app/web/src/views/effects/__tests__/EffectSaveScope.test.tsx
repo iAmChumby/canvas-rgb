@@ -1,8 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { getSnap, refreshAll } from "@/lib/store";
+import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
+import { editorContent, editorSource } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
 
 // Issue #720, against the demo backend: Save in the code editor keeps the values the
@@ -39,7 +41,10 @@ beforeAll(() => {
     ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) }) as DOMRect) as typeof Range.prototype.getBoundingClientRect;
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const setState = (tokens: string) =>
   window.history.replaceState({}, "", `/effects/?state=${tokens}`);
@@ -124,5 +129,69 @@ describe("saving an effect from the code editor", () => {
     expect(getSnap().status?.active_effects?.[0]).toBe("solid");
     // The file and its values were saved all the same.
     expect((await effectProps()).speed).toEqual({ type: "number", value: 77 });
+  });
+
+  it("Replace on the file-exists prompt keeps a Save without playing from playing", async () => {
+    // Another window took the file name first, so the save meets the route's clash.
+    setState("html,stock,import-clash");
+    await act(async () => {
+      await api.activateEffect("solid", { props: {}, preset: null });
+      await refreshAll();
+    });
+    render(
+      <>
+        <NotifyHost />
+        <StripSlotsProvider>
+          <StripSlot kind="title" />
+          <StripSlot kind="actions" />
+          <EffectsView />
+        </StripSlotsProvider>
+      </>,
+    );
+    await screen.findByRole("button", { name: "Open Solid" });
+    fireEvent.click(screen.getByRole("button", { name: "New effect" }));
+    const menu = await screen.findByRole("dialog", { name: "New effect" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Code" }));
+    await screen.findByTestId("new-effect");
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    fireEvent.change(screen.getByLabelText("File name"), { target: { value: "race.html" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save without playing" }));
+    expect(await screen.findByText("file exists")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+    expect(await screen.findByRole("button", { name: "Open My effect" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull(), { timeout: 4000 });
+    await act(async () => {
+      await refreshAll();
+    });
+    // The lights still play Solid: Replace finished the save that was asked for.
+    expect(getSnap().status?.active_effects?.[0]).toBe("solid");
+    setState("html");
+  });
+
+  it("Revert keeps the code that reached the disk when only the values failed to save", async () => {
+    setState("html");
+    await openEditor();
+    // The whole file, from the daemon: the editor only draws the lines in view.
+    let before = "";
+    await act(async () => {
+      before = (await api.effectSource("html:fixture-sample")).source;
+    });
+    const content = await editorContent();
+    content.focus();
+    fireEvent.keyDown(content, { key: "a", code: "KeyA", keyCode: 65, ctrlKey: true });
+    await act(async () => {
+      fireEvent.paste(content, { clipboardData: { getData: () => `<!-- an edit -->\n${before}` } });
+    });
+    await waitFor(async () => expect(await editorSource()).toContain("an edit"));
+    await setSpeed(41);
+    vi.spyOn(api, "patchEffectDefaults").mockRejectedValueOnce(new Error("disk full"));
+    fireEvent.click(screen.getByRole("button", { name: "Save without playing" }));
+    expect(await screen.findByText(/Saved, but its values were not kept/)).toBeTruthy();
+    // The file holds the edit now. Revert takes back the values, which were not kept, and
+    // must leave the code as the disk has it.
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+    await act(async () => undefined);
+    expect(await editorSource()).toContain("an edit");
   });
 });
