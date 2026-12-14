@@ -63,7 +63,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   /** What the owner chose: null until they pick, so the active effect below stands. */
   const [chosenEffect, setChosenEffect] = useState<string | null>(null);
   /** Why Create refused, in a reserved line: "" while Create has nothing to say. */
-  const [error, setError] = useState("");
+  const [refusalText, setRefusalText] = useState("");
   /** How many times Create has refused: the focus move keys off this, not the words alone. */
   const [refusals, setRefusals] = useState(0);
   /** Create is reading the chosen effect's starting values. */
@@ -110,7 +110,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   const toggleLight = useCallback((id: string) => {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
     // A pick answers the refusal: it has said what was missing, and it is no longer missing.
-    setError("");
+    setRefusalText("");
   }, []);
 
   /**
@@ -194,8 +194,8 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
    * which left the refusal itself just above the visible pane, unseen.
    */
   useEffect(() => {
-    if (error) listRef.current?.focus();
-  }, [error, refusals]);
+    if (refusalText) listRef.current?.focus();
+  }, [refusalText, refusals]);
 
   /**
    * Create: the one key that writes. No device picked, or a choice the HTML limit refuses,
@@ -206,13 +206,13 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   const create = useCallback(async () => {
     if (inFlight.current) return;
     if (selected.length === 0) {
-      setError("Choose at least one device");
+      setRefusalText("Choose at least one device");
       setRefusals((n) => n + 1);
       return;
     }
     const slots = effectId === OFF ? 0 : runtimesOf(effectId);
     if (slots > 0 && otherHtml + slots > SCENE_HTML_MAX) {
-      setError(
+      setRefusalText(
         `${effectName} cannot be played here: the scene already runs ${otherHtml} HTML ${
           otherHtml === 1 ? "effect" : "effects"
         }. Choose another effect or Off.`,
@@ -220,7 +220,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       setRefusals((n) => n + 1);
       return;
     }
-    setError("");
+    setRefusalText("");
     inFlight.current = true;
     setBusy(true);
     try {
@@ -244,9 +244,9 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
         {/* The refusal stands where the focus lands (#751 round 2): at the head of the list it
             sends the owner to, inside the piece that takes the focus, so both are in view. */}
         <div className={n.listFocus} ref={listRef} tabIndex={-1} data-testid="new-group-devices">
-          {error && (
+          {refusalText && (
             <p className={n.refusal} role="alert">
-              {error}
+              {refusalText}
             </p>
           )}
           <div className={n.sectionHead}>
@@ -276,7 +276,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
           autoFocus={false}
           onChange={(v) => {
             setName(v);
-            if (error) setError("");
+            if (refusalText) setRefusalText("");
           }}
           onEnter={() => void create()}
           onEscape={cancel}
