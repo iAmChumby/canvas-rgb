@@ -11,6 +11,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
 - The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
+- Move up and Move down keys on each device row in a group. (#724)
 - A number box beside the header-length slider, so an exact LED count can be typed. (#715)
 
 ### Changed
@@ -56,6 +57,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The check step's key is Save on both branches, and Close after saving. (#733)
 - Marking a header empty asks first, and says how many lights it affects. (#737)
 - Pattern editor: the shape, first LED and Reverse keys are now one group that says it changes the light at once, their changes count as unsaved, and Undo takes them back. (#740)
+- Lights that belong to no group are called Unassigned everywhere. (#731)
+- Undo now names the step it takes back, and the Undo and Redo keys show their shortcuts. (#737)
+- The Scenes header shows the counts instead of naming the scene a third time. (#756)
+- Effect keys show a caret, and device names are set in the body face. (#746, #749)
 
 ### Fixed
 
@@ -211,6 +216,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Dialog keys read in the Windows order, main action first: Save then Cancel, Use this area then Cancel. (#749)
 - The drag ghost's tag says Mask, with a capital M. (#732)
 - Pattern editor: Cancel, Discard, Back and closing the window put a light's shape, first LED and direction back after an LED-order change, unless another window changed them meanwhile. (#740)
+- A drag inside a group's device list now saves once, on release, and Escape calls it off. (#742)
+- A device in a group that is not connected now says so on its own row. (#741)
+- Deleting a scene or a group now says so and offers Undo. (#737)
+- A refused change on the Scenes page now names the scene and says it was not saved. (#736)
+- The scene menu's Delete is set apart and marked as destructive, and says why it is disabled for the last scene. (#757, #738)
+- The Scenes page keeps its left edge on wide windows, wraps the scene keys on a phone, holds the brightness column steady, and keeps a short sharing-mode word. (#754, #743)
 
 ## [0.21.3] - 2026-12-13
 
