@@ -1,0 +1,21 @@
+/* The layer row's own bits that the shared stylesheet does not own (B15, #725).
+   The list and row classes anchor the selectors so these phone rules outrank the shared
+   chip rules however the sheets are ordered. */
+
+/* At phone width the mask chip's thumb and its remove x each keep a band of their own:
+   the thumb is 24px wide and the x's reach starts clear of it, so a finger that means
+   one never lands on the other. */
+@media (max-width: 480px) {
+  .list .row :global(.rd-mask-chip) {
+    gap: 8px;
+  }
+
+  .list .row :global(.rd-mask-chip) :global(.thumb-sm),
+  .list .row :global(.rd-mask-chip) :global(.thumb) {
+    width: 24px;
+  }
+
+  .list .row :global(.rd-mask-chip) :global(.rd-mask-chip-x)::before {
+    right: -4px;
+  }
+}
