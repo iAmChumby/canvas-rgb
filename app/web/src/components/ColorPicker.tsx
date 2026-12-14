@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { hexToHsv, hsvToHex, parseHex, type Hsv } from "@/lib/color";
+import s from "./ColorPicker.module.css";
 import { motionOffNow } from "@/lib/motion";
 import { cancelPress, refuseDragStart } from "@/lib/pressDrag";
 
@@ -40,6 +41,8 @@ export function ColorPicker({
   swatches?: ColorSwatch[];
   onChange: (hex: string, mode: ColorChangeMode) => void;
 }) {
+  const hexId = useId();
+  const hexErrorId = `${hexId}-error`;
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(value));
   const [draft, setDraft] = useState<string | null>(null);
   const svRef = useRef<HTMLDivElement>(null);
@@ -303,11 +306,15 @@ export function ColorPicker({
         <div className="picker-hue-handle" />
       </div>
 
+      <label className={s.hexLabel} htmlFor={hexId}>
+        Hex (#RRGGBB)
+      </label>
       <div className="picker-row">
         <input
+          id={hexId}
           type="text"
           className={valid ? "num picker-hex" : "num picker-hex num-invalid"}
-          aria-label={`${label} hex value`}
+          aria-describedby={!valid ? hexErrorId : undefined}
           aria-invalid={!valid}
           spellCheck={false}
           autoComplete="off"
@@ -326,6 +333,11 @@ export function ColorPicker({
         />
         <span key={prevKey} className={wiped ? "picker-preview wipe" : "picker-preview"} style={{ "--c": hex } as CSSProperties} aria-hidden="true" />
       </div>
+      {!valid && (
+        <p id={hexErrorId} role="status" className={s.hexError}>
+          Enter 6 hex digits, for example #FF8800
+        </p>
+      )}
 
       {swatches && swatches.length > 0 && (
         <div className="picker-swatches" role="group" aria-label={`${label} colours`}>

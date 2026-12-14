@@ -76,7 +76,7 @@ export function DiagnosticsPanel({ compact = false }: { compact?: boolean }) {
             </>
           ) : (
             <>
-              <p className={s.saved}>
+              <p className={s.saved} role="status">
                 <Check size={15} weight="bold" aria-hidden="true" />
                 Saved. {saved.replaced} name{saved.replaced === 1 ? "" : "s"} and device ids replaced.
               </p>

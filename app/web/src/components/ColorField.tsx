@@ -5,6 +5,7 @@ import { Popover } from "@/components/Popover";
 import { ColorPicker, type ColorChangeMode, type ColorSwatch } from "@/components/ColorPicker";
 import { motionOffNow, readCssMs } from "@/lib/motion";
 import { BLACK_HEX, isHex } from "@/lib/color";
+import s from "./ColorField.module.css";
 
 /**
  * A colour control: a swatch that opens the editor's own picker, with the hex value in mono
@@ -19,6 +20,7 @@ export function ColorField({
   label,
   swatches,
   disabled,
+  noneLabel,
   onChange,
   onCommit,
 }: {
@@ -27,9 +29,15 @@ export function ColorField({
   /** Other colours of the same effect, offered as one-click choices inside the picker. */
   swatches?: ColorSwatch[];
   disabled?: boolean;
+  /**
+   * Shown when no colour is set (#745): the word beside a hatched swatch, so an unset
+   * value never draws as black. Closing the picker without picking commits nothing.
+   */
+  noneLabel?: string;
   onChange: (hex: string) => void;
   onCommit?: (hex: string) => void;
 }) {
+  const unset = noneLabel !== undefined && !isHex(value);
   const hex = isHex(value) ? value.toLowerCase() : BLACK_HEX;
   const [open, setOpen] = useState(false);
   const swatchRef = useRef<HTMLButtonElement>(null);
@@ -39,6 +47,9 @@ export function ColorField({
   const openedRef = useRef(hex);
   // Where the picker is: open, closed with its colour committed, or closed by Escape.
   const phaseRef = useRef<"open" | "committed" | "backed-out">("committed");
+  // Whether this pick chose a colour at all: an unset field opened and closed untouched
+  // must not commit the black it fell back to for the picker (#745).
+  const pickedRef = useRef(false);
 
   // The wipe (issue #187, rule 9): `base` is the colour beneath the swatch, and a wipe overlay
   // carries the incoming colour over it. The reveal belongs to a change that lands once (#369):
@@ -100,6 +111,7 @@ export function ColorField({
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && focused.classList.contains("picker-hex")) focused.blur();
     phaseRef.current = "committed";
+    if (unset && !pickedRef.current) return;
     onCommit?.(lastRef.current);
   };
 
@@ -108,6 +120,7 @@ export function ColorField({
   const change = (next: string, mode: ColorChangeMode) => {
     // A value that arrives after an Escape back-out belongs to the pick that was dropped.
     if (phaseRef.current === "backed-out") return;
+    pickedRef.current = true;
     const target = next.toLowerCase();
     // Kept here as well as in the effect: a close in the same event must see this change.
     lastRef.current = target;
@@ -130,9 +143,9 @@ export function ColorField({
       <button
         ref={swatchRef}
         type="button"
-        className="color-swatch"
+        className={unset ? `color-swatch ${s.noneSwatch}` : "color-swatch"}
         style={{ "--c": wipe.base } as CSSProperties}
-        aria-label={label}
+        aria-label={unset ? `${label} (none set)` : label}
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
@@ -141,6 +154,7 @@ export function ColorField({
             close();
           } else {
             openedRef.current = hex;
+            pickedRef.current = false;
             escapedRef.current = false;
             phaseRef.current = "open";
             setOpen(true);
@@ -153,7 +167,7 @@ export function ColorField({
             previous colour until the wipe ends. */}
         {wipe.wiping && <span key={wipe.wipeId} className="color-wipe" style={{ "--c": hex } as CSSProperties} data-hex={hex} aria-hidden="true" />}
       </button>
-      <span className="color-hex">{hex}</span>
+      <span className="color-hex">{unset ? noneLabel : hex}</span>
       <Popover anchor={swatchRef} open={open} onClose={close} label={label} className="picker-pop">
         <ColorPicker label={label} value={hex} swatches={swatches} onChange={change} />
       </Popover>

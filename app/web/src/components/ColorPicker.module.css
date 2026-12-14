@@ -1,0 +1,13 @@
+/* The hex field's visible label and its inline correction (#744, #745). */
+.hexLabel {
+  display: block;
+  margin-bottom: var(--s1, 4px);
+  color: var(--dim);
+  font-size: var(--t14);
+}
+
+.hexError {
+  margin: var(--s1, 4px) 0 0;
+  color: var(--error-ink);
+  font-size: var(--t14);
+}
