@@ -18,6 +18,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Press F6 or Shift+F6 on the Scenes page to move between the pages rail, the scene strip, the groups and the open group sheet. (#723)
 
 ### Changed
+- A device inside a group moves with Ctrl+Arrow on its grip too; a bare arrow moves nothing. (#723)
 - Ctrl+Arrow moves a scene group, an effect layer or a pattern frame; a bare arrow no longer moves anything. Layer rows and the frame strip take one Tab stop, and the arrow keys move between them. (#723)
 - One Tab stop for the stack builder's library, the Fans table rows and the peripheral keys: the arrow keys move inside each, and looking around changes nothing. (#723)
 - Making a group is now one page: pick devices (several at once), the name comes prefilled, the effect playing now is preselected, and nothing is created until Create group; Cancel leaves the scene untouched. (#751)
