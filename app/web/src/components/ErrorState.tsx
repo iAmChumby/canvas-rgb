@@ -190,7 +190,7 @@ export function ErrorState({
           disabled={!logs}
           title={logs ? undefined : "Tray app only"}
         />
-        {!logs ? <span className={s.note}>Tray app only</span> : null}
+        {!logs ? <span className={s.trayOnly}>Tray app only</span> : null}
         {onSaveDiagnostics ? (
           <KeyRow icon={FolderOpen} label="Save diagnostics" onClick={onSaveDiagnostics} />
         ) : null}
