@@ -79,6 +79,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Displays: a failed save now offers Try again on the error line itself. (#717)
+- A one-LED light is now described as "1 LED", not "1 LEDs". (#717)
+- Peripherals: a setting the device did not report now says "not read" beside the dash. (#717)
+- "Why isn't my device here?" on Fans and Peripherals now opens the Help checklist. (#717)
+- Connection state on Devices and Peripherals rows now carries a symbol as well as colour. (#717)
+- Fans: a curve drag interrupted by switching windows now stops cleanly. (#717)
+- The setup checklist now says whether to quit SignalRGB's app, stop its service, or both. (#717)
+- Number fields now say the valid range when a typed number is outside it. (#717)
 - Effects: an effect file that is not plain text now says so in plain words and how to fix it, instead of naming its encoding. (#730)
 
 - Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)
