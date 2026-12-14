@@ -51,7 +51,7 @@ import { EFFECT_CATEGORIES, categoryOf, type EffectCategory } from "@/lib/effect
 import { SLOW_POLL_MS, getSnap, refreshAll, retryEffects, useSnap } from "@/lib/store";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
 import { Popover } from "@/components/Popover";
-import { fillDefaults, nextFreeName } from "@/lib/presetMatch";
+import { diffProps, fillDefaults, nextFreeName } from "@/lib/presetMatch";
 import { requestNavigation } from "@/lib/navigationGuard";
 import { stackLayerNames } from "@/lib/stackLayers";
 import { kindWords } from "@/lib/patternFit";
@@ -61,6 +61,8 @@ import type { BuiltOn } from "@/proto/BuiltOn";
 import type { EffectDetail } from "@/proto/EffectDetail";
 import type { Pattern } from "@/proto/Pattern";
 import type { PropValue } from "@/proto/PropValue";
+import type { PropertyDef } from "@/proto/PropertyDef";
+import type { Props } from "@/proto/props";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import styles from "./EffectsView.module.css";
 
@@ -83,6 +85,55 @@ function currentStripHeight(): string {
   if (typeof document === "undefined") return "0px";
   const value = getComputedStyle(document.documentElement).getPropertyValue("--strip-h").trim();
   return value || "0px";
+}
+
+/**
+ * What the groups of the playing scene run for the effect whose starting values are being
+ * edited (#741). The controls below write the effect's starting values, and a group that
+ * already plays it keeps its own: each line names a group and only the properties where it
+ * differs, so an edit that changes nothing on the lights says so.
+ *
+ * Only the playing scene's groups are on this page, so the block names that scene and no other.
+ */
+function AppliedValues({
+  defs,
+  starting,
+  groups,
+  groupsKnown,
+  scenePlaying,
+}: {
+  defs: PropertyDef[];
+  starting: Values;
+  groups: { id: string; name: string; props: Props }[];
+  groupsKnown: boolean;
+  scenePlaying: boolean;
+}) {
+  return (
+    <div className={styles.applied}>
+      <p className={styles.appliedScope}>Playing scene</p>
+      <div className={styles.appliedLines}>
+        {!groupsKnown ? (
+          <p className={styles.appliedLine}>Reading the groups…</p>
+        ) : !scenePlaying ? (
+          <p className={styles.appliedLine}>No scene is playing.</p>
+        ) : groups.length === 0 ? (
+          <p className={styles.appliedLine}>No group plays this effect.</p>
+        ) : (
+          groups.map((g) => {
+            const changes = diffProps(defs, starting, g.props);
+            return (
+              <p className={styles.appliedLine} key={g.id}>
+                <span className={styles.appliedGroup}>{g.name}</span>
+                {changes.length === 0
+                  ? ": same as the starting values"
+                  : `: ${changes.map((change) => `${change.label} ${change.to}`).join(", ")}`}
+              </p>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function EffectsView() {
@@ -869,13 +920,16 @@ export function EffectsView() {
   // is never blank; the Activate button waits for the real one.
   const detail = loaded ? loaded.detail : null;
   const stale = loaded !== null && loaded.id !== selectedId;
-  /** The groups of the active scene that play this effect, by name. */
-  const playingHere =
+  /** The groups of the active scene that play this effect, with their own values (#741). */
+  const appliedGroups: { id: string; name: string; props: Props }[] =
     selectedId === null
       ? []
       : playedGroups.flatMap((g) =>
-          g.plays.type === "effect" && g.plays.effect === selectedId ? [g.name] : [],
+          g.plays.type === "effect" && g.plays.effect === selectedId
+            ? [{ id: g.id, name: g.name, props: g.plays.props }]
+            : [],
         );
+  const playingHere = appliedGroups.map((g) => g.name);
   // A daemon without scenes has no groups to read: its one active effect is the running one.
   const running =
     selectedId !== null &&
@@ -889,6 +943,9 @@ export function EffectsView() {
   // The lights are paused: an effect can still be assigned to a group, but no light is driven,
   // so the tiles and the detail say "paused" instead of "running" (#741).
   const outputPaused = status?.power === "paused";
+  // The preview's caption: its live feed follows the first active effect (the rule EffectPreview
+  // itself uses), and a paused output sends no frames at all (#741).
+  const previewLive = detail !== null && activeEffects[0] === detail.schema.id && !outputPaused;
 
   // Which preset the values on screen mean, and whether they have moved off it. The rail and the
   // strip read it from the same place.
@@ -1272,7 +1329,9 @@ export function EffectsView() {
               <p className="dim rd-eff-desc" title={detail.schema.description ?? undefined}>
                 {detail.schema.description}
               </p>
-              <p className="effect-live-note">{isPattern ? "Dots" : needsInput ? "Live frame" : "Preview"}</p>
+              <p className="effect-live-note">
+                {isPattern ? "Dots" : needsInput ? "Live frame" : previewLive ? "Live" : "Not live"}
+              </p>
             </div>
             {isPattern && (
               <div className="effect-delete">
@@ -1407,7 +1466,7 @@ export function EffectsView() {
             />
           )}
 
-          <Panel title={isPattern ? "Pattern" : isStack ? "Layers" : "Properties"}>
+          <Panel title={isPattern ? "Pattern" : isStack ? "Layers" : "Starting values"}>
             {isPattern ? (
               <div className="stack" style={{ gap: 10 }}>
                 <p className="dim" style={{ margin: 0 }}>
@@ -1469,11 +1528,20 @@ export function EffectsView() {
                 </div>
               </div>
             ) : (
-              <PropertyControls
-                schema={detail.schema}
-                values={values}
-                onChange={onChange}
-              />
+              <>
+                <AppliedValues
+                  defs={detail.schema.properties}
+                  starting={values}
+                  groups={appliedGroups}
+                  groupsKnown={groupsKnown}
+                  scenePlaying={activeScene !== null}
+                />
+                <PropertyControls
+                  schema={detail.schema}
+                  values={values}
+                  onChange={onChange}
+                />
+              </>
             )}
             {!isStack && !isPattern && (
               <p className="mute eff-starting-values">
