@@ -71,3 +71,53 @@ describe("dragging the notch in the Devices row's letterboxed box", () => {
     expect(wrong).toEqual([]);
   });
 });
+
+// #715: the redesign. The pair of keys inside the scaled picture moved out into ordinary keys, the
+// marker grew a visible thumb, and the hit circle is sized from what is on screen.
+describe("the LED 1 marker after the #715 redesign", () => {
+  // The box this file's getBoundingClientRect gives every element: 76 x 36 around a 132 x 132 ring.
+  const SCALE = Math.min(BOX.width / 132, BOX.height / 132);
+
+  it("has a visible thumb ring on the marker", () => {
+    render(<LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={vi.fn()} />);
+    const thumb = screen.getByTestId("first-led-thumb");
+    expect(Number(thumb.getAttribute("r"))).toBeGreaterThan(0);
+  });
+
+  it("keeps its hit circle at least 24 CSS px across at the rendered size", () => {
+    render(<LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={vi.fn()} />);
+    const notch = screen.getByTestId("first-led-notch");
+    const hit = Number(notch.getAttribute("r")) * 2 * SCALE;
+    expect(hit).toBeGreaterThanOrEqual(24);
+  });
+
+  it("shows LED 1 as a readable value, and steps it with minus and plus", () => {
+    const onFirstLed = vi.fn();
+    render(<LedOrderControl ledCount={16} firstLed={4} reversed={false} ring label="Fan" onFirstLed={onFirstLed} />);
+    expect(screen.getByText("LED 5")).toBeTruthy();
+    const notch = screen.getByTestId("first-led-notch");
+    expect(notch.getAttribute("aria-valuetext")).toBe("LED 5 of 16");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next LED" }));
+    expect(onFirstLed).toHaveBeenLastCalledWith(5);
+    onFirstLed.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Previous LED" }));
+    expect(onFirstLed).toHaveBeenLastCalledWith(3);
+    // Wrapping is the arrow keys' own rule: from LED 1, back goes to the last one.
+    onFirstLed.mockClear();
+    cleanup();
+    render(<LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={onFirstLed} />);
+    fireEvent.click(screen.getByRole("button", { name: "Previous LED" }));
+    expect(onFirstLed).toHaveBeenLastCalledWith(15);
+  });
+
+  it("offers Identify as an ordinary key, and draws no direction key in the picture", () => {
+    const onIdentify = vi.fn();
+    render(
+      <LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={vi.fn()} onIdentify={onIdentify} />,
+    );
+    fireEvent.click(screen.getByTestId("led-order-identify"));
+    expect(onIdentify).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("led-order-direction")).toBeNull();
+  });
+});
