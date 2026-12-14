@@ -57,6 +57,19 @@ export function slugOf(name: string): string {
   return slug.length > 0 ? slug : "effect";
 }
 
+/**
+ * The file name a typed effect name is saved as: a name that is already a file name (letters,
+ * digits, spaces, `-`, `_`, `.` and ending in `.html`) is kept as written, and anything else
+ * gets the `.html` the folder needs and every character a file name cannot hold turned into
+ * `-`: `Mia's glow` -> `mia-s-glow.html`, `glow` -> `glow.html`. Two names can come out the
+ * same; the save's "file exists" prompt answers that.
+ */
+export function fileNameOf(name: string): string {
+  const trimmed = name.trim();
+  if (/^[a-z0-9][a-z0-9 _.-]*\.html$/i.test(trimmed) && !trimmed.includes("..")) return trimmed;
+  return `${slugOf(trimmed.replace(/\.html$/i, ""))}.html`;
+}
+
 /** The title a source declares, or "" when it has none. */
 export function titleOf(source: string): string {
   return /<title[^>]*>([\s\S]*?)<\/title>/i.exec(source)?.[1]?.trim() ?? "";

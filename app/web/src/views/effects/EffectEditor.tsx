@@ -31,6 +31,7 @@ import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
 import { refreshAll, useSnap } from "@/lib/store";
+import { fileNameOf } from "@/views/effects/blankEffect";
 import styles from "./EffectEditor.module.css";
 import { thumbFromBase64, type Thumb } from "@/lib/thumbs";
 import type { DraftStatus } from "@/proto/DraftStatus";
@@ -675,7 +676,9 @@ export function EffectEditor({
   const save = async (replace = false, play = true) => {
     if (saving) return;
     setSaveError(null);
-    const wanted = fileName.trim();
+    // A new effect's box is its name: the file is derived from it. An effect already on disk
+    // keeps the name the daemon gave, so a save always replaces that same file.
+    const wanted = isNew ? fileNameOf(fileName) : fileName.trim();
     // An effect that is already on disk is saved over itself. A new file is written without
     // asking to replace: the route answers a clash when another window got the name first,
     // and only then does the prompt ask, and the write retry with replace.
@@ -1076,21 +1079,26 @@ export function EffectEditor({
               )}
             </div>
             {isNew ? (
-              <NameField
-                value={fileName}
-                label="File name"
-                placeholder="my-effect.html"
-                maxLength={120}
-                autoFocus={false}
-                invalid={saveError !== null}
-                onChange={(v) => {
-                  setFileName(v);
-                  setSaveError(null);
-                  setClash(null);
-                }}
-                onEnter={() => void save()}
-                onEscape={() => setLeaving(true)}
-              />
+              <>
+                <NameField
+                  value={fileName}
+                  label="File name"
+                  placeholder="my-effect.html"
+                  maxLength={120}
+                  autoFocus={false}
+                  invalid={saveError !== null}
+                  onChange={(v) => {
+                    setFileName(v);
+                    setSaveError(null);
+                    setClash(null);
+                  }}
+                  onEnter={() => void save()}
+                  onEscape={() => setLeaving(true)}
+                />
+                <span className="fig eff-file" title="The file Save writes">
+                  Saved as {fileNameOf(fileName)}
+                </span>
+              </>
             ) : (
               <span className="fig eff-file" title={`Save writes ${fileName}`}>
                 {fileName}

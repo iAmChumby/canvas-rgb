@@ -203,4 +203,21 @@ describe("a new effect", () => {
     await screen.findByTestId("effect-code", {}, { timeout: 5000 });
     setState("html,stock");
   });
+
+  // Last: it saves a new effect, and the demo keeps it for the rest of the file.
+  it("saves the name as it was written, with the .html the folder needs", async () => {
+    await mount();
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    const imports = ((globalThis as { __imports?: { file_name: string; replace: boolean }[] }).__imports ??= []);
+    imports.length = 0;
+    const field = screen.getByLabelText("File name") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Mia's glow" } });
+    // The file the save writes is shown beside the box, before Save.
+    expect(screen.getByText("Saved as mia-s-glow.html")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(imports.length).toBe(1));
+    expect(imports[0]?.file_name).toBe("mia-s-glow.html");
+  });
 });
