@@ -18,6 +18,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Outside the tray, the logs key keeps its name "Open logs folder" with "Tray app only" beside it, and tray-only notes are no longer styled as errors. (#733 #735)
 - The Docs key on Help & About is now "Developer docs", because the docs site is developer material. (#748)
 - Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
+- Displays: a fan-speed display no longer offers a temperature unit or decimals, and its blink threshold reads RPM. (#738)
+- Displays: the source called "Set by API" is now "Set by another app". (#730)
+- Displays: Save and the "Unsaved" word stand under the settings they save. (#754)
+- Displays: "Blink at" is a check box, so it no longer looks like it applies at once. (#740)
+- Displays: a failed save's message appears under the card's head, starting with "Save failed". (#736)
+- Peripherals: the page says "peripheral" everywhere, and the read switch is called "Reading". (#731)
+- Peripherals: pending edits read as "edits not sent", so "Change" means only the write permission. (#731)
+- Peripherals: after Apply, a line at the device head says the settings were written, until the next read. (#736)
 
 ### Fixed
 
@@ -40,6 +48,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Warning signs, pattern labels, the failed-file warning and the code editor's text are easier to read in the light theme, and red Delete and Discard words stay readable in the dark theme. Save and the other main buttons are always the same blue instead of taking the colour of the lights, so a red scene no longer makes Save look like a warning. (#726)
 - Buttons, tick boxes, sliders and text fields have a clearer edge in both themes, and the layer being edited carries a blue bar down its side. (#727)
 - The unsaved-changes prompt reads Save, Discard, Keep editing left to right, and the keyboard still opens on Keep editing. (#749)
+- Displays: Stop now says it forgets the saved setup and asks before it does. (#737)
+- Displays: an empty list says no display was found and offers "Check again". (#747)
 
 ## [0.21.3] - 2026-12-13
 
