@@ -88,7 +88,7 @@ function lights(status: Status | null): Read {
     const total = status.devices_total;
     return { state: "done", value: total >= found ? `${found} of ${total}` : `${found} found` };
   }
-  return { state: "todo", value: "No lights found" };
+  return { state: "todo", value: "No devices found" };
 }
 
 /** The same sentences as the safe start banner (#577). */
@@ -148,7 +148,7 @@ export function setupRows({ status, fans, fansError, effects }: SetupFacts): Set
   // Aurora alone is "not yet": the row says what would tick it, so a kept Aurora explains itself.
   const onAurora = effectRead.state === "todo" && status?.active_effects?.includes(FIRST_RUN_EFFECT) === true;
   return [
-    { id: "lights", name: "Lights found", why: "The lights are what the app is for.", ...lights(status) },
+    { id: "lights", name: "Devices found", why: "The lights are what the app is for.", ...lights(status) },
     {
       id: "scene",
       name: "Your first scene",

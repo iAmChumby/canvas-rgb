@@ -14,11 +14,13 @@ import { ErrorState } from "@/components/ErrorState";
 import type { Failure } from "@/lib/errors";
 
 /**
- * The first screen. It is five screens in one, chosen by what is true right now:
+ * The first screen. It is several screens in one, chosen by what is true right now:
  *
  *  - SignalRGB is running: the gate. It looks again every 5 s and goes by itself.
- *  - OpenRGB is still starting: "Waking up your lights". The count is a dash, never a zero.
- *  - No lights, or "Nothing lit up?": the ladder of things to try.
+ *  - OpenRGB is still starting, or the list of devices has not answered: "Waking up your
+ *    lights" / "Finding your lights". The count is a dash, never a zero.
+ *  - No lights (once the list has answered), or "Nothing lit up?", or a list that failed to
+ *    read: the ladder of things to try.
  *  - Otherwise the greeting, with the count, the one button and the quiet ones.
  */
 export function HelloStep({
@@ -32,14 +34,19 @@ export function HelloStep({
 }) {
   const status = useSnap((st) => st.status);
   const devices = useSnap((st) => st.devices);
+  const devicesError = useSnap((st) => st.devicesError);
   const [ladder, setLadder] = useState(false);
 
   const conflict = status?.conflicts.find((c) => c.kind === "signal_rgb") ?? null;
   const waking = status?.openrgb === "connecting";
+  // The list of devices is a second request: a null list is "not answered yet", never zero.
+  // The ladder is entered only from a finished read (zero connected) or from its own failure.
+  const listUnknown = devices === null && devicesError === null;
   const found = (devices ?? []).filter((d) => d.connected).length;
+  const listFailed = devicesError !== null && found === 0;
   const mode: "gate" | "waking" | "ladder" | "happy" = conflict
     ? "gate"
-    : waking
+    : waking || listUnknown
       ? "waking"
       : found === 0 || ladder
         ? "ladder"
@@ -53,12 +60,22 @@ export function HelloStep({
     void play(HELLO_EFFECT);
   }, [mode, play]);
 
-  if (mode === "gate") return <Gate onLater={onLater} onStart={onStart} />;
-  if (mode === "waking") return <Waking onLater={onLater} />;
+  if (mode === "gate") {
+    return (
+      <Gate
+        onLater={onLater}
+        onStart={onStart}
+        process={conflict?.process ?? false}
+        service={conflict?.service ?? false}
+      />
+    );
+  }
+  if (mode === "waking") return <Waking onLater={onLater} reading={!waking} />;
   if (mode === "ladder") {
     return (
       <Ladder
         volunteer={found > 0}
+        listFailed={listFailed}
         onBack={found > 0 ? () => setLadder(false) : null}
         onStart={onStart}
         onLater={onLater}
@@ -69,7 +86,7 @@ export function HelloStep({
     <StepFrame
       center
       title={<Greeting />}
-      primary={{ label: "Continue", icon: <ArrowRight size={16} weight="bold" />, onClick: onStart }}
+      primary={{ label: "Continue to setup", icon: <ArrowRight size={16} weight="bold" />, onClick: onStart }}
       secondary={{ label: "Set up later", onClick: onLater }}
       tertiary={{ label: "Nothing lit up?", onClick: () => setLadder(true) }}
     >
@@ -78,14 +95,14 @@ export function HelloStep({
   );
 }
 
-/** "11 lights found", in mono. A dash while the count is not known. */
+/** "11 devices found", in mono. A dash while the count is not known. */
 function Count({ value }: { value: number | null }) {
   return (
     <p className={s.count} aria-live="polite" aria-busy={value === null || undefined}>
       <span className={s.countNumber} data-known={value !== null}>
         {value === null ? <InlineSkeleton width="2ch" /> : <AnimatedNumber value={value} />}
       </span>
-      <span className={s.countWord}>{value === 1 ? "light found" : "lights found"}</span>
+      <span className={s.countWord}>{value === 1 ? "device found" : "devices found"}</span>
     </p>
   );
 }
@@ -104,37 +121,70 @@ function Waiting() {
   );
 }
 
-function Gate({ onLater, onStart }: { onLater: () => void; onStart: () => void }) {
+function Gate({
+  onLater,
+  onStart,
+  process,
+  service,
+}: {
+  onLater: () => void;
+  onStart: () => void;
+  /** SignalRGB's app is running: it has a tray icon. */
+  process: boolean;
+  /** SignalRGB's Windows service is running: it has no tray icon. */
+  service: boolean;
+}) {
   // The daemon is asked again every 5 s; the screen goes by itself when SignalRGB is gone.
   useEffect(() => {
     const t = setInterval(() => void refreshStatus(), 5000);
     return () => clearInterval(t);
   }, []);
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    try {
+      await refreshStatus();
+    } finally {
+      setChecking(false);
+      setChecked(true);
+    }
+  };
+  // One message per cause the service can tell apart: the process has a tray icon, the
+  // service does not, so a service-only conflict is told where it can actually be stopped.
+  const lead = service
+    ? process
+      ? "Quit SignalRGB from its tray icon, and stop SignalRgb.Service in Windows Services."
+      : "SignalRGB's background service is still running. Stop SignalRgb.Service in Windows Services, or turn it off in SignalRGB's settings."
+    : "Quit SignalRGB from its tray icon.";
   return (
     <StepFrame
       kicker="SignalRGB"
       title="SignalRGB has your lights."
-      lead="Quit it from the tray."
-      primary={{ label: "Check again", icon: <ArrowsClockwise size={16} />, onClick: () => void refreshStatus() }}
-      secondary={{ label: "Continue without lights", onClick: onStart }}
-      tertiary={{ label: "Set up later", onClick: onLater }}
+      lead={lead}
+      primary={{ label: "Check again", icon: <ArrowsClockwise size={16} />, busy: checking, onClick: () => void check() }}
+      secondary={{ label: "Set up later", onClick: onLater }}
+      tertiary={{ label: "Continue with setup", onClick: onStart }}
     >
       <p className={s.watching}>
         <Waiting />
         Watching for it to quit
       </p>
+      <p className={`${s.hint} ${s.outcome}`} aria-live="polite">
+        {checked ? "SignalRGB is still running." : ""}
+      </p>
     </StepFrame>
   );
 }
 
-function Waking({ onLater }: { onLater: () => void }) {
+function Waking({ onLater, reading }: { onLater: () => void; reading: boolean }) {
   return (
     <StepFrame
       center
-      title="Waking up your lights"
+      title={reading ? "Finding your lights" : "Waking up your lights"}
       lead="This takes a moment."
       primary={{ label: "Continue", icon: <ArrowRight size={16} weight="bold" />, disabled: true }}
-      tertiary={{ label: "Set up later", onClick: onLater }}
+      secondary={{ label: "Set up later", onClick: onLater }}
     >
       <Waiting />
       <Count value={null} />
@@ -157,12 +207,15 @@ function Rung({ done, children, tag }: { done?: boolean; children: string; tag?:
 
 function Ladder({
   volunteer,
+  listFailed,
   onBack,
   onStart,
   onLater,
 }: {
   /** The owner opened it with "Nothing lit up?", so lights were found. */
   volunteer: boolean;
+  /** The list of devices could not be read: the words are about the list, not the hardware. */
+  listFailed: boolean;
   onBack: (() => void) | null;
   onStart: () => void;
   onLater: () => void;
@@ -191,8 +244,14 @@ function Ladder({
 
   return (
     <StepFrame
-      title={volunteer ? "Nothing lit up?" : "No lights found."}
-      lead="Try these, top to bottom."
+      title={
+        volunteer
+          ? "Nothing lit up?"
+          : listFailed
+            ? "canvas-rgb could not read the list of lights."
+            : "No lights found."
+      }
+      lead={listFailed ? "Your lights may still be working. Try these, top to bottom." : "Try these, top to bottom."}
       onBack={onBack}
       primary={{
         label: "Rescan",
@@ -200,8 +259,8 @@ function Ladder({
         busy,
         onClick: () => void rescan(),
       }}
-      secondary={{ label: "Continue without lights", onClick: onStart }}
-      tertiary={onBack ? null : { label: "Set up later", onClick: onLater }}
+      secondary={onBack ? { label: "Continue with setup", onClick: onStart } : { label: "Set up later", onClick: onLater }}
+      tertiary={onBack ? null : { label: "Continue with setup", onClick: onStart }}
     >
       <ol className={s.ladder}>
         <Rung done={noOtherApps} tag={noOtherApps ? "SignalRGB not seen" : undefined}>
@@ -209,11 +268,17 @@ function Ladder({
         </Rung>
         <Rung>Replug it, or try another port.</Rung>
         <Rung>Turn off Fast Startup.</Rung>
-        <Rung>Rescan.</Rung>
       </ol>
-      {failure && !busy && <ErrorState compact context="Rescan failed:" error={failure} />}
+      {failure && !busy && (
+        <ErrorState
+          compact
+          context="Rescan failed:"
+          error={failure}
+          next="The light engine did not answer. Restart canvas-rgb from the tray, then press Rescan."
+        />
+      )}
       {asked && !busy && !volunteer && !failure && <p className={s.hint}>Still no lights.</p>}
-      <Fold label="More help">
+      <Fold label="Other RGB apps, USB ports, Windows">
         <p className={s.hint}>Close iCUE, Armoury Crate and Razer Synapse.</p>
         <p className={s.hint}>Plug USB lights straight into the PC.</p>
         <p className={s.hint}>Restart Windows, not just shut down.</p>

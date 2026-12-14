@@ -1,12 +1,12 @@
 // The onboarding flow (flow.ts): which screens a run has, and when it opens by itself.
 //
-// One screen: the hello. It is the first run's greeting, with the count of lights found, and
+// One screen: the hello. It is the first run's greeting, with the count of devices found, and
 // what it leads to is the Scenes page (#310: Layout, its case and its part-placing setup are
 // gone; a first run makes a scene of every light).
 //
 // The app opens on Scenes while the daemon's `Status.onboarding_complete` is false: on the hello
-// the first time, and from then on on the setup checklist (#579) beside the page, whose "Done" or
-// "Hide checklist" sets the flag. No tick is stored. Outside that flag are only the editor's own
+// the first time, and from then on on the setup checklist (#579) beside the page, whose "Finish
+// setup" sets the flag. No tick is stored. Outside that flag are only the editor's own
 // UI marks: the hello has been seen (once per install), and, for one launch each, that Help asked
 // for the checklist again and the two "Later"s (the checklist's, which is the hello's too, and the
 // chain takeover's header setup).
@@ -277,7 +277,7 @@ export function offerSetupAgain(): void {
   setupChanged();
 }
 
-/** "Done" or "Hide checklist": the daemon holds the fact from here; the ask is forgotten. */
+/** "Finish setup": the daemon holds the fact from here; the ask is forgotten. */
 export function closeSetup(): void {
   memorySetup = false;
   try {
@@ -292,4 +292,13 @@ export function closeSetup(): void {
 export function putOffSetup(): void {
   putOffUntilNextLaunch();
   closeSetup();
+}
+
+/**
+ * "Later" on any setup surface: both launch marks, so one Later covers the header takeover and
+ * the checklist together (#750). The header's own record is untouched, as #380 shipped it.
+ */
+export function putOffAllSetup(): void {
+  putOffSetup();
+  putOffChainsUntilNextLaunch();
 }

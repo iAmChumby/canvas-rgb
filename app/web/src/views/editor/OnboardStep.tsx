@@ -45,6 +45,15 @@ export function StepFrame({
   const body = children ? <div className={s.stepBody}>{children}</div> : null;
   return (
     <div className={s.step}>
+      {/* Back sits at the upper-left of the panel, where a Windows user looks for it, and the
+          panel keeps one height, so the flow reads as one wizard (PW46). */}
+      {onBack ? (
+        <div className={s.backRow}>
+          <Button variant="ghost" size="sm" icon={<ArrowLeft size={14} />} onClick={onBack}>
+            Back
+          </Button>
+        </div>
+      ) : null}
       {center ? (
         <div className={s.centerBlock}>
           {head}
@@ -68,11 +77,7 @@ export function StepFrame({
         )}
         {/* The row is always there, so the primary button stays where it is on every screen. */}
         <div className={s.footRow}>
-            {onBack ? (
-              <Button variant="ghost" size="sm" icon={<ArrowLeft size={14} />} onClick={onBack}>
-                Back
-              </Button>
-            ) : tertiary ? (
+            {tertiary ? (
               <Button variant="ghost" size="sm" icon={tertiary.icon} onClick={tertiary.onClick}>
                 {tertiary.label}
               </Button>

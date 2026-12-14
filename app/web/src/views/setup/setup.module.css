@@ -165,13 +165,21 @@
   transition: none;
 }
 
-/* One height with or without "Done". */
+/* One height with or without "Finish setup". */
 .keys {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
   min-height: 40px;
+}
+
+/* The lifetime line under the keys: which key ends the checklist and where it opens again. */
+.keysNote {
+  margin: 0;
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.45;
 }
 
 /* A band above the page takes two rows side by side only while each stays wide enough. */

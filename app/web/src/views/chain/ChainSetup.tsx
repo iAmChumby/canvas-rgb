@@ -67,6 +67,11 @@ export interface ChainSetupProps {
   chain: ChainView;
   onClose: () => void;
   /**
+   * The Later key's own way out, when it differs from the close path (#750): the takeover uses
+   * it to put off both setup surfaces. Escape, Back and the close key keep `onClose`.
+   */
+  onLater?: () => void;
+  /**
    * What the flow opens on. `full` is the introduction (the first header of a visit), `next` the
    * short card for a later header, `none` no introduction: the session opens at once (a flow opened
    * from a device's own row).
@@ -81,7 +86,14 @@ export interface ChainSetupProps {
   more?: boolean;
 }
 
-export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = null, more = false }: ChainSetupProps) {
+export function ChainSetup({
+  chain,
+  onClose,
+  onLater,
+  intro = "full",
+  previousEmpty = null,
+  more = false,
+}: ChainSetupProps) {
   const setup = useChainSetup(chain, intro);
   const root = useRef<HTMLDivElement>(null);
   // The flow is the window's while it is open (#722): the keyboard goes in on open, Tab stays
@@ -171,7 +183,7 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
    */
   const later = () => {
     setup.later();
-    onClose();
+    (onLater ?? onClose)();
   };
 
   /** Back keeps what was entered; the first question has no Back (Later is the way out). */

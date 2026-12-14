@@ -755,6 +755,8 @@ describe("the Scenes page", () => {
       ],
       devicesTotal: 1,
       devicesError: null,
+      // No header waits, so the checklist is the next surface after the hello (#750).
+      chains: [],
     });
 
     mount(fake());
@@ -764,7 +766,7 @@ describe("the Scenes page", () => {
     expect(screen.queryByTestId("unassigned-row")).toBeNull();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue to setup" }));
     });
 
     expect(api.completeOnboarding).not.toHaveBeenCalled();

@@ -201,8 +201,12 @@ describe("a preview inside the tray", () => {
 
     view.rerender(page("/", <ScenesView />));
     await settle();
+    // The header takeover is the one setup surface up here (#750): Escape leaves it without
+    // hiding the checklist, so the key that ends the onboarding can be walked too.
+    fireEvent.keyDown(window, { key: "Escape" });
+    await settle();
     // The key that ends the onboarding: the demo's, never the real one.
-    const end = screen.queryByRole("button", { name: /^(Done|Hide checklist)$/ });
+    const end = screen.queryByRole("button", { name: "Finish setup" });
     if (end) {
       await act(async () => {
         fireEvent.click(end);

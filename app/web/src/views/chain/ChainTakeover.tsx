@@ -33,7 +33,7 @@
 // reads the request when it starts and clears it when it is over. A later visit is a visit of its
 // own and is asked for nothing, so the setup does not open by itself on every later mount.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
 import { getSnap, refreshChains, useSnap } from "@/lib/store";
 import type { ChainView } from "@/proto/ChainView";
@@ -42,8 +42,8 @@ import { ChainSetup } from "@/views/chain/ChainSetup";
 import { chainKey, markChainOffered, offeredChains } from "@/views/chain/offered";
 import { chainSetupRequest, consumeChainSetupRequest, useChainSetupVisit } from "@/views/chain/request";
 import s from "@/views/chain/wiring.module.css";
-import { chainLaterThisLaunch, helloSeen, putOffChainsUntilNextLaunch } from "@/views/editor/flow";
-import { setTakeover } from "@/views/editor/takeover";
+import { chainLaterThisLaunch, helloSeen, putOffChainsUntilNextLaunch, putOffSetup } from "@/views/editor/flow";
+import { setHeaderTakeover, setTakeover } from "@/views/editor/takeover";
 
 /** One header's identity in the daemon's list. */
 function idOf(chain: ChainView): string {
@@ -141,11 +141,20 @@ function ChainVisit({
     markChainOffered(idOf(shown));
   }, [shown]);
 
-  // The takeover owns the window while a header is on screen.
-  useEffect(() => {
-    setTakeover(shown !== null);
+  // The takeover owns the window while a header is on screen. The flag is set in a layout
+  // effect (before the paint), and the header takeover's own flag tells the checklist to wait.
+  useLayoutEffect(() => {
+    const on = shown !== null;
+    setTakeover(on);
+    setHeaderTakeover(on);
   }, [shown]);
-  useEffect(() => () => setTakeover(false), []);
+  useLayoutEffect(
+    () => () => {
+      setTakeover(false);
+      setHeaderTakeover(false);
+    },
+    [],
+  );
 
   /**
    * Closes the header on screen and asks for the next one, unless the owner is leaving.
@@ -206,6 +215,12 @@ function ChainVisit({
         key={idOf(shown)}
         chain={shown}
         onClose={close}
+        onLater={() => {
+          // One Later covers both setup surfaces (#750): the checklist's mark here, then close,
+          // which puts off the headers (and marks the ones this visit has not shown).
+          putOffSetup();
+          close();
+        }}
         intro={shownBefore.length === 0 ? "full" : "next"}
         previousEmpty={previousEmpty}
         more={more}

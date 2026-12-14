@@ -261,7 +261,7 @@ describe("the header setup screens", () => {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
     expect(
-      screen.getByText("Later leaves every light as it is. You can set up this header any time from Devices."),
+      screen.getByText(/Later leaves every light as it is and hides setup until the window is opened again/),
     ).toBeTruthy();
     // The warning sits under the key that causes it, on the introduction itself (addendum item 2).
     expect(screen.getByText("Anything plugged in here stays dark and leaves your scenes.")).toBeTruthy();

@@ -87,7 +87,8 @@ export function IntroStep({
         )}
       </div>
       <p className={s.caption}>
-        Later leaves every light as it is. You can set up this header any time from Devices.
+        Later leaves every light as it is and hides setup until the window is opened again. Headers
+        are not offered again by themselves; set one up from Devices when you want.
       </p>
     </div>
   );

@@ -179,6 +179,14 @@
   padding: var(--s6);
 }
 
+/* Back sits above the content at the upper-left, so every step after the first has it in the
+   same corner (PW46). */
+.backRow {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: calc(var(--s3) * -1);
+}
+
 .stepHead {
   display: flex;
   flex-direction: column;
@@ -254,6 +262,11 @@
   color: var(--mute);
   font-size: var(--t14);
   line-height: 1.45;
+}
+
+/* The check-again outcome line: its room is kept while it is empty, so the keys never move. */
+.outcome {
+  min-height: 1.45em;
 }
 
 /* ---------- the hello ---------- */
@@ -440,7 +453,7 @@
   font-size: var(--t14);
 }
 
-/* ---------- the fold ("Fine-tune", "More help") ---------- */
+/* ---------- the fold ("Fine-tune", "Other RGB apps, USB ports, Windows") ---------- */
 
 .fold {
   display: flex;
@@ -934,6 +947,12 @@
     min-height: 0;
     overflow: hidden;
   }
+
+  /* One height for every step of the flow (the tallest is the ladder's), so the panel does not
+     grow by half between two steps and Back does not move (PW46). */
+  .main[data-solo="true"] .panel {
+    min-height: min(560px, calc(100dvh - 2 * var(--s6)));
+  }
 }
 
 /* ---------- narrower than the wide layout: the panel is a bottom sheet ---------- */
@@ -943,20 +962,26 @@
     display: flex;
     flex-direction: column;
     gap: var(--s4);
-    padding: var(--s4) var(--s4) 0;
+    padding: var(--s4);
+  }
+
+  /* The sheet spans the window with the app's gutter on every side: a 960 px window is a tall
+     desktop window, and the old 420 px cap left the panel flush in the lower-left corner (LA7). */
+  .main[data-solo="true"] .panel {
+    width: auto;
   }
 
   .panel {
     position: sticky;
     bottom: 0;
     z-index: 5;
-    margin: auto calc(var(--s4) * -1) 0;
+    margin: auto 0 0;
     min-height: 0;
     max-height: 66vh;
     max-height: 66dvh;
     overflow-y: auto;
-    border-width: 1px 0 0;
-    border-radius: var(--r-md) var(--r-md) 0 0;
+    border-width: 1px;
+    border-radius: var(--r-md);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
