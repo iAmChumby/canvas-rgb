@@ -78,6 +78,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A search or filter that matches nothing now says what is on and offers one key to clear it, and the title keeps the library's count. (#747)
 - The effect count says "1 effect" instead of "1 effects". (#732)
 - Deleting an effect asks with its name and says that its file is removed for good. (#732)
+- Navigation rows now run to the left edge of the window, and at medium window widths every page name stays drawn under its icon instead of appearing only on hover (#743, #754)
+- Effect settings now line up in one column of labels and controls, stacking cleanly on a phone, with the editor's title and captions at their intended sizes (#754, #755)
+- Opening an effect to edit it now gives the editor the whole page instead of leaving a strip of unusable tiles and live filters beside it (#755)
+- On a phone, attached device names wrap into view instead of scrolling sideways out of sight (#754)
+- When saving a stack fails on a phone, the error and its Try again / Copy error keys stay reachable by scrolling, and the effect library at medium window widths shows all its tiles without sideways scrolling (#755)
 
 ## [0.21.3] - 2026-12-13
 
