@@ -337,7 +337,7 @@ async fn a_patch_racing_a_delete_of_another_light_patches_the_right_light() {
 // ---- 2. memory is never ahead of a failed save ----
 
 /// A displays save that fails changes nothing: the store and the API answer as before the PUT,
-/// and the 500 says what it said before #241.
+/// and the 500 is a sentence for the person, with the OS error kept out of it (#730).
 #[tokio::test]
 async fn a_failed_displays_save_leaves_memory_as_it_was() {
     let home = TempHome::new("displays-fail");
@@ -361,10 +361,14 @@ async fn a_failed_displays_save_leaves_memory_as_it_was() {
     write_gate_in(&home.path).fail_next();
     let failed = send(&router, "PUT", &path, &config(1)).await;
     assert_eq!(failed.0, StatusCode::INTERNAL_SERVER_ERROR, "{}", failed.1);
+    let message = failed.1["message"].as_str().unwrap_or_default();
     assert!(
-        failed.1["message"].as_str().is_some_and(|m| m.starts_with("could not save the display config:")),
-        "{}",
-        failed.1
+        message.starts_with("Couldn't save this display's settings."),
+        "the answer is an authored sentence: {message}"
+    );
+    assert!(
+        !message.contains("os error") && !message.contains("displays.json"),
+        "the OS error and the path stay in the log: {message}"
     );
     let after = serde_json::to_string(&app.store.read().await.displays).expect("displays");
     assert_eq!(after, before, "a display config that failed to save is in memory");

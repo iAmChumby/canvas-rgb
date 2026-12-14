@@ -123,7 +123,7 @@ export async function applyBulk(
     }
     if (isHandedBack(h)) {
       const why = h.override_reason ? `: ${h.override_reason}` : "";
-      out.push({ ...base, state: "skipped", detail: `Handed back to BIOS by the daemon${why}. Left as it is.` });
+      out.push({ ...base, state: "skipped", detail: `The fan service handed this header back to BIOS${why}. It was left as it is.` });
       continue;
     }
     if (action.kind === "curve" && action.from === h.id) {

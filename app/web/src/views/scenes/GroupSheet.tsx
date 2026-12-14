@@ -106,6 +106,7 @@ export function Sheet({
         role="dialog"
         aria-label={title}
         data-testid="group-sheet"
+        data-f6-region="sheet"
         ref={panel}
       >
         <header className={s.sheetHead}>
@@ -263,6 +264,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
         aria-label={title}
         data-testid="group-sheet"
         data-step={step}
+        data-f6-region="group-sheet"
         ref={panel}
       >
         <header className={s.sheetHead}>

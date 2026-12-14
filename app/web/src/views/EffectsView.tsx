@@ -1979,11 +1979,24 @@ export function EffectsView() {
           data-closing={closing ? "true" : "false"}
           data-settled={settled ? "true" : "false"}
         >
-          <div className="effect-gallery-wrap" inert={pushed}>
+          <div
+            className={`effect-gallery-wrap ${styles.region}`}
+            inert={pushed}
+            data-f6-region="gallery"
+            role="region"
+            aria-label="Effects gallery"
+          >
             {gallery}
           </div>
           {pushed && (
-            <div className="effect-sheet" data-closing={closing ? "true" : "false"} style={{ "--sheet-top": sheetTop ?? "0px" } as React.CSSProperties}>
+            <div
+              className={`effect-sheet ${styles.region}`}
+              data-f6-region="inspector"
+              role="region"
+              aria-label="Inspector"
+              data-closing={closing ? "true" : "false"}
+              style={{ "--sheet-top": sheetTop ?? "0px" } as React.CSSProperties}
+            >
               <div className="effect-sheet-head">
                 <IconButton
                   label="Back to the effects"
@@ -2022,8 +2035,22 @@ export function EffectsView() {
         </div>
       ) : (
         <div className="rd-eff-body" data-editing={editing ? "true" : "false"}>
-          <div className="rd-eff-gallery">{gallery}</div>
-          <div className="rd-eff-inspector">{detailPane}</div>
+          <div
+            className={`rd-eff-gallery ${styles.region}`}
+            data-f6-region="gallery"
+            role="region"
+            aria-label="Effects gallery"
+          >
+            {gallery}
+          </div>
+          <div
+            className={`rd-eff-inspector ${styles.region}`}
+            data-f6-region="inspector"
+            role="region"
+            aria-label="Inspector"
+          >
+            {detailPane}
+          </div>
         </div>
       )}
     </div>

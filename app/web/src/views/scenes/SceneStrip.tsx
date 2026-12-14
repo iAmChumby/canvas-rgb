@@ -189,7 +189,7 @@ export function SceneStrip({
   );
 
   return (
-    <div className={s.stripFrame}>
+    <div className={s.stripFrame} data-f6-region="scene-strip" role="region" aria-label="Scene strip">
       <div className={s.stripScroll} data-start={edges.start ? "true" : undefined} data-end={edges.end ? "true" : undefined}>
         <div
           className={s.strip}

@@ -11,6 +11,7 @@ import { requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
 import { Rail, NAV } from "@/shell/Rail";
+import { RegionNav } from "@/shell/RegionNav";
 import { StatusStrip } from "@/shell/StatusStrip";
 import { GlobalBanners, StandingNotices } from "@/shell/GlobalBanners";
 import { applyMotion, applyTheme, nextTheme, readMotion, readTheme } from "@/shell/prefs";
@@ -333,6 +334,8 @@ function Frame({ children }: { children: ReactNode }) {
 
   return (
     <div className="app" data-live={status ? "on" : "off"} data-takeover={takeover ? "on" : "off"}>
+      {/* The first focusable thing on every page: past the rail, to the page's own work (#723). */}
+      <RegionNav />
       {!takeover && (
         <div className="rail-col">
           <Rail pathname={current} />
@@ -360,7 +363,7 @@ function Frame({ children }: { children: ReactNode }) {
             would pull the lane up under the status strip. */}
         <NotifyHost />
         <StatusBodyLine />
-        <main className="content">
+        <main className="content" id="workspace" tabIndex={-1}>
           {/* canvas-rgb is up and its render engine is not answering (#241): the daemon's
               own words are shown, and starting it again would not help. */}
           {daemonDown ? (

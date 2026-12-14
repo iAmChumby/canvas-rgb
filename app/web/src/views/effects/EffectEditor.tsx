@@ -20,9 +20,12 @@ import {
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { LoopPreview } from "@/components/LoopPreview";
+import { Mnemonic } from "@/components/Mnemonic";
 import { NameField } from "@/components/NameField";
 import { Panel, StateDot } from "@/components/Panel";
 import { useFocusTrap } from "@/components/useFocusTrap";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { EffectCode } from "@/views/effects/EffectCode";
 import { fileNameForName, fileStem, slugOf, titleOf, withTitle } from "@/views/effects/blankEffect";
@@ -256,6 +259,16 @@ export function EffectEditor({
   // without asking: the prompt is for somebody else's file.
   const written = useRef<string | null>(null);
   const previewRef = useRef<(retried?: boolean) => Promise<void>>(async () => {});
+  // Alt+letter access keys (#723, AK-25): the letters underline while Alt is held. Each
+  // surface owns its own keys, and only the open one answers: a prompt over the toolbar stops
+  // the toolbar's keys.
+  const alt = useAltHeld();
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const leaveRef = useRef<HTMLDivElement>(null);
+  const clashRef = useRef<HTMLDivElement>(null);
+  useAccessKeys(toolbarRef, { enabled: !leaving && clash === null });
+  useAccessKeys(leaveRef, { enabled: leaving });
+  useAccessKeys(clashRef, { enabled: clash !== null });
 
   useEffect(() => {
     sourceRef.current = source;
@@ -880,7 +893,7 @@ export function EffectEditor({
 
   const codePane = (
     <div className="eff-code" data-testid="code-panel">
-      <div className="eff-code-head">
+      <div className="eff-code-head" ref={toolbarRef}>
         {narrow && (
           <IconButton
             label="Back to the effect"
@@ -897,9 +910,11 @@ export function EffectEditor({
             variant="ghost"
             icon={<ArrowCounterClockwise size={14} />}
             disabled={!dirty || saving}
+            data-access-key="r"
+            aria-keyshortcuts="Alt+R"
             onClick={revert}
           >
-            Revert
+            {alt ? <Mnemonic text="Revert" letter="r" /> : "Revert"}
           </Button>
           {narrow && (
             // The Save reachable while the code layer covers the actions behind it.
@@ -908,9 +923,11 @@ export function EffectEditor({
               variant={leaving || running ? "default" : "primary"}
               disabled={!canSave}
               title={saveScope}
+              data-access-key="s"
+              aria-keyshortcuts="Alt+S"
               onClick={() => void save()}
             >
-              Save
+              {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
             </Button>
           )}
         </div>
@@ -972,17 +989,26 @@ export function EffectEditor({
   // The prompt sits with the actions, or over the phone's code layer when that is what is open:
   // a Back while the code layer is up must not ask a question behind it.
   const leavePrompt = (
-    <div className="eff-leave" role="alertdialog" aria-label="Unsaved changes">
+    <div className="eff-leave" role="alertdialog" aria-label="Unsaved changes" ref={leaveRef}>
       <span>Save your changes before leaving?</span>
       <div className={`row-wrap ${styles.leaveActions}`}>
-        <Button size="sm" variant="primary" busy={saving} onClick={() => void save()}>
-          Save
+        <Button
+          size="sm"
+          variant="primary"
+          busy={saving}
+          data-access-key="s"
+          aria-keyshortcuts="Alt+S"
+          onClick={() => void save()}
+        >
+          {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
         </Button>
         <Button
           size="sm"
           variant="danger"
           className={styles.discardKey}
           disabled={saving}
+          data-access-key="d"
+          aria-keyshortcuts="Alt+D"
           onClick={() => {
             // The draft is given up with the editor: no copy stays behind to offer back.
             removeLocal(draftKey);
@@ -992,18 +1018,20 @@ export function EffectEditor({
             onClose();
           }}
         >
-          Discard
+          {alt ? <Mnemonic text="Discard" letter="d" /> : "Discard"}
         </Button>
         <Button
           size="sm"
           variant="ghost"
+          data-access-key="k"
+          aria-keyshortcuts="Alt+K"
           onClick={() => {
             setLeaving(false);
             backAsked.current = false;
             cancelNavigation();
           }}
         >
-          Keep editing
+          {alt ? <Mnemonic text="Keep editing" letter="k" /> : "Keep editing"}
         </Button>
       </div>
     </div>
@@ -1243,7 +1271,7 @@ export function EffectEditor({
               <ErrorState compact error={saveError} />
             )}
             {clash && (
-              <div className="import-note" data-tone="ask" role="alert">
+              <div className="import-note" data-tone="ask" role="alert" ref={clashRef}>
                 <span>
                   <span className="eff-clash-tag">file exists</span> Replace <span className="fig">{clash}</span>?
                 </span>
@@ -1258,11 +1286,24 @@ export function EffectEditor({
                   onEscape={() => setClash(null)}
                 />
                 <div className="row-wrap">
-                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true, clashPlay.current, clashFileName)}>
-                    Replace
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    busy={saving}
+                    data-access-key="r"
+                    aria-keyshortcuts="Alt+R"
+                    onClick={() => void save(true, clashPlay.current, clashFileName)}
+                  >
+                    {alt ? <Mnemonic text="Replace" letter="r" /> : "Replace"}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setClash(null)}>
-                    Cancel
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-access-key="c"
+                    aria-keyshortcuts="Alt+C"
+                    onClick={() => setClash(null)}
+                  >
+                    {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
                   </Button>
                 </div>
               </div>
