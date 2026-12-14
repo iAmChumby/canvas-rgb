@@ -45,7 +45,7 @@ pub fn refuse() {
     unsafe {
         MessageBoxW(
             None,
-            w!("canvas-rgb must not run elevated. Start it as your normal user; the fan service runs the privileged part."),
+            w!("canvas-rgb can't start as an administrator. Close this and open canvas-rgb normally, without Run as administrator."),
             w!("canvas-rgb"),
             MB_OK | MB_ICONERROR,
         );
