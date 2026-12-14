@@ -9,6 +9,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Fixed
 
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
+- Effect code editor: Save keeps the values set in the Properties panel as the effect's starting values. (#720)
+- Effect code editor: Save now says it plays the effect on every group of the scene, and Save without playing writes the file and leaves the lights as they are. (#720)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
 
 ## [0.21.3] - 2026-12-13
