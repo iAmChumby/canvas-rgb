@@ -1689,7 +1689,13 @@ function displayShown(s: DemoState, config: DisplayConfig): DisplayValue {
   const { value, rpm } = displayReads(s, config);
   const unit: DisplayUnit = config.unit;
   let out = value;
-  if (out !== null && unit === "fahrenheit") out = out * 9 / 5 + 32;
+  // Only a sensor temperature is converted, as the daemon converts it: a fan speed is a count,
+  // and a fixed or externally set number is shown as given.
+  const fromSensor =
+    config.source.kind === "cpu_temp" ||
+    config.source.kind === "gpu_temp" ||
+    config.source.kind === "board_temp";
+  if (out !== null && fromSensor && unit === "fahrenheit") out = out * 9 / 5 + 32;
   if (out !== null) {
     const scale = rpm ? 1 : 10 ** config.decimals;
     out = Math.round(out * scale) / scale;
