@@ -9,6 +9,7 @@ import { useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObje
 import { DotsSixVertical, X } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { Mnemonic } from "@/components/Mnemonic";
 import { NameField } from "@/components/NameField";
 import { OptionRow } from "@/components/OptionRow";
 import { Popover } from "@/components/Popover";
@@ -23,22 +24,6 @@ import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import type { DragState } from "@/lib/dragSession";
 import { ErrorState } from "@/components/ErrorState";
-
-/**
- * A label's access-key letter, underlined while Alt is held (#723, AK-25). The letter is the
- * one the control's `accessKey` names; without Alt the label is plain.
- */
-function Mnemonic({ text, letter }: { text: string; letter: string }) {
-  const at = text.toLowerCase().indexOf(letter.toLowerCase());
-  if (at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <u>{text[at]}</u>
-      {text.slice(at + 1)}
-    </>
-  );
-}
 
 export function NameStackDialog({
   nameDraft,

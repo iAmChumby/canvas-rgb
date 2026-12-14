@@ -3,7 +3,7 @@
 // jsdom does no layout, so the order is read from the footer's buttons, the way the screen
 // reader and the Tab key meet them; the focus assertion is the opening focus.
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef, useEffect, type ReactNode, type RefObject } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LeavePrompt } from "@/components/LeavePrompt";
@@ -81,5 +81,25 @@ describe("the unsaved-changes prompt", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onDiscard).toHaveBeenCalledTimes(1);
     expect(onKeepEditing).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The access keys (#723, AK-25): S saves, D discards, K keeps editing, and the letters are
+// underlined only while Alt is held.
+describe("the unsaved-changes prompt's access keys", () => {
+  it("Alt+D activates Discard", () => {
+    const { onDiscard } = open();
+    fireEvent.keyDown(window, { key: "Alt" });
+    fireEvent.keyDown(window, { key: "d", altKey: true });
+    expect(onDiscard).toHaveBeenCalledTimes(1);
+  });
+
+  it("underlines S, D and K only while Alt is held", () => {
+    const { dialog } = open();
+    expect(dialog.querySelectorAll("u")).toHaveLength(0);
+    fireEvent.keyDown(window, { key: "Alt" });
+    expect([...dialog.querySelectorAll("u")].map((letter) => letter.textContent)).toEqual(["S", "D", "K"]);
+    fireEvent.keyUp(window, { key: "Alt" });
+    expect(dialog.querySelectorAll("u")).toHaveLength(0);
   });
 });

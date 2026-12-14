@@ -100,6 +100,16 @@ describe("the effect editor", () => {
     expect(screen.queryByTestId("effect-editor")).toBeNull();
   });
 
+  it("Alt+D discards from the unsaved prompt (#723)", async () => {
+    await mount();
+    await replaceSource(`${await source()}\n<!-- an edit that was not saved -->\n`);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    fireEvent.keyDown(window, { key: "Alt" });
+    fireEvent.keyDown(window, { key: "d", altKey: true });
+    expect(screen.queryByTestId("effect-editor")).toBeNull();
+  });
+
   it("marks the daemon's error line in the gutter and its list", async () => {
     await mount();
     // The demo's source-error throws inside the draw callback; the preview answers with the
