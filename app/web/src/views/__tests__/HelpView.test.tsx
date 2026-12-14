@@ -3,10 +3,12 @@ import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openExternal } from "@/lib/host";
+import { ApiFailure } from "@/lib/errors";
 import { NAV } from "@/shell/Rail";
 import { HelpView } from "@/views/HelpView";
 import { patchSnap } from "@/lib/store";
 import type { About } from "@/proto/About";
+import type { Status } from "@/proto/Status";
 import type { AboutReport } from "@/proto/AboutReport";
 import type { UpdateState } from "@/proto/UpdateState";
 
@@ -40,7 +42,7 @@ const writeText = vi.fn(async (text: string) => {
 });
 
 const { api } = vi.hoisted(() => ({
-  api: { about: vi.fn(), aboutReport: vi.fn() },
+  api: { about: vi.fn(), aboutReport: vi.fn(), setSafeStart: vi.fn() },
 }));
 
 vi.mock("@/lib/endpoints", () => ({ api }));
@@ -81,7 +83,8 @@ beforeEach(() => {
   vi.mocked(openExternal).mockClear();
   api.about.mockReset().mockResolvedValue(about);
   api.aboutReport.mockReset().mockResolvedValue(report);
-  patchSnap({ update: null });
+  api.setSafeStart.mockReset().mockResolvedValue({ mode: "safe", restarting: true });
+  patchSnap({ update: null, status: null });
   Object.defineProperty(navigator, "clipboard", {
     value: { writeText },
     configurable: true,
@@ -179,7 +182,7 @@ describe("the Help & About page", () => {
   it("opens external keys through the host control layer", async () => {
     render(<HelpView />);
     await screen.findByTestId("receipt-text");
-    fireEvent.click(screen.getByRole("link", { name: /^Docs/ }));
+    fireEvent.click(screen.getByRole("link", { name: /^Developer docs/ }));
     await waitFor(() =>
       expect(openExternal).toHaveBeenCalledWith("https://iamchumby.github.io/canvas-rgb/docs/"),
     );
@@ -195,7 +198,8 @@ describe("the Help & About page", () => {
     expect(head?.querySelector(".receipt")).toBeNull();
     const notes = screen.getByRole("link", { name: "Release notes for this version" });
     expect(notes.className).toContain("btn");
-    expect(notes.querySelector("svg")).not.toBeNull();
+    // An in-app route wears no external-link arrow (UN6).
+    expect(notes.querySelector("svg")).toBeNull();
   });
 
   it("shows plain words for the last run", async () => {
@@ -205,7 +209,58 @@ describe("the Help & About page", () => {
     cleanup();
     api.about.mockResolvedValueOnce({ ...about, last_exit: "unclean" });
     render(<HelpView />);
-    await screen.findByText("crashed");
+    await screen.findByText("closed unexpectedly");
+  });
+
+  it("keeps the restart key busy until the mode changes, not just the request", async () => {
+    patchSnap({ status: { safe_start: { active: false } } as Status });
+    render(<HelpView />);
+    await screen.findByTestId("receipt-text");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /safe start/i }));
+    });
+    const key = screen.getByRole("button", { name: /safe start/i });
+    expect(key.getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByText("Restarting in safe start…")).toBeTruthy();
+  });
+
+  it("keeps a failed safe-start request in plain words, never the route", async () => {
+    api.setSafeStart.mockRejectedValueOnce(new ApiFailure(404, "no_route", "no route PUT /api/v1/safe-start"));
+    render(<HelpView />);
+    await screen.findByTestId("receipt-text");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /safe start/i }));
+    });
+    expect(screen.getByText("Safe start could not be started.")).toBeTruthy();
+    expect(screen.queryByText(/PUT \/api\/v1/)).toBeNull();
+  });
+
+  it("drops the header skeleton once the report has failed", async () => {
+    api.about.mockRejectedValueOnce(new Error("down"));
+    api.aboutReport.mockRejectedValueOnce(new Error("down"));
+    render(<HelpView />);
+    await screen.findByText("Identity and the system report could not be read.");
+    const head = document.querySelector(".help-report-head");
+    expect(head?.querySelector(".help-count")).toBeNull();
+    expect(head?.querySelector(".inline-skel")).toBeNull();
+  });
+
+  it("names the real read error instead of blaming canvas-rgb when it is connected", async () => {
+    patchSnap({ status: { safe_start: { active: false } } as Status });
+    api.about.mockRejectedValueOnce(new Error("the request was refused"));
+    api.aboutReport.mockRejectedValueOnce(new Error("the request was refused"));
+    render(<HelpView />);
+    await screen.findByText("Identity and the system report could not be read.");
+    expect(screen.getAllByText("the request was refused").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Try again, or copy the error for a report.").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Check that canvas-rgb is running, then try again.")).toBeNull();
+  });
+
+  it("calls the local program one thing: the service", async () => {
+    api.about.mockResolvedValueOnce({ ...about, service_version: null });
+    render(<HelpView />);
+    await screen.findByText("not collected: the service has not answered");
+    expect(screen.queryByText(/fan service/)).toBeNull();
   });
 
   it("replaces skeletons with an error and a Try again key when the fetch fails", async () => {
