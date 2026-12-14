@@ -6,6 +6,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Added
+
+- Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
+
 ### Changed
 
 - Help & About names the local program "the service" everywhere, says which layer a last run failed in, and gives the in-app release notes no external-link arrow. (#730 #746)
@@ -13,12 +17,6 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Try again in "Why isn't my device here?" re-reads from the background service, is busy while it does, and shows when it last checked. (#739)
 - Outside the tray, the logs key keeps its name "Open logs folder" with "Tray app only" beside it, and tray-only notes are no longer styled as errors. (#733 #735)
 - The Docs key on Help & About is now "Developer docs", because the docs site is developer material. (#748)
-### Added
-
-- Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
-
-### Changed
-
 - Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
 
 ### Fixed
