@@ -6,7 +6,7 @@ import { refreshAll } from "@/lib/store";
 import { editorSource } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
 
-// New effect: the menu's three first-level choices, and the code path behind "Code" (D2.3)
+// New effect: the menu's three first-level choices, and the code path behind "HTML effect" (D2.3)
 // against the demo backend. `?state=html,stock` puts the sample user effect and the two stock
 // HTML effects in the library, so both starting points are real files.
 
@@ -73,20 +73,20 @@ const menu = async () => {
   return screen.findByRole("dialog", { name: "New effect" });
 };
 
-/** The code path: New effect, then Code. */
+/** The HTML effect path: New effect, then HTML effect. */
 const newEffect = async () => {
   const open = await menu();
-  fireEvent.click(within(open).getByRole("button", { name: "Code" }));
+  fireEvent.click(within(open).getByRole("button", { name: "HTML effect" }));
   return screen.findByTestId("new-effect");
 };
 
 describe("a new effect", () => {
-  it("New effect opens a menu with Stack, Pattern and Code", async () => {
+  it("New effect opens a menu with Stack, Pattern and HTML effect", async () => {
     await mount();
     const open = await menu();
     expect(within(open).getByRole("button", { name: "Stack" })).toBeTruthy();
     expect(within(open).getByRole("button", { name: "Pattern" })).toBeTruthy();
-    expect(within(open).getByRole("button", { name: "Code" })).toBeTruthy();
+    expect(within(open).getByRole("button", { name: "HTML effect" })).toBeTruthy();
     // Nothing else is a first-level choice.
     expect(within(open).getAllByRole("button")).toHaveLength(3);
 
@@ -96,13 +96,13 @@ describe("a new effect", () => {
     setState("html,stock");
   });
 
-  it("Code still opens the chooser with copy and blank", async () => {
+  it("HTML effect still opens the chooser with copy and blank", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "New effect" }));
     const open = await screen.findByRole("dialog", { name: "New effect" });
-    fireEvent.click(within(open).getByRole("button", { name: "Code" }));
+    fireEvent.click(within(open).getByRole("button", { name: "HTML effect" }));
     const chooser = await screen.findByTestId("new-effect");
-    expect(within(chooser).getByRole("heading", { name: "New from code" })).toBeTruthy();
+    expect(within(chooser).getByRole("heading", { name: "New HTML effect" })).toBeTruthy();
     expect(chooser.textContent).toContain("Ink Drop");
     expect(screen.getByRole("button", { name: "Blank effect" })).toBeTruthy();
     // The path says one thing once: no second explanation of what it is.

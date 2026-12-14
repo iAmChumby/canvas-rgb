@@ -60,7 +60,7 @@ export function NewEffectMenu({
       <div className={s.menu}>
         {key("Stack", "Effects layered and blended", StackSimple, onStack)}
         {key("Pattern", "A colour for every LED of one device", CirclesFour, onPattern)}
-        {key("Code", "An HTML effect you write", Code, onCode)}
+        {key("HTML effect", "Write your own", Code, onCode)}
       </div>
     </Popover>
   );

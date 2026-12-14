@@ -151,7 +151,7 @@ describe("saving an effect from the code editor", () => {
     await screen.findByRole("button", { name: "Open Solid" });
     fireEvent.click(screen.getByRole("button", { name: "New effect" }));
     const menu = await screen.findByRole("dialog", { name: "New effect" });
-    fireEvent.click(within(menu).getByRole("button", { name: "Code" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "HTML effect" }));
     await screen.findByTestId("new-effect");
     fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
     await screen.findByTestId("effect-code");
