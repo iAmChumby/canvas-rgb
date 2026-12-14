@@ -133,6 +133,16 @@ describe("the stack builder after the audit (B14)", () => {
     expect(screen.queryByText(/Layer Heat deleted/)).toBeNull();
   });
 
+  it("names the layer deleted from the Inspector's trash key too", async () => {
+    await openBuilder();
+    const before = layerRows();
+    fireEvent.click(screen.getByText("Heat"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Heat" }));
+    await waitFor(() => expect(layerRows()).toBe(before - 1));
+    expect(await screen.findByText(/Layer Heat deleted/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo delete Heat" })).toBeTruthy();
+  });
+
   it("keeps one Save on the screen while a draft runs", async () => {
     await openBuilder();
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));

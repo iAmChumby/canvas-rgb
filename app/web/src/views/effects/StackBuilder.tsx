@@ -642,6 +642,7 @@ export function StackBuilder({
               devices={devices}
               maskProblem={maskProblem}
               edits={edits}
+              onDeleteLayer={deleteLayer}
               mask={mask}
               presets={presets}
               load={load}
