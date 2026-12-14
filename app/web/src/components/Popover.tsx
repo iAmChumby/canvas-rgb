@@ -1,7 +1,17 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
+import { focusablesIn, useFocusTrap } from "@/components/useFocusTrap";
 import { motionOffNow, readCssMs } from "@/lib/motion";
 
 /** The space between the control and the panel, in css pixels. */
@@ -224,12 +234,13 @@ export function Popover({
     };
   }, [open, anchor, keepClearOfAnchor, align]);
 
-  // Escape closes it, and so does a click anywhere else.
+  // Escape closes it and hands focus back to the anchor, and Tab stays inside it: the one trap
+  // every dialog uses (#722). A click anywhere else closes it too.
+  // It listens in the bubble phase, as the popover always did: a control inside it that reads the
+  // key first (the colour picker marks an Escape as a back-out, #719) still sees it.
+  useFocusTrap({ panelRef, onEscape: onClose, enabled: open && !closing, capture: false });
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (!t) return;
@@ -237,13 +248,35 @@ export function Popover({
       if (anchor.current?.contains(t)) return;
       onClose();
     };
-    document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onDown);
     return () => {
-      document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onDown);
     };
   }, [open, onClose, anchor]);
+
+  // The arrow keys walk the panel's items (#722): a menu opened from the keyboard is used from
+  // the keyboard. A control that used the key itself (a listbox with its own active option, a
+  // text field moving its caret) keeps it.
+  const onPanelKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+    const items = focusablesIn(panelRef.current);
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next =
+      event.key === "Home"
+        ? items[0]
+        : event.key === "End"
+          ? items[items.length - 1]
+          : at === -1
+            ? (event.key === "ArrowDown" ? items[0] : items[items.length - 1])
+            : items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  };
 
   if (!rendered || typeof document === "undefined") return null;
   return createPortal(
@@ -253,6 +286,8 @@ export function Popover({
       className={className ? `popover ${className}` : "popover"}
       role="dialog"
       aria-label={label}
+      tabIndex={-1}
+      onKeyDown={onPanelKey}
       // While closing the panel cannot act: it is inert (out of the tab order
       // and unfocusable) and hidden from assistive tech; the trigger's own
       // expanded state already says it is closed.

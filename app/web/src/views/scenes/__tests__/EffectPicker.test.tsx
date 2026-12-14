@@ -290,6 +290,21 @@ describe("the effect picker", () => {
     expect(lastPlays()).toEqual({ type: "effect", effect: "fire" });
   });
 
+  it("moving the focus down the list writes nothing until the preview is asked for (#723)", async () => {
+    render(<Harness />);
+    const fire = await screen.findByRole("button", { name: /^Fire/ });
+    // Tab lands on a row: that is looking, not choosing, and it must not touch the lights.
+    fireEvent.focus(fire);
+    expect(api.scenes.put).not.toHaveBeenCalled();
+    // The owner asks the keyboard to preview as it moves: now a focus change is a preview.
+    fireEvent.click(screen.getByRole("button", { name: "Preview as I move" }));
+    fireEvent.focus(fire);
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "fire" }));
+    // Asking again puts the group's own effect back: the preview was never a change.
+    fireEvent.click(screen.getByRole("button", { name: "Preview as I move" }));
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "aurora" }));
+  });
+
   it("a preview that lands after the picker closed writes nothing", async () => {
     // The effect's detail is on its way; the picker closes before it comes back.
     let answerDetail: (detail: EffectDetail) => void = () => undefined;

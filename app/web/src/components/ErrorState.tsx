@@ -65,7 +65,7 @@ export function ErrorState({
   onOpenLogs?: () => void;
   onSaveDiagnostics?: () => void;
   onReport?: () => void;
-  /** False outside the tray: the key says "Tray app only" and is disabled. */
+  /** False outside the tray: the logs key stays "Open logs folder", disabled, with "Tray app only" beside it. */
   logsEnabled?: boolean;
   /** The retry key's words, when the retry is a different step ("Start again"). */
   retryLabel?: string;
@@ -183,7 +183,14 @@ export function ErrorState({
         <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={() => void copy()}>
           {copied ? "Copied" : "Copy error"}
         </Button>
-        <KeyRow icon={FolderOpen} label={logs ? "Open logs folder" : "Tray app only"} onClick={openLogs} disabled={!logs} />
+        <KeyRow
+          icon={FolderOpen}
+          label="Open logs folder"
+          onClick={openLogs}
+          disabled={!logs}
+          title={logs ? undefined : "Tray app only"}
+        />
+        {!logs ? <span className={s.trayOnly}>Tray app only</span> : null}
         {onSaveDiagnostics ? (
           <KeyRow icon={FolderOpen} label="Save diagnostics" onClick={onSaveDiagnostics} />
         ) : null}
