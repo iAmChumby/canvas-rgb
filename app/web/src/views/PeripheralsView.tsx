@@ -62,6 +62,7 @@ import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/P
 import { Tooltip } from "@/components/Tooltip";
 import { ErrorState } from "@/components/ErrorState";
 import w from "@/views/PeripheralsView.module.css";
+import { useRovingList } from "@/lib/useRovingList";
 
 /** The icon each kind of peripheral wears. */
 const KIND_GLYPH = {
@@ -634,6 +635,20 @@ export function PeripheralsView() {
   };
 
   const rows = list ?? [];
+  /**
+   * The device keys are one Tab stop (#723): Tab enters the row of keys once, the arrows
+   * move between them, and moving writes nothing: no device is picked until a key is
+   * pressed. On a wide page the keys stand in a column and on a phone in a row, so the
+   * grid axis follows the layout as it is drawn.
+   */
+  const deviceKeysRef = useRef<HTMLDivElement | null>(null);
+  const selectedKeyAt = rows.findIndex((r) => r.id === selectedId);
+  const deviceKeys = useRovingList({
+    container: deviceKeysRef,
+    count: rows.length,
+    axis: "grid",
+    active: selectedKeyAt < 0 ? 0 : selectedKeyAt,
+  });
   const noun = nounOf(rows.find((r) => r.id === selectedId)?.kind ?? "mouse");
   // The detail pane is one frame in every state: the placeholder, the error and the empty state
   // are as tall as the panels they stand for, and a device read before keeps its values on
@@ -735,7 +750,7 @@ export function PeripheralsView() {
       </PageActions>
 
       {/* The device column becomes a row of keys: one click, as now. */}
-      <div className="rd-peri-keys">
+      <div className="rd-peri-keys" ref={deviceKeysRef} onKeyDown={deviceKeys.onKeyDown}>
         <LoadFrame
           className="load-col"
           state={listState}
@@ -765,6 +780,7 @@ export function PeripheralsView() {
                 // `tab-key` is the shared type of the app's tabs (#373): the device key is set
                 // like every other tab, and this page sets only its box.
                 className="peripheral-row rd-devkey tab-key"
+                data-roving-item=""
                 data-on={p.id === selectedId ? "true" : "false"}
                 aria-current={p.id === selectedId ? "true" : undefined}
                 onClick={() => {
@@ -1281,6 +1297,18 @@ function ControllerPanel({
   // goes away. The device on the page says which pad to read when several are connected.
   const pad = usePadInput({ match: devicePadMatch(detail.info) });
   const planRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * The keys on the plan are one Tab stop (#723): Tab enters the plan once, the arrows
+   * move between its keys, and moving focus maps nothing. Enter and Space on a key keep
+   * their job of picking it. The stop starts at the first key; the hook follows the
+   * focus from there, as a click on a key sets it too.
+   */
+  const planKeys = useRovingList({
+    container: planRef,
+    count: planButtons.length,
+    axis: "grid",
+    item: "[data-pad-key]",
+  });
   const mapRef = useRef<HTMLDivElement | null>(null);
   // What each row does, in the words the schema uses. The painter needs it: a button that is
   // mapped to another button lights when that one is held.
@@ -1389,7 +1417,7 @@ function ControllerPanel({
         </span>
       </div>
       <div className="pad-grid">
-        <div className="pad-plan-wrap" ref={planRef}>
+        <div className="pad-plan-wrap" ref={planRef} onKeyDown={planKeys.onKeyDown}>
           <ControllerOutline buttons={planButtons} selected={picked} onPick={pick} />
         </div>
         <div className="pad-map" ref={mapRef}>
