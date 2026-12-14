@@ -65,6 +65,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Effect keys show a caret, and device names are set in the body face. (#746, #749)
 
 ### Fixed
+- Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)
+- Effects: when an effect's file cannot be read, the message says why (another program may be using it, or the app may not be allowed to open it) and what to do. (#730)
 
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
 - The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
