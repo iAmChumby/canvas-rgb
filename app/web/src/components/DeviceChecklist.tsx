@@ -74,6 +74,14 @@ export function DeviceChecklist() {
   };
   const run = useCallback(() => setSeen(snapshot()), []);
 
+  // A link from another page ("Open the checklist" on Devices) lands on this panel by its hash.
+  // The page is drawn by the time this runs, so the scroll is done here rather than by the
+  // browser, which would have looked for the element before it existed.
+  useEffect(() => {
+    if (window.location.hash !== "#checklist") return;
+    document.getElementById("checklist")?.scrollIntoView({ block: "start" });
+  }, []);
+
   const rows: Row[] = [];
   const openrgb = status?.openrgb ?? null;
   const openRgbFault = status?.faults?.find((f) => f.kind === "open_rgb_down") ?? null;
@@ -190,7 +198,7 @@ export function DeviceChecklist() {
   });
 
   return (
-    <Panel title="Why isn't my device here?" className="help-checklist">
+    <Panel id="checklist" title="Why isn't my device here?" className="help-checklist">
       <ol className="help-check">
         {rows.map((row) => (
           <li key={row.label} data-verdict={row.verdict}>

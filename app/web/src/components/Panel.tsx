@@ -7,17 +7,20 @@ export function Panel({
   actions,
   children,
   className,
+  id,
   ref,
 }: {
   title?: string;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** An anchor a link from another page can land on. */
+  id?: string;
   /** The panel's own element, for a panel that scrolls and has to be measured. */
   ref?: Ref<HTMLElement>;
 }) {
   return (
-    <section ref={ref} className={className ? `panel ${className}` : "panel"}>
+    <section ref={ref} id={id} className={className ? `panel ${className}` : "panel"}>
       {(title || actions) && (
         <div className="panel-head">
           {title && <h2 className="panel-title">{title}</h2>}

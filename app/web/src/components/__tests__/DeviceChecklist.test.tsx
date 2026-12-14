@@ -88,4 +88,19 @@ describe("the Help checklist opens on the first status answer", () => {
     fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
     expect(fanRow().getAttribute("data-verdict")).toBe("Unknown");
   });
+
+  it("scrolls itself into view when another page's link lands on #checklist", () => {
+    const scroll = vi.fn();
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    window.history.replaceState({}, "", "/help/#checklist");
+    try {
+      patchSnap({ status: statusWithFault(), devices: [], fans: fansWithFault() });
+      render(<DeviceChecklist />);
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = was;
+      window.history.replaceState({}, "", "/help/");
+    }
+  });
 });
