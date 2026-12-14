@@ -177,3 +177,47 @@ describe("a gallery", () => {
     expect(document.activeElement).toBe(key(4));
   });
 });
+
+describe("a list that shrank under the keyboard", () => {
+  // The owner's count can run ahead of the items as rendered (a search narrowed the list, a
+  // stack filled). The stop is clamped to the rendered items when the indices are laid out,
+  // so the list never loses its one Tab stop.
+  function ShrinkingList({ rendered, count, active = 0 }: { rendered: number; count: number; active?: number }) {
+    const ref = useRef<HTMLDivElement | null>(null);
+    const roving = useRovingList({ container: ref, count, active });
+    return (
+      <div ref={ref} onKeyDown={roving.onKeyDown}>
+        {Array.from({ length: rendered }, (_, i) => (
+          <button key={i} type="button" data-roving-item="">
+            {`Key ${i + 1}`}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  it("keeps exactly one stop on a rendered item when the named count runs past the list", () => {
+    render(<ShrinkingList rendered={2} count={6} active={5} />);
+    expect(key(1).tabIndex).toBe(-1);
+    expect(key(2).tabIndex).toBe(0);
+  });
+
+  it("keeps exactly one stop when the list shrinks past the item the keyboard was on", () => {
+    const view = render(<ShrinkingList rendered={4} count={4} />);
+    act(() => key(1).focus());
+    fireEvent.keyDown(key(1), { key: "End" });
+    expect(document.activeElement).toBe(key(4));
+    expect(key(4).tabIndex).toBe(0);
+    // The list shrinks to two items while the stop sits on the fourth.
+    view.rerender(<ShrinkingList rendered={2} count={4} />);
+    const stops = screen.getAllByRole("button").filter((el) => el.tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]).toBe(key(2));
+    expect(key(1).tabIndex).toBe(-1);
+  });
+
+  it("needs no stop when nothing renders", () => {
+    render(<ShrinkingList rendered={0} count={4} />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+});
