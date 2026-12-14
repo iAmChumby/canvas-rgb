@@ -112,3 +112,10 @@
 @media (prefers-reduced-motion: reduce) {
   .state * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Why the logs key is off here: a plain fact about where the app runs, not a warning (#735). */
+.trayOnly {
+  align-self: center;
+  color: var(--mute);
+  font-size: var(--t14);
+}
