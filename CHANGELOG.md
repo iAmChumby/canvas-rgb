@@ -9,6 +9,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Added
 
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
+- The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
 
 ### Changed
 
@@ -28,6 +29,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Peripherals: the page says "peripheral" everywhere, and the read switch is called "Reading". (#731)
 - Peripherals: pending edits read as "edits not sent", so "Change" means only the write permission. (#731)
 - Peripherals: after Apply, a line at the device head says the settings were written, until the next read. (#736)
+- Trying an effect on the lights now says so, instead of calling it a draft. (#731)
+- The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
 
@@ -76,6 +79,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The unsaved-changes prompt reads Save, Discard, Keep editing left to right, and the keyboard still opens on Keep editing. (#749)
 - Displays: Stop now says it forgets the saved setup and asks before it does. (#737)
 - Displays: an empty list says no display was found and offers "Check again". (#747)
+- The busy note under the preview no longer talks about a "daemon". (#730)
+- The banner while an effect is on the lights no longer shows a second Save. (#756)
+- Discard in the unsaved-changes prompt stands apart from Save. (#757)
+- The preview status is announced to screen readers. (#729)
+- The code editor remembers whether you last showed or hid the code, at each window size. (#748)
 - The pattern editor's LEDs can be painted from the keyboard: the arrow keys choose an LED and Space paints it. (#724)
 - Gradient stop handles take an easier press without growing on the device. (#725)
 - Holds and fades read as a number and its unit ("500 ms"), like the fields beside them. (#732)

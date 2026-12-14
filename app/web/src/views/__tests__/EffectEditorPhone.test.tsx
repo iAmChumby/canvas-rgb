@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { refreshAll } from "@/lib/store";
 import { editorContent } from "@/test/editor";
@@ -41,6 +41,10 @@ beforeAll(() => {
 });
 
 afterEach(cleanup);
+beforeEach(() => {
+  // The remembered code-pane choice belongs to one open, not to the next test.
+  window.localStorage.clear();
+});
 
 const setState = (tokens: string) =>
   window.history.replaceState({}, "", `/effects/?state=${tokens}`);
@@ -80,7 +84,7 @@ describe("the editor at 390 px", () => {
     // the sheet's Back, so there is no separate Done to crowd the row.
     expect(screen.getByTestId("effect-editor")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try on the lights" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   });
 
   it("drops a failed source read when the sheet's Back leaves it", async () => {
@@ -97,17 +101,18 @@ describe("the editor at 390 px", () => {
     setState("html");
   });
 
-  it("keeps the layer's Save plain while the draft banner shows its own", async () => {
+  it("keeps one Save reachable while the draft banner shows the status", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
+    await screen.findByText("Trying it on the lights.");
     fireEvent.click(screen.getByRole("button", { name: "Show code" }));
     const layer = await screen.findByRole("dialog", { name: "The effect's code" });
     const save = within(layer).getByRole("button", { name: "Save" });
     expect(save.className).not.toContain("btn-primary");
-    // The banner's Save is the one primary on the screen.
-    const banner = screen.getByText("Draft on the lights.").closest(".eff-draft") as HTMLElement;
-    expect((within(banner).getByRole("button", { name: "Save" }) as HTMLElement).className).toContain("btn-primary");
+    // The banner carries the status and Stop only: it never offers a second Save.
+    const banner = screen.getByText("Trying it on the lights.").closest(".eff-draft") as HTMLElement;
+    expect(within(banner).queryByRole("button", { name: "Save" })).toBeNull();
+    expect(within(banner).getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
   it("asks inside the code layer when Back is pressed there", async () => {
