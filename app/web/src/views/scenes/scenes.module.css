@@ -837,10 +837,15 @@
 
 .sheetFader {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--s3);
   margin-bottom: var(--s4);
+}
+
+.sheetFaderLabel {
+  color: var(--dim);
+  font-size: var(--t14);
 }
 
 .sheetPct {

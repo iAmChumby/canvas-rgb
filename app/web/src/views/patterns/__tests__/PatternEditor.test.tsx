@@ -147,11 +147,11 @@ describe("the pattern editor", () => {
     fireEvent.pointerUp(canvas, { pointerId: 1 });
     await frames();
 
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Redo/ }));
     await frames();
     expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([0, 1, 2]);
   });
