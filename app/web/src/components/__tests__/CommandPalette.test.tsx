@@ -226,10 +226,15 @@ describe("the command palette", () => {
     fireEvent.change(field, { target: { value: "zzzz" } });
 
     // The empty line is not a child of the listbox (only options are there); it is its own status.
-    expect(within(list).queryByText("Nothing matches that.")).toBeNull();
-    expect(screen.getByText("Nothing matches that.")).toBeTruthy();
+    // It repeats the search and offers the step back (#747).
+    expect(within(list).queryByText(/Nothing matches/)).toBeNull();
+    expect(screen.getByText(/Nothing matches “zzzz”\. Try another word\./)).toBeTruthy();
     // The popup says it is closed while there is nothing in it.
     expect(field.getAttribute("aria-expanded")).toBe("false");
+    // Clear search brings the full list back in one step (#747).
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getAllByRole("option")).toHaveLength(4);
+    expect(field.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("gives every row a unique id even when two command ids sanitise to the same string", () => {

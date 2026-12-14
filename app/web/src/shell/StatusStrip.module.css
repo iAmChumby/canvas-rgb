@@ -1,0 +1,16 @@
+/* The status details panel (#741 follow-up): the value column takes its share of the
+   panel instead of a fixed 116px, so a whole phrase like "12 connected of 13" is drawn
+   on one line at every width. The panel has one fixed width, so the columns stay put
+   while figures change. */
+
+/* The panel keeps its global class and width; this only re-proportions its list. */
+.panel :global(.strip-details-list) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+}
+
+/* A value that still does not fit wraps as a whole phrase instead of being cut off:
+   the counter's own nowrap (motion.css, for any parent of .value-tween) gives way here,
+   while each number itself stays together. */
+.panel :global(.strip-details-list) dd {
+  white-space: normal;
+}

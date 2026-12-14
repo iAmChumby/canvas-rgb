@@ -29,11 +29,13 @@ export interface Problem {
   key?: string;
   /** True when this note was hidden by the owner. */
   dismissed?: boolean;
+  /** True when this entry counts devices that are not connected (#741). */
+  devices?: boolean;
 }
 
 /** One link between the app and something else, and what it is doing. */
 export interface Link {
-  /** The link's own name: "OpenRGB", "Fan service", "The daemon". */
+  /** The link's own name: "OpenRGB", "Fan service", "Background service". */
   name: string;
   /** Its state, in the daemon's own words. */
   state: string;
@@ -64,7 +66,7 @@ export function links(status: Status | null, fault: DaemonFault | null): Link[] 
         : "connecting";
   return [
     {
-      name: "The daemon",
+      name: "Background service",
       state: daemon,
       tone: linkTone(daemon),
     },
@@ -112,11 +114,11 @@ export function problems(
     return out;
   }
   if (fault === "down" && !status) {
-    out.push({ tone: "down", text: "Daemon offline", short: "Daemon" });
+    out.push({ tone: "down", text: "Background service not running", short: "Background service" });
     return out;
   }
   if (!status) {
-    out.push({ tone: "work", text: "Daemon connecting", short: "Daemon" });
+    out.push({ tone: "work", text: "Background service starting", short: "Background service" });
     return out;
   }
   // #577: safe start is first: it changes what the app is doing to every light and fan.
@@ -140,6 +142,17 @@ export function problems(
     out.push({ tone: "down", text: "OpenRGB down", short: "OpenRGB" });
   }
   if (status.service === "down") out.push({ tone: "down", text: "Fan control off", short: "Fans" });
+  // #741: a device the daemon knows about but is not connected is a fault of this screen,
+  // not only of the Devices page's own count. A total of none (an older daemon) says nothing.
+  const away = (status.devices_total ?? 0) - (status.devices_connected ?? 0);
+  if (away > 0) {
+    out.push({
+      tone: "warn",
+      text: away === 1 ? "1 device not connected" : `${away} devices not connected`,
+      short: away === 1 ? "1 device away" : `${away} devices away`,
+      devices: true,
+    });
+  }
   if (scenes.dark > 0) {
     // A group whose effect cannot run is dark: the lights it holds sit unlit, so it is said in words.
     out.push({

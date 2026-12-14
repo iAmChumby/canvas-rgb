@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { getSnap, refreshAll } from "@/lib/store";
@@ -42,6 +42,10 @@ beforeAll(() => {
 });
 
 afterEach(cleanup);
+beforeEach(() => {
+  // The kept draft and the code-pane choice belong to one open, not to the next test.
+  window.localStorage.clear();
+});
 
 type DraftCall = { method: string; at: number; props?: Record<string, { type: string; value: unknown }> };
 
@@ -71,7 +75,7 @@ async function beatGaps(): Promise<number[]> {
   await openEditor();
   draftCalls().length = 0;
   fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-  await screen.findByText("Draft on the lights.");
+  await screen.findByText("Trying it on the lights.");
   await waitFor(() => expect(draftCalls().filter((c) => c.method === "PUT").length).toBeGreaterThanOrEqual(3), {
     timeout: 4000,
   });
@@ -118,7 +122,7 @@ describe("the draft on the lights", () => {
     await openEditor();
     draftCalls().length = 0;
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    expect(await screen.findByText("Draft on the lights.")).toBeTruthy();
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
     // The first PUT started it; the beats follow every 300 ms.
     await waitFor(() => expect(draftCalls().filter((c) => c.method === "PUT").length).toBeGreaterThanOrEqual(3), {
       timeout: 3000,
@@ -133,7 +137,7 @@ describe("the draft on the lights", () => {
     const view = await openEditor();
     draftCalls().length = 0;
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
+    await screen.findByText("Trying it on the lights.");
     // The page goes away (a route change, a close): only the editor's own cleanup can stop it.
     view.unmount();
     await waitFor(() => expect(draftCalls().some((c) => c.method === "DELETE")).toBe(true), { timeout: 3000 });
@@ -166,7 +170,7 @@ describe("the draft on the lights", () => {
     await openEditor();
     const before = getSnap().status?.active_effects?.[0];
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
+    await screen.findByText("Trying it on the lights.");
     draftCalls().length = 0;
     const patches = ((globalThis as { __patches?: unknown[] }).__patches ??= []);
     patches.length = 0;
@@ -188,7 +192,7 @@ describe("the draft on the lights", () => {
   it("shows the banner a reload opens with", async () => {
     setState("html,draft-running,fast-draft");
     await openEditor();
-    expect(await screen.findByText("Draft on the lights.")).toBeTruthy();
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
     draftCalls().length = 0;
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(draftCalls().some((c) => c.method === "DELETE")).toBe(true), { timeout: 3000 });
@@ -200,7 +204,7 @@ describe("the draft on the lights", () => {
     const tryButton = screen.getByRole("button", { name: "Try on the lights" });
     fireEvent.click(tryButton);
     fireEvent.click(tryButton);
-    expect(await screen.findByText("Draft on the lights.")).toBeTruthy();
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
     expect(draftCalls().filter((c) => c.method === "PUT").length).toBe(1);
   });
 
@@ -208,9 +212,9 @@ describe("the draft on the lights", () => {
     setState("html,fast-draft,presets,draft-beat-fail");
     await openEditor();
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
+    await screen.findByText("Trying it on the lights.");
     // The next beat is refused: the banner counts what is left of the lease.
-    expect(await screen.findByText(/Draft on the lights, expiring in \d+s\./, {}, { timeout: 3000 })).toBeTruthy();
+    expect(await screen.findByText(/Trying it on the lights, expiring in \d+s\./, {}, { timeout: 3000 })).toBeTruthy();
     // The lease runs out; the daemon puts the previous effect back by itself and the banner goes.
     await waitFor(() => expect(document.querySelector(".eff-draft")).toBeNull(), { timeout: 6000 });
     setState("html,fast-draft,presets");
@@ -220,7 +224,7 @@ describe("the draft on the lights", () => {
     setState("html,fast-draft,presets,draft-stop-fail");
     await openEditor();
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
+    await screen.findByText("Trying it on the lights.");
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(
       await screen.findByText("The previous effect could not be restored.", {}, { timeout: 3000 }),
@@ -237,10 +241,9 @@ describe("the draft on the lights", () => {
     await openEditor();
     await replaceSource(EDITED);
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
+    await screen.findByText("Trying it on the lights.");
     draftCalls().length = 0;
-    const banner = screen.getByText("Draft on the lights.").closest(".eff-draft") as HTMLElement;
-    fireEvent.click(banner.querySelector(".eff-draft-actions button:last-of-type") as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // Saved, but it did not start: the lights go back rather than keeping the draft behind a
     // cleared banner.
     expect(await screen.findByText(/is saved, but it did not start/, {}, { timeout: 4000 })).toBeTruthy();
@@ -258,9 +261,8 @@ describe("the draft on the lights", () => {
     await openEditor("Edited sample");
     await replaceSource(EDITED);
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
-    const banner = screen.getByText("Draft on the lights.").closest(".eff-draft") as HTMLElement;
-    fireEvent.click(banner.querySelector(".eff-draft-actions button:last-of-type") as HTMLElement);
+    await screen.findByText("Trying it on the lights.");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // The save landed, the activate failed, and the Stop that would put the lights back failed
     // too: the editor stays, with the banner asking for the Retry that settles it.
     expect(
@@ -304,12 +306,11 @@ describe("the draft on the lights", () => {
     await openEditor("Edited sample");
     await replaceSource(EDITED);
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    await screen.findByText("Draft on the lights.");
+    await screen.findByText("Trying it on the lights.");
     const imports = ((globalThis as { __imports?: { file_name: string; replace: boolean }[] }).__imports ??= []);
     imports.length = 0;
     // Save from the banner, as the banner offers.
-    const banner = screen.getByText("Draft on the lights.").closest(".eff-draft") as HTMLElement;
-    fireEvent.click(banner.querySelector(".eff-draft-actions button:last-of-type") as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull(), { timeout: 3000 });
     // The library has it, under the title the file declares.
     expect(await screen.findByRole("button", { name: "Open Edited sample" })).toBeTruthy();
