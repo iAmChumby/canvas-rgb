@@ -240,6 +240,13 @@ describe("the scene strip's order", () => {
     );
     expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
     expect(keys[1]!.disabled).toBe(false);
+    // The press is over. Another scene becoming active later (a new scene, another window)
+    // must not bring it back.
+    view.rerender(
+      <SceneStrip scenes={SCENES} active="c" onSet={onSet} onNew={vi.fn()} onReorder={vi.fn()} />,
+    );
+    expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
+    expect(keys[1]!.disabled).toBe(false);
   });
 
   it("a refused switch lets the key go when the page shows the reason (#739)", () => {

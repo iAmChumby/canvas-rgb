@@ -110,6 +110,9 @@ export function SceneStrip({
    * and a request that hangs is ended by the request deadline).
    */
   const [pending, setPending] = useState<{ id: string; failure: unknown } | null>(null);
+  // A press that has landed, or that a new error ended, is over for good: a later change of the
+  // active scene (a new scene, another window) must not bring it back.
+  if (pending !== null && (pending.id === active || pending.failure !== failure)) setPending(null);
   const activeAt = scenes.findIndex((x) => x.id === active);
   /** The pressed key while it is still on its way: the scene is not playing yet, and no new error came. */
   const held = pending !== null && pending.id !== active && pending.failure === failure ? pending.id : null;
