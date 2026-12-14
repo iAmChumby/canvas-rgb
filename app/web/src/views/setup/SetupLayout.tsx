@@ -19,7 +19,7 @@ function SetupSheet({ onClose, onTroubleshoot }: { onClose: () => void; onTroubl
   return (
     <div className={s.sheetRoot}>
       <div className={s.scrim} data-testid="setup-scrim" onClick={onClose} aria-hidden="true" />
-      <section className={s.sheet} role="dialog" aria-label="Setup checklist" ref={panel}>
+      <section className={s.sheet} role="dialog" aria-label="Setup checklist" ref={panel} tabIndex={-1}>
         <IconButton label="Close" icon={<X size={18} />} onClick={onClose} />
         <SetupChecklist onTroubleshoot={onTroubleshoot} onLeave={onClose} />
       </section>

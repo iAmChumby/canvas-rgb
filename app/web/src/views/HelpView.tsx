@@ -22,18 +22,21 @@ import { Panel, StateDot } from "@/components/Panel";
 import { Receipt } from "@/components/Receipt";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
-import { toastText } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
 import { openExternal } from "@/lib/host";
 import { previewActive } from "@/lib/previewMode";
 import { useSnap } from "@/lib/store";
 import { settingsStatus } from "@/lib/updateWords";
 import { PageTitle } from "@/shell/PageHeader";
-import { SafeStartBanner } from "@/shell/GlobalBanners";
+import { RESTART_WAIT_MS, SafeStartBanner } from "@/shell/GlobalBanners";
 import { SetupHelpRow } from "@/views/setup/SetupHelpRow";
+import s from "./HelpView.module.css";
 import type { About } from "@/proto/About";
 import type { AboutReport } from "@/proto/AboutReport";
 import type { LastExit } from "@/proto/LastExit";
 
+// The docs site is developer material: it has no topic for a person's question, so the key says
+// what it is instead of promising an answer (#748).
 const SITE_DOCS = "https://iamchumby.github.io/canvas-rgb/docs/";
 const SOURCE = "https://github.com/iAmChumby/canvas-rgb";
 const PRIVACY = "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/privacy.md";
@@ -49,8 +52,8 @@ function shown(value: string | null | undefined): string {
 function lastExitWords(exit: LastExit | null | undefined): string {
   if (exit === "clean") return "ended normally";
   if (exit === "planned") return "stopped by Windows or an update";
-  if (exit === "unclean") return "crashed";
-  if (exit === "startup_failure") return "failed to start";
+  if (exit === "unclean") return "closed unexpectedly";
+  if (exit === "startup_failure") return "couldn't start";
   return "unknown";
 }
 
@@ -78,7 +81,8 @@ function IdentityRow({ label, children }: { label: string; children: ReactNode }
 export function HelpView() {
   const [about, setAbout] = useState<About | null>(null);
   const [report, setReport] = useState<AboutReport | null>(null);
-  const [failed, setFailed] = useState(false);
+  // The caught failure itself, not a boolean: the card names the real cause (F20).
+  const [failure, setFailure] = useState<Failure | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const textRef = useRef<string | null>(null);
@@ -87,19 +91,50 @@ export function HelpView() {
   const status = update ? settingsStatus(update) : null;
   const snap = useSnap((s) => s.status);
   const safe = snap?.safe_start?.active ?? false;
-  const [modeBusy, setModeBusy] = useState(false);
+  // A mode change is not over when the request returns: the service restarts canvas-rgb, so the
+  // key stays busy until the status shows the new mode or the wait runs out (F16).
+  const [asked, setAsked] = useState<{ mode: "normal" | "safe"; safeAtAsk: boolean } | null>(null);
+  const [stalled, setStalled] = useState(false);
+  const [modeFailure, setModeFailure] = useState<"normal" | "safe" | null>(null);
+  // The wait is over for good once a status that was read shows the other mode: a later change
+  // of mode, with no press, is not this page's restart, and a late success takes the stalled
+  // card away. A status that is missing (canvas-rgb is mid-restart) says nothing either way.
+  if (asked !== null && snap != null && safe !== asked.safeAtAsk) {
+    setAsked(null);
+    setStalled(false);
+  }
+  const restarting = asked !== null && !stalled;
+
+  useEffect(() => {
+    if (!restarting) return;
+    const timer = setTimeout(() => setStalled(true), RESTART_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [restarting]);
 
   const setMode = async (mode: "normal" | "safe") => {
-    setModeBusy(true);
+    setModeFailure(null);
+    setStalled(false);
+    setAsked({ mode, safeAtAsk: safe });
     try {
       await api.setSafeStart(mode);
-      // The service restarts the daemon in the chosen mode. The next status poll shows it.
-    } catch (e) {
-      notify(toastText(e), "warn");
-    } finally {
-      setModeBusy(false);
+      // Nothing is claimed here: the wait ends when the status shows the new mode.
+    } catch {
+      // The raw rejection can name a route or an address: it is never the person's copy (F15).
+      setAsked(null);
+      setModeFailure(mode);
     }
   };
+
+  const modeProblem =
+    modeFailure !== null
+      ? {
+          mode: modeFailure,
+          message: modeFailure === "safe" ? "Safe start could not be started." : "Normal mode could not be started.",
+          hint: "Restart the tray app and try again.",
+        }
+      : stalled && asked !== null
+        ? { mode: asked.mode, message: "canvas-rgb did not restart.", hint: "Try again." }
+        : null;
 
   // Once per visit: neither the status poll nor a re-render asks again. Retry asks on purpose.
   // A preview has no tray and no facts of this PC: asking would answer with an error, so leave
@@ -114,8 +149,8 @@ export function HelpView() {
         setAbout(a);
         setReport(r);
       })
-      .catch(() => {
-        if (live.current) setFailed(true);
+      .catch((e: unknown) => {
+        if (live.current) setFailure(caught(e));
       });
   }, []);
 
@@ -128,6 +163,10 @@ export function HelpView() {
   }, [load]);
 
   const receipt = report?.markdown ?? "";
+  // A connected page must not blame a stopped canvas-rgb for a read that failed (F20).
+  const readHint = snap
+    ? "Try again, or copy the error for a report."
+    : "Check that canvas-rgb is running, then try again.";
 
   const copy = async () => {
     const text = textRef.current;
@@ -157,13 +196,14 @@ export function HelpView() {
                 {preview ? "Sample data: this PC's identity stays in the tray." : "Facts from canvas-rgb on this PC."}
               </p>
               {preview ? (
-                <ErrorState message="Identity and the system report are available in the tray app only." />
-              ) : failed ? (
+                <p className={s.info}>Identity and the system report are available in the tray app only.</p>
+              ) : failure ? (
                 <ErrorState
                   message="Identity and the system report could not be read."
-                  hint="Check that canvas-rgb is running, then try again."
+                  error={failure}
+                  hint={readHint}
                   onRetry={() => {
-                    setFailed(false);
+                    setFailure(null);
                     load();
                   }}
                 />
@@ -173,9 +213,9 @@ export function HelpView() {
                   <IdentityRow label="Commit">{about ? shown(about.commit) : undefined}</IdentityRow>
                   <IdentityRow label="Built">{about ? shown(about.build_date) : undefined}</IdentityRow>
                   <IdentityRow label="Windows">{about ? shown(about.os) : undefined}</IdentityRow>
-                  <IdentityRow label="Service">
+                  <IdentityRow label="Background service">
                     {about
-                      ? about.service_version ?? "not collected: the fan service has not answered"
+                      ? about.service_version ?? "not collected: the service has not answered"
                       : undefined}
                   </IdentityRow>
                   <IdentityRow label="Last run">
@@ -203,15 +243,30 @@ export function HelpView() {
               <div className="help-hero-link row-wrap">
                 <Button
                   icon={<ShieldCheck size={16} />}
-                  busy={modeBusy}
+                  busy={restarting}
                   onClick={() => void setMode(safe ? "normal" : "safe")}
                 >
-                  {safe ? "Start normally" : "Restart in safe start"}
+                  {safe ? "Restart canvas-rgb normally" : "Restart canvas-rgb in safe start"}
                 </Button>
-                <ButtonLink href="/updates/" size="sm" icon={<ArrowSquareOut size={14} />}>
+                <ButtonLink href="/updates/" size="sm">
                   Release notes for this version
                 </ButtonLink>
+                <span className={s.modeNote} aria-live="polite">
+                  {restarting
+                    ? asked?.mode === "safe"
+                      ? "Restarting in safe start…"
+                      : "Restarting in normal mode…"
+                    : ""}
+                </span>
               </div>
+              {modeProblem ? (
+                <ErrorState
+                  className={s.modeError}
+                  message={modeProblem.message}
+                  hint={modeProblem.hint}
+                  onRetry={() => void setMode(modeProblem.mode)}
+                />
+              ) : null}
             </Panel>
 
             <Panel
@@ -222,9 +277,11 @@ export function HelpView() {
                   <span className="mute help-report-note">Tray app only</span>
                 ) : (
                   <div className="help-report-head">
-                    <span className="fig help-count" aria-live="polite" aria-busy={report === null || undefined}>
-                      {report ? `${receipt.length} characters` : <InlineSkeleton width="10ch" />}
-                    </span>
+                    {failure ? null : (
+                      <span className="fig help-count" aria-live="polite" aria-busy={report === null || undefined}>
+                        {report ? `${receipt.length} characters` : <InlineSkeleton width="10ch" />}
+                      </span>
+                    )}
                     <Button
                       icon={copied ? <Check size={16} /> : <Copy size={16} />}
                       onClick={() => void copy()}
@@ -238,13 +295,14 @@ export function HelpView() {
               }
             >
               {preview ? (
-                <ErrorState message="The system report is available in the tray app only." />
-              ) : failed ? (
+                <p className={s.info}>The system report is available in the tray app only.</p>
+              ) : failure ? (
                 <ErrorState
                   message="The report could not be read."
-                  hint="Nothing was copied. Try again, or copy the identity facts above."
+                  error={failure}
+                  hint={readHint}
                   onRetry={() => {
-                    setFailed(false);
+                    setFailure(null);
                     load();
                   }}
                 />
@@ -281,8 +339,8 @@ export function HelpView() {
               <div className="help-keys">
                 <KeyRow
                   icon={BookOpen}
-                  label="Docs"
-                  address="iamchumby.github.io"
+                  label="Developer docs"
+                  address="iamchumby.github.io/docs"
                   href={SITE_DOCS}
                   external
                   onOpen={() => openAway(SITE_DOCS)}

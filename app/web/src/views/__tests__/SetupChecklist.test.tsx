@@ -160,6 +160,21 @@ describe("the setup checklist", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  // #722: the sheet takes the keyboard, and the pill that opened it gets it back.
+  it("gives the keyboard back to the pill when the sheet closes", () => {
+    phone = true;
+    patchSnap({ status: status() });
+    mount();
+    const pill = screen.getByTestId("setup-pill");
+    pill.focus();
+    fireEvent.click(pill);
+    const sheet = screen.getByRole("dialog", { name: "Setup checklist" });
+    expect(sheet.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(pill);
+  });
+
   it("stays shut after Set up later, and Help opens it again", async () => {
     patchSnap({ status: status() });
     mount();

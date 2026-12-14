@@ -12,6 +12,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Changed
 
+- Help & About names the local program "the service" everywhere, says which layer a last run failed in, and gives the in-app release notes no external-link arrow. (#730 #746)
+- The restart key on Help & About names canvas-rgb, stays busy until the mode actually changes, and reports a failure in plain words beside the key instead of a raw route in a corner toast. (#730 #733 #739)
+- Try again in "Why isn't my device here?" re-reads from the background service, is busy while it does, and shows when it last checked. (#739)
+- Outside the tray, the logs key keeps its name "Open logs folder" with "Tray app only" beside it, and tray-only notes are no longer styled as errors. (#733 #735)
+- The Docs key on Help & About is now "Developer docs", because the docs site is developer material. (#748)
 - Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
 
 ### Fixed
@@ -22,10 +27,28 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Effect code editor: Save keeps the values set in the Properties panel as the effect's starting values. (#720)
 - Effect code editor: Save now says it plays the effect on every group of the scene, and Save without playing writes the file and leaves the lights as they are. (#720)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
+- Menus opened from a key take the keyboard, move between their items with the arrow keys, and give the keyboard back when they close. (#722)
+- On a phone, the fan editor has a Back to headers key, closes on Escape, and returns you to the fan you opened. (#722)
+- The light setup flow takes the keyboard when it opens, keeps Tab inside, and gives it back to the Set up key when it closes. (#722)
+- The stack name prompt and the phone's code view close on Escape from any control, keep Tab inside, and return the keyboard to the key that opened them. (#722)
+- The setup checklist on a phone gives the keyboard back to its Setup key when it closes. (#722)
+- Help & About keeps the real error when a read fails, no longer blames canvas-rgb while it is connected, and no longer leaves a loading skeleton in the System report header after a failure. (#734 #735)
+- A failed credits read says what could not be loaded and offers Try again, and a credit link the system refuses to open says so. (#730 #736)
+- Report issue stays usable when the system report has not loaded, and says so when the browser cannot open the issue link. (#736 #738)
+- The page shown when canvas-rgb is not answering gives its advice as plain words, not a green success tick. (#735)
 - Keyboard focus is easy to see everywhere: the ring keeps its strength whatever colour the lights are showing, text and number fields keep the full ring, fan-curve points and the temperature limit line draw their own ring, and effect tiles show the ring around the tile. (#718)
 - Warning signs, pattern labels, the failed-file warning and the code editor's text are easier to read in the light theme, and red Delete and Discard words stay readable in the dark theme. Save and the other main buttons are always the same blue instead of taking the colour of the lights, so a red scene no longer makes Save look like a warning. (#726)
 - Buttons, tick boxes, sliders and text fields have a clearer edge in both themes, and the layer being edited carries a blue bar down its side. (#727)
 - The unsaved-changes prompt reads Save, Discard, Keep editing left to right, and the keyboard still opens on Keep editing. (#749)
+- Buttons and controls no longer show the web link hand cursor; only real links do, and a pressed button now steps its edge so the press reads in greyscale. (#749)
+- The ARGB setup wizard's escape buttons ("Nothing lit up", "It never goes out" and the like) now carry a visible edge and face, so they read as buttons without hovering. (#746)
+- A setting that cannot be changed now dims its value box, its picker and its label together, instead of looking live while doing nothing. (#738)
+- The colour picker's hue strip is a full-height target now, so dragging the hue no longer slips into the colour square above. (#725)
+- A stale effect preview dims like the rendering one, so a picture that stopped following your code no longer plays at full strength. (#741)
+- At phone width, device and header names start at the left edge again, and the white-balance key keeps its word instead of becoming a bare glyph. (#715)
+- The fans list keeps each header's mode word ("Curve", "Fixed", "BIOS") beside its dot at every width, instead of leaving three identical coloured dots. (#728)
+- Peripheral sliders got a wider track to drag, and each layer's reorder grip is a proper target instead of a 20px strip. (#725)
+- A resizable strip's LED range (for example "30 LEDs · 0–120") no longer clips behind the Balance button at 1440px. (#715)
 
 ## [0.21.3] - 2026-12-13
 
