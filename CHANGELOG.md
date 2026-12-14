@@ -6,10 +6,22 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+### Changed
+
+- Help & About names the local program "the service" everywhere, says which layer a last run failed in, and gives the in-app release notes no external-link arrow. (#730 #746)
+- The restart key on Help & About names canvas-rgb, stays busy until the mode actually changes, and reports a failure in plain words beside the key instead of a raw route in a corner toast. (#730 #733 #739)
+- Try again in "Why isn't my device here?" re-reads from the background service, is busy while it does, and shows when it last checked. (#739)
+- Outside the tray, the logs key keeps its name "Open logs folder" with "Tray app only" beside it, and tray-only notes are no longer styled as errors. (#733 #735)
+- The Docs key on Help & About is now "Developer docs", because the docs site is developer material. (#748)
+
 ### Fixed
 
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
+- Help & About keeps the real error when a read fails, no longer blames canvas-rgb while it is connected, and no longer leaves a loading skeleton in the System report header after a failure. (#734 #735)
+- A failed credits read says what could not be loaded and offers Try again, and a credit link the system refuses to open says so. (#730 #736)
+- Report issue stays usable when the system report has not loaded, and says so when the browser cannot open the issue link. (#736 #738)
+- The page shown when canvas-rgb is not answering gives its advice as plain words, not a green success tick. (#735)
 
 ## [0.21.3] - 2026-12-13
 
