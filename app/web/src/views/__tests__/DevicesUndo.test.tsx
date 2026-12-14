@@ -116,8 +116,13 @@ beforeEach(() => {
   });
   vi.spyOn(api, "identify").mockResolvedValue({ ok: true } as never);
   vi.spyOn(api, "getWhiteBalance").mockImplementation(async () => balances);
+  // The daemon stores a neutral white balance as no entry, and leaves the device out of the
+  // answer (crates/canvas-daemon/src/api/devices.rs): the mock does the same.
   vi.spyOn(api, "putWhiteBalance").mockImplementation(async (id, wb) => {
-    balances = { devices: { ...balances.devices, [id]: wb } };
+    const devices = { ...balances.devices };
+    if (wb.red === NEUTRAL.red && wb.green === NEUTRAL.green && wb.blue === NEUTRAL.blue) delete devices[id];
+    else devices[id] = wb;
+    balances = { devices };
     return balances;
   });
   vi.spyOn(api, "deleteWhiteBalance").mockImplementation(async (id) => {
@@ -268,7 +273,8 @@ describe("undo, round 2 (#715 review)", () => {
     await waitFor(() =>
       expect(api.putWhiteBalance).toHaveBeenLastCalledWith(OTHER.id, { red: 1, green: 1, blue: 1 }),
     );
-    expect(balances.devices[OTHER.id]).toEqual({ red: 1, green: 1, blue: 1 });
+    // Neutral is stored as no entry, so the map may not hold the device at all.
+    expect(balances.devices[OTHER.id] ?? NEUTRAL).toEqual({ red: 1, green: 1, blue: 1 });
     expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
   });
 
@@ -292,25 +298,44 @@ describe("undo, round 2 (#715 review)", () => {
   });
 
   it("writes nothing for a white-balance step whose device is gone", async () => {
-    balances = { devices: { [DEVICE.id]: { red: 0, green: 1, blue: 1 } } };
     await page();
     fireEvent.click(wbKey(DEVICE.name));
     const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
-    expect(red.getAttribute("aria-valuenow")).toBe("0");
-
-    // The answer to this write no longer lists the device: it went while the step was made.
-    vi.mocked(api.putWhiteBalance).mockResolvedValueOnce({ devices: {} });
-    fireEvent.keyDown(red, { key: "End" });
-    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, NEUTRAL));
+    fireEvent.keyDown(red, { key: "Home" });
+    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, { red: 0, green: 1, blue: 1 }));
     await act(async () => {});
 
+    // The device leaves the page, as an unplugged one does.
+    await act(async () => {
+      patchSnap({ devices: [] });
+    });
     const calls = vi.mocked(api.putWhiteBalance).mock.calls.length;
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
     });
-    // The neutral fallback would have matched and written; the step is skipped instead.
     expect(vi.mocked(api.putWhiteBalance).mock.calls.length).toBe(calls);
     expect(await screen.findByText(/is no longer on this page/)).toBeTruthy();
+  });
+
+  it("undoes a white balance that went back to neutral", async () => {
+    // A neutral white balance is no entry in the daemon's map, so the device is out of it while
+    // it is neutral: that must not read as "gone".
+    await page();
+    fireEvent.click(wbKey(DEVICE.name));
+    const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
+
+    fireEvent.keyDown(red, { key: "Home" });
+    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, { red: 0, green: 1, blue: 1 }));
+    fireEvent.keyDown(red, { key: "End" });
+    await waitFor(() => expect(api.putWhiteBalance).toHaveBeenLastCalledWith(DEVICE.id, NEUTRAL));
+    await act(async () => {});
+
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    });
+    await waitFor(() =>
+      expect(api.putWhiteBalance).toHaveBeenLastCalledWith(DEVICE.id, { red: 0, green: 1, blue: 1 }),
+    );
   });
 
   it("records no step for an LED press that changes nothing", async () => {

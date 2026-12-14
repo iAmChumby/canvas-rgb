@@ -759,14 +759,13 @@ export function DevicesView() {
         await refreshLights();
         return;
       }
-      // A device the daemon no longer lists has nothing to write: the neutral fallback would have
-      // undone it against a value it never had.
-      const devices = whiteBalances?.devices ?? {};
-      if (!(step.deviceId in devices)) {
+      // A device the page no longer lists has nothing to write. The balances map cannot say
+      // that: the daemon leaves a neutral device out of it, so absence there means neutral.
+      if (!devices?.some((d) => d.id === step.deviceId)) {
         notify(`Undo skipped: ${step.name} is no longer on this page.`, "warn");
         return;
       }
-      const now = devices[step.deviceId]!;
+      const now = whiteBalances?.devices[step.deviceId] ?? NEUTRAL;
       if (now.red !== step.after.red || now.green !== step.after.green || now.blue !== step.after.blue) {
         notify(`Undo skipped: ${step.label} was changed elsewhere.`, "warn");
         return;
@@ -777,7 +776,7 @@ export function DevicesView() {
     } finally {
       undoing.current = false;
     }
-  }, [history, lights, whiteBalances]);
+  }, [history, lights, whiteBalances, devices]);
 
   // Ctrl+Z on the page takes back the last step. A field that edits text or a number keeps its own
   // undo: the page yields while the event starts inside one.
