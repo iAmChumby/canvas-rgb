@@ -12,6 +12,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ### Changed
 
+- The fade pace is named by what the fade does: Even, Slow start, Slow end, Slow both ends. (#731)
+- The colour picker sits with the paint keys instead of at the far end of the row. (#742)
 - Help & About names the local program "the service" everywhere, says which layer a last run failed in, and gives the in-app release notes no external-link arrow. (#730 #746)
 - The restart key on Help & About names canvas-rgb, stays busy until the mode actually changes, and reports a failure in plain words beside the key instead of a raw route in a corner toast. (#730 #733 #739)
 - Try again in "Why isn't my device here?" re-reads from the background service, is busy while it does, and shows when it last checked. (#739)
@@ -40,8 +42,6 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Warning signs, pattern labels, the failed-file warning and the code editor's text are easier to read in the light theme, and red Delete and Discard words stay readable in the dark theme. Save and the other main buttons are always the same blue instead of taking the colour of the lights, so a red scene no longer makes Save look like a warning. (#726)
 - Buttons, tick boxes, sliders and text fields have a clearer edge in both themes, and the layer being edited carries a blue bar down its side. (#727)
 - The unsaved-changes prompt reads Save, Discard, Keep editing left to right, and the keyboard still opens on Keep editing. (#749)
-- The fade pace is named by what the fade does: Even, Slow start, Slow end, Slow both ends. (#731)
-- The colour picker sits with the paint keys instead of at the far end of the row. (#742)
 - The pattern editor's LEDs can be painted from the keyboard: the arrow keys choose an LED and Space paints it. (#724)
 - Gradient stop handles take an easier press without growing on the device. (#725)
 - Holds and fades read as a number and its unit ("500 ms"), like the fields beside them. (#732)

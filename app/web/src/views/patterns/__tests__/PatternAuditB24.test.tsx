@@ -155,7 +155,15 @@ describe("the note row (#738)", () => {
   it("says why Play preview is disabled, as words on the page", () => {
     show();
     const rows = [...document.querySelectorAll('[role="status"]')].map((el) => el.textContent ?? "");
-    expect(rows.some((text) => text.includes("Nothing to play yet: add a frame and give the frames a hold"))).toBe(true);
+    expect(rows.some((text) => text.includes("Nothing to play yet: add a second frame"))).toBe(true);
+  });
+
+  it("asks for a hold, not a frame, when there are frames but no time between them", () => {
+    const pattern = ring();
+    pattern.frames = [pattern.frames[0]!, { ...pattern.frames[0]!, hold: 0 }];
+    show(pattern);
+    const rows = [...document.querySelectorAll('[role="status"]')].map((el) => el.textContent ?? "");
+    expect(rows.some((text) => text.includes("Nothing to play yet: give a frame a hold"))).toBe(true);
   });
 });
 

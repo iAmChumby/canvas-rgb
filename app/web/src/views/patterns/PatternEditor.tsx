@@ -265,7 +265,9 @@ export function PatternEditor({
     ? "Reduced motion is on: the preview stays on the selected frame"
     : playable
       ? null
-      : "Nothing to play yet: add a frame and give the frames a hold";
+      : editor.frames.length < 2
+        ? "Nothing to play yet: add a second frame"
+        : "Nothing to play yet: give a frame a hold";
   const playingFrames = playing && cannotPlay === null;
   const play = useMemo(
     () => (playingFrames ? { frames: editor.frames, playback: editor.loop ? undefined : { loop: false } } : null),
