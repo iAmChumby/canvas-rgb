@@ -12,9 +12,9 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
 
 ### Changed
+
 - The effect controls are headed "Starting values", and a readout above them shows what each group of the playing scene actually runs where it differs. (#741)
 - The effect preview says whether it is live or not. (#741)
-
 - The fade pace is named by what the fade does: Even, Slow start, Slow end, Slow both ends. (#731)
 - The colour picker sits with the paint keys instead of at the far end of the row. (#742)
 - Help & About names the local program "the service" everywhere, says which layer a last run failed in, and gives the in-app release notes no external-link arrow. (#730 #746)
@@ -49,7 +49,6 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
 - The stack builder's library tile says "New HTML effect", the name of what it opens. (#731)
-
 - A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
