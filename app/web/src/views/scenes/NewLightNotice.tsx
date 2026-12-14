@@ -91,7 +91,7 @@ export function NewLightNotice({
       <Banner
         tone="work"
         icon={<Plus size={20} weight="bold" />}
-        title={`${namesOf(fresh)} ${fresh.length === 1 ? "is" : "are"} new and in no group`}
+        title={`${namesOf(fresh)} ${fresh.length === 1 ? "is" : "are"} new and unassigned`}
         dismissLabel="Dismiss"
         onDismiss={onDismiss}
         actions={
