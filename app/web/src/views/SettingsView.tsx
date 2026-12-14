@@ -365,7 +365,7 @@ export function SettingsView() {
                 Credits
               </ButtonLink>
               <ButtonLink href="/help/" icon={<Lifebuoy size={16} />}>
-                {"Help & About"}
+                {"Help and About"}
               </ButtonLink>
               <Button
                 icon={<FolderOpen size={16} />}
