@@ -361,6 +361,13 @@ select,
   color: var(--ink);
 }
 
+/* The rows start at the window's edge (#754), where the shared ring's 3 px offset would
+   fall outside the rail's scroll box and clip. The ring sits inside the row instead, so a
+   keyboard-focused row shows the whole of it at every width. */
+.rail-link:focus-visible {
+  outline-offset: -2px;
+}
+
 .rail-link[aria-current="page"] {
   background: var(--live-soft);
   color: var(--ink);
@@ -6690,12 +6697,14 @@ button.chip:active:not(:disabled) {
 }
 
 /* On a phone the keys wrap (#754): every attached peripheral is named inside the width,
-   with no sideways scroll and no hidden scrollbar to guess at. A long name takes the whole
-   line and is cut with an ellipsis, as the key's own rule already allows (max-width: 100%). */
+   with no sideways scroll and no hidden scrollbar to guess at. The keys are children of
+   the LoadFrame row inside the strip, so the wrap goes on that row; the strip keeps its
+   own sideways scroll for anything wider than the row (a single long key, cut with an
+   ellipsis as its own rule already allows at max-width: 100%). */
 @media (max-width: 720px) {
-  .rd-peri-keys {
+  .rd-peri-keys .load-frame.load-col[data-state="ready"] {
     flex-wrap: wrap;
-    overflow-x: visible;
+    min-width: 0;
   }
 }
 
@@ -10622,6 +10631,24 @@ button.chip:active:not(:disabled) {
 
 .rd-library[data-mode="tray"] .rd-library-code {
   min-height: 0;
+}
+
+/* The tray column scrolls at every height (#755 follow-up): the wrapping grid can make
+   the column taller than a tall window's page box (768x1024: the narrow column wraps to
+   seven rows), and what falls past the box must be reachable by the column's own scroll,
+   never clipped. The stage keeps its natural height in the scrolling column; the short
+   window rule above still gives it 320 px when the window itself is short. */
+.rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main {
+  overflow-y: auto;
+}
+
+.rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main .rd-stack-stage {
+  flex: 0 0 auto;
+}
+
+.rd-stacks .rd-stack-body[data-library="tray"] .rd-layers > .layer-list {
+  max-height: none;
+  overflow: visible;
 }
 
 /* The phone's tab strip: Layers or Library, under the stage. */

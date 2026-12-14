@@ -76,8 +76,17 @@ describe("the effects library leaves the screen while editing (#755)", () => {
 });
 
 describe("peripheral keys wrap on a phone (#754)", () => {
-  it("wraps the key strip instead of scrolling it sideways", () => {
-    expect(css).toMatch(/\.rd-peri-keys \{\n\s*flex-wrap: wrap;/);
+  it("wraps the row that actually holds the keys, inside the scrolling strip", () => {
+    // PeripheralsView renders the keys inside the LoadFrame, not as children of
+    // .rd-peri-keys: wrapping the strip alone changed nothing on screen (review of PR 774).
+    expect(css).toMatch(/\.rd-peri-keys \.load-frame\.load-col\[data-state="ready"\] \{\n\s*flex-wrap: wrap;/);
+    expect(css).not.toMatch(/\.rd-peri-keys \{\n\s*flex-wrap: wrap;\n\s*overflow-x: visible;/);
+  });
+});
+
+describe("a focused rail row shows its whole ring (#754)", () => {
+  it("draws the rail row's focus ring inset, clear of the window edge it now touches", () => {
+    expect(css).toMatch(/\.rail-link:focus-visible \{\n\s*outline-offset: -2px;/);
   });
 });
 
@@ -96,6 +105,14 @@ describe("the tray library wraps in the one vertical scroll (#755)", () => {
 
   it("leaves the layers list to the column's own scroll at short heights", () => {
     expect(css).toMatch(/\.rd-layers > \.layer-list \{\n\s*max-height: none;\n\s*overflow: visible;/);
+  });
+
+  it("lets the tray column itself scroll at every height, so the wrapped grid is reachable", () => {
+    // At 768x1024 the page box is tall enough to miss the short-window rule, and the
+    // wrapped tray made the column taller than the box: what fell past it was clipped
+    // with no scroller able to reach it (bar-check, builder at 768x1024).
+    expect(css).toMatch(/\.rd-stack-body\[data-library="tray"\] \.rd-stack-main \{\n\s*overflow-y: auto;/);
+    expect(css).toMatch(/\.rd-stack-body\[data-library="tray"\] \.rd-layers > \.layer-list \{\n\s*max-height: none;/);
   });
 });
 
