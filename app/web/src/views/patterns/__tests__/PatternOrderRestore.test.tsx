@@ -503,6 +503,37 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     expect(views[0]!.light.reversed).toBe(false);
   });
 
+  it("Save holds Undo and Redo too, so a shape step cannot be written back after the capture (guard 5)", async () => {
+    views = [light(0)];
+    let saveLanded: () => void = () => {};
+    const onSave = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          saveLanded = resolve;
+        }),
+    );
+    show(vi.fn(), onSave);
+    await settle();
+    // A shape step lands on the light and on the undo stack.
+    fireEvent.click(screen.getByRole("radio", { name: "Line" }));
+    await settle();
+    const undo = screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement;
+    expect(undo.disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const locked = screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement;
+    expect(locked.disabled).toBe(true);
+    const before = api.lights.patch.mock.calls.length;
+    fireEvent.click(locked);
+    expect(api.lights.patch.mock.calls.length).toBe(before);
+
+    await act(async () => { saveLanded(); await Promise.resolve(); });
+    await settle();
+    expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("Save keeps a record the saved document does not describe, and the editor stays unsaved (guard 5)", async () => {
     views = [light(0)];
     const onSave = vi.fn().mockResolvedValue(undefined);

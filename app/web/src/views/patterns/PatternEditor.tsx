@@ -807,8 +807,10 @@ export function PatternEditor({
       <PatternTools
         tool={editor.tool}
         colour={editor.colour}
-        canUndo={editor.canUndo}
-        canRedo={editor.canRedo}
+        // Undo and Redo of a shape or LED-order step write the light: while a save or a restore
+        // owns the lights, they wait like the LED-order keys (#740).
+        canUndo={editor.canUndo && !orderLocked}
+        canRedo={editor.canRedo && !orderLocked}
         undoLabel={editor.undoLabel}
         redoLabel={editor.redoLabel}
         gradient={editor.gradient}
