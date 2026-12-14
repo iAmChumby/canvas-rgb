@@ -177,9 +177,13 @@ function writeStored(records: Map<string, LightRecord>): void {
  * keeps a saved layout. `offer` is a record a closed window left behind, for the note row.
  */
 export function useLightOrder(): {
-  write(lightId: string, patch: LightPatch): Promise<void>;
+  /** Writes one light patch; `after` runs inside the same queued step once it landed. */
+  write(lightId: string, patch: LightPatch, after?: () => void): Promise<void>;
+  /** Waits until every queued light write has settled, without touching the lights. */
+  settle(): Promise<void>;
   restore(opts?: { quiet?: boolean }): Promise<RestoreResult>;
-  clear(): Promise<void>;
+  /** Forgets what the saved document now holds; keeps a record it does not describe. */
+  clear(savedArrangement: Arrangement): Promise<void>;
   dirty: boolean;
   /** A restore is putting the light back: the LED-order keys are disabled while it runs. */
   restoring: boolean;
@@ -236,7 +240,7 @@ export function useLightOrder(): {
   }, []);
 
   const write = useCallback(
-    (lightId: string, patch: LightPatch): Promise<void> => {
+    (lightId: string, patch: LightPatch, after?: () => void): Promise<void> => {
       // While the restore owns the lights, a write could land after it and leave the light
       // changed with no record of what it was: the keys are disabled for this, and the history's
       // own writes are refused too.
@@ -270,6 +274,9 @@ export function useLightOrder(): {
           if (sameOrder(record.last, record.original)) records.current?.delete(lightId);
           writeStored(records.current ?? new Map());
         }
+        // The change is on the light: the caller's own follow-up (the pattern's shape) runs here,
+        // inside the queued step, so a save that drains the queue sees it too.
+        after?.();
         await refreshLights();
         if (mounted.current) {
           setDirty((records.current?.size ?? 0) > 0);
@@ -338,17 +345,25 @@ export function useLightOrder(): {
     [drain, enqueue],
   );
 
-  const clear = useCallback(async (): Promise<void> => {
+  const clear = useCallback(async (savedArrangement: Arrangement): Promise<void> => {
     // The queue first: a write in flight at Save is either on the light the saved document has,
     // or stays in the record for a later restore.
     await drain();
-    records.current?.clear();
+    for (const [id, record] of [...(records.current ?? new Map())]) {
+      // The saved document carries the arrangement only. Matching it settles that field; the
+      // first LED and direction are light properties the document does not hold, so a record
+      // that changed them stays, and the editor stays unsaved.
+      if (record.last.arrangement === savedArrangement) record.original.arrangement = record.last.arrangement;
+      if (sameOrder(record.last, record.original)) records.current?.delete(id);
+    }
     writeStored(records.current ?? new Map());
-    setDirty(false);
+    setDirty((records.current?.size ?? 0) > 0);
     setProblem(null);
-    setOffer([]);
-    setElsewhere([]);
+    setOffer((current) => current.filter((entry) => records.current?.has(entry.light)));
   }, [drain]);
+
+  /** Waits until every queued light write has settled, without touching the lights. */
+  const settle = useCallback(() => drain(), [drain]);
 
   /** Reads a record a closed window left: put back what is still ours, name what is not. */
   useEffect(() => {
@@ -413,5 +428,5 @@ export function useLightOrder(): {
     };
   }, [restore]);
 
-  return { write, restore, clear, dirty, restoring: restoringNow, problem, offer, elsewhere, putBack, keep };
+  return { write, settle, restore, clear, dirty, restoring: restoringNow, problem, offer, elsewhere, putBack, keep };
 }

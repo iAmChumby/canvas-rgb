@@ -100,6 +100,8 @@ const WHITE = hsvToHex({ h: 0, s: 0, v: 1 });
 export interface PatternEditorState {
   /** The document the draft and a save carry: the loaded pattern with this frame's colours, its shape and its motion. */
   pattern: Pattern;
+  /** The document as it stands now, read from the refs: after an awaited write, the one the light has. */
+  patternNow(): Pattern;
   /** What the pattern is built on now: the loaded shape until the owner picks another. */
   builtOn: BuiltOn;
   /** How the frames move now: the loaded motion until the owner changes it. */
@@ -926,6 +928,7 @@ export function usePatternEditor(
     built_on: builtOn,
     motion,
   };
+  const patternNow = useCallback(() => compose(docRef.current), [compose]);
 
   const canUndo = undoStack.length > 0;
   const canRedo = redoStack.length > 0;
@@ -946,6 +949,7 @@ export function usePatternEditor(
 
   return {
     pattern,
+    patternNow,
     builtOn,
     motion,
     setMotion,

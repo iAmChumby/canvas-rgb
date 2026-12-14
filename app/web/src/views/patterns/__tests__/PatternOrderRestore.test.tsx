@@ -269,7 +269,7 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     views = [light(0)];
     const { view } = show(vi.fn(), vi.fn().mockResolvedValue(undefined));
     await settle();
-    await arrow("ArrowRight");
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Line" })); });
     expect(window.localStorage.getItem(ORDER_KEY)).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -445,7 +445,7 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
-  it("Save waits for a light write in flight before it clears the record (guard 5)", async () => {
+  it("Save waits for the shape's held write, and saves the shape the light has (input A, guard 5)", async () => {
     views = [light(0)];
     const onSave = vi.fn().mockResolvedValue(undefined);
     show(vi.fn(), onSave);
@@ -460,16 +460,63 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
         };
       }),
     );
-    await act(async () => { fireEvent.keyDown(notch(), { key: "ArrowRight" }); });
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Line" })); });
+    // The light write has not landed; Save is pressed.
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await settle();
-    expect(onSave).toHaveBeenCalled();
-    // The write is still in flight, so the record is still there: nothing is lost if it fails.
-    expect(window.localStorage.getItem(ORDER_KEY)).not.toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
 
     await act(async () => { land(); await Promise.resolve(); });
     await settle();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    // The saved document carries the shape the light has, and the record is settled with it.
+    expect((onSave.mock.calls[0]![0] as Pattern).built_on.arrangement).toBe("strip");
+    expect(views[0]!.light.arrangement).toBe("strip");
     expect(window.localStorage.getItem(ORDER_KEY)).toBeNull();
+  });
+
+  it("Save locks the LED-order keys, so nothing is written while it is in flight (input B, guard 5)", async () => {
+    views = [light(0)];
+    let saveLanded: () => void = () => {};
+    const onSave = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          saveLanded = resolve;
+        }),
+    );
+    show(vi.fn(), onSave);
+    await settle();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    // The keys wait for the save: a press now would land after the document was captured.
+    expect((screen.getByTestId("led-order-direction") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: "Line" }) as HTMLButtonElement).disabled).toBe(true);
+    const before = api.lights.patch.mock.calls.length;
+    fireEvent.click(screen.getByTestId("led-order-direction"));
+    expect(api.lights.patch.mock.calls.length).toBe(before);
+
+    await act(async () => { saveLanded(); await Promise.resolve(); });
+    await settle();
+    expect((screen.getByTestId("led-order-direction") as HTMLButtonElement).disabled).toBe(false);
+    expect(views[0]!.light.reversed).toBe(false);
+  });
+
+  it("Save keeps a record the saved document does not describe, and the editor stays unsaved (guard 5)", async () => {
+    views = [light(0)];
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    show(vi.fn(), onSave);
+    await settle();
+    await arrow("ArrowRight");
+    expect(window.localStorage.getItem(ORDER_KEY)).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    // The document carries no first LED or direction: the record stays, and so does the mark.
+    expect(window.localStorage.getItem(ORDER_KEY)).not.toBeNull();
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
   });
 
   it("the unsaved mark is on as soon as a light write is pressed, not when it lands (guard 4)", async () => {

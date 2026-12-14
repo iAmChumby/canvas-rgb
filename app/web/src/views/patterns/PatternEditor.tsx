@@ -216,10 +216,10 @@ export function PatternEditor({
    * history step where it was instead of moving the light away from what the pattern shows.
    */
   const writeLight = useCallback(
-    async (lightId: string, fields: LightFields) => {
+    async (lightId: string, fields: LightFields, after?: () => void) => {
       setShapeProblem(null);
       try {
-        await orderWrite(lightId, fields);
+        await orderWrite(lightId, fields, after);
       } catch (error) {
         // The note row is gone with the editor: no state update after the unmount (#491).
         if (alive.current) setShapeProblem(caught(error));
@@ -317,16 +317,20 @@ export function PatternEditor({
         : null;
     if (step) {
       try {
-        await writeLight(step.light, step.to);
+        // The pattern takes the shape inside the light's queued step, so a save that drains the
+        // queue afterwards carries the shape the light has, never an older one.
+        await writeLight(step.light, step.to, () => {
+          // The light PATCH can land after the editor closed. Do not change the pattern, or
+          // schedule a draft, from an editor that is gone (#491).
+          if (alive.current) editor.setShape(shape, gridOfZone(zone), step);
+        });
       } catch {
         // The light did not change, so neither does the pattern's shape: the header says why.
-        return;
       }
+      return;
     }
-    // The light PATCH can land after the editor closed. Do not change the pattern, or schedule a
-    // draft, from an editor that is gone (#491).
     if (!alive.current) return;
-    editor.setShape(shape, gridOfZone(zone), step);
+    editor.setShape(shape, gridOfZone(zone), null);
   };
 
   // The LED order of the light this pattern plays on (#468). The notch writes `first_led` and the
@@ -405,6 +409,9 @@ export function PatternEditor({
   const lit = editor.colours.filter((colour) => (parseHex(colour) ?? BLACK_HEX) !== BLACK_HEX).length;
   // An LED-order change is unsaved work too: the light changed, and a leave would put it back (#740).
   const dirty = editor.dirty || order.dirty;
+  // The LED-order keys are locked while a restore puts the light back or a save settles it: a
+  // press then could land after the write that was meant to be the last.
+  const orderLocked = saving || order.restoring;
   const failure = saveProblem ?? shapeProblem ?? order.problem ?? problem;
   const line = daemonNote ?? (note && note.length > 0 ? note : null);
 
@@ -430,12 +437,15 @@ export function PatternEditor({
     setSaving(true);
     let landed = false;
     try {
-      await onSave(editor.pattern);
+      // The light's writes land first: the document saved is the one the light shows.
+      await order.settle();
+      const document = editor.patternNow();
+      await onSave(document);
       setSaveProblem(null);
       editor.markSaved();
-      // The layout on the light is the one that was saved: nothing is left to put back (#740).
-      // The queue drains first, so a write in flight is covered by the save or kept.
-      await order.clear();
+      // Only what the saved document holds is settled. The first LED and direction are light
+      // properties it does not carry, so a record that changed them stays, and stays unsaved.
+      await order.clear(document.built_on.arrangement);
       landed = true;
     } catch (error) {
       // The save failed, so the editor is not leaving after all.
@@ -585,7 +595,7 @@ export function PatternEditor({
           label={`What ${light ? light.label : name} is`}
           value={editor.builtOn.arrangement}
           shapes={shapesOf(editor.builtOn, zone)}
-          disabled={order.restoring}
+          disabled={orderLocked}
           onChange={(shape) => void chooseShape(shape)}
         />
         {choosable.length > 1 && (
@@ -593,7 +603,7 @@ export function PatternEditor({
             label="Which light the shape change writes to"
             value={light?.light.id ?? ""}
             options={choosable.map((l) => ({ value: l.light.id, label: lightLabel(l, choosable) }))}
-            disabled={order.restoring}
+            disabled={orderLocked}
             onChange={setChosenId}
           />
         )}
@@ -650,9 +660,12 @@ export function PatternEditor({
                 touch screen has none (#738). */}
             {cannotPlay !== null && <span className={s.note}>{cannotPlay}</span>}
             {/* The shape and LED-order keys write the light at once, unlike the colours beside
-                them, which wait for Save (#740). While a leave puts the light back, they wait. */}
+                them, which wait for Save (#740). While a leave puts the light back or a save
+                settles it, they wait. */}
             {order.restoring ? (
               <span className={s.note}>Putting the light back…</span>
+            ) : saving ? (
+              <span className={s.note}>Saving the pattern…</span>
             ) : (
               light !== null && <span className={s.note}>Shape and LED order change the light at once.</span>
             )}
@@ -714,7 +727,7 @@ export function PatternEditor({
                 width={Math.max(1, box.width)}
                 height={Math.max(1, box.height)}
                 dots={dots}
-                disabled={order.restoring}
+                disabled={orderLocked}
                 onFirstLed={(led) => void setFirstLed(led)}
               />
             </div>
@@ -741,7 +754,7 @@ export function PatternEditor({
             label={`Find LED ${firstLed + 1}`}
             title="Light the first LED on the device"
             testId="led-order-identify"
-            disabled={order.restoring}
+            disabled={orderLocked}
             onClick={() => identifyFirst(firstLed)}
           >
             <span className={s.keyWord}>Find LED {firstLed + 1}</span>
@@ -752,7 +765,7 @@ export function PatternEditor({
             title="Run the LEDs the other way round"
             testId="led-order-direction"
             pressed={reversed}
-            disabled={order.restoring}
+            disabled={orderLocked}
             onClick={() => void setReversed(!reversed)}
           >
             <span className={s.keyWord}>Reverse</span>
