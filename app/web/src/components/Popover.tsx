@@ -236,7 +236,9 @@ export function Popover({
 
   // Escape closes it and hands focus back to the anchor, and Tab stays inside it: the one trap
   // every dialog uses (#722). A click anywhere else closes it too.
-  useFocusTrap({ panelRef, onEscape: onClose, enabled: open && !closing });
+  // It listens in the bubble phase, as the popover always did: a control inside it that reads the
+  // key first (the colour picker marks an Escape as a back-out, #719) still sees it.
+  useFocusTrap({ panelRef, onEscape: onClose, enabled: open && !closing, capture: false });
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
