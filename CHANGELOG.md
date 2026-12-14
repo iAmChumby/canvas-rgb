@@ -12,6 +12,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Effect code editor: Save keeps the values set in the Properties panel as the effect's starting values. (#720)
 - Effect code editor: Save now says it plays the effect on every group of the scene, and Save without playing writes the file and leaves the lights as they are. (#720)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
+- Menus opened from a key take the keyboard, move between their items with the arrow keys, and give the keyboard back when they close. (#722)
+- On a phone, the fan editor has a Back to headers key, closes on Escape, and returns you to the fan you opened. (#722)
+- The light setup flow takes the keyboard when it opens, keeps Tab inside, and gives it back to the Set up key when it closes. (#722)
+- The stack name prompt and the phone's code view close on Escape from any control, keep Tab inside, and return the keyboard to the key that opened them. (#722)
+- The setup checklist on a phone gives the keyboard back to its Setup key when it closes. (#722)
 
 ## [0.21.3] - 2026-12-13
 
