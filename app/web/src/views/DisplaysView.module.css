@@ -1,0 +1,23 @@
+/*
+ * The Displays page's own pieces. The shared display styles live in styles/app.css; these are
+ * the ones this page adds: the commit row under the settings and the failed key's line.
+ */
+
+/* Save closes the settings it commits: the row sits under them, at the card's right. */
+.commit {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+/* The word keeps its room when there is nothing unsaved, so Save never moves. */
+.unsaved[data-on="false"] {
+  visibility: hidden;
+}
+
+/* The failed key's line is a full-width row under the head, with air before the card. */
+.saveError {
+  margin-bottom: var(--s3);
+}

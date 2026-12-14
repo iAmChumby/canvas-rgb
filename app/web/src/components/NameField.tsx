@@ -25,6 +25,7 @@ export function NameField({
   onChange,
   onEnter,
   onEscape,
+  onBlur,
 }: {
   value: string;
   label: string;
@@ -41,6 +42,8 @@ export function NameField({
   onChange: (v: string) => void;
   onEnter: () => void;
   onEscape: () => void;
+  /** The focus left the field: an inline rename finishes with what was typed (Escape cancels). */
+  onBlur?: () => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   /**
@@ -77,7 +80,10 @@ export function NameField({
         onBlur={() => {
           if (settled.current) return;
           settled.current = true;
-          onEnter();
+          // A caller that handles the blur itself (an inline rename) keeps that behaviour; every
+          // other field commits the typed name rather than leaving it on screen unsaved.
+          if (onBlur) onBlur();
+          else onEnter();
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {

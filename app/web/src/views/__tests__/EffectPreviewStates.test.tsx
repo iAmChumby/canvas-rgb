@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { demoHash } from "@/lib/demo";
 import { SAMPLE_SOURCE } from "@/lib/demoEffects";
@@ -43,6 +43,10 @@ beforeAll(() => {
 });
 
 afterEach(cleanup);
+beforeEach(() => {
+  // The remembered code-pane choice belongs to one open, not to the next test.
+  window.localStorage.clear();
+});
 
 const setState = (tokens: string) =>
   window.history.replaceState({}, "", `/effects/?state=${tokens}`);
@@ -55,7 +59,7 @@ async function openEditor() {
       <EffectsView />
     </>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open Sample HTML" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
   await screen.findByRole("heading", { name: "Sample HTML" });
   fireEvent.click(screen.getByRole("button", { name: "Edit code" }));
   await screen.findByTestId("effect-code");
@@ -119,7 +123,7 @@ describe("the editor's live preview", () => {
     const calls: { at: number }[] = [];
     (globalThis as { __preview?: unknown[] }).__preview = calls;
     await openEditor();
-    expect(await screen.findByText("Busy: the daemon is rendering other previews")).toBeTruthy();
+    expect(await screen.findByText("Busy: two other previews are being drawn. Try again in a moment.")).toBeTruthy();
     expect(calls.length).toBe(1);
     // The 503 said Retry-After: 1 s on the daemon (400 ms in the demo). Nothing may be sent
     // before that wait is over...
@@ -136,6 +140,6 @@ describe("the editor's live preview", () => {
     // The person asks again when they choose to.
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(calls.length).toBe(3), { timeout: 3000 });
-    expect(await screen.findByText("Busy: the daemon is rendering other previews")).toBeTruthy();
+    expect(await screen.findByText("Busy: two other previews are being drawn. Try again in a moment.")).toBeTruthy();
   });
 });

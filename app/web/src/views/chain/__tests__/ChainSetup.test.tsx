@@ -782,6 +782,8 @@ describe("the header setup screens", () => {
     await press("Close");
 
     expect(onClose).toHaveBeenCalledTimes(1);
+    // The saved screen has nothing left to save: its one key only closes.
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 
   // ---- the ways out ---------------------------------------------------------------------

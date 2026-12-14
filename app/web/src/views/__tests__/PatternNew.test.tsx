@@ -141,7 +141,7 @@ describe("a new pattern", () => {
     const editor = await editorOn();
     fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
     // The library shows it, drawn as its dots, and the inspector is on it.
-    expect(await screen.findByRole("button", { name: "Edit the pattern Pattern 1" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Pattern 1, edit pattern" })).toBeTruthy();
     const saved = await api.pattern("Pattern 1");
     expect(saved.id).toBe("pattern:Pattern 1");
     expect(saved.built_on).toEqual({ led_count: 40, arrangement: "ring" });
@@ -182,17 +182,17 @@ describe("a new pattern", () => {
   it("Delete shows the scenes the pattern is in and Delete anyway sends force", async () => {
     await mount();
     // The active scene plays pattern:Intake, so the inspector opens on it.
-    const tile = await screen.findByRole("button", { name: "Edit the pattern Intake" });
+    const tile = await screen.findByRole("button", { name: "Intake, edit pattern" });
     expect(tile).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Delete pattern" }));
     // The daemon refuses and names the scenes; nothing has gone yet.
     const refusal = await screen.findByText(/Intake plays in Gaming/);
     expect(refusal.textContent).toContain("Gaming");
-    expect(screen.getByRole("button", { name: "Edit the pattern Intake" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Intake, edit pattern" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Delete anyway" }));
     // Deleting anyway is the forced delete: the pattern and its tile are gone.
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Edit the pattern Intake" })).toBeNull(),
+      expect(screen.queryByRole("button", { name: "Intake, edit pattern" })).toBeNull(),
     );
     const left = (await api.patterns()).patterns.map((pattern) => pattern.id);
     expect(left).not.toContain("pattern:Intake");

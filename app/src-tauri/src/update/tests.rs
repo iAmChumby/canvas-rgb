@@ -664,6 +664,43 @@ fn skip_hides_one_version_and_a_newer_one_shows_again() {
     assert_eq!(tray_version(&h.ctl.state()).as_deref(), Some("0.1.2"), "a newer version shows again");
 }
 
+#[test]
+fn the_tray_note_reports_what_the_check_did() {
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    assert_eq!(check_note_for(&h.ctl.state()), None, "nothing has run yet");
+    good_release(&h);
+    let s = h.check(true);
+    assert_eq!(s.phase, UpdatePhase::UpToDate);
+    assert_eq!(check_note_for(&s).as_deref(), Some("Up to date — checked just now"));
+
+    h.server.set("/latest.json", Resp::status(404));
+    let s = h.check(true);
+    assert!(matches!(s.phase, UpdatePhase::CheckFailed { .. }));
+    assert_eq!(check_note_for(&s).as_deref(), Some("Couldn't check for updates"));
+
+    let mut offline = s.clone();
+    offline.phase = UpdatePhase::CheckFailed { reason: CheckFailReason::Offline };
+    assert_eq!(check_note_for(&offline).as_deref(), Some("Couldn't reach the update server"));
+    let mut limited = s.clone();
+    limited.phase = UpdatePhase::CheckFailed { reason: CheckFailReason::RateLimited };
+    assert_eq!(check_note_for(&limited).as_deref(), Some("The update server is busy; try again later"));
+
+    h.server.release("0.1.2", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
+    let s = h.check(true);
+    assert_eq!(s.phase, UpdatePhase::Available);
+    assert_eq!(check_note_for(&s), None, "the offer has its own row and tooltip line");
+}
+
+#[test]
+fn a_check_that_finds_nothing_still_rebuilds_the_tray() {
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    let before = tray_marks(&h.ctl.state());
+    let after = tray_marks(&h.check(true));
+    assert_eq!(tray_version(&h.ctl.state()), None, "nothing is offered");
+    assert_ne!(before, after, "the check's own note is a tray change too");
+}
+
 // ---- check against the fake release server ----
 
 #[test]

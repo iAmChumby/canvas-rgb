@@ -207,7 +207,7 @@ describe("a device with reads off", () => {
     serve(mouse("x6:reads-off", false, null));
     render(<PeripheralsView />);
     // The head is always there; the settings stand behind the frame or not at all.
-    await screen.findByRole("switch", { name: "Read settings from this device" });
+    await screen.findByRole("switch", { name: "Read settings from this peripheral" });
     // Nothing read, nothing drawn: no chips, no sections, no colour field, no profile row.
     expect(document.querySelector(".dpi-chip")).toBeNull();
     expect(document.querySelector(".rd-peri-sections")).toBeNull();
@@ -264,7 +264,7 @@ describe("a device with reads off", () => {
     expect(screen.queryByText("Button remap (active profile)")).toBeNull();
     expect(screen.queryByText("Profile 1")).toBeNull();
     // The head still names the device and offers to read it.
-    expect(screen.getByRole("switch", { name: "Read settings from this device" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Read settings from this peripheral" })).toBeTruthy();
   });
 });
 

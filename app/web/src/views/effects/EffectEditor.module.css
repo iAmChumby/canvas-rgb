@@ -5,3 +5,87 @@
   font-size: var(--t14);
   color: var(--dim);
 }
+
+/* The action block: what changes the view or the lights in one group, the two saves and the
+   way out in another, and the scope line directly under them. Two groups by design, so no
+   key is left orphaned on a wrapped line at any width from 390 to 1920. */
+.actionRows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+/* Each group measures itself: when its own width cannot hold every key on one line, the
+   whole group stacks instead of wrapping two keys and leaving the third alone. */
+.group {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.keyRow,
+.saveRow {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.keyRow > *,
+.saveRow > * {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* A key keeps its own width: enabling, disabling or going busy never resizes the group. */
+.saveKey {
+  flex: none;
+}
+
+@container (max-width: 280px) {
+  .keyRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@container (max-width: 330px) {
+  .saveRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* The draft kept from an earlier open, offered beside the file on disk. */
+.kept {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+}
+
+.keptText {
+  font-size: var(--t14);
+  color: var(--ink);
+}
+
+.keptActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* The unsaved prompt: Discard is the destructive key, so it stands twice the standard gap
+   away from Save instead of touching it (PW39). */
+.leaveActions {
+  align-items: center;
+}
+
+.discardKey {
+  margin-left: var(--s4);
+}
