@@ -389,7 +389,7 @@ Each is a proposal he can overturn.
 1. A slot's width in flow across follows the member's share of the group's LEDs.
 2. New lights go to Unassigned with a notice.
 3. Changes save at once; undo replaces Save and Revert.
-4. "+" on the scene strip duplicates the active scene.
+4. "+" on the scene strip makes a new empty scene. Duplicating the active scene is the scene menu's Duplicate.
 5. Brightness is per group, on top of the global one.
 6. Render scale and sampling leave the UI.
 7. The old layout file is left on disk untouched.

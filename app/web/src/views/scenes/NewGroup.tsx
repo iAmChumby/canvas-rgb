@@ -70,16 +70,42 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   const [busy, setBusy] = useState(false);
   /** The device list's landing place, for the refusal's focus move. */
   const listRef = useRef<HTMLDivElement>(null);
+  /**
+   * A create is running: set synchronously here, not in state, so a second Enter arriving
+   * before the busy state renders still finds the guard up (#751 round 4).
+   */
+  const inFlight = useRef(false);
+  /** The page was closed (Cancel, Escape or the sheet's own close): a pending read lands nowhere. */
+  const closed = useRef(false);
+  useEffect(
+    () => () => {
+      closed.current = true;
+    },
+    [],
+  );
+
+  /**
+   * Picks are reconciled with the lights (#751 round 4): a light that leaves the list (removed
+   * while not connected) leaves the picks with it, so the count, the summary and Create never
+   * speak of a device that is gone. Adjusting during render, the React docs' pattern for
+   * state that follows a prop change.
+   */
+  const [knownLights, setKnownLights] = useState(lights);
+  if (knownLights !== lights) {
+    setKnownLights(lights);
+    const present = new Set(lights.map((l) => l.light.id));
+    setSelected((cur) => cur.filter((id) => present.has(id)));
+  }
+
+  /** Cancel, and the same close by Escape: while a create is reading, this aborts it. */
+  const cancel = useCallback(() => {
+    closed.current = true;
+    onClose();
+  }, [onClose]);
 
   const chooseEffect = useCallback((id: string) => {
     setChosenEffect(id);
   }, []);
-
-  // What the group will play: the owner's choice, or the active effect while the library holds
-  // it, or Off. Derived, so the preselection lands whenever the library answer does.
-  const effectId =
-    chosenEffect ??
-    (activeEffectId && (effects ?? []).some((e) => e.id === activeEffectId) ? activeEffectId : OFF);
 
   const toggleLight = useCallback((id: string) => {
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
@@ -88,8 +114,11 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   }, []);
 
   /**
-   * The scene's HTML runtimes, as the effect picker counts them: a new group playing another
-   * HTML effect would start one more, and past the limit the daemon refuses the whole create.
+   * The scene's HTML runtimes, counted exactly as the daemon counts them
+   * (`html_runtime_count` in the daemon's scene validation: per group, summed — one for an
+   * `html:` group, the stack's HTML layers and masks for a stack group, so the same HTML
+   * effect in two groups is two). A new group playing an effect that starts a runtime takes
+   * that many more, and past the limit the daemon refuses the whole save.
    */
   const [knownStacks, setKnownStacks] = useState<Map<string, number>>(() => new Map());
   useEffect(() => {
@@ -104,17 +133,37 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       alive = false;
     };
   }, []);
+  /** The HTML runtimes one effect starts: 1 for an `html:` effect, a stack's HTML slots. */
+  const runtimesOf = (id: string) => (isHtmlEffect(id) ? 1 : (knownStacks.get(id) ?? 0));
   const otherHtml = useMemo(() => {
     if (!scene) return 0;
-    const runtimes = (id: string) => (isHtmlEffect(id) ? 1 : (knownStacks.get(id) ?? 0));
     return scene.groups.reduce(
-      (total, g) => (g.plays.type === "effect" ? total + runtimes(g.plays.effect) : total),
+      (total, g) => (g.plays.type === "effect" ? total + runtimesOf(g.plays.effect) : total),
       0,
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runtimesOf reads knownStacks, listed here
   }, [scene, knownStacks]);
-  const htmlBlocked = (id: string) => isHtmlEffect(id) && otherHtml + 1 > SCENE_HTML_MAX;
+  /** True when playing `id` here would take the scene past its HTML runtime limit. */
+  const htmlBlocked = (id: string) => {
+    const slots = runtimesOf(id);
+    return slots > 0 && otherHtml + slots > SCENE_HTML_MAX;
+  };
 
   const entries = useMemo(() => effects ?? [], [effects]);
+
+  // What the group will play: the owner's choice, or the active effect while the library holds
+  // it and it fits the HTML limit, or Off. A blocked active effect is never preselected
+  // (#751 round 4); the summary names it instead. Derived, so the preselection lands (or
+  // falls back) whenever the library or stack answers do.
+  const activeHeld = !!activeEffectId && entries.some((e) => e.id === activeEffectId);
+  const preselectBlocked =
+    activeEffectId && activeHeld ? htmlBlocked(activeEffectId) : false;
+  const effectId =
+    chosenEffect ?? (activeHeld && !preselectBlocked ? (activeEffectId as string) : OFF);
+  const preselectName =
+    preselectBlocked && activeEffectId
+      ? (entries.find((e) => e.id === activeEffectId)?.name ?? null)
+      : null;
   const bySection = useMemo(() => {
     const out: Record<string, EffectSummary[]> = { off: [], builtin: [], yours: [], stacks: [], patterns: [] };
     for (const effect of entries) out[sectionOf(effect)]?.push(effect);
@@ -130,7 +179,13 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       : `${selected.length} ${selected.length === 1 ? "device" : "devices"}`;
   const summary =
     effectId === OFF
-      ? `${shownName} · ${countWords} · plays nothing`
+      ? `${shownName} · ${countWords} · plays nothing${
+          preselectBlocked && preselectName && !chosenEffect
+            ? ` · ${preselectName} is skipped, the scene already runs ${otherHtml} HTML ${
+                otherHtml === 1 ? "effect" : "effects"
+              }`
+            : ""
+        }`
       : `${shownName} · ${countWords} · starts playing ${effectName} on Create`;
 
   /**
@@ -142,21 +197,46 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
     if (error) listRef.current?.focus();
   }, [error, refusals]);
 
-  /** Create: the one key that writes. No device picked answers in words and focuses the list. */
+  /**
+   * Create: the one key that writes. No device picked, or a choice the HTML limit refuses,
+   * answers in words and focuses the refusal at the list's head. While a create is reading
+   * the effect's starting values, a second press does nothing and a close aborts it (#751
+   * round 4): the ref guard is up before any await, so a second Enter cannot slip through.
+   */
   const create = useCallback(async () => {
+    if (inFlight.current) return;
     if (selected.length === 0) {
       setError("Choose at least one device");
       setRefusals((n) => n + 1);
       return;
     }
+    const slots = effectId === OFF ? 0 : runtimesOf(effectId);
+    if (slots > 0 && otherHtml + slots > SCENE_HTML_MAX) {
+      setError(
+        `${effectName} cannot be played here: the scene already runs ${otherHtml} HTML ${
+          otherHtml === 1 ? "effect" : "effects"
+        }. Choose another effect or Off.`,
+      );
+      setRefusals((n) => n + 1);
+      return;
+    }
     setError("");
+    inFlight.current = true;
     setBusy(true);
-    const plays: Plays =
-      effectId === OFF
-        ? { type: "off" }
-        : { type: "effect", effect: effectId, props: (await effectDetail(effectId))?.props ?? {} };
-    onCreateGroup({ name: shownName, members: [...selected], plays });
-  }, [effectId, onCreateGroup, selected, shownName]);
+    try {
+      const plays: Plays =
+        effectId === OFF
+          ? { type: "off" }
+          : { type: "effect", effect: effectId, props: (await effectDetail(effectId))?.props ?? {} };
+      if (closed.current) return;
+      onCreateGroup({ name: shownName, members: [...selected], plays });
+    } finally {
+      inFlight.current = false;
+      if (!closed.current) setBusy(false);
+    }
+    // runtimesOf reads knownStacks, listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectId, effectName, knownStacks, onCreateGroup, otherHtml, selected, shownName]);
 
   return (
     <div className={n.page} data-testid="new-group-page">
@@ -179,7 +259,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
             groupId="new"
             lights={lights}
             use={use}
-            onClose={onClose}
+            onClose={cancel}
             selected={selected}
             onToggleLight={toggleLight}
           />
@@ -199,7 +279,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
             if (error) setError("");
           }}
           onEnter={() => void create()}
-          onEscape={onClose}
+          onEscape={cancel}
         />
       </section>
 
@@ -278,7 +358,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       <div className={n.actions}>
         <p className={n.summary}>{summary}</p>
         <div className={n.buttons}>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={cancel}>
             Cancel
           </Button>
           <Button variant="primary" size="sm" busy={busy} onClick={() => void create()}>

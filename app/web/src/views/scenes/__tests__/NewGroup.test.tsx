@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The one-page New group (#751, settled design T5): devices, name and effect on one page,
@@ -18,6 +18,7 @@ import { patchSnap } from "@/lib/store";
 import { DEMO_LIGHTS } from "@/lib/fixtures";
 import { NewGroup } from "@/views/scenes/NewGroup";
 import type { EffectSummary } from "@/proto/EffectSummary";
+import type { LightView } from "@/proto/LightView";
 import type { Scene } from "@/proto/Scene";
 import type { UseScene } from "@/views/scenes/useScene";
 
@@ -112,22 +113,28 @@ const row = (id: string): HTMLElement => {
   return el;
 };
 
-function mount(over: Partial<Parameters<typeof NewGroup>[0]> = {}) {
+function mount(over: Partial<Parameters<typeof NewGroup>[0]> = {}, sceneOverride?: Scene) {
   const use = fake();
+  if (sceneOverride) use.scene = sceneOverride;
   const onCreateGroup = vi.fn();
   const onClose = vi.fn();
-  render(
-    <NewGroup
-      lights={clone(DEMO_LIGHTS)}
-      use={use}
-      defaultName="Group 5"
-      activeEffectId="aurora"
-      onClose={onClose}
-      onCreateGroup={onCreateGroup}
-      {...over}
-    />,
-  );
-  return { use, onCreateGroup, onClose };
+  const props: Parameters<typeof NewGroup>[0] = {
+    lights: clone(DEMO_LIGHTS),
+    use,
+    defaultName: "Group 5",
+    activeEffectId: "aurora",
+    onClose,
+    onCreateGroup,
+    ...over,
+  };
+  const view = render(<NewGroup {...props} />);
+  return {
+    use,
+    onCreateGroup,
+    onClose,
+    /** The same page again with a different lights list (a light was removed). */
+    rerenderLights: (lights: LightView[]) => view.rerender(<NewGroup {...props} lights={lights} />),
+  };
 }
 
 describe("the one-page New group (#751)", () => {
@@ -206,5 +213,146 @@ describe("the one-page New group (#751)", () => {
     await waitFor(() => expect(onCreateGroup).toHaveBeenCalledTimes(1));
     expect(onCreateGroup).toHaveBeenCalledWith(expect.objectContaining({ name: "Group 5" }));
     expect(within(document.body).getByText(/starts playing Aurora/)).toBeTruthy();
+  });
+
+  /** A scene whose two groups both play the same HTML effect: two runtimes by the daemon's count. */
+  const atHtmlLimit = (): Scene => ({
+    id: "gaming",
+    name: "Gaming",
+    rev: 1,
+    groups: ["g-one", "g-two"].map((id) => ({
+      id,
+      name: id,
+      members: [DEMO_LIGHTS[0]?.light.id ?? ""],
+      plays: { type: "effect", effect: "html:a", props: {} },
+      mode: "flow_across" as const,
+      brightness: 100,
+    })),
+  });
+
+  const withEffects = (extra: { id: string; name: string }[]) =>
+    patchSnap({
+      effects: [
+        { id: "aurora", name: "Aurora", description: "", needs: { screen: false, audio: false }, favorite: false, kind: "canvas" },
+        { id: "fire", name: "Fire", description: "", needs: { screen: false, audio: false }, favorite: false, kind: "canvas" },
+        ...extra.map((e) => ({ ...e, description: "", needs: { screen: false, audio: false }, favorite: false, kind: "canvas" })),
+      ] as unknown as EffectSummary[],
+    });
+
+  it("a blocked playing effect is not preselected, and the summary says why (#751 round 4)", async () => {
+    withEffects([
+      { id: "html:a", name: "A" },
+      { id: "html:glow", name: "Glow" },
+    ]);
+    // The daemon counts runtimes per group (canvas-daemon scenes.rs html_runtime_count): two
+    // groups playing html:a are two runtimes, so a third HTML effect is over the limit of 2.
+    const { onCreateGroup } = mount({ activeEffectId: "html:glow" }, atHtmlLimit());
+    expect(screen.getByRole("button", { name: /Glow/ }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: /Off/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/plays nothing/)).toBeTruthy();
+    // The summary says why the playing effect was skipped.
+    expect(screen.getByText(/Glow is skipped, the scene already runs 2 HTML effects/)).toBeTruthy();
+    fireEvent.click(row(DEMO_LIGHTS[0]?.light.id ?? ""));
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    await waitFor(() => expect(onCreateGroup).toHaveBeenCalledTimes(1));
+    expect(onCreateGroup).toHaveBeenCalledWith(expect.objectContaining({ plays: { type: "off" } }));
+  });
+
+  it("Create refuses a choice that has become blocked, in words, and stays open (#751 round 4)", async () => {
+    withEffects([{ id: "stack:big", name: "Big stack" }]);
+    let resolveStacks: (v: { stacks: { id: string; html_layers: number }[] }) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise<{ stacks: { id: string; html_layers: number }[] }>((r) => {
+          resolveStacks = r;
+        }),
+    );
+    const scene: Scene = {
+      id: "gaming",
+      name: "Gaming",
+      rev: 1,
+      groups: [
+        {
+          id: "g-one",
+          name: "One",
+          members: [DEMO_LIGHTS[0]?.light.id ?? ""],
+          plays: { type: "effect", effect: "html:a", props: {} },
+          mode: "flow_across",
+          brightness: 100,
+        },
+      ],
+    };
+    const { onCreateGroup } = mount({ activeEffectId: null }, scene);
+    // Chosen while its HTML layers are still unknown; the daemon count arrives a beat later.
+    fireEvent.click(screen.getByRole("button", { name: /Big stack/ }));
+    resolveStacks({ stacks: [{ id: "stack:big", html_layers: 2 }] });
+    const stackRow = await screen.findByRole("button", { name: /Big stack/ });
+    await waitFor(() => expect(stackRow.getAttribute("aria-disabled")).toBe("true"));
+    fireEvent.click(row(DEMO_LIGHTS[0]?.light.id ?? ""));
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/cannot be played here/));
+    expect(onCreateGroup).not.toHaveBeenCalled();
+  });
+
+  it("a second Enter while a create is running creates nothing more (#751 round 4)", async () => {
+    withEffects([{ id: "ember", name: "Ember" }]);
+    let resolveEffect: (v: unknown) => void = () => {};
+    api.effect.mockImplementation((id: string) =>
+      id === "ember"
+        ? new Promise((r) => {
+            resolveEffect = r;
+          })
+        : Promise.resolve({ schema: { id: "fire", name: "Fire", description: "", needs: {}, properties: [], presets: [] }, favorite: false, user_presets: [], props: {} }),
+    );
+    const { onCreateGroup } = mount({ activeEffectId: "ember" });
+    fireEvent.click(row(DEMO_LIGHTS[0]?.light.id ?? ""));
+    const field = screen.getByRole("textbox", { name: "Group name" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    resolveEffect({
+      schema: { id: "ember", name: "Ember", description: "", needs: {}, properties: [], presets: [] },
+      favorite: false,
+      user_presets: [],
+      props: {},
+    });
+    await waitFor(() => expect(onCreateGroup).toHaveBeenCalledTimes(1));
+  });
+
+  it("Escape during the effect read creates nothing (#751 round 4)", async () => {
+    withEffects([{ id: "flame", name: "Flame" }]);
+    let resolveEffect: (v: unknown) => void = () => {};
+    api.effect.mockImplementation((id: string) =>
+      id === "flame"
+        ? new Promise((r) => {
+            resolveEffect = r;
+          })
+        : Promise.resolve({ schema: { id: "fire", name: "Fire", description: "", needs: {}, properties: [], presets: [] }, favorite: false, user_presets: [], props: {} }),
+    );
+    const { onCreateGroup, onClose } = mount({ activeEffectId: "flame" });
+    fireEvent.click(row(DEMO_LIGHTS[1]?.light.id ?? ""));
+    const field = screen.getByRole("textbox", { name: "Group name" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    resolveEffect({
+      schema: { id: "flame", name: "Flame", description: "", needs: {}, properties: [], presets: [] },
+      favorite: false,
+      user_presets: [],
+      props: {},
+    });
+    await act(async () => {});
+    expect(onCreateGroup).not.toHaveBeenCalled();
+  });
+
+  it("a picked light that leaves the lights list is unpicked, and Create refuses again (#751 round 4)", () => {
+    const { rerenderLights, onCreateGroup } = mount();
+    fireEvent.click(row(DEMO_LIGHTS[0]?.light.id ?? ""));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    rerenderLights(clone(DEMO_LIGHTS).slice(1));
+    expect(screen.getByText("0 selected")).toBeTruthy();
+    expect(screen.getByText(/no devices yet/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+    expect(screen.getByRole("alert").textContent).toBe("Choose at least one device");
+    expect(onCreateGroup).not.toHaveBeenCalled();
   });
 });

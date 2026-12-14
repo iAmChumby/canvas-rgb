@@ -127,6 +127,18 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
    * writes nothing; only the confirm in an existing group, or the caller's Create, applies.
    */
   const [ownPicks, setOwnPicks] = useState<string[]>([]);
+  /**
+   * Picks reconciled with the lights (#751 round 4): a light that leaves the list leaves the
+   * picks with it, so the count never speaks of a device that is gone. Adjusting during
+   * render, the React docs' pattern for state that follows a prop change. (A caller's own
+   * picks are reconciled by the caller the same way.)
+   */
+  const [knownLights, setKnownLights] = useState(lights);
+  if (knownLights !== lights) {
+    setKnownLights(lights);
+    const present = new Set(lights.map((l) => l.light.id));
+    setOwnPicks((cur) => cur.filter((id) => present.has(id)));
+  }
   const selected = picked ?? ownPicks;
 
   /** Toggles one device in or out of the picks. */

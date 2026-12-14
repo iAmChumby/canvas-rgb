@@ -399,6 +399,31 @@ describe("the devices you can add", () => {
     expect(within(grouped).getByText("Move here")).toBeTruthy();
   });
 
+  it("a picked light that leaves the lights list is unpicked here too (#751 round 4)", () => {
+    const use = fake();
+    const view = render(
+      <AddDevices
+        groupId="g-two"
+        lights={clone(DEMO_LIGHTS)}
+        use={use}
+        onClose={() => {}}
+      />,
+    );
+    fireEvent.click(row(FIRST?.light.id ?? ""));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    view.rerender(
+      <AddDevices
+        groupId="g-two"
+        lights={clone(DEMO_LIGHTS).filter((l) => l.light.id !== FIRST?.light.id)}
+        use={use}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByText("No devices selected")).toBeTruthy();
+    expect(screen.queryByText("1 selected")).toBeNull();
+    expect((screen.getByRole("button", { name: "Add 0 devices" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("unassigned devices come before devices in other groups, and this group last (#751)", () => {
     const use = fake();
     render(
