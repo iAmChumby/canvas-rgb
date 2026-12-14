@@ -39,6 +39,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The New effect key shows a caret, so it reads as a menu. (#746)
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
 - Tray items that only open a page no longer end in an ellipsis. (#753)
+- Pattern editor: the shape, first LED and Reverse keys are now one group that says it changes the light at once, their changes count as unsaved, and Undo takes them back. (#740)
 
 ### Fixed
 
@@ -162,6 +163,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Clearing a ticked group in Play on now leaves the other groups ticked instead of narrowing to that one group. (#746)
 - The New effect menu's "Code" choice is now "HTML effect", its chooser is "New HTML effect", and the empty copy panel no longer points at a button in another panel. (#731, #747)
 - Play on's popover has a real heading and its Play key sits at the right edge of the dialog. (#729, #749)
+- Pattern editor: Cancel, Discard, Back and closing the window put a light's shape, first LED and direction back after an LED-order change, unless another window changed them meanwhile. (#740)
 
 ## [0.21.3] - 2026-12-13
 
