@@ -9,6 +9,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ### Fixed
 
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
+- Effect code editor: Save keeps the values set in the Properties panel as the effect's starting values. (#720)
+- Effect code editor: Save now says it plays the effect on every group of the scene, and Save without playing writes the file and leaves the lights as they are. (#720)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
 - Keyboard focus is easy to see everywhere: the ring keeps its strength whatever colour the lights are showing, text and number fields keep the full ring, fan-curve points and the temperature limit line draw their own ring, and effect tiles show the ring around the tile. (#718)
 - Warning signs, pattern labels, the failed-file warning and the code editor's text are easier to read in the light theme, and red Delete and Discard words stay readable in the dark theme. Save and the other main buttons are always the same blue instead of taking the colour of the lights, so a red scene no longer makes Save look like a warning. (#726)
