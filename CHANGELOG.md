@@ -104,6 +104,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A device that drops off says what to check, and its return is marked "Back just now". (#741)
 - "Why isn't my device here?" opens the checklist itself. (#748)
 - The setup flow's last key is called Close. (#733)
+- The Effects page says when a change to an effect's starting values is saving, saved, or failed, and offers a retry when it failed. (#740)
+- Deleting an effect can be undone from the message, and its panel closes with it. (#737)
+- Effect tiles and the effect's detail say "paused" instead of "running" while the lights are paused. (#741)
+- The name of an effect tile starts with the effect's name, so voice control can say what is on screen. (#729)
+- A file that did not load now offers Replace file and Delete file beside the reason. (#735)
+- "Delete effect" and "Delete pattern" stand apart from the edit keys, in the danger look. (#757)
 
 ## [0.21.3] - 2026-12-13
 
