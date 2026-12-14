@@ -43,16 +43,23 @@ export function NumberField({
    * changes width when the wait starts.
    */
   busy?: boolean;
-  onCommit: (v: number) => void;
+  /**
+   * A number was committed. Return false when the value is refused by a limit the field does
+   * not know (the step's own check): the text stays in the field, still editable, marked
+   * invalid, beside the reason the owner's screen shows (CT-60). A void return is accepted.
+   */
+  onCommit: (v: number) => boolean | void | Promise<void>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
+  /** The owner's screen refused the last commit: the draft stays and reads as invalid. */
+  const [rejected, setRejected] = useState(false);
   // Out of focus the text counts to a new value; in focus it is exactly what the user typed or
   // the value as it is, never a tween under the cursor.
   const counted = useCounter(value ?? min, decimals).shown;
   const shown = draft ?? (value === null ? "" : focused ? value.toFixed(decimals) : counted.toFixed(decimals));
   const parsed = draft === null ? null : Number(draft);
-  const invalid = parsed !== null && (Number.isNaN(parsed) || parsed < min || parsed > max);
+  const invalid = rejected || (parsed !== null && (Number.isNaN(parsed) || parsed < min || parsed > max));
 
   const commit = () => {
     if (draft === null) return;
@@ -61,9 +68,16 @@ export function NumberField({
       return;
     }
     const n = Number(draft);
-    setDraft(null);
     if (Number.isNaN(n)) return;
-    onCommit(Number(clamp(n, min, max).toFixed(decimals)));
+    const accepted = onCommit(Number(clamp(n, min, max).toFixed(decimals)));
+    if (accepted === false) {
+      // The text is kept, with the caret available: the owner can fix a digit instead of
+      // retyping the whole number.
+      setRejected(true);
+      return;
+    }
+    setRejected(false);
+    setDraft(null);
   };
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -76,6 +90,7 @@ export function NumberField({
       // so the owner can type again; the field is always open, so there is nothing to close.
       e.preventDefault();
       e.stopPropagation();
+      setRejected(false);
       setDraft(null);
       return;
     }
@@ -84,6 +99,7 @@ export function NumberField({
       if (busy) return;
       const dir = e.key === "ArrowUp" ? 1 : -1;
       const next = clamp(Number(((value ?? min) + dir * step).toFixed(decimals)), min, max);
+      setRejected(false);
       setDraft(null);
       onCommit(next);
     }
@@ -104,7 +120,10 @@ export function NumberField({
         aria-busy={busy || undefined}
         aria-disabled={busy || undefined}
         onChange={(e) => {
-          if (!busy) setDraft(e.target.value);
+          if (!busy) {
+            setRejected(false);
+            setDraft(e.target.value);
+          }
         }}
         onBlur={() => {
           setFocused(false);

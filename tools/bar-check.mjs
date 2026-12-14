@@ -297,7 +297,7 @@ export const MEASURE = () => {
   // In the menu the words themselves must be drawn: an icon with a hidden label is not a home.
   const menuActions = [...document.querySelectorAll('[role="dialog"][aria-label="More page actions"] button, [role="dialog"][aria-label="More page actions"] a')]
     .filter(drawn).map((el) => norm(el.innerText));
-  const renameFields = [...document.querySelectorAll('input[aria-label="The name of this scene"]')].filter(drawn);
+  const renameFields = [...document.querySelectorAll('input[aria-label="Scene name"]')].filter(drawn);
   const scroller = document.scrollingElement ?? document.documentElement;
   // The `cause:css-layout` class check (#591, #596, #597), over whatever view is open:
   //  (1) content inside the page that a clipping ancestor cuts off, with no scroller between it
@@ -658,7 +658,7 @@ const scrollBottom = (page) => page.evaluate(() => {
 
 /** One change that is not on the device yet: writes are allowed, then one setting is picked. */
 async function stageChange(page) {
-  await page.getByRole("switch", { name: "Change settings on the device" }).click({ timeout: 5000 });
+  await page.getByRole("switch", { name: "Change settings on this peripheral" }).click({ timeout: 5000 });
   await page.getByRole("radiogroup", { name: "Polling rate (Hz)" }).getByRole("radio", { name: "500", exact: true }).click({ timeout: 5000 });
   await scrollHome(page);
 }
@@ -677,11 +677,11 @@ async function driveState(page, state) {
   } else if (state.name === "scenes" && state.state === "renaming") {
     await page.getByRole("button", { name: "More about this scene" }).click({ timeout: 5000 });
     await page.getByRole("dialog", { name: "More about this scene" }).getByRole("button", { name: "Rename", exact: true }).click({ timeout: 5000 });
-    await page.locator('input[aria-label="The name of this scene"]:visible').waitFor({ timeout: 5000 });
+    await page.locator('input[aria-label="Scene name"]:visible').waitFor({ timeout: 5000 });
   } else if (state.state === "long-scene") {
     await page.getByRole("button", { name: "More about this scene" }).click({ timeout: 5000 });
     await page.getByRole("dialog", { name: "More about this scene" }).getByRole("button", { name: "Rename", exact: true }).click({ timeout: 5000 });
-    const field = page.locator('input[aria-label="The name of this scene"]:visible');
+    const field = page.locator('input[aria-label="Scene name"]:visible');
     await field.fill(LONG_SCENE, { timeout: 5000 });
     await field.press("Enter");
     await page.waitForSelector(`.strip-swatch[aria-label="${LONG_SCENE}"]`, { state: "attached", timeout: 10000 });

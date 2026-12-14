@@ -14,3 +14,86 @@
   display: inline-flex;
   transform: translateY(-50%);
 }
+
+/* The tile's state word while the lights are paused (#741): the strip's own swatch is dimmed
+   in the same way, so the badge and its dot take the muted colour instead of the live green. */
+.effectCardBadge[data-paused="true"] {
+  color: var(--mute);
+}
+
+.effectCardBadge[data-paused="true"] :global(.effect-card-badge-dot) {
+  background: var(--mute);
+}
+
+/* The groups of the playing scene and what they run, above an effect's controls (#741). A
+   recessed well, its scope printed like a panel title, one line per group. */
+.applied {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+}
+
+.appliedScope {
+  margin: 0;
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* One line is always held, so a group appearing or going never moves the controls. */
+.appliedLines {
+  min-height: 19px;
+}
+
+.appliedLine {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--t14);
+  line-height: 1.35;
+  /* No tabular figures here: in the text face they also widen "." and ":", which then read as a
+     space before the punctuation ("Case fans : ..."). */
+}
+
+/* "Not live" is two words: it stays on one line beside the one-line description. */
+.liveNote {
+  flex: none;
+  white-space: nowrap;
+}
+
+.appliedGroup {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* The starting-values autosave beside the line it belongs to (#740). */
+.saveState {
+  color: var(--mute);
+}
+
+.saveState[data-state="saved"] {
+  color: var(--ok);
+}
+
+.saveState[data-state="failed"] {
+  color: var(--down);
+}
+
+/* The delete key's own group, away from the edit key (#757). */
+.effectDeleteRow {
+  margin-top: var(--s2);
+}
+
+/* One file that did not load: its words, then what can be done about it (#735). */
+.failedItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}

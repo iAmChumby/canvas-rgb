@@ -47,8 +47,10 @@ export function splitLine(length: number, count: number): string {
   const q = Math.floor(length / count);
   const r = length % count;
   const devices = count === 1 ? "device" : "devices";
-  if (r === 0) return `${count} ${devices}, ${length} LEDs: ${q} each.`;
-  return `${length} LEDs do not split evenly. The first ${r} ${r === 1 ? "device gets" : "devices get"} ${q + 1}, the rest get ${q}.`;
+  // Each unit is formed on its own: the singular only at exactly one (WR109).
+  const leds = length === 1 ? "LED" : "LEDs";
+  if (r === 0) return `${count} ${devices}, ${length} ${leds}: ${q} each.`;
+  return `${length} ${leds} ${length === 1 ? "does" : "do"} not split evenly. The first ${r} ${r === 1 ? "device gets" : "devices get"} ${q + 1}, the rest get ${q}.`;
 }
 
 export function CountStep({
@@ -70,13 +72,16 @@ export function CountStep({
 }) {
   const [refusal, setRefusal] = useState<string | null>(null);
 
-  const commit = (n: number) => {
+  const commit = (n: number): boolean => {
     if (n > length) {
-      setRefusal(`${length} LEDs cannot be split into more than ${length} devices.`);
-      return;
+      setRefusal(
+        `${length} ${length === 1 ? "LED" : "LEDs"} cannot be split into more than ${length} ${length === 1 ? "device" : "devices"}.`,
+      );
+      return false;
     }
     setRefusal(null);
     onCount(n);
+    return true;
   };
 
   const unusual = count === length && count > 2;

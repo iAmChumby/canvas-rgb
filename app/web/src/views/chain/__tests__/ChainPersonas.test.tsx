@@ -222,7 +222,7 @@ describe("five people meet the header setup", () => {
     expect(screen.getByText("3 devices, 36 LEDs: 12 each.")).toBeTruthy();
     expect(screen.queryByText(/is unusual/)).toBeNull();
     await press("Next");
-    await press("Yes, save these devices");
+    await press("Save");
 
     const body = committed();
     expect(body.parts).toEqual([
@@ -243,6 +243,7 @@ describe("five people meet the header setup", () => {
     // The daemon will list the first header as empty once it is written.
     api.chains.list.mockResolvedValue({ chains: [chain(0, "JAF", "empty"), one] });
     await press("Nothing is plugged in here");
+    await press("Mark it empty");
 
     // One press: the session opened, the header was written empty, and nothing was asked.
     expect(api.chains.start).toHaveBeenCalledWith(DEVICE, 0);

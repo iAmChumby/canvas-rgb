@@ -114,7 +114,7 @@ describe("the pending edits in the strip", () => {
 
     // One edit: the strip says so, and holds Revert and Apply.
     fireEvent.click(led);
-    expect(await screen.findByText("1 change not sent")).toBeTruthy();
+    expect(await screen.findByText("1 edit not sent")).toBeTruthy();
     expect(strip.contains(screen.getByRole("button", { name: "Revert" }))).toBe(true);
     expect(strip.contains(screen.getByRole("button", { name: "Apply" }))).toBe(true);
 
@@ -130,5 +130,21 @@ describe("the pending edits in the strip", () => {
     await waitFor(() => expect(api.patchPeripheral).toHaveBeenCalledTimes(1));
     expect(api.patchPeripheral).toHaveBeenCalledWith("x6:one", { "led-on": { type: "bool", value: true } });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Apply" })).toBeNull());
+  });
+
+  it("leaves the write's confirmation at the device head until a read replaces it (#736)", async () => {
+    api.peripherals.mockResolvedValue({ peripherals: [mouse.info] });
+    api.peripheral.mockResolvedValue(mouse);
+    api.patchPeripheral.mockResolvedValue({ ok: true });
+    page();
+    fireEvent.click(await screen.findByRole("switch", { name: "LED on" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
+
+    // Not a toast that leaves: a line that stays, beside the device.
+    expect(await screen.findByText("Settings on the mouse · written just now")).toBeTruthy();
+
+    // The next read is the newer truth: the line goes.
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    await waitFor(() => expect(screen.queryByText(/written just now/)).toBeNull());
   });
 });

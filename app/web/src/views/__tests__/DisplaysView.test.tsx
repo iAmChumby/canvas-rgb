@@ -1,0 +1,185 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The page reads the store; the card is rendered from a row handed to it. These tests are about
+// what a fan-speed source offers and what the preview does with it (#738), and the empty list
+// (#747).
+const world = vi.hoisted(() => ({
+  state: {} as Record<string, unknown>,
+  refreshDisplays: vi.fn(async () => {}),
+}));
+
+vi.mock("@/lib/store", () => ({
+  useSnap: (sel: (s: Record<string, unknown>) => unknown) => sel(world.state),
+  refreshDisplays: world.refreshDisplays,
+  retryDisplays: vi.fn(),
+  SLOW_POLL_MS: 30_000,
+}));
+
+vi.mock("@/lib/endpoints", () => ({ api: {} }));
+
+import { DisplaysView } from "@/views/DisplaysView";
+import { api } from "@/lib/endpoints";
+import { ApiFailure } from "@/lib/errors";
+import type { DisplayStatus } from "@/proto/DisplayStatus";
+import type { FansStatus } from "@/proto/FansStatus";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: true,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+afterEach(cleanup);
+
+beforeEach(() => {
+  world.refreshDisplays.mockClear();
+});
+
+const fans: FansStatus = {
+  chip: null,
+  hardware_watchdog: null,
+  headers: [
+    {
+      id: "cpu_fan",
+      label: "CPU fan",
+      rpm: 2400,
+      pwm_percent: null,
+      mode: { mode: "fixed", percent: 40 },
+      on_bios: false,
+      override_reason: null,
+      available: true,
+      override_available: null,
+    },
+  ],
+  temps: [{ source: { type: "cpu" }, label: "CPU", celsius: 50 }],
+  active_profile: "Default",
+  profiles: ["Default"],
+  floor_percent: 0,
+  hot: [],
+  chip_checked: false,
+};
+
+function display(
+  over: Partial<DisplayStatus["config"]> = {},
+  shown: DisplayStatus["shown"] = { value: 2400, decimals: 0, unit: "celsius", mode: "fan_rpm", blink: false },
+): DisplayStatus {
+  return {
+    info: {
+      id: "disp:one",
+      name: "CHIONE Digital Display",
+      digits: 4,
+      max_decimals: 1,
+      modes: ["temperature", "fan_rpm"],
+      connected: true,
+      blocked_by: null,
+    },
+    config: {
+      device: "disp:one",
+      source: { kind: "fan_rpm", header: "cpu_fan" },
+      unit: "fahrenheit",
+      decimals: 0,
+      blink_above: null,
+      ...over,
+    },
+    shown,
+  };
+}
+
+function page(rows: DisplayStatus[]) {
+  world.state = {
+    displays: rows,
+    displaysError: null,
+    displaysUnsupported: false,
+    fans,
+    fansError: null,
+    pending: [],
+    statusError: null,
+  };
+  return render(<DisplaysView />);
+}
+
+describe("a fan-speed display (#738)", () => {
+  it("is not turned into Fahrenheit and still reads RPM", () => {
+    page([display()]);
+    // 2400 rpm stays 2400: the old preview did 2400 * 9 / 5 + 32.
+    expect(screen.getByRole("img", { name: "Would show 2400 RPM" })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /4352/ })).toBeNull();
+  });
+
+  it("offers no temperature unit and no decimals", () => {
+    page([display()]);
+    expect(screen.queryByRole("radiogroup", { name: /unit/ })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: /decimals/ })).toBeNull();
+  });
+
+  it("prints the blink threshold in RPM", () => {
+    page([display({ blink_above: 2000 })]);
+    const input = screen.getByLabelText("The blink threshold");
+    expect(input.parentElement?.textContent).toContain("RPM");
+    expect(input.parentElement?.textContent).not.toContain("°");
+  });
+
+  it("keeps Unit and Decimals for a temperature, and converts that one", () => {
+    page([
+      display({ source: { kind: "cpu_temp" }, unit: "fahrenheit", decimals: 1 }),
+    ]);
+    expect(screen.getByRole("radiogroup", { name: /unit/ })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: /decimals/ })).toBeTruthy();
+    // 50 °C is 122 °F: a temperature is converted.
+    expect(screen.getByRole("img", { name: "Would show 122 °F" })).toBeTruthy();
+  });
+});
+
+describe("the Blink at control (#740)", () => {
+  it("is a check box that waits for Save, not a switch", () => {
+    page([display()]);
+    expect(screen.getByRole("checkbox", { name: /blinks/ })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: /blinks/ })).toBeNull();
+  });
+});
+
+describe("Stop driving (#737)", () => {
+  it("is offered on a display that shows nothing, which may still have a saved setup", () => {
+    // A saved display whose sensor reads nothing is listed with shown: null, like one never saved.
+    page([display({}, null)]);
+    expect(screen.getByRole("button", { name: "Stop driving" })).toBeTruthy();
+  });
+
+  it("says a display that shows a value has its source forgotten", () => {
+    page([display()]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
+    expect(screen.getByText(/Its saved\s+source/)).toBeTruthy();
+  });
+
+  it("calls a 404 from Stop nothing to forget, not a failure", async () => {
+    const failure = new ApiFailure(404, "not_found", "no saved config for display");
+    (api as unknown as Record<string, unknown>).deleteDisplay = vi.fn().mockRejectedValue(failure);
+    page([display({}, null)]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
+    expect(screen.getByText(/if it has one/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop and forget" }));
+    expect(await screen.findByText("Nothing was saved for this display, so there was nothing to forget.")).toBeTruthy();
+    expect(screen.queryByText(/Stop failed/)).toBeNull();
+  });
+});
+
+describe("the empty list (#747)", () => {
+  it("says no display was found and offers a read again", () => {
+    page([]);
+    expect(screen.getByText("No display found")).toBeTruthy();
+    expect(screen.getByText("Plug in a display, then check again.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(world.refreshDisplays).toHaveBeenCalledTimes(1);
+  });
+});

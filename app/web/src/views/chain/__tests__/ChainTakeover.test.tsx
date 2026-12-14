@@ -152,7 +152,7 @@ async function finish(): Promise<void> {
   await press("Next");
   await press("Next");
   await press("Next");
-  await press("Yes, save these devices");
+  await press("Save");
 }
 
 describe("the chain takeover", () => {
@@ -350,7 +350,7 @@ describe("the chain takeover", () => {
     nav.path = "/devices/";
     patchSnap({ status: { ...STATUS, show_zone_panel: true } as Status, devices: [] });
     render(<StandingNotices />);
-    const title = screen.getByText("Set up your ARGB headers");
+    const title = screen.getByText("Set up your addressable RGB (ARGB) headers");
     const panel = title.closest(".banner") as HTMLElement;
     expect(panel.textContent).not.toMatch(/walker|identify walker|Size your ARGB/i);
     expect(panel.querySelector("a")).toBeNull();

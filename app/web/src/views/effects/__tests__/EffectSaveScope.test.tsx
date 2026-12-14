@@ -57,7 +57,7 @@ async function openEditor() {
       <EffectsView />
     </>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open Sample HTML" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
   await screen.findByRole("heading", { name: "Sample HTML" });
   fireEvent.click(screen.getByRole("button", { name: "Edit code" }));
   await screen.findByTestId("effect-code");
@@ -148,18 +148,19 @@ describe("saving an effect from the code editor", () => {
         </StripSlotsProvider>
       </>,
     );
-    await screen.findByRole("button", { name: "Open Solid" });
+    await screen.findByRole("button", { name: "Solid" });
     fireEvent.click(screen.getByRole("button", { name: "New effect" }));
     const menu = await screen.findByRole("dialog", { name: "New effect" });
-    fireEvent.click(within(menu).getByRole("button", { name: "Code" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "HTML effect" }));
     await screen.findByTestId("new-effect");
     fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
     await screen.findByTestId("effect-code");
-    fireEvent.change(screen.getByLabelText("File name"), { target: { value: "race.html" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Race" } });
     fireEvent.click(screen.getByRole("button", { name: "Save without playing" }));
     expect(await screen.findByText("file exists")).toBeTruthy();
+    expect((screen.getByLabelText("File name") as HTMLInputElement).value).toBe("race.html");
     fireEvent.click(screen.getByRole("button", { name: "Replace" }));
-    expect(await screen.findByRole("button", { name: "Open My effect" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Race" })).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull(), { timeout: 4000 });
     await act(async () => {
       await refreshAll();

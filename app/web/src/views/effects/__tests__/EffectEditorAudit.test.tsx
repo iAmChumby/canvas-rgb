@@ -56,7 +56,7 @@ async function openEffect(note: string | RegExp = "Preview") {
       <EffectsView />
     </>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open Sample HTML" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
   await screen.findByRole("heading", { name: "Sample HTML" });
   fireEvent.click(screen.getByRole("button", { name: "Edit code" }));
   await screen.findByTestId("effect-editor");
@@ -161,6 +161,14 @@ describe("the effect editor after the audit", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Effect settings" })).toBeTruthy();
+  });
+
+  it("stops and restarts the live preview loop (#729)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Pause preview" }));
+    expect(screen.getByRole("button", { name: "Play preview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Play preview" }));
+    expect(screen.getByRole("button", { name: "Pause preview" })).toBeTruthy();
   });
 
   it("announces the preview status politely, but not every Rendering beat (#729)", async () => {

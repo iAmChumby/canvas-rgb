@@ -57,30 +57,43 @@ export function slugOf(name: string): string {
   return slug.length > 0 ? slug : "effect";
 }
 
-/**
- * The file name a typed effect name is saved as: a name that is already a file name (letters,
- * digits, spaces, `-`, `_`, `.` and ending in `.html`) is kept as written, and anything else
- * gets the `.html` the folder needs and every character a file name cannot hold turned into
- * `-`: `Mia's glow` -> `mia-s-glow.html`, `glow` -> `glow.html`. Two names can come out the
- * same; the save's "file exists" prompt answers that.
- */
-export function fileNameOf(name: string): string {
-  const trimmed = name.trim();
-  if (/^[a-z0-9][a-z0-9 _.-]*\.html$/i.test(trimmed) && !trimmed.includes("..")) return trimmed;
-  return `${slugOf(trimmed.replace(/\.html$/i, ""))}.html`;
+/** A typed name as title text: `&`, `<` and `>` would corrupt the one line it lands on. */
+function escapeTitle(title: string): string {
+  return title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** The title text as a person reads it: the escapes above, undone once (`&amp;` last). */
+function unescapeTitle(text: string): string {
+  return text
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&amp;/g, "&");
 }
 
 /** The title a source declares, or "" when it has none. */
 export function titleOf(source: string): string {
-  return /<title[^>]*>([\s\S]*?)<\/title>/i.exec(source)?.[1]?.trim() ?? "";
+  const raw = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(source)?.[1]?.trim() ?? "";
+  return unescapeTitle(raw);
 }
 
-/** The same source with its title replaced (or one inserted after `<head>`). */
+/**
+ * The same source with its title replaced (or one inserted after `<head>`). An unclosed
+ * title opening is repaired into a well-formed element, and the stale text after it, up
+ * to the next tag, is dropped with it so no stray title text is left in the markup. With
+ * neither a title nor a `<head>` the source comes back unchanged, so a caller can say
+ * there is nowhere to put the name instead of writing nothing in silence (#731).
+ */
 export function withTitle(source: string, title: string): string {
+  const escaped = escapeTitle(title);
   if (/<title[^>]*>[\s\S]*?<\/title>/i.test(source)) {
-    return source.replace(/<title([^>]*)>[\s\S]*?<\/title>/i, (_whole, attrs: string) => `<title${attrs}>${title}</title>`);
+    return source.replace(/<title([^>]*)>[\s\S]*?<\/title>/i, (_whole, attrs: string) => `<title${attrs}>${escaped}</title>`);
   }
-  return source.replace(/<head[^>]*>/i, (head) => `${head}\n  <title>${title}</title>`);
+  if (/<title[^>]*>[\s\S]*?(?=<|$)/i.test(source)) {
+    return source.replace(/<title([^>]*)>[\s\S]*?(?=<|$)/i, (_whole, attrs: string) => `<title${attrs}>${escaped}</title>`);
+  }
+  return source.replace(/<head[^>]*>/i, (head) => `${head}\n  <title>${escaped}</title>`);
 }
 
 /** A file name that is not in the library yet: `ink-drop copy.html`, `ink-drop copy 2.html`. */
@@ -91,6 +104,22 @@ export function copyFileName(from: string, takenIds: string[]): string {
   let n = 2;
   while (taken.has(idOfFile(candidate).toLowerCase())) {
     candidate = `${stem} copy ${n}.html`;
+    n += 1;
+  }
+  return candidate;
+}
+
+/**
+ * The file name a new effect's name derives, free in the library: `Ink Drop` ->
+ * `ink-drop.html`, then `ink-drop 2.html` when the plain one is taken (#731).
+ */
+export function fileNameForName(name: string, takenIds: string[]): string {
+  const stem = slugOf(name);
+  const taken = new Set(takenIds.map((id) => id.toLowerCase()));
+  let candidate = `${stem}.html`;
+  let n = 2;
+  while (taken.has(idOfFile(candidate).toLowerCase())) {
+    candidate = `${stem} ${n}.html`;
     n += 1;
   }
   return candidate;

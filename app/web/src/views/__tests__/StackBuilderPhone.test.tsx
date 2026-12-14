@@ -218,9 +218,9 @@ describe("the stack builder on a phone", () => {
   it("runs a draft from the stage foot and stops it", async () => {
     await openBuilder();
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
-    expect(await screen.findByText("Draft on the lights")).toBeTruthy();
+    expect(await screen.findByText("On the lights")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    await waitFor(() => expect(screen.queryByText("Draft on the lights")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("On the lights")).toBeNull());
   });
 
   it("asks before leaving with unsaved changes at 390", async () => {

@@ -102,12 +102,12 @@ describe("a change that landed", () => {
       </>,
     );
     // The device is on screen and its settings are there.
-    const reads = await screen.findByRole("switch", { name: "Read settings from this device" });
+    const reads = await screen.findByRole("switch", { name: "Read settings from this peripheral" });
 
     // The access is turned on: the change lands on the device, and the refresh fails.
     fireEvent.click(reads);
 
-    await screen.findByText("The device could not be read");
+    await screen.findByText("The peripheral could not be read");
     // The change is on the device: the page must not say that nothing was changed.
     expect(screen.getByText("The change was saved, but the page could not be refreshed.")).toBeTruthy();
     expect(screen.queryByText(/Nothing was changed/)).toBeNull();
@@ -124,7 +124,7 @@ describe("a change that landed", () => {
         <PeripheralsView />
       </>,
     );
-    const reads = await screen.findByRole("switch", { name: "Read settings from this device" });
+    const reads = await screen.findByRole("switch", { name: "Read settings from this peripheral" });
     // The switch can stand on the cached read (`lastRead`, PeripheralsView.tsx:82,140)
     // before the picked-device read lands (PeripheralsView.tsx:224-244), and that read's
     // success clears `saveError` (PeripheralsView.tsx:241). Clicking before it lands lets
@@ -179,7 +179,7 @@ describe("two devices at once", () => {
     });
 
     // The page still shows the device that was picked, with no error on it.
-    expect(screen.queryByText("The device could not be read")).toBeNull();
+    expect(screen.queryByText("The peripheral could not be read")).toBeNull();
     expect(screen.getAllByText("Quick Mouse").length).toBeGreaterThan(0);
   });
 });
@@ -208,7 +208,7 @@ describe("a reload that is still out when another device is picked", () => {
         <PeripheralsView />
       </>,
     );
-    const reads = await screen.findByRole("switch", { name: "Read settings from this device" });
+    const reads = await screen.findByRole("switch", { name: "Read settings from this peripheral" });
     // The write lands, and the reload of the first device starts.
     fireEvent.click(reads);
     await waitFor(() => expect(firstReads).toBe(2));
@@ -244,7 +244,7 @@ describe("a reload that is still out when another device is picked", () => {
       await Promise.resolve();
     });
     // The error belongs to the first device, which is not on screen.
-    expect(screen.queryByText("The device could not be read")).toBeNull();
+    expect(screen.queryByText("The peripheral could not be read")).toBeNull();
     expect(screen.queryByText("the first mouse did not answer")).toBeNull();
     expect(screen.getByRole("heading", { level: 2, name: "Second Mouse" })).toBeTruthy();
     expect(busy()).toHaveLength(0);

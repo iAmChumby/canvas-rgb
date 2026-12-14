@@ -295,7 +295,7 @@ export function MoveStep({ groupId, copy, use, lights, onClose }: MoveStepProps)
               </Chip>
               <div className={s.under}>
                 <div
-                  className={`${s.outcome} fig`}
+                  className={s.outcome}
                   id={`move-outcome-${target.id}`}
                   data-refused={refused ? "true" : undefined}
                   data-state={state}

@@ -60,17 +60,17 @@ const spin = (t: number): Pattern["motion"] => ({ type: "spin", turns_per_s: t }
 describe("#491 probes A, B, G, H rebuilt against the head", () => {
   it("A: an edit during the undo's light write leaves the light with the pattern's shape", async () => {
     let land: () => void = () => {};
-    const write = vi.fn((_id: string, arrangement: Arrangement) =>
-      arrangement === "ring"
+    const write = vi.fn((_id: string, fields: { arrangement?: Arrangement }) =>
+      fields.arrangement === "ring"
         ? new Promise<void>((resolve) => {
             land = resolve;
           })
         : Promise.resolve(),
     );
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     act(() => {
       result.current.undo();
     });
@@ -81,8 +81,8 @@ describe("#491 probes A, B, G, H rebuilt against the head", () => {
       land();
       await drain();
     });
-    expect(write).toHaveBeenCalledWith("L", "ring");
-    expect(write).toHaveBeenLastCalledWith("L", "strip");
+    expect(write).toHaveBeenCalledWith("L", { arrangement: "ring" });
+    expect(write).toHaveBeenLastCalledWith("L", { arrangement: "strip" });
     expect(result.current.builtOn.arrangement).toBe("strip");
   });
 
@@ -95,13 +95,13 @@ describe("#491 probes A, B, G, H rebuilt against the head", () => {
         }),
     );
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     const before = [...colours(result.current.pattern)];
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     act(() => result.current.stroke([1]));
     const painted = [...colours(result.current.pattern)];
-    act(() => result.current.setShape("ring", undefined, { light: "L", from: "strip", to: "ring" }));
+    act(() => result.current.setShape("ring", undefined, { light: "L", from: { arrangement: "strip" }, to: { arrangement: "ring" } }));
 
     act(() => {
       result.current.undo();
@@ -157,13 +157,13 @@ describe("#491 the serial undo lane", () => {
         }),
     );
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     const before = [...colours(result.current.pattern)];
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     act(() => result.current.stroke([1]));
     const painted = [...colours(result.current.pattern)];
-    act(() => result.current.setShape("ring", undefined, { light: "L", from: "strip", to: "ring" }));
+    act(() => result.current.setShape("ring", undefined, { light: "L", from: { arrangement: "strip" }, to: { arrangement: "ring" } }));
 
     act(() => {
       result.current.undo();
@@ -185,16 +185,16 @@ describe("#491 the serial undo lane", () => {
   });
 
   it("P2: five presses undo five steps, one at a time", async () => {
-    const write = vi.fn<(id: string, arrangement: Arrangement) => Promise<void>>(async () => {});
+    const write = vi.fn<(id: string, fields: { arrangement?: Arrangement }) => Promise<void>>(async () => {});
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     const before = [...colours(result.current.pattern)];
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     act(() => result.current.stroke([1]));
-    act(() => result.current.setShape("ring", undefined, { light: "L", from: "strip", to: "ring" }));
+    act(() => result.current.setShape("ring", undefined, { light: "L", from: { arrangement: "strip" }, to: { arrangement: "ring" } }));
     act(() => result.current.stroke([2]));
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
 
     act(() => {
       result.current.undo();
@@ -211,21 +211,21 @@ describe("#491 the serial undo lane", () => {
     expect(result.current.builtOn.arrangement).toBe("ring");
     expect(colours(result.current.pattern)).toEqual(before);
     // One light write per shape step, in order.
-    expect(write.mock.calls.map((c) => c[1])).toEqual(["ring", "strip", "ring"]);
+    expect(write.mock.calls.map((c) => c[1])).toEqual([{ arrangement: "ring" }, { arrangement: "strip" }, { arrangement: "ring" }]);
   });
 
   it("P3: a redo pressed during a pending undo write runs after it and leaves light and pattern in step", async () => {
     const landers: Array<() => void> = [];
-    const write = vi.fn<(id: string, arrangement: Arrangement) => Promise<void>>(
+    const write = vi.fn<(id: string, fields: { arrangement?: Arrangement }) => Promise<void>>(
       () =>
         new Promise<void>((resolve) => {
           landers.push(resolve);
         }),
     );
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     act(() => {
       result.current.undo();
       result.current.redo();
@@ -241,7 +241,7 @@ describe("#491 the serial undo lane", () => {
       await drain();
     });
     // The undo wrote "ring", the redo wrote "strip" again: the light follows the pattern.
-    expect(write.mock.calls.map((c) => c[1])).toEqual(["ring", "strip"]);
+    expect(write.mock.calls.map((c) => c[1])).toEqual([{ arrangement: "ring" }, { arrangement: "strip" }]);
     expect(result.current.builtOn.arrangement).toBe("strip");
     expect(result.current.canUndo).toBe(true);
     expect(result.current.canRedo).toBe(false);
@@ -253,9 +253,9 @@ describe("#491 the serial undo lane", () => {
       if (fail) throw new Error("the light file could not be saved");
     });
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     await act(async () => {
       result.current.undo();
       await drain();
@@ -288,12 +288,12 @@ describe("#491 the serial undo lane", () => {
       });
     });
     const { result } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: () => {}, onLightWrite: write }),
     );
     const before = [...colours(result.current.pattern)];
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     act(() => result.current.stroke([1]));
-    act(() => result.current.setShape("ring", undefined, { light: "L", from: "strip", to: "ring" }));
+    act(() => result.current.setShape("ring", undefined, { light: "L", from: { arrangement: "strip" }, to: { arrangement: "ring" } }));
 
     failNext = true;
     act(() => {
@@ -324,9 +324,9 @@ describe("#491 the serial undo lane", () => {
         }),
     );
     const { result, unmount } = renderHook(() =>
-      usePatternEditor(ring({ 0: RED }), { onDraft: draft, onShapeLight: write }),
+      usePatternEditor(ring({ 0: RED }), { onDraft: draft, onLightWrite: write }),
     );
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     act(() => {
       result.current.undo();
     });
@@ -349,19 +349,19 @@ describe("#491 the Devices-change rule and the forward write after a mid-write e
     const { result } = renderHook(() =>
       usePatternEditor(ring({ 0: RED }), {
         onDraft: () => {},
-        onShapeLight: write,
-        getShapeLight: () => current,
-        onShapeSkipped: skipped,
+        onLightWrite: write,
+        getLight: () => ({ arrangement: current }),
+        onLightSkipped: skipped,
       }),
     );
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     current = "ring";
     await act(async () => {
       result.current.undo();
       await drain();
     });
     expect(write).not.toHaveBeenCalled();
-    expect(skipped).toHaveBeenCalledWith(expect.objectContaining({ light: "L" }), "strip", "ring");
+    expect(skipped).toHaveBeenCalledWith({ arrangement: "strip" }, { arrangement: "ring" });
     expect(result.current.builtOn.arrangement).toBe("strip");
     expect(result.current.canUndo).toBe(true);
   });
@@ -370,15 +370,15 @@ describe("#491 the Devices-change rule and the forward write after a mid-write e
   function heldWriter() {
     const store = { arrangement: "strip" as Arrangement };
     let land: () => void = () => {};
-    const write = vi.fn((_id: string, arrangement: Arrangement) => {
-      if (arrangement === "ring")
+    const write = vi.fn((_id: string, fields: { arrangement?: Arrangement }) => {
+      if (fields.arrangement === "ring")
         return new Promise<void>((resolve) => {
           land = () => {
-            store.arrangement = arrangement;
+            store.arrangement = "ring";
             resolve();
           };
         });
-      store.arrangement = arrangement;
+      store.arrangement = fields.arrangement ?? store.arrangement;
       return Promise.resolve();
     });
     return { store, write, land: () => land() };
@@ -389,12 +389,12 @@ describe("#491 the Devices-change rule and the forward write after a mid-write e
     const { result } = renderHook(() =>
       usePatternEditor(ring({ 0: RED }), {
         onDraft: () => {},
-        onShapeLight: write,
+        onLightWrite: write,
         // A fresh read: the editor sees the light as the daemon has it now.
-        getShapeLight: () => store.arrangement,
+        getLight: () => ({ arrangement: store.arrangement }),
       }),
     );
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     store.arrangement = "strip";
     act(() => {
       result.current.undo();
@@ -407,7 +407,7 @@ describe("#491 the Devices-change rule and the forward write after a mid-write e
       await drain();
     });
     // The undo wrote "ring"; the edit landed; the light goes back to the shape the pattern kept.
-    expect(write.mock.calls.map((c) => c[1])).toEqual(["ring", "strip"]);
+    expect(write.mock.calls.map((c) => c[1])).toEqual([{ arrangement: "ring" }, { arrangement: "strip" }]);
     expect(store.arrangement).toBe("strip");
     expect(result.current.builtOn.arrangement).toBe("strip");
   });
@@ -420,11 +420,11 @@ describe("#491 the Devices-change rule and the forward write after a mid-write e
     const { result } = renderHook(() =>
       usePatternEditor(ring({ 0: RED }), {
         onDraft: () => {},
-        onShapeLight: write,
-        getShapeLight: () => rendered.arrangement,
+        onLightWrite: write,
+        getLight: () => ({ arrangement: rendered.arrangement }),
       }),
     );
-    act(() => result.current.setShape("strip", undefined, { light: "L", from: "ring", to: "strip" }));
+    act(() => result.current.setShape("strip", undefined, { light: "L", from: { arrangement: "ring" }, to: { arrangement: "strip" } }));
     rendered.arrangement = "strip";
     act(() => {
       result.current.undo();

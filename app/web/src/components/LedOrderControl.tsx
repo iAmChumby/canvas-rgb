@@ -83,6 +83,7 @@ export function LedOrderControl({
   dots,
   width,
   height,
+  disabled = false,
   onFirstLed,
   onReversed,
   onIdentify,
@@ -96,6 +97,8 @@ export function LedOrderControl({
   dots?: Dot[];
   width?: number;
   height?: number;
+  /** The notch and keys take no press while a restore owns the light (#740): focus leaves too. */
+  disabled?: boolean;
   onFirstLed: (led: number) => void;
   onReversed?: (next: boolean) => void;
   onIdentify?: () => void;
@@ -124,6 +127,7 @@ export function LedOrderControl({
   };
 
   const move = (event: ReactPointerEvent<SVGCircleElement>) => {
+    if (disabled) return;
     if (!event.currentTarget.hasPointerCapture?.(event.pointerId) || !svg.current) return;
     const at = local(event);
     const next = nearestLed(placed, at.x, at.y);
@@ -132,6 +136,7 @@ export function LedOrderControl({
   };
 
   const settle = (event: ReactPointerEvent<SVGCircleElement>) => {
+    if (disabled) return;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -141,6 +146,7 @@ export function LedOrderControl({
   };
 
   const key = (event: ReactKeyboardEvent<SVGCircleElement>) => {
+    if (disabled) return;
     const next = stepFirstLed(firstLed, event.key, ledCount);
     if (next === null) return;
     event.preventDefault();
@@ -148,6 +154,7 @@ export function LedOrderControl({
   };
 
   const toggle = (event: ReactKeyboardEvent<SVGGElement>) => {
+    if (disabled) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       onReversed?.(!reversed);
@@ -196,13 +203,15 @@ export function LedOrderControl({
             cy={dot.y}
             r={Math.max(12, dot.r + 4)}
             role="slider"
-            tabIndex={0}
+            tabIndex={disabled ? -1 : 0}
+            aria-disabled={disabled || undefined}
             aria-label={`${label}: first LED`}
             aria-valuemin={1}
             aria-valuemax={ledCount}
             aria-valuenow={shown + 1}
             data-testid="first-led-notch"
             onPointerDown={(event) => {
+              if (disabled) return;
               cancelPress(event, { focus: true });
               event.currentTarget.setPointerCapture?.(event.pointerId);
             }}
@@ -215,10 +224,13 @@ export function LedOrderControl({
             <g
               className={s.key}
               role="button"
-              tabIndex={0}
+              tabIndex={disabled ? -1 : 0}
+              aria-disabled={disabled || undefined}
               aria-label="Reverse the run"
               data-testid="led-order-direction"
-              onClick={() => onReversed(!reversed)}
+              onClick={() => {
+                if (!disabled) onReversed(!reversed);
+              }}
               onKeyDown={toggle}
               transform={`translate(${w - 16}, 12)`}
             >
@@ -231,11 +243,15 @@ export function LedOrderControl({
             <g
               className={s.key}
               role="button"
-              tabIndex={0}
+              tabIndex={disabled ? -1 : 0}
+              aria-disabled={disabled || undefined}
               aria-label="Identify LED 1"
               data-testid="led-order-identify"
-              onClick={onIdentify}
+              onClick={() => {
+                if (!disabled) onIdentify();
+              }}
               onKeyDown={(event) => {
+                if (disabled) return;
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
                   onIdentify();

@@ -1,0 +1,16 @@
+/* The picked layer's header keys (#757): Duplicate and Delete are neighbours, so they stand a
+   full spacing step apart behind a divider, and Delete carries the down tone its key means. */
+.actions:global(.layer-edit-actions) {
+  gap: var(--s3);
+  align-items: center;
+}
+
+.divider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--line-2);
+}
+
+.delete:global(.ibtn) {
+  color: var(--down);
+}

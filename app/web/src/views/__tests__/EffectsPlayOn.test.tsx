@@ -100,7 +100,7 @@ async function mount(active: string) {
     </>,
   );
   // Pick the effect under test from the library, and wait for its detail.
-  fireEvent.click(await screen.findByRole("button", { name: `Open ${selected?.name ?? active}` }));
+  fireEvent.click(await screen.findByRole("button", { name: selected?.name ?? active }));
   await screen.findByRole("heading", { name: selected?.name ?? active });
 }
 
@@ -156,12 +156,18 @@ describe("Play on …", () => {
     const spy = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
     fireEvent.click(play);
     const dialog = await screen.findByRole("dialog", { name: "Play on" });
-    // Every group is ticked to begin with; picking one group makes it the only one.
+    // Every group is ticked to begin with; clearing one tick leaves the other two, because
+    // "every group" is a shortcut for all of them, not a mode (#746).
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
+    expect(within(dialog).getByRole("checkbox", { name: "Memory" }).getAttribute("aria-checked")).toBe("false");
+    expect(within(dialog).getByRole("checkbox", { name: "Case fans" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByRole("checkbox", { name: "Graphics card" }).getAttribute("aria-checked")).toBe("true");
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
     });
-    await waitFor(() => expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["Memory"] }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["Case fans", "Graphics card"] }),
+    );
   });
 
   it("plays an effect that is already on one group on another group too", async () => {
@@ -175,7 +181,9 @@ describe("Play on …", () => {
         group("g-desk", "Cooler and desk"),
       ]),
     });
-    const play = await screen.findByRole("button", { name: "Playing on 1 of 4 · Play on …" });
+    // The key says the action; the count is its own line (#755).
+    const play = await screen.findByRole("button", { name: "Play on …" });
+    expect(screen.getByText("Playing on 1 of 4 groups")).toBeTruthy();
     expect(play.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(play);
     const dialog = await screen.findByRole("dialog", { name: "Play on" });
@@ -187,6 +195,8 @@ describe("Play on …", () => {
     expect(caseFans.getAttribute("aria-checked")).toBe("true");
     expect(within(dialog).getByText("Playing")).toBeTruthy();
     const spy = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
+    // Every group starts ticked; the shortcut clears, then one group is picked.
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Every group" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
@@ -377,6 +387,17 @@ describe("Play on …", () => {
     );
     expect(activate).not.toHaveBeenCalled();
     expect(screen.getByText("Starting values. A group keeps its own.")).toBeTruthy();
+  });
+});
+
+describe("the effects search", () => {
+  it("keeps its name on screen after a query is typed", async () => {
+    window.history.replaceState({}, "", URL);
+    await mount("aurora");
+    const box = screen.getByRole("textbox", { name: "Search effects" });
+    fireEvent.change(box, { target: { value: "aur" } });
+    // The prompt is an example now; the caption is the name that survives typing (LA14).
+    expect(screen.getByText("Search effects")).toBeTruthy();
   });
 });
 

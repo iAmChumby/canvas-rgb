@@ -12,6 +12,7 @@ import {
   Code,
   FloppyDisk,
   Lightbulb,
+  Pause,
   Play,
   Warning,
   X,
@@ -24,6 +25,7 @@ import { Panel, StateDot } from "@/components/Panel";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { EffectCode } from "@/views/effects/EffectCode";
+import { fileNameForName, fileStem, slugOf, titleOf, withTitle } from "@/views/effects/blankEffect";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, inContext, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, setNavigationGuard } from "@/lib/navigationGuard";
@@ -31,7 +33,6 @@ import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
 import { refreshAll, useSnap } from "@/lib/store";
-import { fileNameOf } from "@/views/effects/blankEffect";
 import styles from "./EffectEditor.module.css";
 import { thumbFromBase64, type Thumb } from "@/lib/thumbs";
 import type { DraftStatus } from "@/proto/DraftStatus";
@@ -150,7 +151,11 @@ export function EffectEditor({
 }) {
   const [source, setSource] = useState(target.source);
   const [savedSource, setSavedSource] = useState(target.source);
-  const [fileName, setFileName] = useState(target.fileName);
+  const [fileName] = useState(target.fileName);
+  // A new effect's one name as typed in its field (#731): the code's <title> is the field's
+  // value while there is one, and this holds what was typed when the code has no title yet,
+  // so Save can insert one from the field instead of losing the typing.
+  const [typedName, setTypedName] = useState("");
   const [values, setValues] = useState<Values>(target.props);
   // The values the effect starts from on disk: a change in the panel is unsaved work too.
   const [savedValues, setSavedValues] = useState<Values>(target.props);
@@ -170,6 +175,9 @@ export function EffectEditor({
   // A new file whose name is taken: the same replace prompt the import uses, said as "file
   // exists" so it is not mistaken for the preset conflict.
   const [clash, setClash] = useState<string | null>(null);
+  // The file name in the clash prompt, editable there (#731): another window may have taken
+  // the derived name, so the prompt offers a different file name beside replacing.
+  const [clashFileName, setClashFileName] = useState("");
   const [leaving, setLeaving] = useState(false);
   // The line an error row was asked to show, and the line a new error is brought into view on.
   const [focus, setFocus] = useState<{ line: number; nonce: number } | null>(null);
@@ -180,6 +188,8 @@ export function EffectEditor({
   // source text itself, so a later failure can say whether the loop still matches the draft.
   const [lastGood, setLastGood] = useState<{ thumb: Thumb; hash: string; source: string } | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>("idle");
+  /** The person stopped the preview loop: it keeps one frame and runs no timer. */
+  const [previewPaused, setPreviewPaused] = useState(false);
   const [previewError, setPreviewError] = useState<Failure | null>(null);
 
   const [draft, setDraft] = useState<DraftStatus | null>(null);
@@ -191,13 +201,24 @@ export function EffectEditor({
   // Saving writes both the code and the panel's values, so both are what "unsaved" means.
   const dirty = source !== savedSource || !sameValues(values, savedValues);
   const isNew = target.id === null;
-  const name = preview?.schema.name ?? target.name;
+  // One name for a new effect (#731): the field shows the code's <title>, and editing that
+  // line in the code updates the field because the field reads it from the source. What was
+  // typed in the field stands in while the code has no title yet.
+  const codeTitle = titleOf(source);
+  const shownName = codeTitle || typedName;
+  const name = isNew ? shownName || (preview?.schema.name ?? target.name) : (preview?.schema.name ?? target.name);
   const schema = preview?.schema ?? target.schema;
   const defs = schema?.properties ?? [];
 
   // Save plays the effect on every group of the active scene: the scene is named so the press
   // is not a surprise on the lights.
   const scenes = useSnap((s) => s.scenes);
+  // The library this editor already holds, for the free file name a new effect derives (#731).
+  const library = useSnap((s) => s.effects);
+  const takenIds = (library ?? []).map((effect) => effect.id);
+  const derivedFileName = isNew
+    ? fileNameForName(shownName || fileStem(target.fileName), takenIds)
+    : fileName;
   const sceneName = scenes?.scenes.find((scene) => scene.id === scenes.active)?.name ?? null;
   const saveScope = sceneName
     ? `Save writes the file and plays it on every group of ${sceneName}.`
@@ -673,12 +694,34 @@ export function EffectEditor({
     }
   };
 
-  const save = async (replace = false, play = true) => {
+  const save = async (replace = false, play = true, fileOverride?: string) => {
     if (saving) return;
     setSaveError(null);
-    // A new effect's box is its name: the file is derived from it. An effect already on disk
-    // keeps the name the daemon gave, so a save always replaces that same file.
-    const wanted = isNew ? fileNameOf(fileName) : fileName.trim();
+    // What is sent is the source as it stands (#731), with one exception: a new effect whose
+    // code has no well-formed, non-empty title yet gets one written from the name it shows,
+    // and that written source is what Save sends and the editor then holds. With no name at
+    // all, or nowhere to write one, Save stops and says so instead of writing in silence.
+    let toSave = source;
+    let wanted = (fileOverride ?? derivedFileName).trim();
+    if (isNew) {
+      const effectiveName = (titleOf(source) || typedName).trim();
+      if (!effectiveName) {
+        setSaveError("Give this effect a name, then save again.");
+        return;
+      }
+      const hasTitle = titleOf(source).trim().length > 0;
+      if (!hasTitle) {
+        const filled = withTitle(source, effectiveName);
+        if (filled === source) {
+          setSaveError("The code has no head section to hold the name. Add one, then save again.");
+          return;
+        }
+        toSave = filled;
+        setSource(filled);
+        sourceRef.current = filled;
+      }
+      wanted = (fileOverride ?? fileNameForName(effectiveName, takenIds)).trim();
+    }
     // An effect that is already on disk is saved over itself. A new file is written without
     // asking to replace: the route answers a clash when another window got the name first,
     // and only then does the prompt ask, and the write retry with replace.
@@ -690,7 +733,7 @@ export function EffectEditor({
     let savedId: string | null = null;
     let savedName = name;
     try {
-      const answer = await api.importEffect({ file_name: wanted, html: source, replace: replaceOnDisk });
+      const answer = await api.importEffect({ file_name: wanted, html: toSave, replace: replaceOnDisk });
       savedId = answer.effect.id;
       savedName = answer.effect.name;
     } catch (e) {
@@ -698,6 +741,7 @@ export function EffectEditor({
       if (!replaceOnDisk && e instanceof ApiFailure && e.status === 409) {
         clashPlay.current = play;
         setClash(wanted);
+        setClashFileName(wanted);
         return;
       }
       setSaveError(caught(e));
@@ -707,7 +751,7 @@ export function EffectEditor({
     // The file is written: the code on disk is this code, whatever happens to the values next,
     // so Revert and Discard can no longer claim to take it back.
     written.current = wanted;
-    setSavedSource(source);
+    setSavedSource(toSave);
     // The file on disk is this code now: there is no draft left to recover.
     removeLocal(draftKey);
     // The values go with it. A failure here leaves the file saved with the old values, which
@@ -1040,7 +1084,24 @@ export function EffectEditor({
       <div className="eff-edit-main" data-code={showCode && !narrow ? "true" : "false"}>
         <div className="eff-edit-side">
           <div className="eff-live" data-preview={previewState}>
-            <LoopPreview thumb={thumb} label={`Preview of ${name}`} failed={previewState === "error" && thumb === null} />
+            <div className="eff-live-frame">
+              <LoopPreview
+                thumb={thumb}
+                label={`Preview of ${name}`}
+                failed={previewState === "error" && thumb === null}
+                paused={previewPaused}
+              />
+              {/* The loop runs until the person stops it: a moving picture beside code is
+                  distraction for anyone who has not turned motion off (AK-56, #729). */}
+              <IconButton
+                className="eff-live-pause"
+                size="sm"
+                label={previewPaused ? "Play preview" : "Pause preview"}
+                pressed={!previewPaused}
+                icon={previewPaused ? <Play size={14} weight="fill" /> : <Pause size={14} weight="fill" />}
+                onClick={() => setPreviewPaused((running) => !running)}
+              />
+            </div>
             <span
               className="eff-live-note"
               data-tone={previewState === "error" ? "warn" : undefined}
@@ -1080,23 +1141,28 @@ export function EffectEditor({
             </div>
             {isNew ? (
               <>
-                <NameField
-                  value={fileName}
-                  label="File name"
-                  placeholder="my-effect.html"
-                  maxLength={120}
-                  autoFocus={false}
-                  invalid={saveError !== null}
-                  onChange={(v) => {
-                    setFileName(v);
-                    setSaveError(null);
-                    setClash(null);
-                  }}
-                  onEnter={() => void save()}
-                  onEscape={() => setLeaving(true)}
-                />
-                <span className="fig eff-file" title="The file Save writes">
-                  Saved as {fileNameOf(fileName)}
+                <label className={styles.nameLabel}>
+                  Name
+                  <NameField
+                    value={shownName}
+                    label="Name"
+                    placeholder={slugOf(fileStem(target.fileName))}
+                    maxLength={120}
+                    autoFocus={false}
+                    invalid={saveError !== null}
+                    onChange={(v) => {
+                      setTypedName(v);
+                      setSaveError(null);
+                      setClash(null);
+                      const next = withTitle(source, v);
+                      if (next !== source) setSource(next);
+                    }}
+                    onEnter={() => void save()}
+                    onEscape={() => setLeaving(true)}
+                  />
+                </label>
+                <span className="fig eff-file" title={`Save writes ${derivedFileName}`}>
+                  {derivedFileName}
                 </span>
               </>
             ) : (
@@ -1181,8 +1247,18 @@ export function EffectEditor({
                 <span>
                   <span className="eff-clash-tag">file exists</span> Replace <span className="fig">{clash}</span>?
                 </span>
+                <NameField
+                  value={clashFileName}
+                  label="File name"
+                  placeholder="my-effect.html"
+                  maxLength={120}
+                  autoFocus={false}
+                  onChange={(v) => setClashFileName(v)}
+                  onEnter={() => void save(true, clashPlay.current, clashFileName)}
+                  onEscape={() => setClash(null)}
+                />
                 <div className="row-wrap">
-                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true, clashPlay.current)}>
+                  <Button size="sm" variant="primary" busy={saving} onClick={() => void save(true, clashPlay.current, clashFileName)}>
                     Replace
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setClash(null)}>

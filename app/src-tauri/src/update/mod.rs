@@ -169,6 +169,31 @@ pub fn tray_version(state: &UpdateState) -> Option<String> {
     (state.skipped_version.as_deref() != Some(available.version.as_str())).then(|| available.version.clone())
 }
 
+/// What the tray says about a check that has no update to offer: what it is doing, or how it
+/// ended. `None` while an update is on offer (its own row and tooltip line say it) and when no
+/// check has run.
+pub fn check_note_for(state: &UpdateState) -> Option<String> {
+    if tray_version(state).is_some() {
+        return None;
+    }
+    match &state.phase {
+        UpdatePhase::Checking => Some("Checking for updates…".to_string()),
+        UpdatePhase::UpToDate => Some("Up to date — checked just now".to_string()),
+        UpdatePhase::CheckFailed { reason } => Some(match reason {
+            CheckFailReason::Offline => "Couldn't reach the update server".to_string(),
+            CheckFailReason::RateLimited => "The update server is busy; try again later".to_string(),
+            CheckFailReason::Other => "Couldn't check for updates".to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// What the tray shows about updates: the offer and the check note. A change in either one
+/// rebuilds the menu and the tooltip.
+fn tray_marks(state: &UpdateState) -> (Option<String>, Option<String>) {
+    (tray_version(state), check_note_for(state))
+}
+
 fn in_flight(phase: &UpdatePhase) -> bool {
     matches!(
         phase,
@@ -1088,10 +1113,10 @@ fn probe(endpoint: &Url, timeout: Duration) -> CheckFailReason {
 pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
     let current = app.package_info().version.clone();
     let emitter = app.clone();
-    let last_tray: Mutex<Option<String>> = Mutex::new(None);
+    let last_tray: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
     let on_change = Box::new(move |state: &UpdateState| {
         let _ = emitter.emit(EVT_UPDATE_STATE, state.clone());
-        let now = tray_version(state);
+        let now = tray_marks(state);
         let changed = {
             let mut last = last_tray.lock().unwrap_or_else(|p| p.into_inner());
             let changed = *last != now;
@@ -1148,8 +1173,8 @@ pub fn try_controller<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<Controller>>
     app.try_state::<Arc<Controller>>().map(|c| c.inner().clone())
 }
 
-/// The tray's "Check for updates": a Check now on a worker thread. No window opens; the result
-/// reaches the tooltip and the "Update to" row through the usual refresh.
+/// The tray's "Check for updates": a Check now on a worker thread. No window opens; the check's
+/// own menu row and tooltip note report it, and an offer replaces them, through the usual refresh.
 pub fn check_in_background<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -1165,6 +1190,11 @@ pub fn failed_version<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
 /// The version the tray offers right now (see [`tray_version`]).
 pub fn offered_version<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     tray_version(&controller(app).state())
+}
+
+/// The update check's note for the tray right now (see [`check_note_for`]).
+pub fn check_note<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    check_note_for(&controller(app).state())
 }
 
 // ---- commands (names in canvas_proto::tauri) ----

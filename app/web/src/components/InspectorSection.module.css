@@ -1,0 +1,9 @@
+/* A folded section's value summary (#746): it takes the head's middle room and cuts off with
+   an ellipsis rather than pushing the section's own key off the heading. */
+.summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

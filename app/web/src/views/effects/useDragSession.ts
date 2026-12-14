@@ -75,7 +75,7 @@ export function useDragSession({
   draftRef: { current: Stack };
   picked: string | null;
   setAnnounce: (words: string) => void;
-  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean) => void;
+  setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean, label?: string) => void;
   addEffect: (effect: string, place?: { area?: LayerArea; at?: number }) => Promise<void> | void;
   applyMask: (id: string, effect: string) => Promise<boolean>;
 }) {
@@ -234,7 +234,7 @@ export function useDragSession({
     } else if (target.kind === "stackSlot" || target.kind === "row") {
       // A drop on a row takes that row's place: it goes above it.
       const at = target.kind === "stackSlot" ? target.at : target.index + 1;
-      setDraft((now) => ({ ...now, layers: reorderToSlot(now.layers, source.id, at) }));
+      setDraft((now) => ({ ...now, layers: reorderToSlot(now.layers, source.id, at) }), undefined, false, `reorder ${source.name}`);
     }
     setAnnounce(dropAnnouncement(source, target, names));
     clearDrag();

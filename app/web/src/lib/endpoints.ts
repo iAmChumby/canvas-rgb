@@ -108,29 +108,36 @@ const chainSetup = (device: string, zone: number): string =>
   `${CHAINS}/${encodeURIComponent(device)}/${zone}/setup`;
 
 /**
- * Cancels a session with a request the browser finishes even when the page is already going:
- * closing the window must put the header's length back. `keepalive` is a `fetch` option and the
- * shared `request` carries only the caller's abort signal, so this one path takes the address and
- * the token from the tray itself. Nothing is read from the answer, and a failure is quiet: the
- * page is closing, and the daemon ends a session on its own timeout anyway.
+ * Sends one request the browser finishes even when the page is already going: closing the window
+ * must still put a light or a header back. `keepalive` is a `fetch` option and the shared `request`
+ * carries only the caller's abort signal, so this one path takes the address and the token from the
+ * tray itself; the tray checks the listener when it hands them out, and `lib/api.ts` drops them on
+ * a network failure or a 401. Nothing is read from the answer, and a failure is quiet: the page is
+ * closing. Every close-time write goes through here, so there is one such client, not one per use.
  */
-async function cancelAndLeave(path: string, body: SetupEmpty): Promise<void> {
+export async function sendAndLeave(method: "DELETE" | "PATCH", path: string, body: unknown): Promise<void> {
   if (isDemo()) {
-    await request<unknown>("DELETE", path, body).catch(() => undefined);
+    await request<unknown>(method, path, body).catch(() => undefined);
     return;
   }
   try {
     const config = await apiConfig();
     await fetch(config.base_url + path, {
-      method: "DELETE",
+      method,
       headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
       cache: "no-store",
       keepalive: true,
     });
   } catch {
-    // The window is going; the daemon ends the session by its own timeout.
+    // The window is going; the daemon ends a session by its own timeout, and a light's LED order is
+    // offered back on the next open.
   }
+}
+
+/** Cancels a session on the way out (the daemon also ends it by its own timeout). */
+function cancelAndLeave(path: string, body: SetupEmpty): Promise<void> {
+  return sendAndLeave("DELETE", path, body);
 }
 
 export const api = {

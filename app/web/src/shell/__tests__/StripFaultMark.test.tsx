@@ -117,6 +117,18 @@ describe("the count lists every problem (C1)", () => {
     expect(problemText()).toContain("Fan note 1111111111111111");
   });
 
+  it("says a device is not connected instead of all-clear beside it (#741)", () => {
+    patchSnap({
+      status: status({ devices_connected: 12, devices_total: 13 }),
+      devices: [{ name: "Strip", connected: false }, { name: "Stick", connected: true }] as never,
+    });
+    openStrip();
+    expect(mark().textContent).toContain("1 device not connected");
+    expect(mark().textContent).not.toContain("All links connected");
+    expect(mark().getAttribute("data-tone")).toBe("warn");
+    expect(problemText()).toContain("Strip");
+  });
+
   it("makes the accessible name match the visible count", () => {
     patchSnap({ status: status({ faults: [fault("1111111111111111")] }) });
     openStrip();
