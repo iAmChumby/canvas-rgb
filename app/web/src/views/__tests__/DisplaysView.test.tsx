@@ -19,6 +19,8 @@ vi.mock("@/lib/store", () => ({
 vi.mock("@/lib/endpoints", () => ({ api: {} }));
 
 import { DisplaysView } from "@/views/DisplaysView";
+import { api } from "@/lib/endpoints";
+import { ApiFailure } from "@/lib/errors";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
 import type { FansStatus } from "@/proto/FansStatus";
 
@@ -148,13 +150,27 @@ describe("the Blink at control (#740)", () => {
 });
 
 describe("Stop driving (#737)", () => {
-  it("is offered only for a display that has a saved config", () => {
-    // A display the daemon listed with a default config was never saved: a delete would 404.
+  it("is offered on a display that shows nothing, which may still have a saved setup", () => {
+    // A saved display whose sensor reads nothing is listed with shown: null, like one never saved.
     page([display({}, null)]);
-    expect(screen.queryByRole("button", { name: "Stop driving" })).toBeNull();
-    cleanup();
-    page([display()]);
     expect(screen.getByRole("button", { name: "Stop driving" })).toBeTruthy();
+  });
+
+  it("says a display that shows a value has its source forgotten", () => {
+    page([display()]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
+    expect(screen.getByText(/Its saved\s+source/)).toBeTruthy();
+  });
+
+  it("calls a 404 from Stop nothing to forget, not a failure", async () => {
+    const failure = new ApiFailure(404, "not_found", "no saved config for display");
+    (api as unknown as Record<string, unknown>).deleteDisplay = vi.fn().mockRejectedValue(failure);
+    page([display({}, null)]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
+    expect(screen.getByText(/if it has one/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop and forget" }));
+    expect(await screen.findByText("Nothing was saved for this display, so there was nothing to forget.")).toBeTruthy();
+    expect(screen.queryByText(/Stop failed/)).toBeNull();
   });
 });
 

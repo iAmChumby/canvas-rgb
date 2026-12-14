@@ -15,7 +15,7 @@ import { Segmented } from "@/components/Segmented";
 import { Select } from "@/components/Select";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
-import { caught, type Failure } from "@/lib/errors";
+import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
@@ -226,6 +226,8 @@ function DisplayCard({
   const [failed, setFailed] = useState<"save" | "stop">("save");
   // Stop forgets the saved setup: it asks once, in the card, before it does.
   const [confirmingStop, setConfirmingStop] = useState(false);
+  /** Stop found nothing saved: said as a plain fact, not as a failure. */
+  const [nothingSaved, setNothingSaved] = useState(false);
 
   const boardSensors = (fans?.temps ?? []).filter((t) => t.source.type === "board");
 
@@ -282,11 +284,16 @@ function DisplayCard({
     setDoing("stop");
     setFailed("stop");
     setError(null);
+    setNothingSaved(false);
     try {
       await api.deleteDisplay(row.info.id);
       await refreshDisplays();
     } catch (e) {
-      setError(caught(e));
+      // The list cannot say whether a display that shows nothing has a saved setup (a saved one
+      // whose sensor reads nothing looks the same as one never saved). The daemon answers 404 for
+      // the second: there was nothing to forget, so that is the outcome, not an error.
+      if (e instanceof ApiFailure && e.status === 404) setNothingSaved(true);
+      else setError(caught(e));
     } finally {
       setDoing(null);
     }
@@ -305,21 +312,24 @@ function DisplayCard({
           <StateDot tone={blockedBy ? "warn" : row.info.connected ? "ok" : "down"}>
             {blockedBy ? `waiting for ${blockedBy}` : row.info.connected ? "connected" : "not connected"}
           </StateDot>
-          {/* Stop forgets a saved setup, so it is offered only where one exists: a display the
-              daemon listed with a default config was never saved, and the delete would answer
-              404 (crates/canvas-daemon/src/api/displays.rs). */}
-          {driven && (
-            <span className="rd-display-actions">
-              <Button variant="ghost" busy={doing === "stop"} disabled={busy && doing !== "stop"} onClick={() => setConfirmingStop(true)}>
-                Stop driving
-              </Button>
-            </span>
-          )}
+          {/* Stop forgets a saved setup. It is offered on every display: one that shows nothing may
+              still have a saved setup (its sensor reads nothing), which the list cannot tell apart
+              from one never saved, so the confirm and the answer say which it was. */}
+          <span className="rd-display-actions">
+            <Button variant="ghost" busy={doing === "stop"} disabled={busy && doing !== "stop"} onClick={() => setConfirmingStop(true)}>
+              Stop driving
+            </Button>
+          </span>
         </span>
       }
     >
       {/* A failed key's message stands under the head, full width, above the readout and the
           settings: it belongs to the whole card, not to the setting that happens to be last. */}
+      {nothingSaved && (
+        <p className="mute" role="status">
+          Nothing was saved for this display, so there was nothing to forget.
+        </p>
+      )}
       {error && (
         <ErrorState
           compact
@@ -331,11 +341,18 @@ function DisplayCard({
       {/* Stop forgets the saved setup, so it says what it will forget and asks once. */}
       {confirmingStop && (
         <div className="confirm slide-in" role="alert">
-          <span>
-            Stop driving <span className="fig" style={{ color: "var(--ink)" }}>{row.info.name}</span>? Its saved
-            source ({sourceWords(row.config.source)}) will be forgotten and the head will show nothing until you
-            set one again.
-          </span>
+          {driven ? (
+            <span>
+              Stop driving <span className="fig" style={{ color: "var(--ink)" }}>{row.info.name}</span>? Its saved
+              source ({sourceWords(row.config.source)}) will be forgotten and the head will show nothing until you
+              set one again.
+            </span>
+          ) : (
+            <span>
+              Forget the setup saved for <span className="fig" style={{ color: "var(--ink)" }}>{row.info.name}</span>,
+              if it has one? The head will show nothing until you set a source again.
+            </span>
+          )}
           <div className="row-wrap" style={{ marginLeft: "auto" }}>
             <Button size="sm" variant="danger" busy={doing === "stop"} onClick={() => void stop()}>
               Stop and forget
