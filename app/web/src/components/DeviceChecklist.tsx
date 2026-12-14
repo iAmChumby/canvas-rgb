@@ -195,7 +195,7 @@ export function DeviceChecklist() {
     label: "Everything else comes through OpenRGB",
     verdict: "Unknown",
     words: "If OpenRGB lists it and canvas-rgb does not, report it with the support template.",
-    next: "Open the device support template and attach the system report from Help & About.",
+    next: "Open the device support template and attach the system report from Help and About.",
     detail: (
       <ButtonLink href={DEVICE_SUPPORT} external size="sm" variant="ghost">
         Device support template
