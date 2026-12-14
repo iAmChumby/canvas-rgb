@@ -46,6 +46,11 @@ describe("a mirrored light is shown several times", () => {
     expect(runLabel("Case", [DEMO_LIGHTS[0] as LightView])).not.toMatch(/shown/);
   });
 
+  it("the screen reader's line says 1 LED for a one-LED run", () => {
+    const one = { ...structuredClone(DEMO_LIGHTS[0] as LightView), led_count: 1 };
+    expect(runLabel("Case", [one])).toBe("Case: 1 device, 1 LED");
+  });
+
   it("the list of devices to add says it under the LED count", () => {
     const use = {
       scene: { id: "s", name: "S", rev: 1, groups: [] },

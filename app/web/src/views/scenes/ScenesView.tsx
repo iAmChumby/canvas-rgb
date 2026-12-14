@@ -14,6 +14,7 @@ import { NameField } from "@/components/NameField";
 import { Popover } from "@/components/Popover";
 import { PageActions, PageTitle, useBarFlag, useContextInBody } from "@/shell/PageHeader";
 import { effectMissing, effectNameOf } from "@/lib/status";
+import { ledWord } from "@/lib/format";
 import { getSnap, retryScenes, useSnap } from "@/lib/store";
 import { NewGroup } from "@/views/scenes/NewGroup";
 import { GroupRow, UnassignedRow, type LightsState } from "@/views/scenes/GroupRow";
@@ -67,7 +68,7 @@ function SceneLine({ groups, leds }: { groups: number; leds: number | null }) {
   const counts =
     groups === 0
       ? "no groups yet"
-      : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} LEDs`}`;
+      : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} ${ledWord(leds)}`}`;
   return (
     <span className="rd-scenes-context">
       <span className="rd-scenes-counts">{counts}</span>
@@ -359,7 +360,7 @@ export function ScenesView() {
   /**
    * The groups of the scene, in another order (#384).
    *
-   * The rows are dragged by their handle, and the arrow keys on the handle move a group one
+   * The rows are dragged by their handle, and Ctrl+Arrow on the handle moves a group one
    * place. The order shows at once and the whole scene goes to the daemon in one write.
    */
   const reorder = useGroupReorder(groups, listRef, (order) => use.reorderGroups(order));
@@ -383,11 +384,11 @@ export function ScenesView() {
     [groups, use],
   );
 
-  /** The arrow keys on a row's handle. No modifier: the handle has no other meaning for them. */
+  /** Ctrl+ArrowUp/Down on a row's handle: the bare arrows belong to the page (#723). */
   const onGripKey = useCallback(
     (group: Group, event: ReactKeyboardEvent<HTMLButtonElement>) => {
       if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       moveGroup(group, event.key === "ArrowUp" ? -1 : 1);
     },

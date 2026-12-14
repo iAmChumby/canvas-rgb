@@ -25,7 +25,9 @@ import s from "./ErrorState.module.css";
  * The compact exception (K2): a line that stands where the card cannot (a reserved row, a header,
  * a note over content the page kept) has no key row. It still says the next step in words
  * (`next`: the error's hint, else the view's own sentence), and its full anatomy is one tap away
- * (`details`), or the view says in a comment why none applies.
+ * (`details`), or the view says in a comment why none applies. The one key a compact line may
+ * carry is its own retry (`onRetry`), unless its Details card already carries that key:
+ * pressing it again is the next step, said as a key.
  */
 export function ErrorState({
   message,
@@ -147,6 +149,11 @@ export function ErrorState({
             <button type="button" className={s.link} aria-expanded={open} onClick={() => setOpen(!open)}>
               {open ? "Hide details" : "Details"}
             </button>
+          ) : null}
+          {onRetry && line !== null && !details ? (
+            <Button size="sm" variant="ghost" icon={<ArrowClockwise size={15} />} onClick={onRetry} busy={busy}>
+              {retryLabel}
+            </Button>
           ) : null}
         </ErrorLine>
         {details && open ? (

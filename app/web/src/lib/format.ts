@@ -22,3 +22,8 @@ export function fmtSeconds(ms: number): string {
 export function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
 }
+
+/** The word after a count of LEDs: "1 LED", "2 LEDs" — never "1 LEDs". */
+export function ledWord(n: number): string {
+  return n === 1 ? "LED" : "LEDs";
+}

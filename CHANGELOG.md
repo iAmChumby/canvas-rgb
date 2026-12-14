@@ -16,8 +16,10 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Devices keeps the last LED order and white balance change: Undo, or Ctrl+Z, puts it back, and says so when the light changed somewhere else. (#715)
 - Press F6 or Shift+F6 to move between the pages rail, the effect gallery and the inspector, and Tab's first stop is now a Skip to workspace link. (#723)
 - Press F6 or Shift+F6 on the Scenes page to move between the pages rail, the scene strip, the groups and the open group sheet. (#723)
+- The setup checklist's lights row offers Check again while SignalRGB holds the lights, and ticks when the re-read clears it. (#717)
 
 ### Changed
+- Ctrl+Arrow moves a scene group, an effect layer or a pattern frame; a bare arrow no longer moves anything. Layer rows and the frame strip take one Tab stop, and the arrow keys move between them. (#723)
 - One Tab stop for the stack builder's library, the Fans table rows and the peripheral keys: the arrow keys move inside each, and looking around changes nothing. (#723)
 - Making a group is now one page: pick devices (several at once), the name comes prefilled, the effect playing now is preselected, and nothing is created until Create group; Cancel leaves the scene untouched. (#751)
 - Adding devices to a group now picks several at once with a count, then one "Add N devices" key; unassigned devices are listed first. (#751)
@@ -86,6 +88,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The effect editor's unsaved-changes prompt asks the same question as the stack and pattern editors. (#717)
 - Scenes: the group and device handles are drag handles with the grab cursor and no press look, so a click no longer reads as a broken key. (#717)
 - Stack builder: the library search keeps a visible "Search effects" or "Search masks" caption while you type. (#717)
+- Displays: a failed save now offers Try again on the error line itself. (#717)
+- A one-LED light is now described as "1 LED", not "1 LEDs". (#717)
+- Peripherals: a setting the device did not report now says "not read" beside the dash. (#717)
+- "Why isn't my device here?" on Fans and Peripherals now opens the Help checklist. (#717)
+- Connection state on Devices and Peripherals rows now carries a symbol as well as colour. (#717)
+- Fans: a curve drag interrupted by switching windows now stops cleanly. (#717)
+- The setup checklist now says whether to quit SignalRGB's app, stop its service, or both. (#717)
+- Number fields now say the valid range when a typed number is outside it. (#717)
 - Effects: an effect file that is not plain text now says so in plain words and how to fix it, instead of naming its encoding. (#730)
 
 - Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)

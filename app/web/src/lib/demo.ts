@@ -8,6 +8,7 @@
 // save-error|handback:<header id>|chains|chain-error|chain-start-error`.
 
 import { ApiFailure } from "@/lib/errors";
+import { ledWord } from "@/lib/format";
 import { driven } from "@/lib/drive";
 import { previewActive } from "@/lib/previewMode";
 import { storeLocal } from "@/lib/storage";
@@ -1435,7 +1436,7 @@ function chainsRoute(s: DemoState, method: string, seg: string[], body: unknown)
       total += part.leds;
     });
     if (total > chain.max_leds) {
-      fail(422, "validation", `${total} LEDs is above the ${chain.max_leds} this header drives`);
+      fail(422, "validation", `${total} ${ledWord(total)} is above the ${chain.max_leds} this header drives`);
     }
     // `?state=chain-error`: the resize the daemon would make fails, in the device's own words.
     if (scenario().has("chain-error")) {
@@ -1561,7 +1562,7 @@ function checkPattern(p: Pattern): void {
       fail(
         422,
         "validation",
-        `frame ${i + 1} has ${frame.colors.length} colours; the device it was built on has ${count} LEDs`,
+        `frame ${i + 1} has ${frame.colors.length} colours; the device it was built on has ${count} ${ledWord(count)}`,
       );
     }
   });
@@ -2016,7 +2017,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       const count = (body as { led_count: number }).led_count;
       if (!zone.resizable) fail(422, "validation", `${zone.name} is not resizable`);
       if (count < zone.min_leds || count > zone.max_leds) {
-        fail(422, "validation", `${zone.name}: ${count} LEDs is outside ${zone.min_leds} to ${zone.max_leds}`);
+        fail(422, "validation", `${zone.name}: ${count} ${ledWord(count)} is outside ${zone.min_leds} to ${zone.max_leds}`);
       }
       zone.led_count = count;
       return { ok: true };

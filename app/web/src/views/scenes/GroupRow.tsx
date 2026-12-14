@@ -151,12 +151,12 @@ export function GroupRow({
       style={{ "--tone": `var(${groupAccent(group.id)})` } as CSSProperties}
       aria-label={group.name}
     >
-      {/* The handle: the pointer drags the row by it, and the arrow keys move the group one place
+      {/* The handle: the pointer drags the row by it, and Ctrl+Arrow moves the group one place
           while it has the focus. It is a handle, not a key: no click does anything, so it has no
           click handler, and it keeps the grab cursor instead of a key's pressed look. Its bubble
           is held back while it is pressed: the dragged row passes over the rows under the
           pointer, and a bubble there covers them. */}
-      <Tooltip label={`Move ${group.name}: drag, or press the arrow keys`} holdOnPress>
+      <Tooltip label={`Move ${group.name}: drag, or press Ctrl+↑/↓`} holdOnPress>
         <button
           type="button"
           className={`${s.grip} ${s.handle}`}

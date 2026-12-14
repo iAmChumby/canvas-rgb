@@ -6860,15 +6860,15 @@ button.chip:active:not(:disabled) {
 }
 
 /* A field keeps its label on the left and its control on the right, in one row: the columns are
-   narrow, so the label column is narrow too and the slider takes what is left of it. The number
-   rows name the page as well, so they outrank `.peripheral-detail .prop-item[data-kind="number"]`
-   (a 190 px label column that left the slider 21 px). */
+   narrow, so the label column is narrow too and the slider takes what is left of it. Number
+   rows take the same 96 px label column as the general rows (`.prop-item` above), with the
+   48 px value column their `.num` takes below; this rule alone governs them. */
 .rd-peri-sections .prop-item {
   grid-template-columns: minmax(0, 116px) minmax(0, 1fr);
 }
 
 .rd-peripherals .rd-peri-sections .prop-item[data-kind="number"] {
-  grid-template-columns: minmax(0, 116px) minmax(0, 1fr) 48px;
+  grid-template-columns: minmax(64px, 96px) minmax(0, 1fr) 48px;
 }
 
 .rd-peripherals .rd-peri-sections .prop-item[data-kind="number"] .num {
@@ -7966,10 +7966,6 @@ button.chip:active:not(:disabled) {
   display: none;
 }
 
-.peripheral-detail .prop-item[data-kind="number"] {
-  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) 64px;
-}
-
 .pad-map-row .select-trigger {
   flex: none;
   min-width: 0;
@@ -7977,10 +7973,6 @@ button.chip:active:not(:disabled) {
 }
 
 @media (max-width: 720px) {
-  .peripheral-detail .prop-item[data-kind="number"] {
-    grid-template-columns: minmax(0, 1fr) 64px;
-  }
-
   .peripheral-detail .prop-item[data-kind="number"] .field-label {
     grid-column: 1 / -1;
   }

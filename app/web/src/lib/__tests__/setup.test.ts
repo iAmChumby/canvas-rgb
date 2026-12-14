@@ -75,7 +75,17 @@ describe("the setup rows", () => {
   it("holds the lights row back while SignalRGB runs", () => {
     const rows = read({ status: status({ conflicts: [{ kind: "signal_rgb", process: true, service: false }] }) });
     expect(row(rows, "lights").state).toBe("todo");
-    expect(row(rows, "lights").value).toContain("SignalRGB has your lights.");
+    expect(row(rows, "lights").value).toBe("SignalRGB has your lights. Quit it from its tray icon.");
+  });
+
+  it("words the SignalRGB row from the conflict's process and service flags", () => {
+    const value = (process: boolean, service: boolean) =>
+      row(read({ status: status({ conflicts: [{ kind: "signal_rgb", process, service }] }) }), "lights").value;
+    expect(value(true, false)).toBe("SignalRGB has your lights. Quit it from its tray icon.");
+    expect(value(false, true)).toBe("SignalRGB has your lights. Stop its background service.");
+    expect(value(true, true)).toBe("SignalRGB has your lights. Quit both app and service.");
+    // A service-only conflict has no tray icon to quit from.
+    expect(value(false, true)).not.toContain("tray");
   });
 
   it("says why the scene is not playing in safe start", () => {

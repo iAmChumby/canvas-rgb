@@ -934,23 +934,28 @@ describe("the order of the groups inside a scene", () => {
     expect(released.length).toBeGreaterThan(0);
   });
 
-  it("the arrow keys on a group's handle put it one place up or down", () => {
+  it("Ctrl+Arrow on a group's handle puts it one place up or down", () => {
     const use = fake();
     mount(use);
     const grip = handle(rows()[1] as HTMLElement);
+    // The bare arrows are the page's: the handle reorders on Ctrl+Arrow (#723).
     fireEvent.keyDown(grip, { key: "ArrowUp" });
+    expect(use.calls.reorderGroups).toBeUndefined();
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(use.calls.reorderGroups).toBeUndefined();
+    fireEvent.keyDown(grip, { key: "ArrowUp", ctrlKey: true });
     expect(use.calls.reorderGroups).toEqual([[["g-ram", "g-case", "g-gpu", "g-desk"]]]);
     // The keyboard is told where the group is.
     expect(screen.getByTestId("group-status").textContent).toBe("Memory, position 1 of 4.");
   });
 
-  it("the arrow keys say when a group is already at an end", () => {
+  it("Ctrl+Arrow says when a group is already at an end", () => {
     const use = fake();
     mount(use);
-    fireEvent.keyDown(handle(rows()[0] as HTMLElement), { key: "ArrowUp" });
+    fireEvent.keyDown(handle(rows()[0] as HTMLElement), { key: "ArrowUp", ctrlKey: true });
     expect(use.calls.reorderGroups).toBeUndefined();
     expect(screen.getByTestId("group-status").textContent).toBe("Case fans is already first.");
-    fireEvent.keyDown(handle(rows()[3] as HTMLElement), { key: "ArrowDown" });
+    fireEvent.keyDown(handle(rows()[3] as HTMLElement), { key: "ArrowDown", ctrlKey: true });
     expect(use.calls.reorderGroups).toBeUndefined();
     expect(screen.getByTestId("group-status").textContent).toBe("Cooler and desk is already last.");
   });
@@ -966,10 +971,12 @@ describe("the order of the groups inside a scene", () => {
     // No key's pressed state to fold, and the tooltip names the keys the handle does answer.
     expect(grip.getAttribute("aria-pressed")).toBeNull();
     expect(
-      screen.getByRole("tooltip", { name: "Move Case fans: drag, or press the arrow keys" }),
+      screen.getByRole("tooltip", { name: "Move Case fans: drag, or press Ctrl+↑/↓" }),
     ).toBeTruthy();
-    // The keyboard reorder is kept.
+    // The keyboard reorder is kept, on Ctrl+Arrow (#723): a bare arrow moves nothing.
     fireEvent.keyDown(grip, { key: "ArrowDown" });
+    expect(use.calls.reorderGroups).toBeUndefined();
+    fireEvent.keyDown(grip, { key: "ArrowDown", ctrlKey: true });
     expect(use.calls.reorderGroups).toEqual([[["g-ram", "g-case", "g-gpu", "g-desk"]]]);
   });
 

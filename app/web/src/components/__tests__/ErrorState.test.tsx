@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ErrorState } from "@/components/ErrorState";
 import { ApiFailure, caught, inContext, messageOf, presetFailure } from "@/lib/errors";
 
@@ -31,6 +31,13 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
   it("keeps an empty line, with nothing invented, when a reserved row has no error", () => {
     render(<ErrorState compact context="Rescan failed:" error={null} />);
     expect(screen.getByRole("alert").textContent).toBe("");
+  });
+
+  it("carries its own retry as a key in the compact form", () => {
+    const onRetry = vi.fn();
+    render(<ErrorState compact error="no reply" onRetry={onRetry} />);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("repeats a cut line in the tooltip", () => {
