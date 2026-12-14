@@ -1,0 +1,16 @@
+/* The Effects page's own bits: the search field's clear key. Everything else it wears comes
+   from the shared stylesheets. */
+
+/* The key sits inside the field's right edge, so the text has to stop before it. The selector
+   keeps the field's own rule (.effect-search input) but outranks it. */
+:global(.effect-search) .searchInput {
+  padding-right: calc(var(--s6) + var(--s1));
+}
+
+.searchClear {
+  position: absolute;
+  top: 50%;
+  right: var(--s1);
+  display: inline-flex;
+  transform: translateY(-50%);
+}
