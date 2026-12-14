@@ -14,8 +14,9 @@
 // and never reflows under the pointer: the keys are fixed boxes and the strip scrolls sideways.
 //
 // Conventions come from the scene strip (`views/scenes/SceneStrip.tsx`): press and travel to
-// reorder with a marker in the gap, ArrowLeft/ArrowRight on a key move it one place and say where
-// it went, and the Popover (`components/Popover.tsx`) carries the transition's fields.
+// reorder with a marker in the gap, Ctrl+ArrowLeft/ArrowRight on a key move it one place and say
+// where it went, and the Popover (`components/Popover.tsx`) carries the transition's fields.
+// The strip is one Tab stop (#723): the bare arrows move focus between frames and write nothing.
 
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -31,6 +32,7 @@ import { canAdd, FPS_MAX, FPS_MIN, NEW_FADE_MS } from "@/lib/patternFrames";
 import { HOLD_MS_MAX, TRANSITION_MS_MAX } from "@/lib/patternPlay";
 import { layoutDots } from "@/views/patterns/dotLayout";
 import { useFrameReorder } from "@/views/patterns/useFrameReorder";
+import { useRovingList } from "@/lib/useRovingList";
 import type { BuiltOn } from "@/proto/BuiltOn";
 import type { Easing } from "@/proto/Easing";
 import type { Frame } from "@/proto/Frame";
@@ -85,6 +87,14 @@ export function FrameStrip(props: FrameStripProps) {
 
   const move = props.onMove;
   const reorder = useFrameReorder(strip, content, move);
+  /** The frame keys are one Tab stop (#723): the bare arrows move focus and write nothing. */
+  const roving = useRovingList({
+    container: content,
+    count: n,
+    axis: "horizontal",
+    active: selected,
+    item: "button[data-frame]",
+  });
 
   const moveOne = useCallback(
     (index: number, delta: number) => {
@@ -97,14 +107,16 @@ export function FrameStrip(props: FrameStripProps) {
     [move, n],
   );
 
+  /** Ctrl+ArrowLeft/Right reorders the frame; the bare arrows belong to moving the focus. */
   const keyDown = (index: number, event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     const delta = event.key === "ArrowLeft" ? -1 : 1;
     moveOne(index, delta);
     // The key keeps the focus where it now is: the same place in the list is a new element.
     const to = Math.min(n - 1, Math.max(0, index + delta));
+    roving.stopAt(to);
     window.requestAnimationFrame(() => content.current?.querySelector<HTMLElement>(`[data-frame="${to}"]`)?.focus());
   };
 
@@ -114,7 +126,7 @@ export function FrameStrip(props: FrameStripProps) {
   return (
     <div className={s.frameStrip} role="group" aria-label="Frames">
       <div className={s.frameScroll} ref={strip}>
-        <div className={s.frameTrack} ref={content}>
+        <div className={s.frameTrack} ref={content} onKeyDown={roving.onKeyDown}>
           {frames.map((frame, i) => (
             <Fragment key={i}>
               <div className={s.frameCol}>
@@ -125,6 +137,7 @@ export function FrameStrip(props: FrameStripProps) {
                   data-lifted={reorder.drag?.index === i ? "true" : undefined}
                   aria-pressed={i === selected}
                   aria-label={`Frame ${i + 1} of ${n}, holds ${frame.hold} milliseconds`}
+                  title={`Frame ${i + 1} — Ctrl+← or Ctrl+→ moves it`}
                   onPointerDown={(event) => reorder.begin(i, event)}
                   onDragStart={reorder.refuse}
                   onKeyDown={(event) => keyDown(i, event)}

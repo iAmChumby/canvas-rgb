@@ -232,26 +232,46 @@ describe("the frame strip", () => {
     expect(screen.getByRole("button", { name: "Delete frame" }).hasAttribute("disabled")).toBe(true);
   });
 
-  it("reorders with the arrow keys, says where the frame went, and undo puts it back", async () => {
+  it("reorders with Ctrl+Arrow, says where the frame went, and undo puts it back", async () => {
     show(framed([RED, GREEN, BLUE]));
     await settle();
     await playAll();
     key(1).focus();
-    fireEvent.keyDown(key(1), { key: "ArrowRight" });
+    fireEvent.keyDown(key(1), { key: "ArrowRight", ctrlKey: true });
     await frames();
     expect(heads()).toEqual([GREEN, RED, BLUE]);
     expect(document.body.textContent).toContain("Frame 1 moved to position 2 of 3.");
     // The selection followed the frame it was on.
     expect(key(2).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.keyDown(key(2), { key: "ArrowRight" });
+    // One Tab stop, on the frame that moved, and the focus went with it.
+    const stops = keys().filter((k) => k.tabIndex === 0);
+    expect(stops).toHaveLength(1);
+    expect(stops[0]).toBe(key(2));
+    expect(document.activeElement).toBe(key(2));
+    fireEvent.keyDown(key(2), { key: "ArrowRight", ctrlKey: true });
     await frames();
     expect(heads()).toEqual([GREEN, BLUE, RED]);
-    fireEvent.keyDown(key(3), { key: "ArrowRight" });
+    fireEvent.keyDown(key(3), { key: "ArrowRight", ctrlKey: true });
     expect(document.body.textContent).toContain("Frame 3 is already last.");
     expect(heads()).toEqual([GREEN, BLUE, RED]);
     fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     await frames();
     expect(heads()).toEqual([GREEN, RED, BLUE]);
+  });
+
+  it("the bare arrows move the focus between frames and write nothing", async () => {
+    show(framed([RED, GREEN, BLUE]));
+    await settle();
+    await playAll();
+    const writes = api.putPatternDraft.mock.calls.length;
+    key(1).focus();
+    fireEvent.keyDown(key(1), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(key(2));
+    fireEvent.keyDown(key(2), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(key(1));
+    // Looking around is not an edit: nothing was sent, and the order is the same.
+    expect(api.putPatternDraft.mock.calls.length).toBe(writes);
+    expect(heads()).toEqual([RED, GREEN, BLUE]);
   });
 
   it("reorders with the pointer: press, travel past the threshold, drop in a gap", async () => {
