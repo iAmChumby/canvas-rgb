@@ -52,7 +52,7 @@ async function mount() {
       <EffectsView />
     </>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open Sample HTML" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
   // The pane keeps the previous effect's detail until the new one lands; its Edit code is
   // disabled while it does. Wait for the loaded effect's own heading.
   await screen.findByRole("heading", { name: "Sample HTML" });
