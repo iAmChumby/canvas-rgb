@@ -60,7 +60,7 @@ describe("the delete question", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
     expect(
       await screen.findByText(
-        "Delete Ink Drop? Its file is removed from the effects folder and this cannot be undone.",
+        "Delete Ink Drop? Its file is removed from the effects folder; the message after it offers Undo.",
       ),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Delete Ink Drop" })).toBeTruthy();

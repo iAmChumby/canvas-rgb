@@ -633,6 +633,9 @@ export function EffectsView() {
     }
   };
 
+  /** The failed file whose delete is being asked about. */
+  const [confirmFailed, setConfirmFailed] = useState<string | null>(null);
+
   /** Removes a file that did not load, by the id its file name makes (#735). */
   const deleteFailedFile = async (file: string) => {
     const id = `html:${file.replace(/\.html$/i, "")}`;
@@ -1318,7 +1321,7 @@ export function EffectsView() {
                         {running ? `${detail.schema.name} is playing. ` : ""}
                         {detail.user_presets.length > 0
                           ? `Delete ${detail.schema.name}? It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
-                          : `Delete ${detail.schema.name}? Its file is removed from the effects folder and this cannot be undone.`}
+                          : `Delete ${detail.schema.name}? Its file is removed from the effects folder; the message after it offers Undo.`}
                       </span>
                       <div className="row-wrap">
                         <Button
@@ -1796,15 +1799,38 @@ export function EffectsView() {
                   >
                     Replace file
                   </FileButton>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon={<Trash size={14} />}
-                    onClick={() => void deleteFailedFile(f.file)}
-                  >
-                    Delete file
-                  </Button>
+                  {confirmFailed === f.file ? null : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon={<Trash size={14} />}
+                      onClick={() => setConfirmFailed(f.file)}
+                    >
+                      Delete file
+                    </Button>
+                  )}
                 </div>
+                {/* A file that did not load cannot be read back, so its delete has no Undo: ask first. */}
+                {confirmFailed === f.file && (
+                  <div className="stack" style={{ gap: 6 }}>
+                    <span>Delete {f.file} from the effects folder? This cannot be undone.</span>
+                    <div className="row-wrap">
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          setConfirmFailed(null);
+                          void deleteFailedFile(f.file);
+                        }}
+                      >
+                        Delete {f.file}
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setConfirmFailed(null)}>
+                        Keep it
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

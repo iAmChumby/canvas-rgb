@@ -129,6 +129,12 @@ describe("a file that did not load", () => {
 
     const remove = vi.spyOn(api, "deleteEffect");
     fireEvent.click(screen.getByRole("button", { name: "Delete file" }));
+    // A failed file has no Undo, so the delete asks first and Keep it removes nothing.
+    expect(screen.getByText("Delete neon-grid.html from the effects folder? This cannot be undone.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete neon-grid.html" }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith("html:neon-grid"));
   });
 });
