@@ -29,6 +29,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The code editor's exit button says Close, and its settings panel says Effect settings. (#731 #733)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
+- A new effect has one Name: type it in the Name field (or edit the `<title>` in the code) and the file name under it is worked out from that name, so the name you typed is the name in the library. (#731)
 
 ### Fixed
 
