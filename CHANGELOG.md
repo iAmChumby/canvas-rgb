@@ -10,6 +10,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
 - The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
+- A number box beside the header-length slider, so an exact LED count can be typed. (#715)
 
 ### Changed
 
@@ -42,6 +43,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The stack builder's Save says it puts the stack on the lights, and the stage foot names what is running there (#740).
 - The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
 - Tray items that only open a page no longer end in an ellipsis. (#753)
+- Name boxes show a label and save when you click away. (#744, #715)
+- Switches say On or Off beside them. (#715)
+- Light setup keeps all three steps visible; a mirrored header's Count step is marked skipped. (#749)
+- Back in light setup is at the top left, not in the footer. (#749)
+- The check step's key is Save on both branches, and Close after saving. (#733)
+- Marking a header empty asks first, and says how many lights it affects. (#737)
 
 ### Fixed
 
@@ -184,6 +191,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Clearing a ticked group in Play on now leaves the other groups ticked instead of narrowing to that one group. (#746)
 - The New effect menu's "Code" choice is now "HTML effect", its chooser is "New HTML effect", and the empty copy panel no longer points at a button in another panel. (#731, #747)
 - Play on's popover has a real heading and its Play key sits at the right edge of the dialog. (#729, #749)
+- A refused number stays in its box, marked, so it can be fixed. (#745)
+- A failed save says what failed and offers one retry. (#730, #756)
+- The device-count line says "1 LED", not "1 LEDs". (#732)
+- A configured header's direction switch keeps its label on a phone. (#715)
+- The setup steps are marked by a check and a ring, not colour alone. (#715)
+- An ARGB header with no saved size reads "Not set up" and "Size unknown". (#715)
 
 ## [0.21.3] - 2026-12-13
 
