@@ -75,3 +75,13 @@ describe("the live preview carries its own stop key (#729)", () => {
     expect(rule(css, ".eff-live-frame")).toContain("position: relative;");
   });
 });
+
+describe("the preview's Pause key stays opaque when pressed (#729)", () => {
+  it("restates the opaque face for the pressed state, after the shared pressed wash", () => {
+    const pressed = css.indexOf('.eff-live-pause[aria-pressed="true"]');
+    expect(pressed).toBeGreaterThan(-1);
+    expect(pressed).toBeGreaterThan(css.indexOf('.ibtn[aria-pressed="true"]'));
+    const block = css.slice(pressed, css.indexOf("}", pressed));
+    expect(block).toContain("background: var(--raised);");
+  });
+});

@@ -3388,6 +3388,13 @@ button.chip:active:not(:disabled) {
   display: flex;
 }
 
+/* The key sits on the picture: its face stays opaque when pressed too, or the pressed state's
+   translucent wash leaves it at 1.9:1 over a bright frame in the dark theme. */
+.eff-live-pause,
+.eff-live-pause[aria-pressed="true"] {
+  background: var(--raised);
+}
+
 .eff-live-pause {
   position: absolute;
   right: var(--s1);

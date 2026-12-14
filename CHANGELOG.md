@@ -12,6 +12,9 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
 
 ### Changed
+- The pattern editor's exit key says Close, the same word the effect editor uses. (#731)
+- The Next key in the scene group sheet sits at the sheet's right edge. (#749)
+- A stack is explained where it first appears: a set of effect layers that play together. (#731)
 
 - The fade pace is named by what the fade does: Even, Slow start, Slow end, Slow both ends. (#731)
 - The colour picker sits with the paint keys instead of at the far end of the row. (#742)
@@ -184,15 +187,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Clearing a ticked group in Play on now leaves the other groups ticked instead of narrowing to that one group. (#746)
 - The New effect menu's "Code" choice is now "HTML effect", its chooser is "New HTML effect", and the empty copy panel no longer points at a button in another panel. (#731, #747)
 - Play on's popover has a real heading and its Play key sits at the right edge of the dialog. (#729, #749)
-- Fixed: Looping effect previews in the code editor have a Pause preview key, so the picture can be stopped while you read or type. (#729)
-- Fixed: Effect names, pattern descriptions and device names wrap to two lines instead of being cut to fragments. (#755)
-- Fixed: A layer's mask chip puts space and a divider between its picture and the key that removes it. (#757)
-- Fixed: On a narrow window the Add mask key keeps a short visible "Mask" label instead of becoming a bare icon. (#743)
-- Fixed: Dialog keys read in the Windows order, main action first: Save then Cancel, Use this area then Cancel. (#749)
-- Changed: The pattern editor's exit key says Close, the same word the effect editor uses. (#731)
-- Changed: The Next key in the scene group sheet sits at the sheet's right edge. (#749)
-- Changed: A stack is explained where it first appears: a set of effect layers that play together. (#731)
-- Fixed: The drag ghost's tag says Mask, with a capital M. (#732)
+- Looping effect previews in the code editor have a Pause preview key, so the picture can be stopped while you read or type. (#729)
+- Effect names, pattern descriptions and device names wrap to two lines instead of being cut to fragments. (#755)
+- A layer's mask chip puts space and a divider between its picture and the key that removes it. (#757)
+- On a narrow window the Add mask key keeps a short visible "Mask" label instead of becoming a bare icon. (#743)
+- Dialog keys read in the Windows order, main action first: Save then Cancel, Use this area then Cancel. (#749)
+- The drag ghost's tag says Mask, with a capital M. (#732)
 
 ## [0.21.3] - 2026-12-13
 
