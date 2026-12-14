@@ -48,7 +48,7 @@ export const TRAY_TIMEOUT_MS = 5000;
  * it again from the beginning (there is no resume).
  */
 export function stoppedLine(version: string): string {
-  return `Download stopped. ${version} is still on offer; Install starts it again from the beginning.`;
+  return `Download stopped. ${version} is still on offer; Update now starts it again from the beginning.`;
 }
 
 /** The Update now key, and the 4 px slot under it that fills from real bytes. No spinner. */

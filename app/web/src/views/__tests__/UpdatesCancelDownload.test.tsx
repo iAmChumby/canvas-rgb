@@ -60,7 +60,7 @@ describe("Cancel download", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_cancel", undefined));
     await waitFor(() =>
       expect(statusLine()).toBe(
-        `Download stopped. ${OFFERED} is still on offer; Install starts it again from the beginning.`,
+        `Download stopped. ${OFFERED} is still on offer; Update now starts it again from the beginning.`,
       ),
     );
     expect(screen.queryByRole("button", { name: "Cancel download" })).toBeNull();

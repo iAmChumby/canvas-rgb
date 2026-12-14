@@ -217,8 +217,11 @@ struct Inner {
     /// The version whose install did not finish, shown in the tray while the phase says so.
     install_failed_for: Option<String>,
     /// The install task this tray started, so Cancel download can stop it. Taken by a cancel;
-    /// cleared by the task itself when it ends on its own.
-    install_task: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// cleared by the task itself when it ends on its own. The number is the task's own (from
+    /// `install_seq`), so an older task that ends late never clears a newer task's handle.
+    install_task: Option<(u64, tauri::async_runtime::JoinHandle<()>)>,
+    /// Numbers the install tasks this tray spawns.
+    install_seq: u64,
     /// Bumped by every install start. A download's callbacks carry the number they started
     /// with, so one from an older, cancelled download can never write over a newer one.
     install_gen: u64,
@@ -259,6 +262,7 @@ impl Controller {
                 update: None,
                 install_failed_for: None,
                 install_task: None,
+                install_seq: 0,
                 install_gen: 0,
                 cancel_requested: false,
             }),
@@ -777,36 +781,48 @@ impl Controller {
 
     /// Keeps the install task's handle, so [`cancel_download`](Self::cancel_download) can stop
     /// it. A task that is already over needs no handle.
-    fn keep_install_task(&self, task: tauri::async_runtime::JoinHandle<()>) {
+    fn keep_install_task(&self, seq: u64, task: tauri::async_runtime::JoinHandle<()>) {
         if task.inner().is_finished() {
             return;
         }
-        self.lock().install_task = Some(task);
+        self.lock().install_task = Some((seq, task));
+    }
+
+    /// The next install task's number.
+    fn next_install_seq(&self) -> u64 {
+        let mut inner = self.lock();
+        inner.install_seq += 1;
+        inner.install_seq
     }
 
     /// The end of an install task: nothing left to cancel.
-    fn finish_install_task(&self) {
-        self.lock().install_task = None;
+    fn finish_install_task(&self, seq: u64) {
+        let mut inner = self.lock();
+        if matches!(inner.install_task, Some((kept, _)) if kept == seq) {
+            inner.install_task = None;
+        }
     }
 
     /// Starts `run_install` as the install task, with its handle kept.
     pub fn spawn_run_install(self: &Arc<Self>, update: Update) {
         let this = self.clone();
+        let seq = self.next_install_seq();
         let task = tauri::async_runtime::spawn(async move {
             this.run_install(&update).await;
-            this.finish_install_task();
+            this.finish_install_task(seq);
         });
-        self.keep_install_task(task);
+        self.keep_install_task(seq, task);
     }
 
     /// Starts `check_and_install` as the install task, with its handle kept.
     pub fn spawn_check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) {
         let (this, app) = (self.clone(), app.clone());
+        let seq = self.next_install_seq();
         let task = tauri::async_runtime::spawn(async move {
             this.check_and_install(&app).await;
-            this.finish_install_task();
+            this.finish_install_task(seq);
         });
-        self.keep_install_task(task);
+        self.keep_install_task(seq, task);
     }
 
     /// Cancel download: stops a running download and puts the version back on offer. The phase
@@ -818,7 +834,7 @@ impl Controller {
         let state = self.change(|i| {
             if matches!(i.phase, UpdatePhase::Downloading { .. }) {
                 i.cancel_requested = true;
-                task = i.install_task.take();
+                task = i.install_task.take().map(|(_, task)| task);
                 i.phase = UpdatePhase::Available;
             }
         });

@@ -2702,3 +2702,22 @@ fn a_manifest_url_or_signature_the_rules_refuse_is_refused() {
     }
 }
 
+/// An older install task that ends late never clears the handle of the task that replaced it,
+/// so Cancel download can still stop the newer one (#752, T6).
+#[test]
+fn a_late_end_of_an_old_install_task_keeps_the_new_handle() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    let old_seq = h.ctl.next_install_seq();
+    let old = tauri::async_runtime::spawn(std::future::pending::<()>());
+    h.ctl.keep_install_task(old_seq, old);
+    let new_seq = h.ctl.next_install_seq();
+    let new = tauri::async_runtime::spawn(std::future::pending::<()>());
+    h.ctl.keep_install_task(new_seq, new);
+
+    h.ctl.finish_install_task(old_seq);
+    let kept = h.ctl.lock().install_task.as_ref().map(|(seq, _)| *seq);
+    assert_eq!(kept, Some(new_seq), "the old task's end left the new handle in place");
+
+    h.ctl.finish_install_task(new_seq);
+    assert!(h.ctl.lock().install_task.is_none(), "the new task's own end clears it");
+}
