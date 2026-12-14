@@ -51,7 +51,7 @@ export function DiagnosticsPanel({ compact = false }: { compact?: boolean }) {
   const body = (
     <div className={s.body}>
       {!available ? (
-        <ErrorState message="Save diagnostics is available in the tray app only." />
+        <p className={s.reason}>Save diagnostics is available in the tray app only.</p>
       ) : error !== null ? (
         <>
           <ErrorState error={error} onRetry={load} />
