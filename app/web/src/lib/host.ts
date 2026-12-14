@@ -8,6 +8,7 @@ import {
   CMD_SET_CHANNEL,
   CMD_TRAY_PREFS,
   CMD_UPDATE_CHECK_NOW,
+  CMD_UPDATE_CANCEL,
   CMD_UPDATE_DISMISS_UPDATED,
   CMD_UPDATE_INSTALL,
   CMD_UPDATE_LATER,
@@ -184,6 +185,7 @@ async function updateCall(cmd: string, args?: Record<string, unknown>): Promise<
 export const getUpdateState = () => updateCall(CMD_UPDATE_STATE);
 export const updateCheckNow = () => updateCall(CMD_UPDATE_CHECK_NOW);
 export const updateInstall = () => updateCall(CMD_UPDATE_INSTALL);
+export const updateCancel = () => updateCall(CMD_UPDATE_CANCEL);
 export const updateLater = () => updateCall(CMD_UPDATE_LATER);
 export const updateSkip = () => updateCall(CMD_UPDATE_SKIP);
 export const updateUnskip = () => updateCall(CMD_UPDATE_UNSKIP);

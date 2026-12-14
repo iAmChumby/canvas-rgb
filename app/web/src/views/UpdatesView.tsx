@@ -7,10 +7,19 @@ import { Button, Swap } from "@/components/Button";
 import { Panel, StateDot } from "@/components/Panel";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { UpdatesShape } from "@/components/LoadShapes";
-import { canUpdate, openLogsFolder, tauriHost, updateCheckNow, updateDismissUpdated, updateInstall, updateSkip } from "@/lib/host";
+import {
+  canUpdate,
+  openLogsFolder,
+  tauriHost,
+  updateCancel,
+  updateCheckNow,
+  updateDismissUpdated,
+  updateInstall,
+  updateSkip,
+} from "@/lib/host";
 import { caught, type Failure } from "@/lib/errors";
 import { BUNDLED_RELEASES, whatsNewReleases } from "@/lib/releaseHistory";
-import { refreshUpdate, useSnap } from "@/lib/store";
+import { patchSnap, refreshUpdate, useSnap } from "@/lib/store";
 import { cameFromVersion, readSeenVersion, rememberVersion } from "@/lib/updateFrom";
 import { sendUpdate } from "@/lib/updateActions";
 import {
@@ -34,28 +43,57 @@ import s from "./UpdatesView.module.css";
 /** How long the tray has to answer before the page says that it did not. */
 export const TRAY_TIMEOUT_MS = 5000;
 
+/**
+ * The line after a cancelled download: the version is still on offer, and the Install key starts
+ * it again from the beginning (there is no resume).
+ */
+export function stoppedLine(version: string): string {
+  return `Download stopped. ${version} is still on offer; Update now starts it again from the beginning.`;
+}
 
 /** The Update now key, and the 4 px slot under it that fills from real bytes. No spinner. */
-function UpdateKey({ u }: { u: UpdateState }) {
+function UpdateKey({
+  u,
+  installRef,
+  onInstall,
+  onCancel,
+}: {
+  u: UpdateState;
+  installRef: React.RefObject<HTMLButtonElement | null>;
+  /** The Install press: it clears the stopped line, which a new download replaces. */
+  onInstall: () => void;
+  onCancel: () => void;
+}) {
   const [err, setErr] = useState<Failure | null>(null);
   const step = keyStep(u);
   const fill = slotFill(u);
   const busy = isInstalling(u);
   const acts = canUpdate();
+  const downloading = u.phase.kind === "downloading";
   return (
     <>
       <div className="upd-key">
-        <Button
-          variant="primary"
-          aria-busy={busy || undefined}
-          disabled={busy || !acts}
-          onClick={() => {
-            setErr(null);
-            void sendUpdate(updateInstall).then(setErr);
-          }}
-        >
-          <Swap labels={KEY_LABELS} at={step} shown={step === 1 ? downloadingLabel(u) : undefined} />
-        </Button>
+        <div className={s.keyRow}>
+          <Button
+            ref={installRef}
+            variant="primary"
+            aria-busy={busy || undefined}
+            disabled={busy || !acts}
+            onClick={() => {
+              setErr(null);
+              onInstall();
+              void sendUpdate(updateInstall).then(setErr);
+            }}
+          >
+            <Swap labels={KEY_LABELS} at={step} shown={step === 1 ? downloadingLabel(u) : undefined} />
+          </Button>
+          {/* Only while downloading: after a stop the key is gone and Install is the one press back. */}
+          {downloading && (
+            <Button variant="ghost" size="sm" disabled={!acts} onClick={onCancel}>
+              Cancel download
+            </Button>
+          )}
+        </div>
         <div
           className="upd-slot"
           role="progressbar"
@@ -77,21 +115,73 @@ function UpdateKey({ u }: { u: UpdateState }) {
 }
 
 /** The state line. A hidden copy of the longest line shares its cell, so the line is as tall as it can get. */
-function StateLine({ u }: { u: UpdateState }) {
-  const line = stateLine(u);
-  const tone = stateTone(u);
+function StateLine({ u, stopped }: { u: UpdateState; stopped: string | null }) {
+  const line = stopped ?? stateLine(u);
+  const tone = stopped ? "mute" : stateTone(u);
   // A failed or warned state carries the edge colour as well as its glyph (#728), so it
   // stands out from a routine status row before the words are read.
-  const edge = tone === "down" ? s.stateDown : tone === "warn" ? s.stateWarn : undefined;
+  const edge = !stopped && tone === "down" ? s.stateDown : !stopped && tone === "warn" ? s.stateWarn : undefined;
+  // The stopped sentence is the longest line the page can say: reserve its room too, so nothing
+  // under the line moves when Cancel replaces the progress with it.
+  const widest = [line, LONGEST_STATE, stoppedLine(u.available?.version ?? "0.0.0")].reduce((a, b) =>
+    b.length > a.length ? b : a,
+  );
   return (
-    <p className={`upd-state ${s.stateLine}${edge ? ` ${edge}` : ""}`} role="status" aria-live="polite">
-      <span className="upd-state-cur">
+    <div className={`upd-state ${s.stateLine}${edge ? ` ${edge}` : ""}`}>
+      {/* The live line is the status; the hidden size copy is outside it, so a reader hears one. */}
+      <span className="upd-state-cur" role="status" aria-live="polite">
         <StateDot tone={tone}>{line}</StateDot>
       </span>
       <span className="upd-state-size" aria-hidden="true">
-        <StateDot tone="mute">{line.length > LONGEST_STATE.length ? line : LONGEST_STATE}</StateDot>
+        <StateDot tone="mute">{widest}</StateDot>
       </span>
-    </p>
+    </div>
+  );
+}
+
+/**
+ * The live half of the update card: the key, Cancel download, and the state line. Keyed by the
+ * offered version where it is used, so a new offer starts with no stopped line.
+ */
+function UpdateCard({ u, avail }: { u: UpdateState; avail: NonNullable<UpdateState["available"]> }) {
+  // The version whose download this page stopped. Cleared by the next Install press, and by the
+  // remount a new offer causes.
+  const [stoppedFor, setStoppedFor] = useState<string | null>(null);
+  const [err, setErr] = useState<Failure | null>(null);
+  // After a stop the Cancel key is gone: focus goes to the Install key, the one press that undoes it.
+  const installKey = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (stoppedFor !== null) installKey.current?.focus();
+  }, [stoppedFor]);
+
+  const cancelDownload = () => {
+    setErr(null);
+    void updateCancel().then(
+      (next) => {
+        if (!next) return;
+        patchSnap({ update: next });
+        if (next.phase.kind === "available" && next.available) setStoppedFor(next.available.version);
+      },
+      (e: unknown) => setErr(caught(e)),
+    );
+  };
+
+  const stopped =
+    // A skipped version is no longer on offer, so the line would say something false.
+    stoppedFor !== null &&
+    stoppedFor === avail.version &&
+    u.phase.kind === "available" &&
+    u.skipped_version !== avail.version
+      ? stoppedLine(stoppedFor)
+      : null;
+
+  return (
+    <>
+      <UpdateKey u={u} installRef={installKey} onInstall={() => setStoppedFor(null)} onCancel={cancelDownload} />
+      <StateLine u={u} stopped={stopped} />
+      {err && <ErrorState compact error={err} />}
+    </>
   );
 }
 
@@ -211,8 +301,7 @@ export function UpdatesView() {
         <div className="stack">
           {avail ? (
             <Panel title={`canvas-rgb ${avail.version}`}>
-              <UpdateKey u={u} />
-              <StateLine u={u} />
+              <UpdateCard key={avail.version} u={u} avail={avail} />
               <p className="upd-uac">{uacLine(avail.version)}</p>
               <div className="row-wrap upd-more">
                 {!isSkipped(u) && (
@@ -250,7 +339,7 @@ export function UpdatesView() {
             </Panel>
           ) : (
             <Panel title="Up to date">
-              <StateLine u={u} />
+              <StateLine u={u} stopped={null} />
               <div className="row-wrap upd-more">
                 <Button
                   busy={u.phase.kind === "checking"}

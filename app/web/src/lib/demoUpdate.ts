@@ -13,6 +13,7 @@ import type { TrayPrefs } from "@/proto/TrayPrefs";
 import type { UpdateChannel } from "@/proto/UpdateChannel";
 import {
   CMD_UPDATE_CHECK_NOW,
+  CMD_UPDATE_CANCEL,
   CMD_UPDATE_DISMISS_UPDATED,
   CMD_UPDATE_INSTALL,
   CMD_UPDATE_LATER,
@@ -198,6 +199,13 @@ export function demoUpdateCommand(cmd: string, args?: Record<string, unknown>): 
     case CMD_UPDATE_INSTALL:
       walkInstall();
       return current();
+    case CMD_UPDATE_CANCEL:
+      // Like the tray: only a download in progress is stopped, and the version stays on offer.
+      // The walk's timers go too, so a later step cannot move the phase on after the stop.
+      if (s.phase.kind !== "downloading") return s;
+      for (const t of timers) clearTimeout(t);
+      timers = [];
+      return put({ ...s, phase: { kind: "available" } });
     case CMD_UPDATE_LATER:
       return put({ ...s, snoozed: true });
     case CMD_UPDATE_SKIP:
