@@ -114,7 +114,9 @@ function AppliedValues({
       <p className={styles.appliedScope}>Playing scene</p>
       <div className={styles.appliedLines}>
         {!groupsKnown ? (
-          <p className={styles.appliedLine}>Reading the groups…</p>
+          <p className={styles.appliedLine}>
+            <WaitMark busy label="Reading the groups" /> Reading the groups
+          </p>
         ) : !scenePlaying ? (
           <p className={styles.appliedLine}>No scene is playing.</p>
         ) : groups.length === 0 ? (
