@@ -42,8 +42,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Tray items that only open a page no longer end in an ellipsis. (#753)
 
 ### Fixed
-- A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 
+- A new effect's Name box has a visible "Name" caption, and a name with `&` or `<` in it shows in the library exactly as typed. (#731)
 - Colour pickers: pressing Escape now backs out of the change instead of saving the colour you were still picking; the Boot colour in Settings keeps its old value. (#719)
 - Fans: a speed the chip did not report says "speed not read" beside the dash, and the dash is no longer a Tab stop. (#723 #747)
 - Scenes: tabbing through the effect picker no longer changes the lights; "Preview as I move" turns that on when you want it. (#723)
@@ -157,6 +157,13 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The name of an effect tile starts with the effect's name, so voice control can say what is on screen. (#729)
 - A file that did not load now offers Replace file and Delete file beside the reason. (#735)
 - "Delete effect" and "Delete pattern" stand apart from the edit keys, in the danger look. (#757)
+- A thumbnail that is still loading now says so, with a sweep and the word "Loading", instead of looking like a tile with no picture. (#716)
+- The preset name field keeps a visible "Preset name" (or "New name") caption after you type, and the effects search keeps its "Search effects" caption. (#744)
+- Deleting a preset no longer asks first; the eight-second Undo in the notification lane is the way back. (#737)
+- The Play on key now says "Play on …" and the running count is its own line, so the action is never cut off. (#755)
+- Clearing a ticked group in Play on now leaves the other groups ticked instead of narrowing to that one group. (#746)
+- The New effect menu's "Code" choice is now "HTML effect", its chooser is "New HTML effect", and the empty copy panel no longer points at a button in another panel. (#731, #747)
+- Play on's popover has a real heading and its Play key sits at the right edge of the dialog. (#729, #749)
 
 ## [0.21.3] - 2026-12-13
 
