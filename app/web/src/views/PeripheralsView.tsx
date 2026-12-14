@@ -61,6 +61,7 @@ import type { Props } from "@/proto/props";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
 import { Tooltip } from "@/components/Tooltip";
 import { ErrorState } from "@/components/ErrorState";
+import w from "@/views/PeripheralsView.module.css";
 
 /** The icon each kind of peripheral wears. */
 const KIND_GLYPH = {
@@ -389,8 +390,9 @@ export function PeripheralsView() {
       if (n !== detailRequest.current) return;
       remember(id, d);
       setLoaded({ id, key: cacheKey(id, d.info), detail: d });
-      // A read that lands replaces the write note: the read time is the newer truth.
-      setWritten((prev) => (prev && prev.key === cacheKey(id, d.info) ? null : prev));
+      // A read that lands replaces the write note, whatever connection it carries: the read
+      // time is the newer truth.
+      setWritten(null);
       dropUnreadEdits(id, d);
       if (!keepsStaged(id)) setStagedFor(id, {});
       // Read again is the user's own new action on this device: it clears the device's failed
@@ -483,6 +485,8 @@ export function PeripheralsView() {
         setReloadingId(null);
         remember(id, d);
         setLoaded({ id, key: cacheKey(id, d.info), detail: d });
+        // Any read of this device replaces the write note, whatever its connection key.
+        setWritten(null);
         dropUnreadEdits(id, d);
         if (!keepsStaged(id)) setStagedFor(id, {});
         setDetailError(null);
@@ -522,6 +526,7 @@ export function PeripheralsView() {
           if (stop || waitingFor(d) === awaiting) return;
           remember(id, d);
           setLoaded({ id, key: cacheKey(id, d.info), detail: d });
+          setWritten(null);
           dropUnreadEdits(id, d);
           setDetailError(null);
         })
@@ -969,7 +974,7 @@ function PeripheralDetail({
               {written ? (
                 // A write just landed: a quiet, persistent line where the read time stands,
                 // until the next read replaces it (FB39: the confirmation is at the object).
-                <span>Settings on the {noun} · written just now</span>
+                <span className={w.written}>Settings on the {noun} · written just now</span>
               ) : (
                 <>
                   {/* The third wording is never shown: it holds the width of the longest one. */}

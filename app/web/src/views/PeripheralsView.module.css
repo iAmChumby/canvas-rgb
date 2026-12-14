@@ -1,0 +1,14 @@
+/*
+ * The Peripherals page's own pieces. The shared peripheral styles live in styles/app.css; this
+ * is the write note the head shows after Apply.
+ */
+
+/* The note replaces the read time in a cell sized for "Read 59 min ago". On a phone that cell
+   is a full line, so the note wraps inside it rather than running past the head; on a wide
+   head it stays one line. */
+.written {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: end;
+}

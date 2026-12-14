@@ -68,7 +68,10 @@ const fans: FansStatus = {
   chip_checked: false,
 };
 
-function display(over: Partial<DisplayStatus["config"]> = {}): DisplayStatus {
+function display(
+  over: Partial<DisplayStatus["config"]> = {},
+  shown: DisplayStatus["shown"] = { value: 2400, decimals: 0, unit: "celsius", mode: "fan_rpm", blink: false },
+): DisplayStatus {
   return {
     info: {
       id: "disp:one",
@@ -87,7 +90,7 @@ function display(over: Partial<DisplayStatus["config"]> = {}): DisplayStatus {
       blink_above: null,
       ...over,
     },
-    shown: { value: 2400, decimals: 0, unit: "celsius", mode: "fan_rpm", blink: false },
+    shown,
   };
 }
 
@@ -141,6 +144,17 @@ describe("the Blink at control (#740)", () => {
     page([display()]);
     expect(screen.getByRole("checkbox", { name: /blinks/ })).toBeTruthy();
     expect(screen.queryByRole("switch", { name: /blinks/ })).toBeNull();
+  });
+});
+
+describe("Stop driving (#737)", () => {
+  it("is offered only for a display that has a saved config", () => {
+    // A display the daemon listed with a default config was never saved: a delete would 404.
+    page([display({}, null)]);
+    expect(screen.queryByRole("button", { name: "Stop driving" })).toBeNull();
+    cleanup();
+    page([display()]);
+    expect(screen.getByRole("button", { name: "Stop driving" })).toBeTruthy();
   });
 });
 

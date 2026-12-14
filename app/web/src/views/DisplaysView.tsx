@@ -305,11 +305,16 @@ function DisplayCard({
           <StateDot tone={blockedBy ? "warn" : row.info.connected ? "ok" : "down"}>
             {blockedBy ? `waiting for ${blockedBy}` : row.info.connected ? "connected" : "not connected"}
           </StateDot>
-          <span className="rd-display-actions">
-            <Button variant="ghost" busy={doing === "stop"} disabled={busy && doing !== "stop"} onClick={() => setConfirmingStop(true)}>
-              Stop driving
-            </Button>
-          </span>
+          {/* Stop forgets a saved setup, so it is offered only where one exists: a display the
+              daemon listed with a default config was never saved, and the delete would answer
+              404 (crates/canvas-daemon/src/api/displays.rs). */}
+          {driven && (
+            <span className="rd-display-actions">
+              <Button variant="ghost" busy={doing === "stop"} disabled={busy && doing !== "stop"} onClick={() => setConfirmingStop(true)}>
+                Stop driving
+              </Button>
+            </span>
+          )}
         </span>
       }
     >
