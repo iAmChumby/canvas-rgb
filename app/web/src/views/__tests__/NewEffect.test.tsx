@@ -222,7 +222,7 @@ describe("a new effect", () => {
     setState("html,stock,source-fail");
     const chooser = await newEffect();
     fireEvent.click(within(chooser).getByRole("button", { name: "Copy Ink Drop" }));
-    expect(await screen.findByText(/could not read the effect file/)).toBeTruthy();
+    expect(await screen.findByText(/The file for ink-drop could not be read/)).toBeTruthy();
     expect(screen.getByTestId("new-effect")).toBeTruthy();
     setState("html,stock");
   });
