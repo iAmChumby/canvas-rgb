@@ -15,7 +15,7 @@ import { installFailedSentence, isInstalling, isSkipped } from "@/lib/updateWord
 import { messageOf } from "@/lib/errors";
 import { fmtSeconds } from "@/lib/format";
 import { requestNavigation } from "@/lib/navigationGuard";
-import { patchSnap, useSnap } from "@/lib/store";
+import { patchSnap, refreshStatus, useSnap } from "@/lib/store";
 import { UpdatedToast } from "@/shell/UpdatedToast";
 import { requestChainSetup } from "@/views/chain/request";
 import type { SafeStart } from "@/proto/SafeStart";
@@ -92,12 +92,17 @@ export function StandingNotices() {
           tone="warn"
           icon={<Warning size={20} weight="fill" />}
           title="SignalRGB is running: it will fight canvas-rgb for the lights"
+          actions={
+            <Button variant="primary" size="sm" onClick={() => void refreshStatus()}>
+              Check again
+            </Button>
+          }
         >
           Detected:{" "}
           {[conflict.process ? "SignalRgb.exe" : null, conflict.service ? "SignalRgb.Service" : null]
             .filter(Boolean)
             .join(" and ")}
-          .
+          . Close SignalRGB (right-click its icon by the clock, then Exit), then check again.
         </Banner>
       )}
       {noScene && (
@@ -118,7 +123,7 @@ export function StandingNotices() {
         <Banner
           tone="work"
           icon={<Lightning size={20} weight="fill" />}
-          title="Set up your ARGB headers"
+          title="Set up your addressable RGB (ARGB) headers"
           onDismiss={dismissPanel}
           dismissLabel="Dismiss this panel"
           actions={

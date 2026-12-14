@@ -1,0 +1,7 @@
+/* The open readout field and the error line it can raise (#745): the error stands under the
+   input inside the slider row's column, so the row keeps its shape while it is read. */
+.open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}

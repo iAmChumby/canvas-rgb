@@ -61,7 +61,7 @@ async function openEditor(name = "Sample HTML") {
       <EffectsView />
     </>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+  fireEvent.click(await screen.findByRole("button", { name }));
   await screen.findByRole("heading", { name });
   fireEvent.click(screen.getByRole("button", { name: "Edit code" }));
   await screen.findByTestId("effect-code");
@@ -297,7 +297,7 @@ describe("the draft on the lights", () => {
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull(), { timeout: 3000 });
     expect(screen.queryByText(/could not be saved/)).toBeNull();
     // The effect is in the library to start from, with its own Activate.
-    expect(screen.getByRole("button", { name: "Open Edited sample" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edited sample" })).toBeTruthy();
     setState("html,fast-draft,presets");
   });
 
@@ -313,7 +313,7 @@ describe("the draft on the lights", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull(), { timeout: 3000 });
     // The library has it, under the title the file declares.
-    expect(await screen.findByRole("button", { name: "Open Edited sample" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Edited sample" })).toBeTruthy();
     // An effect that is already on disk is saved over itself: replace is asked up front.
     expect(imports.map((call) => call.replace)).toEqual([true]);
     expect(imports[0]?.file_name).toBe("fixture-sample.html");

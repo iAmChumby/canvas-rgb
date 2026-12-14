@@ -445,7 +445,7 @@ describe("the stack builder", () => {
 
   it("opens the builder from a stack's tile in the library", async () => {
     await renderEffects("?state=complete,stack");
-    const card = await screen.findByRole("button", { name: "Edit the stack Sunset glow" });
+    const card = await screen.findByRole("button", { name: "Sunset glow, edit stack" });
     fireEvent.click(card);
     await screen.findByTestId("stack-builder");
     await screen.findByRole("heading", { name: "Sunset glow" });

@@ -3,8 +3,9 @@ import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
 import { Fragment, useMemo, useState } from "react";
-import { ArrowClockwise, FloppyDisk, ThermometerSimple, WarningOctagon } from "@phosphor-icons/react";
+import { ArrowClockwise, FloppyDisk, Plugs, WarningOctagon } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
+import { Checkbox } from "@/components/Checkbox";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorPanel, LoadFrame, type LoadState } from "@/components/Loading";
 import { DisplayShape } from "@/components/LoadShapes";
@@ -13,9 +14,8 @@ import { Field, Panel, StateDot } from "@/components/Panel";
 import { Segmented } from "@/components/Segmented";
 import { Select } from "@/components/Select";
 import { InlineSkeleton } from "@/components/Skeleton";
-import { Toggle } from "@/components/Toggle";
 import { api } from "@/lib/endpoints";
-import { caught, type Failure } from "@/lib/errors";
+import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
@@ -25,6 +25,7 @@ import type { FansStatus } from "@/proto/FansStatus";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { useTweenNumber } from "@/components/Motion";
 import { BarContextMirror, PageTitle } from "@/shell/PageHeader";
+import s from "@/views/DisplaysView.module.css";
 
 /** The source of a display, as one string: the picker works on keys, not on the spine's shape. */
 function sourceKey(source: DisplaySource): string {
@@ -58,6 +59,33 @@ function sourceFromKey(key: string, current: DisplaySource): DisplaySource {
 /** A fan RPM is a whole number: the daemon refuses decimals with one. */
 function isRpm(source: DisplaySource): boolean {
   return source.kind === "fan_rpm";
+}
+
+/**
+ * True for the sources the daemon reads from a sensor: only those are converted to °F
+ * (crates/canvas-daemon/src/displays.rs, `display_value`). A fan speed is a count, and a fixed
+ * or externally set number is shown as given, whatever the unit says.
+ */
+function fromSensor(source: DisplaySource): boolean {
+  return source.kind === "cpu_temp" || source.kind === "gpu_temp" || source.kind === "board_temp";
+}
+
+/** The saved source in words, for a sentence that names what Stop would forget. */
+function sourceWords(source: DisplaySource): string {
+  switch (source.kind) {
+    case "cpu_temp":
+      return "CPU temperature";
+    case "gpu_temp":
+      return "GPU temperature";
+    case "board_temp":
+      return `${source.sensor} (board sensor)`;
+    case "fan_rpm":
+      return `${source.header} fan speed`;
+    case "fixed":
+      return "a fixed number";
+    case "api":
+      return "another app";
+  }
 }
 
 /**
@@ -173,7 +201,9 @@ function previewValue(
   } else {
     value = fans?.headers.find((h) => h.id === source.header)?.rpm ?? null;
   }
-  if (value !== null && unit === "fahrenheit") value = value * 9 / 5 + 32;
+  // Only a sensor temperature is converted: the daemon leaves a fan speed, a fixed number and an
+  // externally set one alone in Fahrenheit mode.
+  if (value !== null && unit === "fahrenheit" && fromSensor(source)) value = value * 9 / 5 + 32;
   return value;
 }
 
@@ -192,6 +222,12 @@ function DisplayCard({
   const [doing, setDoing] = useState<"save" | "stop" | null>(null);
   const busy = doing !== null;
   const [error, setError] = useState<Failure | null>(null);
+  // Which key the error belongs to, so the line under the head can name it.
+  const [failed, setFailed] = useState<"save" | "stop">("save");
+  // Stop forgets the saved setup: it asks once, in the card, before it does.
+  const [confirmingStop, setConfirmingStop] = useState(false);
+  /** Stop found nothing saved: said as a plain fact, not as a failure. */
+  const [nothingSaved, setNothingSaved] = useState(false);
 
   const boardSensors = (fans?.temps ?? []).filter((t) => t.source.type === "board");
 
@@ -205,7 +241,7 @@ function DisplayCard({
       })),
       ...(fans?.headers ?? []).map((h) => ({ value: `fan:${h.id}`, label: `${h.label} (fan RPM)` })),
       { value: "fixed", label: "A fixed number" },
-      { value: "api", label: "Set by API" },
+      { value: "api", label: "Set by another app" },
     ],
     [boardSensors, fans],
   );
@@ -231,6 +267,7 @@ function DisplayCard({
 
   const save = async () => {
     setDoing("save");
+    setFailed("save");
     setError(null);
     try {
       await api.putDisplay(row.info.id, draft);
@@ -243,13 +280,20 @@ function DisplayCard({
   };
 
   const stop = async () => {
+    setConfirmingStop(false);
     setDoing("stop");
+    setFailed("stop");
     setError(null);
+    setNothingSaved(false);
     try {
       await api.deleteDisplay(row.info.id);
       await refreshDisplays();
     } catch (e) {
-      setError(caught(e));
+      // The list cannot say whether a display that shows nothing has a saved setup (a saved one
+      // whose sensor reads nothing looks the same as one never saved). The daemon answers 404 for
+      // the second: there was nothing to forget, so that is the outcome, not an error.
+      if (e instanceof ApiFailure && e.status === 404) setNothingSaved(true);
+      else setError(caught(e));
     } finally {
       setDoing(null);
     }
@@ -268,18 +312,57 @@ function DisplayCard({
           <StateDot tone={blockedBy ? "warn" : row.info.connected ? "ok" : "down"}>
             {blockedBy ? `waiting for ${blockedBy}` : row.info.connected ? "connected" : "not connected"}
           </StateDot>
+          {/* Stop forgets a saved setup. It is offered on every display: one that shows nothing may
+              still have a saved setup (its sensor reads nothing), which the list cannot tell apart
+              from one never saved, so the confirm and the answer say which it was. */}
           <span className="rd-display-actions">
-            <Button variant="primary" icon={<FloppyDisk size={16} weight="bold" />} busy={doing === "save"} disabled={!dirty || (busy && doing !== "save")} onClick={() => void save()}>
-              Save
+            <Button variant="ghost" busy={doing === "stop"} disabled={busy && doing !== "stop"} onClick={() => setConfirmingStop(true)}>
+              Stop driving
             </Button>
-            <Button variant="ghost" busy={doing === "stop"} disabled={busy && doing !== "stop"} onClick={() => void stop()}>
-              Stop
-            </Button>
-            {dirty && <span className="mute">Unsaved</span>}
           </span>
         </span>
       }
     >
+      {/* A failed key's message stands under the head, full width, above the readout and the
+          settings: it belongs to the whole card, not to the setting that happens to be last. */}
+      {nothingSaved && (
+        <p className="mute" role="status">
+          Nothing was saved for this display, so there was nothing to forget.
+        </p>
+      )}
+      {error && (
+        <ErrorState
+          compact
+          className={s.saveError}
+          context={failed === "stop" ? "Stop failed:" : "Save failed:"}
+          error={error}
+        />
+      )}
+      {/* Stop forgets the saved setup, so it says what it will forget and asks once. */}
+      {confirmingStop && (
+        <div className="confirm slide-in" role="alert">
+          {driven ? (
+            <span>
+              Stop driving <span className="fig" style={{ color: "var(--ink)" }}>{row.info.name}</span>? Its saved
+              source ({sourceWords(row.config.source)}) will be forgotten and the head will show nothing until you
+              set one again.
+            </span>
+          ) : (
+            <span>
+              Forget the setup saved for <span className="fig" style={{ color: "var(--ink)" }}>{row.info.name}</span>,
+              if it has one? The head will show nothing until you set a source again.
+            </span>
+          )}
+          <div className="row-wrap" style={{ marginLeft: "auto" }}>
+            <Button size="sm" variant="danger" busy={doing === "stop"} onClick={() => void stop()}>
+              Stop and forget
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmingStop(false)}>
+              Keep driving
+            </Button>
+          </div>
+        </div>
+      )}
       {/* The slot keeps the notice's height in every state (min-height in CSS), so the card does
           not move when the vendor app starts or exits. Idle, it is an empty block: no vendor
           sentence in the DOM or the accessibility tree. */}
@@ -353,36 +436,43 @@ function DisplayCard({
             </Field>
           )}
 
-          <Field label="Unit">
-            <Segmented<DisplayUnit>
-              label={`${row.info.name} unit`}
-              value={draft.unit}
-              options={[
-                { value: "celsius", label: "°C" },
-                { value: "fahrenheit", label: "°F" },
-              ]}
-              onChange={(unit) => set({ unit })}
-            />
-          </Field>
+          {/* A fan speed is a count in RPM: it has no temperature unit and no decimals (the
+              daemon refuses a fan RPM with one). The controls come back with a temperature. */}
+          {!rpm && (
+            <>
+              <Field label="Unit">
+                <Segmented<DisplayUnit>
+                  label={`${row.info.name} unit`}
+                  value={draft.unit}
+                  options={[
+                    { value: "celsius", label: "°C" },
+                    { value: "fahrenheit", label: "°F" },
+                  ]}
+                  onChange={(unit) => set({ unit })}
+                />
+              </Field>
 
-          <Field label="Decimals">
-            <Segmented<"0" | "1">
-              label={`${row.info.name} decimals`}
-              value={String(draft.decimals) as "0" | "1"}
-              options={[
-                { value: "0", label: "0" },
-                { value: "1", label: "1" },
-              ]}
-              onChange={(v) => set({ decimals: Number(v) })}
-            />
-          </Field>
+              <Field label="Decimals">
+                <Segmented<"0" | "1">
+                  label={`${row.info.name} decimals`}
+                  value={String(draft.decimals) as "0" | "1"}
+                  options={[
+                    { value: "0", label: "0" },
+                    { value: "1", label: "1" },
+                  ]}
+                  onChange={(v) => set({ decimals: Number(v) })}
+                />
+              </Field>
+            </>
+          )}
 
           <Field label="Blink at">
             <span className="row-wrap">
-              <Toggle
+              {/* A check box, not a switch: this waits for Save (a switch promises it applies). */}
+              <Checkbox
                 label={`${row.info.name} blinks`}
                 checked={draft.blink_above !== null}
-                onChange={(on) => set({ blink_above: on ? 60 : null })}
+                onToggle={() => set({ blink_above: draft.blink_above === null ? 60 : null })}
               />
               {draft.blink_above !== null && (
                 <NumberField
@@ -391,15 +481,22 @@ function DisplayCard({
                   max={9999}
                   step={1}
                   value={draft.blink_above}
-                  unit="°"
+                  unit={rpm ? "RPM" : "°"}
                   onCommit={(v) => set({ blink_above: v })}
                 />
               )}
             </span>
           </Field>
-
-          {error && <ErrorState compact error={error} />}
         </div>
+      </div>
+      {/* The key that commits the settings closes the flow, under them, not above them. */}
+      <div className={s.commit}>
+        <span className={`mute ${s.unsaved}`} data-on={dirty ? "true" : "false"} aria-hidden={!dirty || undefined}>
+          Unsaved
+        </span>
+        <Button variant="primary" icon={<FloppyDisk size={16} weight="bold" />} busy={doing === "save"} disabled={!dirty || (busy && doing !== "save")} onClick={() => void save()}>
+          Save
+        </Button>
       </div>
     </Panel>
   );
@@ -475,8 +572,18 @@ export function DisplaysView() {
                 The service running is older than this page; update canvas-rgb to set a display up.
               </EmptyState>
             ) : (
-              <EmptyState icon={<ThermometerSimple size={22} />} title="No display has a source yet">
-                Nothing is sent to a display until it has one.
+              // An empty list means no display was found and none is saved: the message says
+              // that cause, and offers the read again that can find a newly plugged-in one.
+              <EmptyState
+                icon={<Plugs size={22} />}
+                title="No display found"
+                action={
+                  <Button size="sm" onClick={() => void refreshDisplays()}>
+                    Check again
+                  </Button>
+                }
+              >
+                Plug in a display, then check again.
               </EmptyState>
             )}
           </Panel>

@@ -1,0 +1,20 @@
+/* The deck's transport row (#756 follow-up): with the Pause key gone, the two step keys
+   share the row's full width as a pair, so the space it held reads as layout, not a gap. */
+
+/* The row itself: the global class keeps the keys' hardware look and tooltip placement. */
+.transport {
+  gap: var(--s2);
+}
+
+/* Each key's tooltip wrapper takes an equal share of the row. */
+.transport :global(.tip) {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+
+/* The key fills its wrapper; its icon stays centred in the share it is given. */
+.transport .step {
+  width: 100%;
+  min-width: 0;
+}

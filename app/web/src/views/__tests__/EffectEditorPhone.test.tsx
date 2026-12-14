@@ -58,7 +58,7 @@ async function openSheet() {
       <EffectsView />
     </>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open Sample HTML" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
   await screen.findByRole("heading", { name: "Sample HTML" });
 }
 
@@ -95,7 +95,7 @@ describe("the editor at 390 px", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to the effects" }));
     // The sheet is gone; opening the effect again shows its detail, not the old error.
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Sample HTML" })).toBeNull());
-    fireEvent.click(await screen.findByRole("button", { name: "Open Sample HTML" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
     await screen.findByRole("heading", { name: "Sample HTML" });
     expect(screen.queryByText("The code could not be read")).toBeNull();
     setState("html");

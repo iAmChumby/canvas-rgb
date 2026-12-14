@@ -183,7 +183,7 @@ export function HelpView() {
 
   return (
     <div className="rd-page rd-help">
-      <PageTitle title="Help & About" />
+      <PageTitle title="Help and About" />
       <div className="help-scroll">
         <div className="help-grid">
           <div className="help-main">

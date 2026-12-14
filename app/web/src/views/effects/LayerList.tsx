@@ -4,7 +4,7 @@
 // of StackBuilder.tsx unchanged. The list is drawn top first; the draft is bottom first.
 
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { CircleHalf, DotsSixVertical, Eye, EyeSlash } from "@phosphor-icons/react";
+import { ArrowDown, ArrowUp, CircleHalf, DotsSixVertical, Eye, EyeSlash, PencilSimple } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { MaskChip } from "@/views/effects/MaskChip";
 import { NameField } from "@/components/NameField";
@@ -19,6 +19,7 @@ import type { PropertySchema } from "@/proto/PropertySchema";
 import type { StackLayer } from "@/proto/StackLayer";
 import type { StackLayerStatus } from "@/proto/StackLayerStatus";
 import { ErrorState } from "@/components/ErrorState";
+import styles from "./LayerList.module.css";
 
 export function LayerList({
   layers,
@@ -35,7 +36,6 @@ export function LayerList({
   renameText,
   renameProblem,
   onPick,
-  onRemove,
   onGripDown,
   onGripKey,
   onReorder,
@@ -82,7 +82,7 @@ export function LayerList({
     );
   }
   return (
-    <ol className="layer-list" aria-label="Layers, top first">
+    <ol className={`layer-list ${styles.list}`} aria-label="Layers, top first">
       {[...layers].reverse().map((layer) => {
         const status = statuses[layer.id];
         const words = statusWords(status?.status, status?.last_ms);
@@ -91,7 +91,7 @@ export function LayerList({
           <Fragment key={layer.id}>
             {insertAt === index + 1 && <li className="rd-insert-line" aria-hidden="true" />}
             <li
-              className="layer-row"
+              className={`layer-row ${styles.row}`}
               data-layer-id={layer.id}
               data-layer-index={index}
               data-selected={layer.id === picked ? "true" : "false"}
@@ -103,17 +103,18 @@ export function LayerList({
               onClick={() => onPick(layer.id)}
               onKeyDown={(event) => {
                 // A row is in the tab order so the picked layer can be changed from
-                // the keyboard; the grip's own keys reorder it. Delete removes the
-                // row's layer, as it does on the stage (#257).
+                // the keyboard; the grip's own keys reorder it, and F2 renames it
+                // (#724). No single key deletes a layer from its row (#737): the
+                // inspector's Delete button is the way, and it offers Undo.
                 if (event.target !== event.currentTarget) return;
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
                   onPick(layer.id);
                   return;
                 }
-                if (event.key === "Delete" || event.key === "Backspace") {
+                if (event.key === "F2") {
                   event.preventDefault();
-                  onRemove(layer.id);
+                  onBeginRename(layer);
                 }
               }}
             >
@@ -121,7 +122,7 @@ export function LayerList({
                 type="button"
                 className="layer-grip"
                 aria-label={`Reorder ${layer.name}`}
-                title="Drag to reorder, or press Space; Alt+Γåæ/Γåô on the keyboard"
+                title="Drag to reorder, or press Space; Alt+↑/↓ on the keyboard"
                 onPointerDown={(event) => onGripDown(layer, event)}
                 onKeyDown={(event) => {
                   if (isLifted()) return;
@@ -208,6 +209,26 @@ export function LayerList({
                   <span className="rd-btn-text">Add mask</span>
                 </Button>
               )}
+              <IconButton
+                label={`Rename layer ${layer.name}`}
+                size="sm"
+                icon={<PencilSimple size={14} />}
+                onClick={() => onBeginRename(layer)}
+              />
+              <IconButton
+                label={`Move ${layer.name} up`}
+                size="sm"
+                disabled={index >= count - 1}
+                icon={<ArrowUp size={14} />}
+                onClick={() => onReorder(layer.id, index + 1)}
+              />
+              <IconButton
+                label={`Move ${layer.name} down`}
+                size="sm"
+                disabled={index <= 0}
+                icon={<ArrowDown size={14} />}
+                onClick={() => onReorder(layer.id, index - 1)}
+              />
               <IconButton
                 label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
                 icon={layer.visible ? <Eye size={16} /> : <EyeSlash size={16} />}
