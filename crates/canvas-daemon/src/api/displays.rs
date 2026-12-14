@@ -154,7 +154,7 @@ pub async fn delete_display(
                 tracing::warn!(error = %e, "the display config could not be removed");
                 ApiFailure::internal(
                     "Couldn't remove this display's settings. Windows would not let canvas-rgb \
-                     write its settings file. Press Stop to try again. If it keeps failing, \
+                     write its settings file. Press Stop and forget to try again. If it keeps failing, \
                      report the problem.",
                 )
             })
