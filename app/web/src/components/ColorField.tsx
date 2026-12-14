@@ -31,7 +31,8 @@ export function ColorField({
   disabled?: boolean;
   /**
    * Shown when no colour is set (#745): the word beside a hatched swatch, so an unset
-   * value never draws as black. Closing the picker without picking commits nothing.
+   * value never draws as black. Closing the picker without picking commits nothing, and
+   * Escape after a pick goes back to unset (signalled with an empty `onChange`).
    */
   noneLabel?: string;
   onChange: (hex: string) => void;
@@ -50,6 +51,9 @@ export function ColorField({
   // Whether this pick chose a colour at all: an unset field opened and closed untouched
   // must not commit the black it fell back to for the picker (#745).
   const pickedRef = useRef(false);
+  // Whether the field was unset when this pick opened: Escape then goes back to unset,
+  // never to the black fallback the picker opened with (#745 follow-up).
+  const openedUnsetRef = useRef(false);
 
   // The wipe (issue #187, rule 9): `base` is the colour beneath the swatch, and a wipe overlay
   // carries the incoming colour over it. The reveal belongs to a change that lands once (#369):
@@ -99,7 +103,17 @@ export function ColorField({
       // was when the picker opened, so no caller keeps the half-picked one. Moving the focus
       // above blurs the hex field, which lands a typed hex as a change of its own, so the
       // colour is put back after it, through `change`, which keeps the swatch in step.
-      if (lastRef.current !== openedRef.current) change(openedRef.current, "continuous");
+      // An unset field goes back to unset instead: putting the black fallback back would
+      // show black as if it were set, and a later untouched close would save it (#745).
+      if (openedUnsetRef.current) {
+        if (lastRef.current !== openedRef.current) {
+          lastRef.current = openedRef.current;
+          pickedRef.current = false;
+          onChange("");
+        }
+      } else if (lastRef.current !== openedRef.current) {
+        change(openedRef.current, "continuous");
+      }
       // The picker still sends a drag value that was waiting for its frame when it goes away:
       // after a back-out that value is dropped, not handed to the caller.
       phaseRef.current = "backed-out";
@@ -154,6 +168,7 @@ export function ColorField({
             close();
           } else {
             openedRef.current = hex;
+            openedUnsetRef.current = unset;
             pickedRef.current = false;
             escapedRef.current = false;
             phaseRef.current = "open";

@@ -61,6 +61,24 @@ function Host({ onCommit }: { onCommit: (hex: string) => void }) {
   );
 }
 
+/** The same field with nothing set yet (#745): the caller's value starts unset. */
+function HostNone({ onCommit }: { onCommit: (hex: string) => void }) {
+  const [value, setValue] = useState("");
+  return (
+    <>
+      <ColorField
+        label="Boot colour"
+        value={value}
+        noneLabel="None"
+        swatches={[{ hex: PICKED, label: "Ink" }]}
+        onChange={setValue}
+        onCommit={onCommit}
+      />
+      <output data-testid="held">{value}</output>
+    </>
+  );
+}
+
 /** The hex the field shows beside its swatch. */
 const shown = (container: HTMLElement) => container.querySelector(".color-hex")?.textContent;
 /** The colour the caller holds after every live change. */
@@ -127,6 +145,34 @@ describe("#719: Escape in the colour picker backs out", () => {
 
     expect(onCommit).toHaveBeenLastCalledWith(PICKED);
     expect(held(container), "what the caller holds is what was committed").toBe(PICKED);
+  });
+
+  it("with nothing set, Escape after a pick goes back to None and commits nothing (#745 follow-up)", () => {
+    const onCommit = vi.fn();
+    const { container } = render(<HostNone onCommit={onCommit} />);
+    expect(shown(container), "an unset field shows its none word, not black").toBe("None");
+    openAndPick(container);
+    expect(shown(container)).toBe(PICKED);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(onCommit, "Escape commits nothing").not.toHaveBeenCalled();
+    expect(shown(container), "the field goes back to None, not the black fallback").toBe("None");
+    expect(held(container), "the caller holds no colour again").toBe("");
+  });
+
+  it("with nothing set, reopening after that Escape and closing untouched still commits nothing", () => {
+    const onCommit = vi.fn();
+    const { container } = render(<HostNone onCommit={onCommit} />);
+    openAndPick(container);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    fireEvent.click(container.querySelector(".color-swatch") as HTMLButtonElement);
+    fireEvent.pointerDown(document.body);
+
+    expect(onCommit, "a later untouched close saves no fallback colour").not.toHaveBeenCalled();
+    expect(shown(container)).toBe("None");
+    expect(held(container)).toBe("");
   });
 
   it("a click outside still commits the colour that was picked", () => {

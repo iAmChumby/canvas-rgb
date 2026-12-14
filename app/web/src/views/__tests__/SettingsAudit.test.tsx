@@ -63,18 +63,24 @@ afterEach(async () => {
 });
 
 describe("the hex field (#744, #745)", () => {
-  it("shows its format as a visible label tied to the field", () => {
+  it("keeps the colour in its accessible name, with the format as a visible, described hint", () => {
     render(<ColorPicker label="Colour" value="#00d8a0" onChange={() => undefined} />);
-    const field = screen.getByLabelText(/Hex \(#RRGGBB\)/i);
-    expect(field).toBeTruthy();
+    // The accessible name says which colour the field edits (the Effects editor finds it
+    // as "Ink hex value"); the visible label states the true accepted formats.
+    const field = screen.getByLabelText("Colour hex value") as HTMLInputElement;
+    expect(screen.getByText("Hex (#RGB or #RRGGBB)")).toBeTruthy();
+    const describedIds = (field.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    const hint = describedIds.map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    expect(hint).toContain("#RGB");
+    expect(hint).toContain("#RRGGBB");
   });
 
   it("says what is wrong, and how to fix it, when the hex is malformed", () => {
     render(<ColorPicker label="Colour" value="#00d8a0" onChange={() => undefined} />);
-    const field = screen.getByLabelText(/Hex \(#RRGGBB\)/i) as HTMLInputElement;
+    const field = screen.getByLabelText("Colour hex value") as HTMLInputElement;
     fireEvent.change(field, { target: { value: "redx" } });
-    const message = screen.getByText("Enter 6 hex digits, for example #FF8800");
-    expect(field.getAttribute("aria-describedby")).toBe(message.id);
+    const message = screen.getByText("Enter 3 or 6 hex digits, for example #F80 or #FF8800");
+    expect((field.getAttribute("aria-describedby") ?? "").split(" ")).toContain(message.id);
     expect(field.getAttribute("aria-invalid")).toBe("true");
   });
 });
@@ -111,6 +117,24 @@ describe("SettingsView (B20)", () => {
     expect(screen.getByText("No colour set")).toBeTruthy();
     const clear = screen.getByRole("button", { name: "Clear" }) as HTMLButtonElement;
     expect(clear.disabled).toBe(true);
+  });
+
+  it("flashes Saved in place when a setting saves", async () => {
+    patchSnap({ settings: { ...INITIAL_SETTINGS } });
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole("switch", { name: "Black on lock and monitors off" }));
+    expect(await screen.findByText("Saved", undefined, { timeout: 3000 })).toBeTruthy();
+  });
+
+  it("says an import replaced everything in the bundle", async () => {
+    vi.spyOn(api, "configImport").mockImplementation(async () => undefined as never);
+    patchSnap({ settings: { ...INITIAL_SETTINGS } });
+    const { container } = render(<SettingsView />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["{}"], "bundle.json", { type: "application/json" });
+    fireEvent.change(input, { target: { files: [file] } });
+    const note = await screen.findByText("Imported bundle.json. Everything in it replaced what was here.");
+    expect(note.closest('[role="status"]')).toBeTruthy();
   });
 
   it("puts a frame-rate save error in the Rendering card, beside the control", async () => {

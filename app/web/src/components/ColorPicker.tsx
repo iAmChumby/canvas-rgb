@@ -42,6 +42,7 @@ export function ColorPicker({
   onChange: (hex: string, mode: ColorChangeMode) => void;
 }) {
   const hexId = useId();
+  const hexHintId = `${hexId}-hint`;
   const hexErrorId = `${hexId}-error`;
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(value));
   const [draft, setDraft] = useState<string | null>(null);
@@ -306,15 +307,16 @@ export function ColorPicker({
         <div className="picker-hue-handle" />
       </div>
 
-      <label className={s.hexLabel} htmlFor={hexId}>
-        Hex (#RRGGBB)
+      <label id={hexHintId} className={s.hexLabel} htmlFor={hexId}>
+        Hex (#RGB or #RRGGBB)
       </label>
       <div className="picker-row">
         <input
           id={hexId}
           type="text"
           className={valid ? "num picker-hex" : "num picker-hex num-invalid"}
-          aria-describedby={!valid ? hexErrorId : undefined}
+          aria-label={`${label} hex value`}
+          aria-describedby={valid ? hexHintId : `${hexHintId} ${hexErrorId}`}
           aria-invalid={!valid}
           spellCheck={false}
           autoComplete="off"
@@ -335,7 +337,7 @@ export function ColorPicker({
       </div>
       {!valid && (
         <p id={hexErrorId} role="status" className={s.hexError}>
-          Enter 6 hex digits, for example #FF8800
+          Enter 3 or 6 hex digits, for example #F80 or #FF8800
         </p>
       )}
 

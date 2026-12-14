@@ -88,11 +88,13 @@ export function SettingsView() {
   const shownWarmth = warmth ?? settings.warmth;
 
   // The quiet saved marker (#740): the line says changes save automatically, and flashes
-  // "Saved" in the same place when a save lands.
+  // "Saved" in the same place when a save lands. The line itself never goes away - only
+  // the emphasis does, and briefly: well under the two seconds at which a timer becomes
+  // a message's own dismissal clock (the toast guard's threshold).
   const flashSaved = () => {
     setSaved(true);
     if (savedTimer.current) clearTimeout(savedTimer.current);
-    savedTimer.current = setTimeout(() => setSaved(false), 2500);
+    savedTimer.current = setTimeout(() => setSaved(false), 1200);
   };
 
   const save = async (patch: Partial<Settings>, failError: Dispatch<SetStateAction<Failure | null>> = setErr) => {
@@ -174,8 +176,9 @@ export function SettingsView() {
     setNote(null);
     try {
       await importConfigFile(file);
-      // The bundle carries more than settings (#733): the note names what it replaced.
-      setNote(`Imported ${file.name}. Settings, scenes, effects and fans were replaced.`);
+      // The bundle carries every saved document (#733): the note says so, without
+      // pretending to list what an import replaces.
+      setNote(`Imported ${file.name}. Everything in it replaced what was here.`);
       await refreshAll();
     } catch (e) {
       setErr(caught(e));
@@ -316,7 +319,11 @@ export function SettingsView() {
                   variant="ghost"
                   disabled={settings.boot_color === null}
                   title={settings.boot_color === null ? "No colour to clear" : undefined}
-                  onClick={() => void save({ boot_color: null }, setLockErr)}
+                  onClick={() => {
+                    // Back to None at once (#745): no picked draft survives a Clear.
+                    setBootDraft(null);
+                    void save({ boot_color: null }, setLockErr);
+                  }}
                 >
                   Clear
                 </Button>
