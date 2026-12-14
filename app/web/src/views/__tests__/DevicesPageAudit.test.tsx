@@ -11,6 +11,7 @@ import { api } from "@/lib/endpoints";
 import { patchSnap } from "@/lib/store";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { LightView } from "@/proto/LightView";
+import type { WhiteBalances } from "@/proto/WhiteBalances";
 import type { ZoneInfo } from "@/proto/ZoneInfo";
 import { DevicesView } from "@/views/DevicesView";
 
@@ -305,5 +306,95 @@ describe("the white balance panel", () => {
     });
     // The release was the last word: the throttled copy that was waiting never went out.
     expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  it("renews white on the lights past the daemon's watchdog, and stops it on close", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
+    const panel = await openWhiteBalance(d);
+    vi.useFakeTimers();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Show white on the lights" }));
+    expect(flash).toHaveBeenCalledTimes(1);
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: false });
+
+    // The identify override stops itself after 4 s: past that the flash must have been renewed.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(flash.mock.calls.filter(([body]) => body.stop === false).length).toBeGreaterThanOrEqual(3);
+
+    const sent = flash.mock.calls.length;
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: true });
+    // Nothing is renewed once the panel is gone.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100);
+    });
+    expect(flash).toHaveBeenCalledTimes(sent + 1);
+  });
+
+  it("sends the release write after the live write that is still on its way", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    let settleLive!: (v: WhiteBalances) => void;
+    const put = vi
+      .spyOn(api, "putWhiteBalance")
+      .mockImplementationOnce(
+        () =>
+          new Promise<WhiteBalances>((resolve) => {
+            settleLive = resolve;
+          }),
+      )
+      .mockImplementation(async (id, wb) => ({ devices: { [id]: wb } }));
+    await openWhiteBalance(d);
+    vi.useFakeTimers();
+
+    const red = screen.getByRole("slider", { name: `Red gain for ${d.name}` });
+    await act(async () => {
+      fireEvent.pointerDown(red, { pointerId: 1, clientX: 40 });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(put).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.pointerUp(red, { pointerId: 1, clientX: 40 });
+    });
+    // The live write is still out: the release waits, or the device would keep the live value.
+    expect(put).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      settleLive({ devices: {} });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenLastCalledWith(d.id, { red: 0, green: 1, blue: 1 });
+  });
+
+  it("drops a pending live write when the panel closes", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    const put = vi
+      .spyOn(api, "putWhiteBalance")
+      .mockImplementation(async (id, wb) => ({ devices: { [id]: wb } }));
+    const panel = await openWhiteBalance(d);
+    vi.useFakeTimers();
+
+    const red = screen.getByRole("slider", { name: `Red gain for ${d.name}` });
+    await act(async () => {
+      fireEvent.pointerDown(red, { pointerId: 1, clientX: 40 });
+    });
+    expect(put).not.toHaveBeenCalled();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    // The drag's live value belonged to a panel that is gone: it is never written.
+    expect(put).not.toHaveBeenCalled();
   });
 });

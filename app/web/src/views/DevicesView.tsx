@@ -180,6 +180,9 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
 
 const NEUTRAL: WhiteBalance = { red: 1, green: 1, blue: 1 };
 
+/** How often the white-on-the-lights flash is renewed: the daemon's identify watchdog is 4 s. */
+const WHITE_RENEW_MS = 2000;
+
 const CHANNELS = [
   { key: "red", label: "Red" },
   { key: "green", label: "Green" },
@@ -243,29 +246,33 @@ function WhiteBalanceSection({
   const readFailed = !known && error !== null;
   // White on the lights while the panel is open, so the channel is lowered against white and not
   // against whatever effect is playing. It is the reader's choice, and it ends with the panel.
+  // The daemon's identify override stops itself after 4 seconds (its watchdog), so the flash is
+  // renewed well inside that while the key is on, and stopped the moment it is off.
   const [white, setWhite] = useState(false);
-  const whiteOn = useRef(false);
   const lightIds = useRef(allLights);
   useEffect(() => {
     lightIds.current = allLights;
   });
-  useEffect(
-    () => () => {
-      if (!whiteOn.current) return;
-      whiteOn.current = false;
+  useEffect(() => {
+    if (!white) return;
+    const every = setInterval(() => {
+      void api.lights.flash({ lights: lightIds.current, stop: false }).catch(() => undefined);
+    }, WHITE_RENEW_MS);
+    return () => {
+      clearInterval(every);
+      // Off, closed or unmounted: white ends here instead of with the watchdog.
       void api.lights.flash({ lights: lightIds.current, stop: true }).catch(() => undefined);
-    },
-    [],
-  );
+    };
+  }, [white]);
   const toggleWhite = () => {
     const next = !white;
-    whiteOn.current = next;
     setWhite(next);
-    void api.lights.flash({ lights: lightIds.current, stop: !next }).catch(() => {
-      // The lights did not change: the key goes back, and the tracks still work.
-      whiteOn.current = !next;
-      setWhite(!next);
-    });
+    if (next) {
+      void api.lights.flash({ lights: lightIds.current, stop: false }).catch(() => {
+        // The lights did not change: the key goes back, and the tracks still work.
+        setWhite(false);
+      });
+    }
   };
   const commit = (channel: Channel) => (pct: number) => {
     void onPut(device.id, { ...shown, [channel]: pct / 100 });
@@ -571,16 +578,23 @@ export function DevicesView() {
   // Live writes while a track is dragged: at most one every 60 ms (the pace the header setup
   // uses), always the newest value. A failed live write stays quiet: the release commits the
   // final value and reports a failure there.
-  const live = useRef<{ timer: ReturnType<typeof setTimeout> | null; next: { id: string; wb: WhiteBalance } | null }>({
-    timer: null,
-    next: null,
-  });
-  useEffect(
-    () => () => {
-      if (live.current.timer !== null) clearTimeout(live.current.timer);
-    },
-    [],
-  );
+  const live = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    next: { id: string; wb: WhiteBalance } | null;
+    inflight: Promise<unknown> | null;
+  }>({ timer: null, next: null, inflight: null });
+  const cancelLive = useCallback(() => {
+    if (live.current.timer !== null) {
+      clearTimeout(live.current.timer);
+      live.current.timer = null;
+    }
+    live.current.next = null;
+  }, []);
+  // The panel closed, or another device took its place: nothing throttled goes out for it.
+  useEffect(() => {
+    if (wbOpen === null) return;
+    return cancelLive;
+  }, [wbOpen, cancelLive]);
   const wbLive = (deviceId: string, wb: WhiteBalance) => {
     live.current.next = { id: deviceId, wb };
     if (live.current.timer !== null) return;
@@ -588,17 +602,20 @@ export function DevicesView() {
       live.current.timer = null;
       const next = live.current.next;
       live.current.next = null;
-      if (next) void api.putWhiteBalance(next.id, next.wb).catch(() => undefined);
+      if (!next) return;
+      const sent = api.putWhiteBalance(next.id, next.wb).catch(() => undefined);
+      live.current.inflight = sent;
+      void sent.finally(() => {
+        if (live.current.inflight === sent) live.current.inflight = null;
+      });
     }, 60);
   };
 
   const wbPut = async (deviceId: string, wb: WhiteBalance) => {
-    // The release is the last word: nothing throttled goes out after it.
-    if (live.current.timer !== null) {
-      clearTimeout(live.current.timer);
-      live.current.timer = null;
-    }
-    live.current.next = null;
+    // The release is the last word: nothing throttled goes out after it, and a live write
+    // already on its way finishes first, so the released value is the one the device keeps.
+    cancelLive();
+    if (live.current.inflight) await live.current.inflight;
     try {
       setWhiteBalances(await api.putWhiteBalance(deviceId, wb));
       // A drag that started while this PUT was out keeps its draft: only the draft this PUT
