@@ -1330,7 +1330,7 @@ export function EffectsView() {
               <p className="dim rd-eff-desc" title={detail.schema.description ?? undefined}>
                 {detail.schema.description}
               </p>
-              <p className="effect-live-note">
+              <p className={`effect-live-note ${styles.liveNote}`}>
                 {isPattern ? "Dots" : needsInput ? "Live frame" : previewLive ? "Live" : "Not live"}
               </p>
             </div>

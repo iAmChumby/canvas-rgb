@@ -58,7 +58,14 @@
   color: var(--dim);
   font-size: var(--t14);
   line-height: 1.35;
-  font-variant-numeric: tabular-nums;
+  /* No tabular figures here: in the text face they also widen "." and ":", which then read as a
+     space before the punctuation ("Case fans : ..."). */
+}
+
+/* "Not live" is two words: it stays on one line beside the one-line description. */
+.liveNote {
+  flex: none;
+  white-space: nowrap;
 }
 
 .appliedGroup {
