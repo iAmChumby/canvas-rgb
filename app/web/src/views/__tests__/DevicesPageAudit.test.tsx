@@ -151,11 +151,23 @@ describe("a Devices row", () => {
 
     expect(screen.getByText(/Check it is plugged in/)).toBeTruthy();
     expect(screen.getByText(/looks again every 4 seconds/)).toBeTruthy();
+    // The status cell keeps the one word: the advice is its own line of the row, a sibling of
+    // the word, not a sentence wrapped inside the narrow status column.
+    const state = screen.getByText("disconnected").closest(".state") as HTMLElement;
+    const advice = screen.getByText(/Check it is plugged in/);
+    const row = state.closest(".rd-dev-row") as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(state.parentElement).toBe(row);
+    expect(advice.parentElement).toBe(row);
 
     await act(async () => {
       patchSnap({ devices: [{ ...away, connected: true }] });
     });
-    expect(await screen.findByText("Back just now")).toBeTruthy();
+    const back = await screen.findByText("Back just now");
+    const stateNow = screen.getByText("connected").closest(".state") as HTMLElement;
+    const rowNow = stateNow.closest(".rd-dev-row") as HTMLElement;
+    expect(stateNow.parentElement).toBe(rowNow);
+    expect(back.parentElement).toBe(rowNow);
   });
 
   it("gives a light one direction control, not a second one inside the LED diagram", async () => {

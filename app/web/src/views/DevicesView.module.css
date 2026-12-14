@@ -34,20 +34,25 @@
   transform: rotate(180deg);
 }
 
-/* devices-A/F3: the state cell carries one more line while a device is away, or for the one
-   read after it answers again. */
-.stateCell {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+/* devices-A/F3: a device that dropped off (or just answered again) gets one full-width line
+   under its row, lined up with the device name. The status cell keeps the one word: a sentence
+   in that column wrapped into a tower that made the row three times as tall as its neighbours. */
+.notice {
+  grid-column: 2 / -1;
   min-width: 0;
-}
-
-.stateWhy {
   font-size: var(--t14);
   line-height: 1.25;
   color: var(--mute);
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+/* A narrow page turns the row into a wrapping flex line: the notice takes a line of its own,
+   after every control, and keeps the name's left edge (the kind mark and the gap before it). */
+@container page (max-width: 760px) {
+  .notice {
+    flex: 0 0 100%;
+    order: 9;
+    padding-left: calc(24px + var(--s1));
+  }
 }

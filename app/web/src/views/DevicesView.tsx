@@ -835,19 +835,20 @@ export function DevicesView() {
                     </Button>
                   );
                   const connected = (
-                    <span className={s.stateCell}>
-                      <span className={`state ${d.connected ? "" : "down-text"}`} style={{ "--tone": d.connected ? "var(--ok)" : "var(--down)" } as CSSProperties}>
-                        <span className="state-dot" aria-hidden="true" />
-                        {d.connected ? "connected" : "disconnected"}
-                      </span>
-                      {!d.connected && (
-                        <span className={s.stateWhy}>
-                          Not answering. Check it is plugged in; the app looks again every {SLOW_POLL_MS / 1000} seconds.
-                        </span>
-                      )}
-                      {d.connected && cameBack[d.id] && <span className={s.stateWhy}>Back just now</span>}
+                    <span className={`state ${d.connected ? "" : "down-text"}`} style={{ "--tone": d.connected ? "var(--ok)" : "var(--down)" } as CSSProperties}>
+                      <span className="state-dot" aria-hidden="true" />
+                      {d.connected ? "connected" : "disconnected"}
                     </span>
                   );
+                  // The one-poll marks sit on their own full-width line under the row, lined up
+                  // with the name, so the status column stays one word wide.
+                  const notice = !d.connected ? (
+                    <span className={s.notice}>
+                      Not answering. Check it is plugged in; the app looks again every {SLOW_POLL_MS / 1000} seconds.
+                    </span>
+                  ) : cameBack[d.id] ? (
+                    <span className={s.notice}>Back just now</span>
+                  ) : null;
                   const deviceLead = (
                     <>
                       <span className="device-kind" aria-hidden="true">
@@ -895,6 +896,7 @@ export function DevicesView() {
                           {deviceLead}
                           {connected}
                           <span aria-hidden="true" />
+                          {notice}
                         </div>
                       )}
 
@@ -928,6 +930,7 @@ export function DevicesView() {
                                 {zoneLead(z)}
                                 {connected}
                                 <span aria-hidden="true" />
+                                {notice}
                               </div>
                             )}
                             {!chainOf(z.index) && lightOf(z.index) && (
