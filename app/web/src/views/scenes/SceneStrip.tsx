@@ -2,12 +2,13 @@
 
 import { useCallback, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus } from "@phosphor-icons/react";
+import { DotsSixVertical, Plus } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Skeleton } from "@/components/Skeleton";
 import { useScrollEdges } from "@/views/scenes/useScrollEdges";
 import { useStripReorder } from "@/views/scenes/useStripReorder";
+import { useRovingList } from "@/lib/useRovingList";
 import type { Scene } from "@/proto/Scene";
 import s from "@/views/scenes/scenes.module.css";
 import r from "@/views/scenes/stripReorder.module.css";
@@ -56,9 +57,12 @@ export function revealKey(strip: HTMLElement, key: HTMLElement): void {
  * key for lights that were just detected: the slot is there whether or not the key is, so nothing
  * moves when a light arrives or is dismissed.
  *
- * The keys can be put in another order (#371): a key is dragged with the mouse, the arrow keys
- * move it, and the scene's own menu has the two moves for a phone. A drag lifts the key: the keys
- * around it never move, so the strip shifts nothing.
+ * The keys can be put in another order (#371): a key is dragged with the mouse by its grip,
+ * moved with Ctrl+ArrowLeft and Ctrl+ArrowRight, and the scene's own menu has the two moves for a
+ * phone. A drag lifts the key: the keys around it never move, so the strip shifts nothing.
+ *
+ * The strip is one Tab stop (#723): the arrows move focus between the keys and write nothing, so
+ * looking around never re-saves the order. Ctrl+Arrow is the reorder key; a key's tooltip names it.
  */
 export function SceneStrip({
   scenes,
@@ -70,6 +74,7 @@ export function SceneStrip({
   onNew,
   onJumpToNew,
   onReorder,
+  failure,
 }: {
   scenes: Scene[];
   active: string | null;
@@ -88,11 +93,35 @@ export function SceneStrip({
    * write, though the screen shows every press at once.
    */
   onReorder?: (order: string[], options?: { coalesce?: boolean }) => void;
+  /**
+   * The page's current error, when it has one (#739). A switch the service refuses keeps the
+   * pressed key held until this changes, so the key is free again as soon as the reason is shown.
+   */
+  failure?: unknown;
 }) {
   const { ref, edges } = useScrollEdges<HTMLDivElement>();
   const reorder = useStripReorder(scenes, ref, (order) => onReorder?.(order));
   /** What the keyboard is told: the key's new place, or that it is already at an end. */
   const [status, setStatus] = useState("");
+  /**
+   * The key the owner pressed, with the page's error at that moment, until the scene it names is
+   * the one playing (#739). The press is echoed at once, so a slow switch and a missed click do
+   * not look the same; the store's answer ends it, and so does a new error (the page says why,
+   * and a request that hangs is ended by the request deadline).
+   */
+  const [pending, setPending] = useState<{ id: string; failure: unknown } | null>(null);
+  const activeAt = scenes.findIndex((x) => x.id === active);
+  /** The pressed key while it is still on its way: the scene is not playing yet, and no new error came. */
+  const held = pending !== null && pending.id !== active && pending.failure === failure ? pending.id : null;
+  /** The strip is one Tab stop (#723): the arrows move focus inside it and write nothing. */
+  const roving = useRovingList({
+    container: ref,
+    count: scenes.length,
+    axis: "horizontal",
+    active: activeAt < 0 ? 0 : activeAt,
+    // The scene keys are Chips: the marker they already carry is the id of the scene they set.
+    item: "button[data-scene]",
+  });
 
   // On load and on every switch (and when the window changes size) the active key comes into view.
   const keyIds = scenes.map((x) => x.id).join("|");
@@ -107,53 +136,64 @@ export function SceneStrip({
   }, [ref, active, keyIds]);
 
   /**
-   * The arrow keys move the key one place. The key keeps the focus, and the page is told in one
-   * order: a burst of presses is one order and one write.
+   * Ctrl+ArrowLeft and Ctrl+ArrowRight move the key one place (#723): the bare arrows belong to
+   * moving the focus. The key keeps the focus, and the page is told in one order: a burst of
+   * presses is one order and one write. Answers the key's new place, or null when it stays.
    */
   const move = useCallback(
-    (scene: Scene, delta: number) => {
+    (scene: Scene, delta: number): number | null => {
       const ids = scenes.map((x) => x.id);
       const at = ids.indexOf(scene.id);
-      if (at < 0) return;
+      if (at < 0) return null;
       const to = at + delta;
       if (to < 0) {
         setStatus(`${scene.name} is already first.`);
-        return;
+        return null;
       }
       if (to >= ids.length) {
         setStatus(`${scene.name} is already last.`);
-        return;
+        return null;
       }
       const order = [...ids];
       const [moved] = order.splice(at, 1);
       order.splice(to, 0, moved!);
       setStatus(`${scene.name}, position ${to + 1} of ${ids.length}.`);
       onReorder?.(order, { coalesce: true });
+      return to;
     },
     [onReorder, scenes],
   );
 
-  /** The key's own arrow keys. No modifier: the keys have no other meaning for them. */
+  /** A key's own keys: Ctrl+Arrow reorders it. Every other arrow is the strip's, below. */
   const onKeyDown = useCallback(
     (scene: Scene, event: React.KeyboardEvent<HTMLButtonElement>) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       const key = event.currentTarget;
-      move(scene, event.key === "ArrowLeft" ? -1 : 1);
+      const to = move(scene, event.key === "ArrowLeft" ? -1 : 1);
+      if (to === null) return;
+      // The Tab stop goes with the key: Tab comes back to where the key now is.
+      roving.stopAt(to);
       // The key keeps the focus, and it comes into view where it now is.
       window.requestAnimationFrame(() => {
         const strip = ref.current;
         if (strip && key.isConnected) revealKey(strip, key);
       });
     },
-    [move, ref],
+    [move, ref, roving],
   );
 
   return (
     <div className={s.stripFrame}>
       <div className={s.stripScroll} data-start={edges.start ? "true" : undefined} data-end={edges.end ? "true" : undefined}>
-        <div className={s.strip} role="group" aria-label="Scenes" ref={ref}>
+        <div
+          className={s.strip}
+          role="toolbar"
+          aria-label="Scenes"
+          ref={ref}
+          onKeyDown={roving.onKeyDown}
+        >
           {loading &&
             [112, 88, 120].map((w, i) => <Skeleton key={i} width={w} height={40} radius={10} />)}
           {scenes.map((scene) => (
@@ -162,9 +202,11 @@ export function SceneStrip({
               // `tab-key` is the shared type of the app's tabs (#373): the scene key is set
               // like every other tab, and this page sets only its box.
               className={`${s.sceneKey} tab-key`}
-              pressed={scene.id === active}
+              pressed={scene.id === active || scene.id === held}
+              pending={scene.id === held}
               label={scene.name}
-              title={scene.name}
+              // The key that moves it is named on the key itself: the bare arrows move focus.
+              title={`${scene.name} — Ctrl+← or Ctrl+→ moves it`}
               dataScene={scene.id}
               onPointerDown={(event) => reorder.begin(scene, event)}
               onDragStart={reorder.refuse}
@@ -172,9 +214,15 @@ export function SceneStrip({
               onClick={() => {
                 // The click that ends a drag is not a choice of a scene.
                 if (reorder.swallowClick()) return;
+                // The press is echoed now; a second press while it is on its way is held.
+                setPending({ id: scene.id, failure });
                 onSet(scene.id);
               }}
             >
+              {/* The grip the group rows carry: the strip can be dragged, and says so at rest. */}
+              <span className={s.sceneGrip} data-scene-grip="" title="Drag to reorder" aria-hidden="true">
+                <DotsSixVertical size={14} />
+              </span>
               <span className="one-line">{scene.name}</span>
             </Chip>
           ))}

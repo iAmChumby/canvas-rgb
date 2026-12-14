@@ -75,7 +75,7 @@ function cpuRow(): HTMLElement {
 }
 
 const unread = (root: HTMLElement, label: string) =>
-  within(root).queryByRole("group", { name: `${label}: not read from the device` });
+  within(root).queryByText(`${label}: not read from the device`);
 
 describe("a header with no reading", () => {
   it("shows the not-read dash for its RPM and duty, never 0", async () => {
