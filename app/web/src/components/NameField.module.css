@@ -1,0 +1,11 @@
+/* The name field's visible label: a printed mono caption. It is a block, so it sits above the
+   field in a column and beside it in a flex row (the inline renames). */
+.caption {
+  display: block;
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  white-space: nowrap;
+}

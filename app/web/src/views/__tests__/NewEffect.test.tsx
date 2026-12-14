@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
@@ -169,6 +169,51 @@ describe("a new effect", () => {
     // The library says the effect is there: the page does not repeat it as a pop-up (#168).
     expect((await screen.findAllByRole("button", { name: "Race" })).length).toBeGreaterThan(0);
     expect(imports.at(-1)?.file_name).toBe("race.html");
+    setState("html,stock");
+  });
+
+  it("typing a name and leaving the field does not save the effect", async () => {
+    await mount();
+    const imports = ((globalThis as { __imports?: { file_name: string; replace: boolean }[] }).__imports ??= []);
+    imports.length = 0;
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Unconfirmed" } });
+    fireEvent.blur(field);
+
+    // The person has not pressed Save: the editor stays open and nothing is written.
+    expect(screen.getByTestId("effect-code")).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(imports).toHaveLength(0);
+  });
+
+  it("Cancel on the file-exists prompt writes nothing, even after typing there", async () => {
+    await mount();
+    setState("html,stock,import-clash");
+    const imports = ((globalThis as { __imports?: { file_name: string; replace: boolean }[] }).__imports ??= []);
+    imports.length = 0;
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Race" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("file exists");
+    expect(imports.map((call) => call.replace)).toEqual([false]);
+
+    const file = screen.getByLabelText("File name");
+    fireEvent.change(file, { target: { value: "race.html" } });
+    // The browser moves the focus on mousedown, before the click lands: the field blurs first.
+    fireEvent.blur(file);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("file exists")).toBeNull());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(imports.map((call) => call.replace)).toEqual([false]);
     setState("html,stock");
   });
 
