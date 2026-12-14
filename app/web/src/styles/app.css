@@ -257,7 +257,9 @@ select,
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: var(--s3);
+  /* The rows start at the window's edge (#754): the 12 px the rail used to pad on the left
+     lives inside each row instead, so a pointer thrown at the edge still lands on a row. */
+  padding: var(--s3) var(--s3) var(--s3) 0;
 }
 
 .rail-brand {
@@ -265,6 +267,8 @@ select,
   align-items: center;
   gap: 10px;
   height: 40px;
+  /* The brand is not a row: it keeps the inset the rail's left padding used to give it (#754). */
+  margin-left: var(--s3);
   padding: 0 10px;
   margin-bottom: var(--s2);
   font-size: var(--t15);
@@ -339,8 +343,10 @@ select,
   align-items: center;
   gap: var(--s3);
   height: 36px;
-  padding: 0 10px;
-  border-radius: var(--r-md);
+  /* The row's own left padding carries the inset the rail gave up (#754), and its left
+     corners are square so the hover fill reaching the window edge is not clipped. */
+  padding: 0 10px 0 calc(var(--s3) + 10px);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
   color: var(--dim);
   text-decoration: none;
   font-size: var(--t14);
@@ -353,6 +359,13 @@ select,
 .rail-link:hover {
   background: var(--hover);
   color: var(--ink);
+}
+
+/* The rows start at the window's edge (#754), where the shared ring's 3 px offset would
+   fall outside the rail's scroll box and clip. The ring sits inside the row instead, so a
+   keyboard-focused row shows the whole of it at every width. */
+.rail-link:focus-visible {
+  outline-offset: -2px;
 }
 
 .rail-link[aria-current="page"] {
@@ -373,7 +386,9 @@ select,
   height: var(--mh, 0px);
   border-radius: 2px;
   background: var(--live);
-  transform: translate3d(var(--mx, 0px), var(--my, 0px), 0);
+  /* Rail.tsx measures 6 px left of the link for the old gutter; the rows now start at the
+     edge (#754), so the mark sits on the edge itself. */
+  transform: translate3d(calc(var(--mx, 0px) + 6px), var(--my, 0px), 0);
   opacity: 0;
   pointer-events: none;
   transition:
@@ -3270,10 +3285,20 @@ button.chip:active:not(:disabled) {
 
 /* ---------- effects page: edit mode (issue #2) ---------- */
 
-/* Edit mode widens the inspector over the gallery, which becomes a strip of tiles (spec #67:
-   the inspector grows to 1fr and the gallery shrinks to one column of 96 px). */
+/* Edit mode owns the screen (#755): the inspector grows to the whole body, and the gallery
+   column leaves it. A strip of tiles nothing could open, under filters that still worked,
+   spent the width the editor could use. The toolbar is the body's sibling, so the page
+   that holds both is the hook for hiding it. */
 .rd-effects .rd-eff-body[data-editing="true"] {
-  grid-template-columns: 96px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rd-effects .rd-eff-body[data-editing="true"] .rd-eff-gallery {
+  display: none;
+}
+
+.rd-effects:has(.rd-eff-body[data-editing="true"]) .effect-toolbar {
+  display: none;
 }
 
 .rd-effects .rd-eff-body[data-editing="true"] .effect-gallery {
@@ -4026,9 +4051,16 @@ button.chip:active:not(:disabled) {
   flex-direction: column;
 }
 
+/* One template for every kind (#754, #755): the same label column and the same control
+   column down the whole form, so every control starts on one line and the value column
+   ends on the panel's right edge. The label column is the narrow one the number and
+   hue/angle rows already used: a ring or dial (88 px, unsquashed) plus its degrees field
+   needs 208 px, and the inspector's 360 px pane leaves that beside a 96 px label at every
+   width the row renders at. A long setting name wraps in it rather than pushing controls
+   off their shared lines. */
 .prop-item {
   display: grid;
-  grid-template-columns: minmax(120px, 170px) minmax(0, 1fr);
+  grid-template-columns: minmax(64px, 96px) minmax(0, 1fr) 64px;
   align-items: center;
   gap: var(--s2) var(--s4);
   min-height: 52px;
@@ -4040,19 +4072,10 @@ button.chip:active:not(:disabled) {
   border-bottom: 0;
 }
 
-.prop-item[data-kind="number"] {
-  /* One row: label, slider, number. The control wrapper steps out of the grid. */
-  grid-template-columns: minmax(64px, 96px) minmax(0, 1fr) 64px;
-  gap: var(--s3);
-}
-
-.prop-item[data-kind="hue"],
-.prop-item[data-kind="angle"] {
-  /* A ring or dial (88 px, unsquashed) plus its degrees field need the room the wide label
-     column would take, and the field must never leave the control column: the pair takes the
-     number row's narrower label column, and the control keeps the rest (the inspector's 360 px
-     pane leaves 224 px for the 208 px pair, at every width the row renders at). */
-  grid-template-columns: minmax(64px, 96px) minmax(0, 1fr);
+/* A row with no value box of its own runs its control to the panel's right edge, the same
+   edge the number row's value box ends on. */
+.prop-item:not([data-kind="number"]) .prop-control {
+  grid-column: 2 / -1;
 }
 
 .prop-item[data-kind="number"] .prop-control {
@@ -4484,8 +4507,10 @@ button.chip:active:not(:disabled) {
     flex-wrap: wrap;
     align-items: center;
     height: auto;
-    row-gap: var(--s1);
-    column-gap: var(--s1);
+    /* A full gap between the status word, the strip and the count (#754 note): at 4 px the
+       strip's dots ran straight into the word beside them. */
+    row-gap: var(--s2);
+    column-gap: var(--s3);
     padding: var(--s1) var(--s4);
   }
 
@@ -4510,7 +4535,10 @@ button.chip:active:not(:disabled) {
 
   .rd-devices .rd-dev-row .state,
   .rd-devices .rd-zone .state {
-    flex: 0 0 100px;
+    /* The word's own width, shrinking rather than holding a fixed 100 px the name column
+       then has to give up (#754 note). */
+    flex: 0 1 auto;
+    min-width: 0;
     order: 2;
   }
 
@@ -4523,7 +4551,8 @@ button.chip:active:not(:disabled) {
   }
 
   .rd-devices .zone-strip-svg {
-    flex: 0 0 64px;
+    flex: 0 1 64px;
+    min-width: 0;
     order: 4;
     width: 64px;
     height: auto;
@@ -5946,9 +5975,10 @@ button.chip:active:not(:disabled) {
   text-align: right;
 }
 
-/* ---------- the icon rail: 721 px to 1279 px ----------
-   The rail gives up its labels before the page gives up a column. Each label stays in the
-   link for its accessible name and shows as a tooltip on hover and focus. */
+/* ---------- the caption rail: 721 px to 1279 px ----------
+   The rail narrows, but every row keeps its name drawn under its icon (#743): a destination
+   must not need a hover to be named. The brand mark stands alone, and the deck, the values
+   and the engine's line stay with the full rail. */
 
 @media (min-width: 721px) and (max-width: 1279px) {
   .app {
@@ -5956,16 +5986,19 @@ button.chip:active:not(:disabled) {
   }
 
   .rail {
-    align-items: center;
-    /* The icon rail is short enough to fit any window, so it is not a scroll container. With
-       overflow-y: auto here Chromium rounds scrollWidth one pixel past clientWidth even with
-       nothing sticking out (#467). The short-window scroll rule below is for the full rail. */
+    align-items: stretch;
+    /* The caption rail is short enough to fit any window, so it is not a scroll container.
+       With overflow-y: auto here Chromium rounds scrollWidth one pixel past clientWidth even
+       with nothing sticking out (#467). The short-window scroll rule below is for the full
+       rail. */
     overflow: visible;
   }
 
   .rail-brand {
+    align-self: center;
     justify-content: center;
     width: 40px;
+    margin-left: 0;
     padding: 0;
   }
 
@@ -5973,53 +6006,43 @@ button.chip:active:not(:disabled) {
     display: block;
   }
 
+  /* The easel alone stands for the name here; the wordmark row is the full rail's. */
+  .rail-brand .rail-label {
+    display: none;
+  }
+
   .rail-link {
-    justify-content: center;
-    width: 40px;
-    padding: 0;
-    /* The row is its own size container here: the value it can hold is a fact about this 40 px
-       row, not about the window, and the window is what the viewport rule said (#586 R4). */
+    /* Two rows: the icon, and the name under it, as the phone dock draws them. The rows
+       start at the window's edge (#754), so the left corners stay square. */
+    display: grid;
+    grid-template-rows: auto auto;
+    align-content: center;
+    justify-items: center;
+    gap: 2px;
+    height: 52px;
+    padding: 0 var(--s1);
+    border-radius: 0 var(--r-md) var(--r-md) 0;
+    /* The row is its own size container here: the value it can hold is a fact about this row,
+       not about the window, and the window is what the viewport rule said (#586 R4). */
     container: rail-item / inline-size;
   }
 
-  .rail-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
+  .rail-icon {
+    grid-row: 1;
   }
 
-  .rail-link::after {
-    content: attr(data-label);
-    /* Fixed, like the rail's own bubbles: an absolute label past the rail's right edge gives
-       the rail a sideways scrollbar (#467). Rail.tsx measures it and writes the window
-       coordinates to these properties on hover and focus, so it still reaches over the page. */
-    position: fixed;
-    left: var(--tip-x, 0px);
-    top: var(--tip-y, 0px);
-    z-index: 70;
-    padding: 4px 8px;
-    border: 1px solid var(--line-2);
-    border-radius: var(--r-sm);
-    background: var(--panel);
-    box-shadow: var(--pop);
-    color: var(--ink);
+  .rail-link .rail-label {
+    grid-row: 2;
     font-size: var(--t14);
+    line-height: 1.2;
+    text-align: center;
     white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--dur-fast) var(--ease);
   }
 
-  /* #478: the label is fixed at window coordinates that Rail.tsx writes on hover/focus. Without
-     the mark it would sit at the `0px` corner (the var fallback) for a frame before placement; it
-     stays invisible until the script has placed it. Pointer enter and focus write the coordinates
-     and the mark in the same task, so the first shown frame is already at the placed spot. */
-  .rail-link[data-tip-placed="true"]:hover::after,
-  .rail-link[data-tip-placed="true"]:focus-visible::after {
-    opacity: 1;
+  /* A row this narrow carries no value (§586 R5's whole-or-nothing measurement stays with
+     the full rail, whose rows have the width for it). */
+  .rail-value {
+    display: none;
   }
 }
 
@@ -6394,8 +6417,19 @@ button.chip:active:not(:disabled) {
     height: auto;
   }
 
-  .prop-item:not([data-kind="number"]) {
-    grid-template-columns: minmax(0, 1fr);
+  /* Every property row stacks its label above its control on a phone (#754, #755): one
+     scanning rhythm through the whole form, and a slider gets the row's full width instead
+     of the space beside its label. A number row keeps its value box in the second column. */
+  .prop-item {
+    grid-template-columns: minmax(0, 1fr) 64px;
+  }
+
+  .prop-item .field-label {
+    grid-column: 1 / -1;
+  }
+
+  .prop-item:not([data-kind="number"]) .prop-control {
+    grid-column: 1 / -1;
   }
 
   /* A display's readout and its controls: one above the other. */
@@ -6662,6 +6696,18 @@ button.chip:active:not(:disabled) {
   white-space: nowrap;
 }
 
+/* On a phone the keys wrap (#754): every attached peripheral is named inside the width,
+   with no sideways scroll and no hidden scrollbar to guess at. The keys are children of
+   the LoadFrame row inside the strip, so the wrap goes on that row; the strip keeps its
+   own sideways scroll for anything wider than the row (a single long key, cut with an
+   ellipsis as its own rule already allows at max-width: 100%). */
+@media (max-width: 720px) {
+  .rd-peri-keys .load-frame.load-col[data-state="ready"] {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+}
+
 /* The device head: Access is merged into it as two inline switches, and the notes under them
    are the switches' own tooltips (R8). */
 .peripheral-head {
@@ -6842,6 +6888,12 @@ button.chip:active:not(:disabled) {
   grid-template-columns: minmax(0, 1fr);
   border-bottom: 0;
   min-height: 44px;
+}
+
+/* The button pairs are one column: the control takes that column, not the shared
+   template's second one (#755's span would invent a column here). */
+.rd-peri-sections .rd-peri-buttons .prop-item .prop-control {
+  grid-column: 1 / -1;
 }
 
 /* A short window tightens the rows, as the shell does for the panel padding. */
@@ -8109,6 +8161,8 @@ button.chip:active:not(:disabled) {
   flex-direction: column;
   gap: 10px;
   margin-bottom: var(--s2);
+  /* The deck is a panel, not a row: it keeps the rail's old left inset (#754). */
+  margin-left: var(--s3);
   padding: var(--s2) 10px var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -8310,6 +8364,8 @@ button.chip:active:not(:disabled) {
   align-items: center;
   gap: var(--s2);
   height: 28px;
+  /* The engine's line keeps the inset the rows' icons have (#754). */
+  margin-left: var(--s3);
   padding: 0 10px;
   color: var(--mute);
   font-family: var(--fm);
@@ -8493,6 +8549,14 @@ button.chip:active:not(:disabled) {
   .rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main,
   .rd-stacks .rd-stack-body[data-library="tab"] .rd-stack-main {
     overflow-y: auto;
+  }
+
+  /* The column's scroll is the only one (#755): the layers list gives its own scroller up
+     and scrolls with the column, instead of trapping the wheel inside it. */
+  .rd-stacks .rd-stack-body[data-library="tray"] .rd-layers > .layer-list,
+  .rd-stacks .rd-stack-body[data-library="tab"] .rd-layers > .layer-list {
+    max-height: none;
+    overflow: visible;
   }
 
   .rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main .rd-stack-stage,
@@ -9536,6 +9600,11 @@ button.chip:active:not(:disabled) {
   margin-bottom: var(--s1);
 }
 
+/* One column here too: the control spans it, not the shared template's second column. */
+.rd-layer-edit .prop-item:has(.seg) .prop-control {
+  grid-column: 1 / -1;
+}
+
 .rd-layer-none {
   padding: var(--s3);
 }
@@ -10219,6 +10288,23 @@ button.chip:active:not(:disabled) {
     flex: 0 0 auto;
   }
 
+  /* A save that failed puts its error card at the head of a non-empty column (#755): the
+     column scrolls rather than shrinking the card until Try again and Copy error clip away,
+     and the stage keeps its own height below it. The summary card waits below the fold
+     until the error clears; scrolling back is the phone's ordinary way. */
+  .rd-stacks-phone .rd-stack-main:has(> [data-anatomy="error-state"]) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .rd-stacks-phone .rd-stack-main:has(> [data-anatomy="error-state"]) .rd-stack-stage {
+    flex: 0 0 auto;
+  }
+
+  .rd-stacks-phone .rd-stack-main > [data-anatomy="error-state"] {
+    flex: 0 0 auto;
+  }
+
   /* The preview keeps its 320:200 picture and gives up height before anything is cut. The wrap
      takes its height from its width: the picture is the stage's own 320:200 rectangle, as the
      mockup draws it, rather than a square the height happens to give. */
@@ -10452,7 +10538,7 @@ button.chip:active:not(:disabled) {
     border-color var(--dur-fast) var(--ease),
     background var(--dur-fast) var(--ease),
     transform var(--dur-fast) var(--ease);
-  /* A finger on a tile still scrolls the page, and the tray sideways; the lift waits for the hold. */
+  /* A finger on a tile still scrolls the page; the lift waits for the hold. */
   touch-action: pan-x pan-y;
 }
 
@@ -10527,27 +10613,42 @@ button.chip:active:not(:disabled) {
   color: var(--ink);
 }
 
-/* The tray under the stage: one row of tiles that scrolls sideways, under 1180. */
+/* The tray under the stage: tiles in a wrapping grid under 1180 (#755), as the phone's
+   library tab lays them out. No sideways scroll: what the tray holds is on the page, and
+   the page's one scroll direction is down. */
 .rd-library-panel:has(.rd-library[data-mode="tray"]) {
   flex: 0 0 auto;
 }
 
 .rd-library[data-mode="tray"] .rd-library-scroll {
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
+  overflow: visible;
 }
 
 .rd-library[data-mode="tray"] .rd-library-grid {
-  grid-template-columns: none;
-  grid-auto-flow: column;
-  grid-auto-columns: 112px;
-  grid-template-rows: minmax(0, 1fr);
-  align-content: stretch;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  align-content: start;
 }
 
 .rd-library[data-mode="tray"] .rd-library-code {
   min-height: 0;
+}
+
+/* The tray column scrolls at every height (#755 follow-up): the wrapping grid can make
+   the column taller than a tall window's page box (768x1024: the narrow column wraps to
+   seven rows), and what falls past the box must be reachable by the column's own scroll,
+   never clipped. The stage keeps its natural height in the scrolling column; the short
+   window rule above still gives it 320 px when the window itself is short. */
+.rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main {
+  overflow-y: auto;
+}
+
+.rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main .rd-stack-stage {
+  flex: 0 0 auto;
+}
+
+.rd-stacks .rd-stack-body[data-library="tray"] .rd-layers > .layer-list {
+  max-height: none;
+  overflow: visible;
 }
 
 /* The phone's tab strip: Layers or Library, under the stage. */
