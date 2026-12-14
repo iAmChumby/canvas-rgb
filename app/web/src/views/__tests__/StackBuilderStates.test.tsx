@@ -221,7 +221,7 @@ describe("the stack builder's states", () => {
 
   it("filters the library's tiles by the search, and clears again", async () => {
     await openBuilder();
-    const search = screen.getByRole("searchbox", { name: "Search the library" });
+    const search = screen.getByRole("searchbox", { name: "Search effects" });
     const names = () =>
       [...document.querySelectorAll<HTMLElement>(".rd-library [data-lib-tile]")]
         .map((tile) => tile.dataset.effect)
