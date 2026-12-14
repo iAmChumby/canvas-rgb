@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import {
   ArrowClockwise,
+  ArrowUUpLeft,
   CaretDown,
   Cpu,
   GraphicsCard,
@@ -23,6 +24,7 @@ import { notify } from "@/components/Notify";
 import { NameField } from "@/components/NameField";
 import { LedOrderControl } from "@/components/LedOrderControl";
 import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
+import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
 import { Panel } from "@/components/Panel";
 import { ShapePicker, shapesFor } from "@/components/ShapePicker";
 import { Toggle } from "@/components/Toggle";
@@ -180,6 +182,15 @@ function ZoneStrip({ zone }: { zone: ZoneInfo }) {
 
 const NEUTRAL: WhiteBalance = { red: 1, green: 1, blue: 1 };
 
+/**
+ * One change the Devices page can take back (#715): the LED 1 index of a light, or a device's
+ * white balance. `before` is what undo writes back and `after` is what the change wrote, so a
+ * step applies only while the light still holds it.
+ */
+type UndoStep =
+  | { kind: "led"; deviceId: string; lightId: string; label: string; before: number; after: number }
+  | { kind: "wb"; deviceId: string; label: string; before: WhiteBalance; after: WhiteBalance };
+
 /** How often the white-on-the-lights flash is renewed: the daemon's identify watchdog is 4 s. */
 const WHITE_RENEW_MS = 2000;
 
@@ -218,6 +229,7 @@ function WhiteBalanceSection({
   onDraft,
   onLive,
   onPut,
+  onRecord,
   onReset,
   onClose,
   onRetry,
@@ -235,7 +247,10 @@ function WhiteBalanceSection({
   onDraft: (deviceId: string, wb: WhiteBalance) => void;
   /** A track moved: the page writes it at most every 60 ms, quietly. */
   onLive: (deviceId: string, wb: WhiteBalance) => void;
-  onPut: (deviceId: string, wb: WhiteBalance) => Promise<void>;
+  /** The released value. True when the daemon kept it, so it is worth an undo step. */
+  onPut: (deviceId: string, wb: WhiteBalance) => Promise<boolean>;
+  /** A change that landed, for the page's undo (#715). */
+  onRecord: (step: UndoStep) => void;
   onReset: (deviceId: string) => Promise<void>;
   onClose: () => void;
   /** Reads the white balances again, when the first read failed. */
@@ -288,7 +303,11 @@ function WhiteBalanceSection({
     }
   };
   const commit = (channel: Channel) => (pct: number) => {
-    void onPut(device.id, { ...shown, [channel]: pct / 100 });
+    const before = saved;
+    const after = { ...shown, [channel]: pct / 100 };
+    void onPut(device.id, after).then((kept) => {
+      if (kept) onRecord({ kind: "wb", deviceId: device.id, label: `White balance on ${name}`, before, after });
+    });
   };
   const drag = (channel: Channel) => (pct: number) => {
     const next = { ...shown, [channel]: pct / 100 };
@@ -372,7 +391,16 @@ function WhiteBalanceSection({
  * whether it runs the other way. Every change goes straight to the lights route and the list is
  * read back, so two windows never disagree about a light.
  */
-function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
+function LightControls({
+  view,
+  zone,
+  onRecord,
+}: {
+  view: LightView;
+  zone: ZoneInfo;
+  /** A landed change, for the page's undo (#715). */
+  onRecord: (step: UndoStep) => void;
+}) {
   const light = view.light;
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(view.label);
@@ -491,8 +519,19 @@ function LightControls({ view, zone }: { view: LightView; zone: ZoneInfo }) {
             ring={light.arrangement === "ring"}
             label={`LED order of ${view.label}`}
             onFirstLed={(led) => {
+              const before = first;
               void patch({ first_led: led })
-                .then(() => identifyFirst(led))
+                .then(() => {
+                  onRecord({
+                    kind: "led",
+                    deviceId: light.device_id,
+                    lightId: light.id,
+                    label: `LED 1 on ${view.label}`,
+                    before,
+                    after: led,
+                  });
+                  identifyFirst(led);
+                })
                 .catch(() => undefined);
             }}
             onIdentify={() => identifyFirst(first)}
@@ -559,6 +598,13 @@ export function DevicesView() {
   const [wbError, setWbError] = useState<Failure | null>(null);
   // The one device whose white balance is open under its row, if any.
   const [wbOpen, setWbOpen] = useState<string | null>(null);
+  // What this visit changed on the lights, for Undo (#715): LED 1 moves and white-balance commits,
+  // newest last. The stack is the app's own history helper, so its 100-step cap applies here too.
+  const [history, setHistory] = useState<History<UndoStep[]>>(() => historyOf<UndoStep[]>([]));
+  const lastStep = history.draft[history.draft.length - 1];
+  const onRecord = useCallback((step: UndoStep) => {
+    setHistory((h) => recordStep(h, [...h.draft, step]));
+  }, []);
   // Each read carries a number; only the newest read may answer (a retry supersedes a slow one).
   const wbRead = useRef(0);
   const readWb = useCallback(() => {
@@ -641,6 +687,7 @@ export function DevicesView() {
         return next;
       });
       setWbError(null);
+      return true;
     } catch (e) {
       // The control goes back to the value the daemon has: nothing fails silently.
       setWbDrafts((d) => {
@@ -649,6 +696,7 @@ export function DevicesView() {
         return next;
       });
       setWbError(caught(e));
+      return false;
     }
   };
 
@@ -661,10 +709,73 @@ export function DevicesView() {
         return next;
       });
       setWbError(null);
+      // Reset is a wipe, not an undo of one value: that device's steps no longer describe the
+      // light, so they go. Every other device's history stays.
+      setHistory((h) => {
+        const kept = h.draft.filter((step) => step.deviceId !== deviceId);
+        return kept.length === h.draft.length ? h : historyOf(kept);
+      });
     } catch (e) {
       setWbError(caught(e));
     }
   };
+
+  // One undo at a time: a held Ctrl+Z repeats faster than a write lands, and a second press must
+  // not pop the next step while the first is still applying.
+  const undoing = useRef(false);
+  // Undo the newest step, if the light still holds what it wrote. A step whose light changed
+  // elsewhere (another window, the direction switch) is skipped and named: undo never writes a
+  // value over someone else's newer one.
+  const takeBack = useCallback(async () => {
+    if (undoing.current) return;
+    const step = history.draft[history.draft.length - 1];
+    if (!step) return;
+    undoing.current = true;
+    setHistory((h) => undoStep(h));
+    try {
+      if (step.kind === "led") {
+        const view = lights?.find((l) => l.light.id === step.lightId);
+        const now = view ? effectiveFirstLed(view.light.first_led, view.light.reversed, view.led_count) : null;
+        if (now !== step.after) {
+          notify(`Undo skipped: ${step.label} was changed elsewhere.`, "warn");
+          return;
+        }
+        await api.lights.patch(step.lightId, { first_led: step.before });
+        await refreshLights();
+        return;
+      }
+      const now = whiteBalances?.devices[step.deviceId] ?? NEUTRAL;
+      if (now.red !== step.after.red || now.green !== step.after.green || now.blue !== step.after.blue) {
+        notify(`Undo skipped: ${step.label} was changed elsewhere.`, "warn");
+        return;
+      }
+      setWhiteBalances(await api.putWhiteBalance(step.deviceId, step.before));
+    } catch (e) {
+      notify(toastText(e), "warn");
+    } finally {
+      undoing.current = false;
+    }
+  }, [history, lights, whiteBalances]);
+
+  // Ctrl+Z on the page takes back the last step. A field that edits text or a number keeps its own
+  // undo: the page yields while the event starts inside one.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "z") return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void takeBack();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [takeBack]);
 
   // A device that answered again after being away is marked for the one list read after it, so
   // the row says "Back just now" instead of turning from disconnected to connected in silence.
@@ -748,6 +859,15 @@ export function DevicesView() {
         <p className="rule rule-warn">OpenRGB is not connected.</p>
       )}
       {openrgb === "connecting" && <p className="rule rule-warn">Connecting to OpenRGB…</p>}
+
+      {/* The last change to a light, named, with the key that takes it back (Ctrl+Z does the same). */}
+      {lastStep && (
+        <div className="rd-undo-line">
+          <Button size="sm" variant="ghost" icon={<ArrowUUpLeft size={14} />} onClick={() => void takeBack()}>
+            Undo {lastStep.label}
+          </Button>
+        </div>
+      )}
 
       <LoadFrame
         className="load-list"
@@ -931,7 +1051,7 @@ export function DevicesView() {
                       )}
 
                       {one && !chainOne && lightOf(one.index) && (
-                        <LightControls view={lightOf(one.index)!} zone={one} />
+                        <LightControls view={lightOf(one.index)!} zone={one} onRecord={onRecord} />
                       )}
 
                       {d.zones.length === 0 && (
@@ -964,7 +1084,7 @@ export function DevicesView() {
                               </div>
                             )}
                             {!chainOf(z.index) && lightOf(z.index) && (
-                              <LightControls view={lightOf(z.index)!} zone={z} />
+                              <LightControls view={lightOf(z.index)!} zone={z} onRecord={onRecord} />
                             )}
                           </Fragment>
                         ))}
@@ -983,6 +1103,7 @@ export function DevicesView() {
                     onDraft={wbDraft}
                     onLive={wbLive}
                     onPut={wbPut}
+                    onRecord={onRecord}
                     onReset={wbReset}
                     onClose={() => setWbOpen(null)}
                     onRetry={retryWb}

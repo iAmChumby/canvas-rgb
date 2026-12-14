@@ -4313,6 +4313,13 @@ button.chip:active:not(:disabled) {
   }
 }
 
+/* #715: the page's undo line, right-aligned above the list: the last change to a light, named. */
+.rd-undo-line {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
 /* A device with several zones: one row per header, aligned with every other row. */
 .rd-devices .rd-zone {
   border-top: 1px solid var(--line);
@@ -4360,12 +4367,21 @@ button.chip:active:not(:disabled) {
   grid-column: 3;
 }
 
-/* The LED-order notch and direction arrow (#468), beside the shape. */
+/* The LED-order notch and direction arrow (#468), beside the shape. #715: the picture keeps the
+   left of two columns and the "LED 1" readout with its minus and plus keys sits to its right, so
+   every target is an ordinary key of at least 24 CSS px and the thumb is a visible ring. */
 .rd-led-order {
+  position: relative;
   display: block;
-  grid-column: 4;
-  width: 76px;
-  height: 36px;
+  grid-column: 4 / 6;
+  min-width: 0;
+  height: 48px;
+}
+
+.rd-led-order > svg {
+  display: block;
+  width: 72px;
+  height: 48px;
 }
 
 .rd-light-turn {
@@ -4409,7 +4425,7 @@ button.chip:active:not(:disabled) {
   .rd-led-order {
     grid-column: 1 / -1;
     width: 100%;
-    height: 38px;
+    height: 48px;
   }
 
   .rd-light-turn {
@@ -4473,7 +4489,7 @@ button.chip:active:not(:disabled) {
   .rd-led-order {
     grid-column: 1 / -1;
     width: 100%;
-    height: 38px;
+    height: 48px;
   }
 
   .rd-light-turn {

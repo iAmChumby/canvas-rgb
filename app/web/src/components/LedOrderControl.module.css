@@ -1,5 +1,5 @@
 /* The LED-order view (#468): flat, token-coloured, no glass or glow. The notch and arrow read in
-   both themes; only the handle takes pointer events so a drag on the run still paints the device. */
+   both themes; only the grip takes pointer events so a drag on the run still paints the device. */
 
 .view {
   display: block;
@@ -26,6 +26,36 @@
   stroke-linecap: round;
 }
 
+/* #715: the first-LED marker is a thumb ring around its dot, not an invisible circle: the ring
+   is the grip, so the marker reads as something to drag before the drag begins (DM9). */
+.grip {
+  cursor: grab;
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.thumb {
+  fill: var(--raised);
+  fill-opacity: 0.6;
+  stroke: var(--a1);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition:
+    fill-opacity 140ms ease-out,
+    stroke-width 140ms ease-out;
+}
+
+.grip:hover .thumb,
+.grip:focus-within .thumb {
+  fill-opacity: 0.95;
+  stroke-width: 3;
+}
+
+/* The hit circle: transparent, sized in the component from the rendered scale, so it is at least
+   24 CSS px across in every place the view is drawn. */
 .handle {
   fill: transparent;
   pointer-events: auto;
@@ -42,28 +72,29 @@
   outline-offset: 1px;
 }
 
-.key {
+/* The readout beside the picture: the value in mono, a key each side, and Identify when the row
+   offers it. It lies over the view's own box (the Devices cell reserves the room under it). */
+.bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   pointer-events: auto;
-  cursor: pointer;
 }
 
-.keyBg {
-  fill: var(--raised);
-  stroke: var(--line-2);
-  stroke-width: 1;
+.readout {
+  /* Room for three digits: a light with 240 LEDs never widens the bar as it steps. */
+  min-width: 6ch;
+  text-align: center;
+  white-space: nowrap;
+  font-family: var(--fm);
+  font-size: var(--t14);
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
 }
 
-.keyInk {
-  stroke: var(--a1);
-  stroke-width: 1.5;
-  fill: none;
-}
-
-.key:hover .keyBg {
-  fill: var(--hover);
-}
-
-.key:focus-visible {
-  outline: 2px solid var(--a1);
-  outline-offset: 1px;
+.identify {
+  margin-left: 2px;
 }
