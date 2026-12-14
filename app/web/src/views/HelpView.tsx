@@ -96,7 +96,14 @@ export function HelpView() {
   const [asked, setAsked] = useState<{ mode: "normal" | "safe"; safeAtAsk: boolean } | null>(null);
   const [stalled, setStalled] = useState(false);
   const [modeFailure, setModeFailure] = useState<"normal" | "safe" | null>(null);
-  const restarting = asked !== null && !stalled && safe === asked.safeAtAsk;
+  // The wait is over for good once a status that was read shows the other mode: a later change
+  // of mode, with no press, is not this page's restart, and a late success takes the stalled
+  // card away. A status that is missing (canvas-rgb is mid-restart) says nothing either way.
+  if (asked !== null && snap != null && safe !== asked.safeAtAsk) {
+    setAsked(null);
+    setStalled(false);
+  }
+  const restarting = asked !== null && !stalled;
 
   useEffect(() => {
     if (!restarting) return;

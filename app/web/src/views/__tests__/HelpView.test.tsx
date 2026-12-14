@@ -224,6 +224,26 @@ describe("the Help & About page", () => {
     expect(screen.getByText("Restarting in safe start…")).toBeTruthy();
   });
 
+  it("ends the restart wait for good once the mode has changed", async () => {
+    patchSnap({ status: { safe_start: { active: false } } as Status });
+    render(<HelpView />);
+    await screen.findByTestId("receipt-text");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /safe start/i }));
+    });
+    // The status shows the new mode: the wait is over.
+    await act(async () => {
+      patchSnap({ status: { safe_start: { active: true } } as Status });
+    });
+    expect(screen.getByRole("button", { name: "Restart canvas-rgb normally" }).getAttribute("aria-busy")).toBeNull();
+    // The mode going back later, with no press, is not a restart this page asked for.
+    await act(async () => {
+      patchSnap({ status: { safe_start: { active: false } } as Status });
+    });
+    expect(screen.getByRole("button", { name: /safe start/i }).getAttribute("aria-busy")).toBeNull();
+    expect(screen.queryByText("Restarting in safe start…")).toBeNull();
+  });
+
   it("keeps a failed safe-start request in plain words, never the route", async () => {
     api.setSafeStart.mockRejectedValueOnce(new ApiFailure(404, "no_route", "no route PUT /api/v1/safe-start"));
     render(<HelpView />);
