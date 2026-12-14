@@ -230,6 +230,13 @@
   font-size: var(--t15);
 }
 
+.note {
+  grid-column: 1 / -1;
+  margin: var(--s1) 0 0;
+  color: var(--warn);
+  font-size: var(--t14);
+}
+
 @media (max-width: 900px) {
   .credit {
     grid-template-columns: minmax(0, 1fr);

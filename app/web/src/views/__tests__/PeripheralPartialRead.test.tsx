@@ -179,7 +179,7 @@ describe.each(PERIPHERALS.map((d) => [d.info.kind, d] as const))("a %s read with
         // No count, no stage strip: a dash says so, and no chip stands in for a stage.
         expect(document.querySelectorAll(".dpi-chip"), "stages drawn without a count").toHaveLength(0);
         const dash = document.querySelector('.dpi-stages [data-role="unread-setting"]');
-        expect(dash?.getAttribute("aria-label")).toBe("DPI stages: not read from the device");
+        expect(dash?.textContent).toContain("DPI stages: not read from the device");
       } else if (place === "chip" && stage) {
         const chip = chipOf(stage[1] ?? "");
         expect(chip, `${key}: no chip for the stage`).toBeDefined();
@@ -301,19 +301,19 @@ describe("writing after a partial read", () => {
 });
 
 describe("the not-read dash", () => {
-  it("takes keyboard focus, shows its tooltip on focus and is named once", async () => {
+  it("is not a Tab stop, and its meaning is words on the page read once", async () => {
     await renderWithout(mouse, "led-colour");
     const dash = document.querySelector('[data-key="led-colour"] [data-role="unread-setting"]') as HTMLElement;
-    expect(dash.tabIndex).toBe(0);
-    expect(dash.getAttribute("aria-label")).toBe("LED colour: not read from the device");
-    // Named by its label alone: not tied to the bubble as well, which would read the words twice.
+    // AK-20 (#723): the dash does nothing when activated, so the keyboard goes past it.
+    expect(dash.tabIndex).toBe(-1);
+    // The setting's name and its state are on the page, not only in a hover.
+    expect(dash.querySelector(".sr-only")?.textContent).toBe("LED colour: not read from the device");
+    // Named by its own words alone: not tied to the bubble as well, which would read them twice.
+    expect(dash.hasAttribute("aria-label")).toBe(false);
     expect(dash.hasAttribute("aria-describedby")).toBe(false);
     expect(dash.hasAttribute("aria-labelledby")).toBe(false);
-    act(() => dash.focus());
-    expect(document.activeElement).toBe(dash);
-    // The tooltip is the sibling bubble, shown by `.tip:focus-within` (styles/app.css).
+    // The tooltip still explains the dash to the pointer.
     const tip = dash.closest(".tip") as HTMLElement;
-    expect(tip.contains(document.activeElement)).toBe(true);
     expect(tip.querySelector('[role="tooltip"]')?.textContent).toBe("Not read from the device.");
   });
 });

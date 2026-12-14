@@ -231,6 +231,26 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   const blockedNote = `${otherHtml} HTML already`;
   /** A blocked row is pointed at or focused: the line under the list says why, in full. */
   const [asksWhy, setAsksWhy] = useState(false);
+  /**
+   * The keyboard previews on focus only when the owner asked for it (#723): Tabbing down the
+   * list must never change the lights. A pointer still previews by hovering, which is what it
+   * already meant.
+   */
+  const [follow, setFollow] = useState(false);
+
+  /** Turns the keyboard's preview on or off: off puts the group's own effect back. */
+  const showOnFocus = useCallback(
+    (next: boolean) => {
+      setFollow(next);
+      if (next) return;
+      // A detail still on its way belongs to the preview that was just turned off: it writes nothing.
+      generation.current += 1;
+      highlightRef.current = null;
+      setHighlight(null);
+      restoreRef.current();
+    },
+    [],
+  );
 
   const preview = useCallback(
     (target: string, mine: number) => {
@@ -347,6 +367,16 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
 
   return (
     <div className={s.picker} role="group" aria-label="What this group plays" data-testid="effect-picker">
+      {/* The keyboard's own preview, off until it is asked for: moving focus writes nothing. */}
+      <div className={s.pickerTools}>
+        <Chip
+          pressed={follow}
+          title="Show each effect on the lights as the keyboard moves to it"
+          onClick={() => showOnFocus(!follow)}
+        >
+          Preview as I move
+        </Chip>
+      </div>
       {PICKER_SECTIONS.map((section) => {
         if (section.key === "off") {
           return (
@@ -362,8 +392,10 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                     onHighlight(OFF);
                   }}
                   onFocus={() => {
+                    // Focus alone writes nothing: the lights change on a pointer, a choice, or
+                    // the keyboard preview the owner turned on (#723).
                     setAsksWhy(false);
-                    onHighlight(OFF);
+                    if (follow) onHighlight(OFF);
                   }}
                   onClick={() => choose(OFF)}
                 >
@@ -407,7 +439,8 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                     onPointerLeave={() => blocked && setAsksWhy(false)}
                     onFocus={() => {
                       setAsksWhy(blocked);
-                      if (!blocked) onHighlight(effect.id);
+                      // A blocked row is not previewed, and no row is previewed on focus alone.
+                      if (!blocked && follow) onHighlight(effect.id);
                     }}
                     onBlur={() => blocked && setAsksWhy(false)}
                     onClick={() => !blocked && choose(effect.id)}
