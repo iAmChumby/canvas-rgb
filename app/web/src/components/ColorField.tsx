@@ -11,7 +11,8 @@ import { BLACK_HEX, isHex } from "@/lib/color";
  * beside it.
  *
  * `onChange` runs while the colour is being chosen; `onCommit` runs when the picker closes,
- * with the colour that was chosen.
+ * with the colour that was chosen. Escape backs out instead: it commits nothing and puts the
+ * colour back to the one the picker opened with (#719).
  */
 export function ColorField({
   value,
@@ -34,6 +35,8 @@ export function ColorField({
   const swatchRef = useRef<HTMLButtonElement>(null);
   const lastRef = useRef(hex);
   const escapedRef = useRef(false);
+  // The colour when the picker opened: Escape puts it back (#719).
+  const openedRef = useRef(hex);
 
   // The wipe (issue #187, rule 9): `base` is the colour beneath the swatch, and a wipe overlay
   // carries the incoming colour over it. The reveal belongs to a change that lands once (#369):
@@ -79,6 +82,10 @@ export function ColorField({
     if (escapedRef.current) {
       escapedRef.current = false;
       swatchRef.current?.focus();
+      // Escape backs out (#719): nothing is committed, and the colour goes back to what it
+      // was when the picker opened, so no caller keeps the half-picked one.
+      if (lastRef.current !== openedRef.current) onChange(openedRef.current);
+      return;
     }
     onCommit?.(lastRef.current);
   };
@@ -109,7 +116,14 @@ export function ColorField({
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => (open ? close() : setOpen(true))}
+        onClick={() => {
+          if (open) {
+            close();
+          } else {
+            openedRef.current = hex;
+            setOpen(true);
+          }
+        }}
       >
         {/* The new colour wipes in over the old one (issue #187, rule 9): the
             overlay is keyed by the wipe generation, so a change replays the
