@@ -369,4 +369,50 @@ describe("the phone fan editor sheet", () => {
       });
     }
   });
+
+  it("on a phone, Escape in the open reason box closes the box and leaves the sheet open", async () => {
+    const sh = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    const ch = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("fan-status-text") ? 120 : (sh?.get?.call(this) as number) ?? 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("fan-status-text") ? 40 : (ch?.get?.call(this) as number) ?? 0; } });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.classList.contains("content") ? 500 : 0; } });
+    try {
+      window.history.replaceState({}, "", "/fans/?state=handback:cpu_fan");
+      await act(async () => {
+        await refreshFans();
+      });
+      render(
+        <StripSlotsProvider>
+          <main className="content">
+            <FansView />
+          </main>
+        </StripSlotsProvider>,
+      );
+      const card = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>('.fan-cards [data-header-id="cpu_fan"]');
+        if (!el) throw new Error("no CPU fan card");
+        return el;
+      });
+      fireEvent.click(card);
+      expect(document.querySelector(".rd-fans-right")).not.toBeNull();
+      const sheet = document.querySelector<HTMLElement>(".rd-fans-right")!;
+      const key = (name: string) => [...sheet.querySelectorAll("button")].find((b) => b.textContent === name) ?? null;
+      await waitFor(() => expect(key("More")).not.toBeNull());
+      fireEvent.click(key("More")!);
+      const less = key("Less")!;
+      expect(less).not.toBeNull();
+      fireEvent.keyDown(less, { key: "Escape" });
+      // One Escape, one layer: the box closes and the fan editor stays open.
+      await act(async () => undefined);
+      expect(document.querySelector(".rd-fans-right")).not.toBeNull();
+      await waitFor(() => expect(key("More")).not.toBeNull());
+      // The next Escape closes the sheet.
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => expect(document.querySelector(".rd-fans-right")).toBeNull());
+    } finally {
+      if (sh) Object.defineProperty(HTMLElement.prototype, "scrollHeight", sh); else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight;
+      if (ch) Object.defineProperty(HTMLElement.prototype, "clientHeight", ch); else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight;
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.classList.contains("content") ? 1100 : 0; } });
+    }
+  });
 });

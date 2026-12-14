@@ -962,7 +962,11 @@ function StatusReason({ text, warn, quiet }: { text: string | null; warn: boolea
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      // The key was used here: the phone sheet around the box (a bubble trap) must not also close
+      // on it (#722). One Escape, one layer.
+      e.preventDefault();
     };
     document.addEventListener("pointerdown", press, true);
     // Capture: the box closes on Escape anywhere, as its comment says, and a number field under it
