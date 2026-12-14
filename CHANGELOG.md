@@ -79,6 +79,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Effects: an effect file that is not plain text now says so in plain words and how to fix it, instead of naming its encoding. (#730)
 
 - Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)
 - Effects: when an effect's file cannot be read, the message says why (another program may be using it, or the app may not be allowed to open it) and what to do. (#730)
