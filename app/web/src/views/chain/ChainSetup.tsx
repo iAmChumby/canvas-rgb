@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { CaretLeft, CaretRight, Check, CheckCircle } from "@phosphor-icons/react";
 
 import { Button } from "@/components/Button";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import type { ChainView } from "@/proto/ChainView";
 import { ConfirmStep } from "@/views/chain/ConfirmStep";
 import { CountStep } from "@/views/chain/CountStep";
@@ -81,6 +82,16 @@ export interface ChainSetupProps {
 
 export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = null, more = false }: ChainSetupProps) {
   const setup = useChainSetup(chain, intro);
+  const root = useRef<HTMLDivElement>(null);
+  // The flow is the window's while it is open (#722): the keyboard goes in on open, Tab stays
+  // inside, Escape leaves it, and closing it gives the keyboard back to the key that opened it.
+  // Escape is the flow's own here, so the owners' listeners behind it never see it twice.
+  useFocusTrap({
+    panelRef: root,
+    capture: false,
+    onEscape: onClose,
+    initialFocus: () => root.current?.querySelector<HTMLElement>("[data-setup-primary] button") ?? null,
+  });
   const [finishing, setFinishing] = useState(false);
   /** A ref as well as the state: two presses in one tick both read the state as it was rendered. */
   const finishingNow = useRef(false);
@@ -347,7 +358,14 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
   const keys = foot();
 
   return (
-    <div className={s.root} role="region" aria-label="Light setup">
+    <div
+      className={s.root}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Light setup"
+      ref={root}
+      tabIndex={-1}
+    >
       <div className={s.frame}>
         <header className={s.bar}>
           <div className={s.who}>
@@ -387,7 +405,9 @@ export function ChainSetup({ chain, onClose, intro = "full", previousEmpty = nul
         <footer className={s.foot}>
           <div className={s.footBack}>{keys.back}</div>
           <div className={s.footLater}>{keys.later}</div>
-          <div className={s.footPrimary}>{keys.primary}</div>
+          <div className={s.footPrimary} data-setup-primary>
+            {keys.primary}
+          </div>
         </footer>
       </div>
     </div>

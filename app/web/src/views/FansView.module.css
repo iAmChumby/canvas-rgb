@@ -1,0 +1,7 @@
+/* The phone fan sheet's own header (#722): the way back to the list, above the editor. */
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-bottom: var(--s2);
+}

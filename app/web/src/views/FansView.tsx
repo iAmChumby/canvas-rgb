@@ -2,7 +2,7 @@
 
 import { storeLocal } from "@/lib/storage";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { ArrowClockwise, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton, WaitMark } from "@/components/Button";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { Checkbox } from "@/components/Checkbox";
@@ -17,6 +17,7 @@ import { Sparkline, Figure, peakOf } from "@/components/Readout";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { UnreadValue } from "@/components/UnreadValue";
 import { usePageNarrow, usePageShort } from "@/components/MediaQuery";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import { PageActions } from "@/shell/PageHeader";
 import { LoadFrame } from "@/components/Loading";
 import { FansShape } from "@/components/LoadShapes";
@@ -43,6 +44,7 @@ import type { TempReading } from "@/proto/TempReading";
 import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
+import sheetS from "@/views/FansView.module.css";
 
 const MAX_POINTS = 8;
 const MIN_POINTS = 2;
@@ -220,6 +222,30 @@ export function FansView() {
   ) : null;
 
   const selected = fans ? (fans.headers.find((h) => h.id === selectedId) ?? (narrow ? null : fans.headers[0] ?? null)) : null;
+  // On a phone the editor is a sheet over the list (#722). It is a dialog while it is up: the
+  // keyboard goes into it, Tab stays inside, Escape closes it, and the card that opened it takes
+  // the keyboard back. Its Back key is the same close, for a pointer.
+  const sheetOpen = narrow && selected !== null;
+  const sheet = useRef<HTMLDivElement>(null);
+  const closeSheet = () => setSelectedId(null);
+  useFocusTrap({ panelRef: sheet, onEscape: closeSheet, capture: false, enabled: sheetOpen });
+  // The card that opened the sheet takes the keyboard back once the sheet is gone (the list is
+  // inert until then, so the focus waits for the render that removes it). A tap leaves no focused
+  // opener, so the view remembers which card the sheet was for.
+  const sheetWasOpen = useRef(false);
+  const sheetFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (sheetOpen) {
+      sheetWasOpen.current = true;
+      sheetFor.current = selected?.id ?? null;
+      return;
+    }
+    if (!sheetWasOpen.current) return;
+    sheetWasOpen.current = false;
+    const id = sheetFor.current;
+    sheetFor.current = null;
+    if (id) document.querySelector<HTMLElement>(`.fan-cards [data-header-id="${id}"]`)?.focus();
+  }, [sheetOpen, selected?.id]);
   const headers = fans?.headers ?? [];
   const checked = headers.filter((h) => canDrive(h) && ticked.includes(h.id));
   const drivable = headers.filter(canDrive);
@@ -304,7 +330,7 @@ export function FansView() {
       >
       {fans && (
       <div className="rd-fans-grid">
-        <div className="rd-fans-left">
+        <div className="rd-fans-left" inert={sheetOpen || undefined}>
           <Panel title="Temperatures">
             {fans.temps.length === 0 && <p className="mute">No temperature sources reported.</p>}
             <div className="rd-temp-row">
@@ -426,7 +452,14 @@ export function FansView() {
         </div>
 
         {selected && (
-          <div className="rd-fans-right">
+          <div className="rd-fans-right" ref={sheet}>
+            {narrow && (
+              <div className={sheetS.head}>
+                <Button variant="ghost" size="sm" icon={<CaretLeft size={16} aria-hidden="true" />} onClick={closeSheet}>
+                  Back to headers
+                </Button>
+              </div>
+            )}
             {/* One live node for the whole editor, outside the keyed HeaderEditor: it is the same
                 element across a mode switch, so a reason that is there stays said once. The editor
                 is keyed on the header and the profile only (#295): a polled mode never remounts it,
@@ -599,6 +632,7 @@ function FanCard({
     <button
       type="button"
       className={unavailable ? "fan-card fan-unavailable" : "fan-card"}
+      data-header-id={header.id}
       data-selected={(selectMode ? checked : selected) ? "true" : "false"}
       title={
         selectMode && unavailable
@@ -929,7 +963,11 @@ function StatusReason({ text, warn, quiet }: { text: string | null; warn: boolea
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      // The key was used here: the phone sheet around the box (a bubble trap) must not also close
+      // on it (#722). One Escape, one layer.
+      e.preventDefault();
     };
     document.addEventListener("pointerdown", press, true);
     // Capture: the box closes on Escape anywhere, as its comment says, and a number field under it
