@@ -165,6 +165,7 @@ export function LayerList({
                     <NameField
                       value={renameText}
                       label={`Rename ${layer.name}`}
+                      commitOnBlur
                       maxLength={40}
                       invalid={renameProblem !== null}
                       describedBy="layer-name-error"

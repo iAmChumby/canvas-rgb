@@ -303,10 +303,18 @@ describe("the header setup screens", () => {
     expect(api.chains.cancel).not.toHaveBeenCalled();
   });
 
-  it("Nothing is plugged in here marks the header empty in one press, and the next header opens", async () => {
+  it("Nothing is plugged in here asks once, then marks the header empty, and the next header opens", async () => {
     const { onClose } = await show(notSetUp(), { intro: "full", more: true });
 
     await press("Nothing is plugged in here");
+    // The write is final: the first press only asks, and says how many lights it affects.
+    expect(api.chains.empty).not.toHaveBeenCalled();
+    expect(screen.getByText(/Mark JARGB 1 empty\? The 1 light on it leave every scene/)).toBeTruthy();
+    await press("Keep it");
+    expect(api.chains.empty).not.toHaveBeenCalled();
+
+    await press("Nothing is plugged in here");
+    await press("Mark it empty");
 
     expect(screen.queryByText(ASK)).toBeNull();
     expect(api.chains.start).toHaveBeenCalledWith(DEVICE, 1);
@@ -319,6 +327,7 @@ describe("the header setup screens", () => {
     const { onClose } = await show(notSetUp(), { intro: "full", more: false });
 
     await press("Nothing is plugged in here");
+    await press("Mark it empty");
 
     expect(
       screen.getByText("Marked empty. Set it up again from Devices, then add its lights to your scenes."),
@@ -370,20 +379,33 @@ describe("the header setup screens", () => {
     expect(lastRuns()).toEqual([{ start: 0, count: 1, color: ORANGE }]);
   });
 
-  it("a count above 32 is refused with the reason and a way out, and nothing is taken", async () => {
+  it("a count above 32 is refused with the reason, and the number stays to fix", async () => {
     await show();
 
     await typeInto(screen.getByRole("textbox", { name: "Orange lights" }), "40");
 
     expect(screen.getByText("The app counts up to 32. Count again, or choose Later.")).toBeTruthy();
-    expect((screen.getByRole("textbox", { name: "Orange lights" }) as HTMLInputElement).value).toBe("1");
+    // The refused text stays in the field, still editable, instead of snapping back (CT-60).
+    const field = screen.getByRole("textbox", { name: "Orange lights" }) as HTMLInputElement;
+    expect(field.value).toBe("40");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByRole("button", { name: "Later" })).toBeTruthy();
 
-    await typeInto(screen.getByRole("textbox", { name: "Orange lights" }), "8");
+    await typeInto(field, "8");
     expect(screen.queryByText(/The app counts up to 32/)).toBeNull();
+    await flush(700);
+    expect((screen.getByRole("textbox", { name: "Orange lights" }) as HTMLInputElement).value).toBe("8");
   });
 
   // ---- the slide ------------------------------------------------------------------------
+
+  it("the length can be typed exactly, and the slider follows", async () => {
+    await show();
+    await press("Next");
+
+    await typeInto(screen.getByRole("textbox", { name: "LEDs on this header, as a number" }), "48");
+    expect(valueNow()).toBe(48);
+  });
 
   it("the slide starts at 1 LED with the single-device prompt, and names its slider", async () => {
     const { getByTestId } = await show();
@@ -606,7 +628,7 @@ describe("the header setup screens", () => {
 
   // ---- the checks and the save ----------------------------------------------------------
 
-  it("the series check asks per device and saves with Yes, save these devices", async () => {
+  it("the series check asks per device and saves with the one Save key", async () => {
     await show();
     await toCheck(36, 3);
 
@@ -614,7 +636,7 @@ describe("the header setup screens", () => {
     expect(screen.getByText("Change a device’s LEDs to move where its colour ends.")).toBeTruthy();
     await flush(60);
 
-    await press("Yes, save these devices");
+    await press("Save");
 
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
     expect(api.chains.commit.mock.calls[0]?.[2]).toEqual({
@@ -681,40 +703,48 @@ describe("the header setup screens", () => {
     expect(words()).not.toMatch(/\bfans?\b/i);
   });
 
-  it("the steps row is Length, Count, Check for a series and Length, Check for a mirror", async () => {
+  it("the steps row keeps Length, Count, Check on a mirror, with Count marked skipped", async () => {
     await show();
     const row = () => [...document.querySelectorAll("ol[aria-label='Steps'] li")];
     const labels = () => row().map((li) => li.textContent);
-    const lit = () => row().filter((li) => li.getAttribute("data-now") === "true").map((li) => li.textContent);
+    const now = () => row().filter((li) => li.getAttribute("data-now") === "true").map((li) => li.textContent);
+    const skipped = () => row().filter((li) => li.getAttribute("data-skip") === "true").map((li) => li.textContent);
 
     expect(labels()).toEqual(["Length", "Count", "Check"]);
-    expect(lit()).toEqual(["Length"]);
+    expect(now()).toEqual(["Length"]);
     await press("Next");
     await press("Next");
-    expect(lit()).toEqual(["Count"]);
+    expect(now()).toEqual(["Count"]);
     await press("Next");
-    expect(lit()).toEqual(["Check"]);
+    expect(now()).toEqual(["Check"]);
+    // A finished step is marked by a check, not only by its colour (ST-4).
+    expect(row()[0]?.querySelector("svg")).toBeTruthy();
     await press("Back");
     await press("Back");
     await press("Back");
     await count(8);
-    expect(labels()).toEqual(["Length", "Check"]);
+    // A mirror skips the Count step but keeps its place: Check is still the third.
+    expect(labels()).toEqual(["Length", "Count (skipped)", "Check"]);
+    expect(skipped()).toEqual(["Count (skipped)"]);
   });
 
-  it("a commit error shows the device's text and Retry resends", async () => {
+  it("a failed save names the owner's action, shows the device's words, and the one Save key resends", async () => {
     api.chains.commit.mockRejectedValueOnce(
       new ApiFailure(500, "internal", "the header could not be resized: no reply from OpenRGB"),
     );
     await show();
     await toCheck(36, 3);
 
-    await press("Yes, save these devices");
+    await press("Save");
+    expect(screen.getByText("Couldn't save these devices.")).toBeTruthy();
     expect(screen.getByText("the header could not be resized: no reply from OpenRGB")).toBeTruthy();
     expect(screen.getByText(CHECK_Q)).toBeTruthy();
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
+    // One way to retry the save: the footer key, not a second Retry in the banner (LA46).
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     api.chains.commit.mockResolvedValueOnce({ lights: [], final_leds: 36 });
-    await press("Retry");
+    await press("Save");
     expect(api.chains.commit).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("the header could not be resized: no reply from OpenRGB")).toBeNull();
   });
@@ -726,7 +756,7 @@ describe("the header setup screens", () => {
     await show();
     await toCheck(36, 3);
 
-    await press("Yes, save these devices");
+    await press("Save");
 
     // The daemon let the session go: the save cannot be retried on it, so the flow ends.
     expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
@@ -747,13 +777,13 @@ describe("the header setup screens", () => {
   it("Close closes", async () => {
     const { onClose } = await show();
     await toCheck(36, 3);
-    await press("Yes, save these devices");
+    await press("Save");
 
     await press("Close");
 
     expect(onClose).toHaveBeenCalledTimes(1);
     // The saved screen has nothing left to save: its one key only closes.
-    expect(screen.queryByRole("button", { name: "Yes, save these devices" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 
   // ---- the ways out ---------------------------------------------------------------------
@@ -782,11 +812,15 @@ describe("the header setup screens", () => {
     expect(api.chains.cancel).not.toHaveBeenCalled();
   });
 
-  it("Mark this header empty calls the empty route and, with more headers waiting, closes", async () => {
+  it("Mark this header empty asks first, then calls the empty route and, with more headers waiting, closes", async () => {
     const { onClose } = await show(notSetUp(), { more: true });
     await press("Nothing lit up");
 
     await press("Mark this header empty");
+    // The write is final: the first press asks, and names what is affected.
+    expect(api.chains.empty).not.toHaveBeenCalled();
+    expect(screen.getByText(/Mark JARGB 1 empty\? The 1 light on it leave every scene/)).toBeTruthy();
+    await press("Mark it empty");
 
     expect(api.chains.empty).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -797,6 +831,7 @@ describe("the header setup screens", () => {
     await press("Nothing lit up");
 
     await press("Mark this header empty");
+    await press("Mark it empty");
 
     expect(screen.getByText(/^Marked empty\./)).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
@@ -811,8 +846,9 @@ describe("the header setup screens", () => {
     );
     await show();
     await press("Nothing lit up");
+    await press("Mark this header empty");
 
-    const key = screen.getByRole("button", { name: "Mark this header empty" });
+    const key = screen.getByRole("button", { name: "Mark it empty" });
     await act(async () => {
       // Two presses inside one tick: the key's own guard has not seen a render, so the hook's
       // in-flight guard is what stops the second one.
@@ -836,6 +872,7 @@ describe("the header setup screens", () => {
     await show(notSetUp(), { intro: "full" });
 
     await press("Nothing is plugged in here");
+    await press("Mark it empty");
 
     // The owner was never shown a light, so the checklist's advice would be about nothing.
     expect(screen.getByText("Tell the app about your lights.")).toBeTruthy();
@@ -858,6 +895,7 @@ describe("the header setup screens", () => {
     await show(notSetUp(), { intro: "full" });
 
     await press("Nothing is plugged in here");
+    await press("Mark it empty");
     expect(screen.getByText("Tell the app about your lights.")).toBeTruthy();
     expect(screen.getByText("the daemon could not write")).toBeTruthy();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
@@ -870,6 +908,7 @@ describe("the header setup screens", () => {
     );
 
     await press("Nothing is plugged in here");
+    await press("Mark it empty");
 
     // Not the daemon's words under the introduction again: the flow ends, as a stale commit does.
     expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
@@ -894,12 +933,12 @@ describe("the header setup screens", () => {
     expect(api.chains.empty).toHaveBeenCalledTimes(2);
   });
 
-  it("the banner's Retry sends one commit when it is pressed twice", async () => {
+  it("the Save key sends one commit when it is pressed twice", async () => {
     api.chains.commit.mockRejectedValueOnce(new ApiFailure(500, "internal", "the daemon could not write"));
     await show();
     await toCheck(36, 3);
 
-    await press("Yes, save these devices");
+    await press("Save");
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
     expect(screen.getByText("the daemon could not write")).toBeTruthy();
 
@@ -911,13 +950,12 @@ describe("the header setup screens", () => {
       }),
     );
 
-    const retry = screen.getByRole("button", { name: "Retry" });
+    const save = screen.getByRole("button", { name: "Save" });
     await act(async () => {
       // Two presses inside one act, so no render lands between them: only a ref can tell them
-      // apart. The banner goes as the retry starts (the hook clears the error), so its own busy
-      // state is for that same tick, not for a spinner anyone sees.
-      fireEvent.click(retry);
-      fireEvent.click(retry);
+      // apart. The one key is both the save and its retry (LA46).
+      fireEvent.click(save);
+      fireEvent.click(save);
       await vi.advanceTimersByTimeAsync(0);
     });
 
@@ -937,6 +975,7 @@ describe("the header setup screens", () => {
     await press("Nothing lit up");
 
     await press("Mark this header empty");
+    await press("Mark it empty");
 
     expect(screen.getByText("No light came on.")).toBeTruthy();
     expect(screen.getByText("the daemon could not write")).toBeTruthy();
@@ -979,18 +1018,13 @@ describe("the header setup screens", () => {
     expect(getByText(ASK)).toBeTruthy();
   });
 
-  it("Later and Back from the first question both end the session and close", async () => {
+  it("Later on the first question ends the session and closes, and Back is not offered there", async () => {
     const first = await show();
+    // The first question has no Back: it would read as a cancel, and Later is the way out (PW46).
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     await press("Later");
     expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
     expect(first.onClose).toHaveBeenCalledTimes(1);
-    cleanup();
-
-    api.chains.cancel.mockClear();
-    const second = await show();
-    await press("Back");
-    expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
-    expect(second.onClose).toHaveBeenCalledTimes(1);
   });
 
   it("Back from the later screens keeps what was entered and ends nothing", async () => {
@@ -1054,7 +1088,7 @@ describe("the header setup screens", () => {
     expect(seen).toHaveLength(9);
   });
 
-  it("Save is only on the mirror check, and nothing is ever labelled Revert", async () => {
+  it("Save is the one name for the check's commit key, and nothing is ever labelled Revert", async () => {
     await show();
     const labels = () => [
       ...[...document.querySelectorAll("button")].map((b) => (b.textContent ?? "").trim()),
@@ -1071,7 +1105,7 @@ describe("the header setup screens", () => {
     await press("Next");
     check("devices", false);
     await press("Next");
-    check("series check", false);
+    check("series check", true);
     await press("Back");
     await press("Back");
     await press("Back");
@@ -1114,21 +1148,23 @@ describe("the header setup screens", () => {
     check("mirror check");
   });
 
-  it("the foot has the same three slots on every screen, with each key in its own slot", async () => {
+  it("the foot keeps its slots on every screen, and Back sits in the bar, never in the footer (PW46)", async () => {
     const slots = () =>
-      ["footBack", "footLater", "footPrimary"].map((name) =>
+      ["footLater", "footPrimary"].map((name) =>
         [...document.querySelectorAll(`footer > div[class*="${name}"]`)].map((d) => d.textContent?.trim() ?? ""),
       );
     await show(notSetUp(), { intro: "full" });
-    expect(slots()).toEqual([[""], ["Later"], ["Start"]]);
+    expect(slots()).toEqual([["Later"], ["Start"]]);
     await press("Start");
-    expect(slots()).toEqual([["Back"], ["Later"], ["Next"]]);
+    expect(slots()).toEqual([["Later"], ["Next"]]);
+    await press("Next");
+    expect(document.querySelector("header")?.textContent).toContain("Back");
+    expect(document.querySelector("footer")?.textContent).not.toContain("Back");
     await press("Next");
     await press("Next");
-    await press("Next");
-    expect(slots()).toEqual([["Back"], ["Later"], ["Yes, save these devices"]]);
-    await press("Yes, save these devices");
-    expect(slots()).toEqual([[""], [""], ["Close"]]);
+    expect(slots()).toEqual([["Later"], ["Save"]]);
+    await press("Save");
+    expect(slots()).toEqual([[""], ["Close"]]);
   });
 
   // #722: the setup flow is the window's while it is open.

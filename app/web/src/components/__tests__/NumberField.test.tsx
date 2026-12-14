@@ -71,4 +71,35 @@ describe("NumberField", () => {
     // The arrow commits the value it stepped, not the text that was left over from a bad entry.
     expect(onCommit).toHaveBeenCalledWith(4);
   });
+
+  it("keeps a number its owner refused in the field, still editable and marked invalid", () => {
+    const onCommit = vi.fn(() => false as const);
+    render(<NumberField label="Devices on JARGB 1" min={1} max={300} value={3} onCommit={onCommit} />);
+    const input = field();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "40" } });
+    fireEvent.blur(input);
+
+    // The step refused 40: the text stays so a stray digit can be fixed, not retyped (CT-60).
+    expect(onCommit).toHaveBeenCalledWith(40);
+    expect(input.value).toBe("40");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+
+    // Typing again takes the refusal mark off.
+    fireEvent.change(input, { target: { value: "4" } });
+    expect(input.value).toBe("4");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("clears the draft when its owner takes the number", () => {
+    const onCommit = vi.fn(() => true);
+    render(<NumberField label="Devices on JARGB 1" min={1} max={300} value={3} onCommit={onCommit} />);
+    const input = field();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "7" } });
+    fireEvent.blur(input);
+
+    expect(onCommit).toHaveBeenCalledWith(7);
+    expect(input.value).toBe("3");
+  });
 });
