@@ -109,9 +109,10 @@ function tempTone(c: number): string {
   return "var(--down)";
 }
 
-/** A header reading 0 RPM while its mode asks it to run (#741): stopped, not idle by choice. */
+/** A header reading 0 RPM while its mode asks it to run (#741): stopped, not idle by choice. A
+ *  header whose duty is not read, or that BIOS took back, has no mode asking it to run. */
 function isStopped(header: FanHeaderStatus): boolean {
-  return header.rpm === 0 && header.mode.mode !== "bios" && !isUnavailable(header);
+  return header.rpm === 0 && header.mode.mode !== "bios" && canDrive(header) && !header.on_bios;
 }
 
 function defaultCurve(floor: number): CurvePoint[] {

@@ -223,6 +223,26 @@ describe("the fans page words and states (B19)", () => {
     expect(region.textContent).not.toContain("nothing is overriding it");
   });
 
+  it("a fan at 0 RPM is not called Stopped when its duty is unread or BIOS took it back", async () => {
+    for (const change of [{ pwm_percent: null }, { pwm_percent: 0, on_bios: true }]) {
+      cleanup();
+      await page({ cpu_fan: CURVE });
+      const fans = getSnap().fans!;
+      act(() => {
+        patchSnap({
+          fans: {
+            ...fans,
+            headers: fans.headers.map((h) => (h.id === "cpu_fan" ? { ...h, rpm: 0, ...change } : h)),
+          },
+        });
+      });
+      await waitFor(() => expect(getSnap().fans!.headers.find((h) => h.id === "cpu_fan")!.rpm).toBe(0));
+      expect(screen.queryAllByText("Stopped")).toHaveLength(0);
+      const region = document.querySelector("[data-slot='fan-status-reason']");
+      expect(region?.textContent ?? "").not.toMatch(/this header is at 0%/);
+    }
+  });
+
   it("fixed duty is labelled by role: set to, and running at", async () => {
     await page({ cpu_fan: { mode: "fixed", percent: 40 } });
     expect(await screen.findByText(/Set to 40%/)).toBeTruthy();
