@@ -79,6 +79,12 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Scenes: the effect picker counts a stack's HTML layers and refuses it when the scene has no HTML runtimes left, instead of allowing it and failing at save. (#717)
+- Effects: the phone's "New HTML effect" chooser keeps the keyboard inside it and closes with Escape. (#717)
+- Stack builder: the stage removes a picked layer only with Ctrl+Delete, so one key cannot throw a layer away. (#717)
+- The effect editor's unsaved-changes prompt asks the same question as the stack and pattern editors. (#717)
+- Scenes: the group and device handles are drag handles with the grab cursor and no press look, so a click no longer reads as a broken key. (#717)
+- Stack builder: the library search keeps a visible "Search effects" or "Search masks" caption while you type. (#717)
 - Effects: an effect file that is not plain text now says so in plain words and how to fix it, instead of naming its encoding. (#730)
 
 - Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)
