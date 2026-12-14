@@ -510,6 +510,30 @@ describe("the effect picker", () => {
     expect(within(html).getByText("HTML use unknown")).toBeTruthy();
   });
 
+  it("the hint follows the stacks answer while the row is pointed at", async () => {
+    patchSnap({ scenes: stacked() });
+    api.scenes.list.mockResolvedValue(stacked());
+    let answer: (value: unknown) => void = () => {};
+    api.stacks.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    render(<Harness groupId="g-one" />);
+    const html = await screen.findByRole("button", { name: /Sample/ });
+    fireEvent.pointerEnter(html);
+    const hint = () => document.querySelector("[data-testid='effect-picker'] > p:last-of-type")?.textContent ?? "";
+    expect(hint()).toBe("Checking HTML use");
+    // The stack the other group plays uses no HTML: the row opens, and the hint no longer says
+    // the use is being checked while the pointer is still on the row.
+    await act(async () =>
+      answer({ stacks: [{ id: "stack:Twice", name: "Twice", layers: 2, html_layers: 0, missing: [] }] }),
+    );
+    expect(html.getAttribute("aria-disabled")).toBeNull();
+    expect(hint()).not.toContain("Checking HTML use");
+  });
+
   it("a group already playing HTML may swap it in an over-limit scene: the count stays the same", async () => {
     // Three HTML groups, which is one over the limit. This group's own HTML is the slot it swaps,
     // so its count does not change: the picker leaves its rows open, and the daemon's refusal on

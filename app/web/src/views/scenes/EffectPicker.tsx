@@ -284,7 +284,9 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
    * A blocked row is pointed at or focused: the line under the list says why, in full. It holds
    * that row's own sentence, so a stack's counts every slot it takes and an unread one says so.
    */
-  const [asksWhy, setAsksWhy] = useState<string | null>(null);
+  // The row the owner points at or focuses while it is blocked. Its reason is worked out on every
+  // render, so the hint follows the stacks answer instead of keeping the words it had.
+  const [askedId, setAskedId] = useState<string | null>(null);
   /**
    * The keyboard previews on focus only when the owner asked for it (#723): Tabbing down the
    * list must never change the lights. A pointer still previews by hovering, which is what it
@@ -421,6 +423,18 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   }, [entries]);
   const shown = entries.find((e) => e.id === highlight);
 
+  /** Why a row cannot be chosen right now: the stacks answer is out, or the HTML limit. */
+  const whyBlocked = (id: string, waiting = waitsForStacks(id), slots = runtimesOf(id)): string =>
+    waiting
+      ? stacks.state === "failed"
+        ? "The HTML use could not be checked."
+        : "Checking HTML use"
+      : htmlLimitSentence(otherHtml + slots);
+  const asksWhy =
+    askedId !== null && askedId !== OFF && (waitsForStacks(askedId) || htmlBlocked(askedId))
+      ? whyBlocked(askedId)
+      : null;
+
   return (
     <div className={s.picker} role="group" aria-label="What this group plays" data-testid="effect-picker">
       {/* The keyboard's own preview, off until it is asked for: moving focus writes nothing. */}
@@ -453,13 +467,13 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                   className={s.pickRow}
                   aria-pressed={current === OFF}
                   onPointerEnter={() => {
-                    setAsksWhy(null);
+                    setAskedId(null);
                     onHighlight(OFF);
                   }}
                   onFocus={() => {
                     // Focus alone writes nothing: the lights change on a pointer, a choice, or
                     // the keyboard preview the owner turned on (#723).
-                    setAsksWhy(null);
+                    setAskedId(null);
                     if (follow) onHighlight(OFF);
                   }}
                   onClick={() => choose(OFF)}
@@ -488,11 +502,7 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                 const waiting = waitsForStacks(effect.id);
                 const blocked = waiting || htmlBlocked(effect.id);
                 /** The scene's count with this row chosen, or why it cannot be counted yet. */
-                const why = waiting
-                  ? stacks.state === "failed"
-                    ? "The HTML use could not be checked."
-                    : "Checking HTML use"
-                  : htmlLimitSentence(otherHtml + slots);
+                const why = whyBlocked(effect.id, waiting, slots);
                 const held = current === effect.id;
                 // A pattern says what it was built on and how it lands on this group; a canvas
                 // effect says neither.
@@ -508,16 +518,16 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                     aria-pressed={held}
                     aria-disabled={blocked || undefined}
                     onPointerEnter={() => {
-                      setAsksWhy(blocked ? why : null);
+                      setAskedId(blocked ? effect.id : null);
                       if (!blocked) onHighlight(effect.id);
                     }}
-                    onPointerLeave={() => blocked && setAsksWhy(null)}
+                    onPointerLeave={() => setAskedId((at) => (at === effect.id ? null : at))}
                     onFocus={() => {
-                      setAsksWhy(blocked ? why : null);
+                      setAskedId(blocked ? effect.id : null);
                       // A blocked row is not previewed, and no row is previewed on focus alone.
                       if (!blocked && follow) onHighlight(effect.id);
                     }}
-                    onBlur={() => blocked && setAsksWhy(null)}
+                    onBlur={() => setAskedId((at) => (at === effect.id ? null : at))}
                     onClick={() => !blocked && choose(effect.id)}
                   >
                     <span className={s.pickStrip} aria-hidden="true">
