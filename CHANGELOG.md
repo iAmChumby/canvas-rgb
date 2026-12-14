@@ -12,6 +12,19 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Effect code editor: Save keeps the values set in the Properties panel as the effect's starting values. (#720)
 - Effect code editor: Save now says it plays the effect on every group of the scene, and Save without playing writes the file and leaves the lights as they are. (#720)
 - Fans: a profile that fails to save now says so under the Save key, naming the profile, instead of looking saved. (#721)
+- Devices: the LED strip preview no longer runs into the LED count beside it on narrow rows. (#715)
+- Devices: the white balance key is called White balance, with a round colour dot and a chevron that says it opens a panel. (#715)
+- Devices: the white balance panel says that a track saves as it moves, and its key is called Close. (#715)
+- Devices: dragging a white balance track changes the lights as it moves, not only when it is released. (#715)
+- Devices: the white balance panel can put white on the lights while you compare, and takes it off when it closes. (#715)
+- Devices: a light row has one direction control, "Runs the other way", instead of a second one inside the LED diagram. (#715)
+- Devices: a light with one LED no longer shows LED-order and direction controls that do nothing. (#715)
+- Devices: the direction switch and the shape keys move as soon as they are pressed, and go back if the change fails. (#739)
+- Devices: renaming a light finishes when you click elsewhere, not only on Enter. (#715)
+- Devices: a device's detail line reads "DRAM · ENE" instead of adapter ids and an index. (#715)
+- Devices: a device that drops off says what to check, and its return is marked "Back just now". (#741)
+- Devices: "Why isn't my device here?" opens the checklist itself. (#748)
+- Devices: the setup flow's last key is called Close. (#733)
 
 ## [0.21.3] - 2026-12-13
 
