@@ -22,6 +22,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Scenes: Ctrl+Left and Ctrl+Right move a scene key, and the plain arrows move between keys. Each key shows a grip you can drag, and a key you press says it is working until the switch lands. (#723 #739 #742)
 - The category chips on the Effects page combine instead of replacing each other. (#746)
 - The New effect key shows a caret, so it reads as a menu. (#746)
+- The tray uses the same words as the editor: "Pause lights", "Resume lights", "Fan control". (#753)
+- Tray items that only open a page no longer end in an ellipsis. (#753)
 
 ### Fixed
 
@@ -78,6 +80,11 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - A search or filter that matches nothing now says what is on and offers one key to clear it, and the title keeps the library's count. (#747)
 - The effect count says "1 effect" instead of "1 effects". (#732)
 - Deleting an effect asks with its name and says that its file is removed for good. (#732)
+- The tray icon now shows whether your lights are on, paused, or not being driven at all, and a fan problem has its own warning shape instead of a recoloured stripe. (#753)
+- A greyed-out tray row or submenu now says why it cannot be used. (#753)
+- "Check for updates" now shows that it is checking, and whether you are up to date or the server could not be reached, in the menu and the tooltip. (#753)
+- The editor window now opens where you left it, at the size you left it, maximised if you maximised it, and comes back on screen if that monitor is gone. (#753)
+- Starting canvas-rgb as administrator now says to close it and open it normally, instead of explaining the permission model. (#753)
 
 ## [0.21.3] - 2026-12-13
 
