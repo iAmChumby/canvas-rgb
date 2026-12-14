@@ -496,6 +496,19 @@ describe("the stack builder", () => {
     });
   });
 
+  it("names what the Undo and Redo keys will do (#737)", async () => {
+    await openBuilder();
+    await waitFor(() => expect(layerNames()).toContain("Sparkles"));
+    const row = screen.getAllByText("Sparkles")[0]?.closest("li");
+    if (row) fireEvent.click(row);
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Opacity" }), { key: "ArrowLeft" });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo opacity of Sparkles" }));
+    expect(await screen.findByRole("button", { name: "Redo opacity of Sparkles" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Sparkles" }));
+    expect(await screen.findByRole("button", { name: "Undo delete Sparkles" })).toBeTruthy();
+  });
+
   it("tries the last preview once more after a transport error", async () => {
     await openBuilder();
     await waitFor(() => expect(layerNames()).toContain("Sparkles"));

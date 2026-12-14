@@ -33,6 +33,7 @@ export function StackStage({
   onUndo,
   onRedo,
   undoLabel,
+  redoLabel,
   onSelect,
   onAreaChange,
   onAreaChangeEnd,
@@ -74,6 +75,7 @@ export function StackStage({
   onUndo: () => void;
   onRedo: () => void;
   undoLabel?: string;
+  redoLabel?: string;
   onSelect: (id: string | null) => void;
   onAreaChange: (area: LayerArea, run: string, hold: boolean) => void;
   onAreaChangeEnd: () => void;
@@ -120,6 +122,7 @@ export function StackStage({
           onUndo={onUndo}
           onRedo={onRedo}
           undoLabel={undoLabel}
+          redoLabel={redoLabel}
           parts={parts}
           onParts={onParts}
           paused={paused}

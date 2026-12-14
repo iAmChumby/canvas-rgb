@@ -150,7 +150,7 @@ export function StackBuilder({
   const [session] = useState(() => ({ current: new StackSession(newEpoch()) }));
 
   const history = useStackHistory({ id: "stack:", layers: [] }, () => areaDraggingRef.current);
-  const { edit, setEdit, draft, setDraft, resetDraft, versionOf, historyMoves, steppedRef, undoNow, redoNow, canUndo, canRedo } =
+  const { edit, setEdit, draft, setDraft, resetDraft, versionOf, historyMoves, steppedRef, undoNow, redoNow, canUndo, canRedo, undoLabel, redoLabel } =
     history;
   const [draftRef] = useState(() => new DraftMirror(draft, versionOf));
 
@@ -476,7 +476,8 @@ export function StackBuilder({
                 canRedo={canRedo}
                 onUndo={undoChange}
                 onRedo={redoNow}
-                undoLabel={deletedLayer ? `Undo delete ${deletedLayer}` : undefined}
+                undoLabel={undoLabel ?? undefined}
+                redoLabel={redoLabel ?? undefined}
                 onSelect={pick}
                 onAreaChange={(area, run, hold) =>
                   pickedLayer && edits.patch(pickedLayer.id, { area }, run, hold)
@@ -507,6 +508,7 @@ export function StackBuilder({
                     }),
                     run,
                     hold,
+                    `change ${key} on ${draft.layers.find((layer) => layer.id === id)?.name ?? "the layer"}`,
                   )
                 }
                 onPropChangeEnd={() => setEdit((current) => endRun(current))}
@@ -589,9 +591,15 @@ export function StackBuilder({
                     onGripDown={dragSession.onGripDown}
                     onGripKey={dragSession.onGripKey}
                     onReorder={edits.reorder}
-                    onToggleVisible={(id) =>
-                      setDraft((current) => ({ ...current, layers: toggleLayer(current.layers, id) }))
-                    }
+                    onToggleVisible={(id) => {
+                      const layer = draft.layers.find((entry) => entry.id === id);
+                      setDraft(
+                        (current) => ({ ...current, layers: toggleLayer(current.layers, id) }),
+                        undefined,
+                        false,
+                        layer ? `${layer.visible ? "hide" : "show"} ${layer.name}` : undefined,
+                      );
+                    }}
                     onBeginRename={edits.beginRename}
                     onRenameText={(value) => {
                       edits.setRenameText(value);
@@ -650,6 +658,8 @@ export function StackBuilder({
                     ),
                   }),
                   `props:${id}:${key}`,
+                  false,
+                  `change ${key} on ${draft.layers.find((layer) => layer.id === id)?.name ?? "the layer"}`,
                 )
               }}
             />

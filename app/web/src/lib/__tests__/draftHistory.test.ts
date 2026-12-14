@@ -117,3 +117,32 @@ describe("the draft's history", () => {
     expect(canRedo(fresh)).toBe(false);
   });
 });
+
+describe("the steps' names (#737)", () => {
+  it("keeps one name per step and hands it to Undo", () => {
+    const history = record(historyOf(at(1)), at(2), { label: "delete Sparkles" });
+    expect(history.pastLabels).toEqual(["delete Sparkles"]);
+    expect(undo(history).futureLabels).toEqual(["delete Sparkles"]);
+  });
+
+  it("names the step a Redo puts back", () => {
+    const history = record(historyOf(at(1)), at(2), { label: "area change on Heat" });
+    const again = redo(undo(history));
+    expect(again.pastLabels).toEqual(["area change on Heat"]);
+    expect(again.futureLabels).toEqual([]);
+  });
+
+  it("keeps one name for a whole held run", () => {
+    let history = historyOf(at(0));
+    history = record(history, at(1), { run: "opacity:l1:1", hold: true, label: "opacity of Heat" });
+    history = record(history, at(2), { run: "opacity:l1:1", hold: true, label: "opacity of Heat" });
+    expect(history.pastLabels).toEqual(["opacity of Heat"]);
+    expect(undo(history).futureLabels).toEqual(["opacity of Heat"]);
+  });
+
+  it("drops the names with a reset", () => {
+    const history = reset(record(historyOf(at(1)), at(2), { label: "x" }), at(3));
+    expect(history.pastLabels).toEqual([]);
+    expect(history.futureLabels).toEqual([]);
+  });
+});

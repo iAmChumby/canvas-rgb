@@ -258,6 +258,40 @@ describe("deleting a layer offers Undo where it happened (#737)", () => {
   });
 });
 
+describe("a layer change names its undo step (#737)", () => {
+  it("names an area change, an opacity change and a delete", () => {
+    const heat = layer("l1", "Heat");
+    const draft = { id: "stack:Test", name: "Test", layers: [heat] } as never;
+    const setDraft = vi.fn((update: unknown, run?: string, hold?: boolean, label?: string) => {
+      void update;
+      void run;
+      void hold;
+      void label;
+      return 1;
+    });
+    const { result } = renderHook(() =>
+      useStackEdits({
+        draft,
+        picked: "l1",
+        canvas: null,
+        draftRef: new DraftMirror(draft),
+        mounted: { current: true },
+        historyMoves: { current: 0 },
+        setDraft: setDraft as never,
+        pick: vi.fn(),
+        setSheetOpen: vi.fn(),
+        setSchemas: vi.fn(),
+      }),
+    );
+    act(() => result.current.patch("l1", { area: { kind: "canvas" } }));
+    expect(setDraft.mock.calls.at(-1)![3]).toBe("area change on Heat");
+    act(() => result.current.patch("l1", { opacity: 40 }));
+    expect(setDraft.mock.calls.at(-1)![3]).toBe("opacity of Heat");
+    act(() => result.current.remove("l1"));
+    expect(setDraft.mock.calls.at(-1)![3]).toBe("delete Heat");
+  });
+});
+
 describe("the library search names its scope and carries its glyph (#746)", () => {
   it("says Search effects on Effects and Search masks on Masks, icon first", () => {
     const { container } = render(
