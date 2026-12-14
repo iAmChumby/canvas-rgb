@@ -15,6 +15,7 @@ import { Popover } from "@/components/Popover";
 import { Highlighted, matchEffect } from "@/components/Search";
 import { Thumb } from "@/components/Thumb";
 import { useFocusTrap } from "@/components/useFocusTrap";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { SkeletonLines } from "@/components/Skeleton";
 import { retryEffects, useSnap } from "@/lib/store";
 import { isHtmlEffect } from "@/views/effects/stackDraft";
@@ -22,6 +23,22 @@ import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import type { DragState } from "@/lib/dragSession";
 import { ErrorState } from "@/components/ErrorState";
+
+/**
+ * A label's access-key letter, underlined while Alt is held (#723, AK-25). The letter is the
+ * one the control's `accessKey` names; without Alt the label is plain.
+ */
+function Mnemonic({ text, letter }: { text: string; letter: string }) {
+  const at = text.toLowerCase().indexOf(letter.toLowerCase());
+  if (at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <u>{text[at]}</u>
+      {text.slice(at + 1)}
+    </>
+  );
+}
 
 export function NameStackDialog({
   nameDraft,
@@ -39,6 +56,8 @@ export function NameStackDialog({
   onCancel: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  // The access keys' letters show their underline only while Alt is held (#723).
+  const alt = useAltHeld();
   // A modal dialog owns the keyboard while it is open (#722): the name field takes it (the
   // hook leaves a child's own focus alone), Tab stays inside, Escape closes from any control,
   // not only the field, and closing gives the keyboard back to Save.
@@ -52,6 +71,7 @@ export function NameStackDialog({
         aria-modal="true"
         aria-label="Name the stack"
         tabIndex={-1}
+        data-alt={alt ? "true" : "false"}
       >
         <div className="rd-picker-head">
           <div>
@@ -81,11 +101,11 @@ export function NameStackDialog({
           <ErrorState compact id="stack-name-error" error={namingError} />
         )}
         <div className="rd-picker-foot">
-          <Button variant="primary" onClick={onEnter}>
-            Save
+          <Button variant="primary" accessKey="s" aria-keyshortcuts="Alt+S" onClick={onEnter}>
+            {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
           </Button>
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
+          <Button variant="ghost" accessKey="c" aria-keyshortcuts="Alt+C" onClick={onCancel}>
+            {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
           </Button>
         </div>
       </div>
