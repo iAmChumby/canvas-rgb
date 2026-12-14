@@ -16,7 +16,9 @@ import { ErrorState } from "@/components/ErrorState";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { notify } from "@/components/Notify";
+import { Plus, SquaresFour } from "@phosphor-icons/react";
+import { Button, WaitMark } from "@/components/Button";
+import { EmptyState } from "@/components/EmptyState";
 import { BLACK_HEX, hsvToHex } from "@/lib/color";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
@@ -42,12 +44,24 @@ export function PatternEditorPage() {
   const [pattern, setPattern] = useState<Pattern | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<Failure | null>(null);
+  /** No pattern is saved on this machine: a first screen, not a failure (#747). */
+  const [noneYet, setNoneYet] = useState(false);
+  /** Bumped by Try again: the read runs once more (#735). */
+  const [attempt, setAttempt] = useState(0);
   /**
    * The `rev` the last read or save left (#473). The editor keeps the document it opened, so the
    * page holds the revision the next save names: another window's save is then refused rather
    * than overwritten.
    */
   const rev = useRef<number | undefined>(undefined);
+
+  /** Try again after a failed open: the error goes, the wait comes back, and the read re-runs. */
+  const retry = useCallback(() => {
+    setError(null);
+    setNoneYet(false);
+    setPattern(null);
+    setAttempt((n) => n + 1);
+  }, []);
 
   // An entry the editor's guard made, or one the editor left, opens no editor: the guard's copy of
   // this page stays ahead of the history after a leave (a browser cannot delete it), and a Forward
@@ -70,6 +84,10 @@ export function PatternEditorPage() {
       try {
         const loaded = await openPattern(query);
         if (cancelled) return;
+        if (loaded === null) {
+          setNoneYet(true);
+          return;
+        }
         rev.current = loaded.rev;
         setPattern(loaded);
         if (query.get("note") === "1") setNote(NO_DEVICE);
@@ -80,12 +98,13 @@ export function PatternEditorPage() {
     return () => {
       cancelled = true;
     };
-    // Once, as the page opens: the router's identity is not a reason to read the entry again.
+    // Once per attempt: the router's identity is not a reason to read the entry again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
 
   // The save's promise goes to the editor, which shows a failure beside its Save key and keeps
-  // the strokes: the page never replaces the editor with an error line.
+  // the strokes: the page never replaces the editor with an error line. A failure is said once:
+  // the editor's own row carries the sentence, so no toast repeats it (#735).
   const save = useCallback(async (document: Pattern): Promise<void> => {
     try {
       const saved = await api.putPattern(document.id, document, rev.current);
@@ -104,15 +123,47 @@ export function PatternEditorPage() {
       rev.current = stale.current?.rev;
       if (stale.current) setPattern(stale.current);
       const message = stale.current ? CONFLICT_MESSAGE : removedMessage("pattern");
-      notify(message, "down");
-      // Thrown as well as said: a save that did not land must not clear the unsaved mark or let a
-      // leave carry on, and the editor's own row is where a failed save says why.
+      // Thrown, never also said in a toast: a save that did not land must not clear the unsaved
+      // mark or let a leave carry on, and the editor's own row is where a failed save says why.
       throw new ApiFailure(409, "stale", message);
     }
   }, []);
 
-  if (error !== null) return <ErrorState compact error={error} className={s.pageLine} />;
-  if (pattern === null) return <p className={s.pageLine}>Opening the pattern…</p>;
+  if (error !== null) {
+    return (
+      <ErrorState
+        className={s.pageBlock}
+        error={error}
+        onRetry={retry}
+      />
+    );
+  }
+  if (noneYet) {
+    return (
+      <EmptyState
+        icon={<SquaresFour size={24} weight="bold" />}
+        title="No patterns yet"
+        action={
+          <Button
+            variant="primary"
+            icon={<Plus size={14} weight="bold" aria-hidden="true" />}
+            onClick={() => router.push("/effects/")}
+          >
+            New pattern
+          </Button>
+        }
+      >
+        None are saved on this machine. Patterns are made in Effects: New effect, then Pattern.
+      </EmptyState>
+    );
+  }
+  if (pattern === null) {
+    return (
+      <p className={s.pageLine} aria-busy="true">
+        Opening the pattern… <WaitMark busy label="Opening the pattern" />
+      </p>
+    );
+  }
   return (
     <PatternEditor
       // A saved pattern and a rebuilt one are two editors, never one document drawn twice.
@@ -128,8 +179,8 @@ export function PatternEditorPage() {
   );
 }
 
-/** The pattern the query asks for: a saved one, the first saved one, or a device built in memory. */
-async function openPattern(query: URLSearchParams): Promise<Pattern> {
+/** The pattern the query asks for: a saved one, the first saved one (null when none is), or a device built in memory. */
+async function openPattern(query: URLSearchParams): Promise<Pattern | null> {
   const built = query.get("built");
   if (built !== null && built.length > 0) {
     return preview(built, Number(query.get("painted") ?? "0"), Number(query.get("frames") ?? "1"));
@@ -137,9 +188,8 @@ async function openPattern(query: URLSearchParams): Promise<Pattern> {
   const id = query.get("id");
   if (id !== null && id.length > 0) return api.pattern(id);
   const all = await api.patterns();
-  const first = all.patterns[0];
-  if (!first) throw new Error("there are no patterns yet");
-  return first;
+  // No saved pattern is an empty library, not a failure: the page names it and offers to start one.
+  return all.patterns[0] ?? null;
 }
 
 /** `ring:12`, `strip:300`, `grid:5x4`, `single:1`: a pattern on that device, all off, then painted. */
