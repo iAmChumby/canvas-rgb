@@ -131,8 +131,11 @@ describe("a file that did not load", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete file" }));
     // A failed file has no Undo, so the delete asks first and Keep it removes nothing.
     expect(screen.getByText("Delete neon-grid.html from the effects folder? This cannot be undone.")).toBeTruthy();
+    // The question takes focus on its safe answer, and Keep it hands focus back to Delete file.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep it" })));
     fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
     expect(remove).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete file" })));
     fireEvent.click(screen.getByRole("button", { name: "Delete file" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete neon-grid.html" }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith("html:neon-grid"));

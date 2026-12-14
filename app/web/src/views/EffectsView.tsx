@@ -635,6 +635,17 @@ export function EffectsView() {
 
   /** The failed file whose delete is being asked about. */
   const [confirmFailed, setConfirmFailed] = useState<string | null>(null);
+  /** Focus moves to the safe answer when the question opens, and back to Delete file when it is kept. */
+  const keepFailedRef = useRef<HTMLButtonElement>(null);
+  const keptFailed = useRef<string | null>(null);
+  useEffect(() => {
+    if (confirmFailed !== null) keepFailedRef.current?.focus();
+    else if (keptFailed.current !== null) {
+      const file = keptFailed.current;
+      keptFailed.current = null;
+      Array.from(document.querySelectorAll<HTMLElement>("[data-failed-delete]")).find((el) => el.dataset.failedDelete === file)?.focus();
+    }
+  }, [confirmFailed]);
 
   /** Removes a file that did not load, by the id its file name makes (#735). */
   const deleteFailedFile = async (file: string) => {
@@ -1779,7 +1790,10 @@ export function EffectsView() {
         <Popover
           anchor={failedRef}
           open={showFailed}
-          onClose={() => setShowFailed(false)}
+          onClose={() => {
+            setShowFailed(false);
+            setConfirmFailed(null);
+          }}
           label="The files that did not load"
         >
           <div className="stack" style={{ gap: 8 }}>
@@ -1804,6 +1818,7 @@ export function EffectsView() {
                       variant="ghost"
                       size="sm"
                       icon={<Trash size={14} />}
+                      data-failed-delete={f.file}
                       onClick={() => setConfirmFailed(f.file)}
                     >
                       Delete file
@@ -1825,7 +1840,15 @@ export function EffectsView() {
                       >
                         Delete {f.file}
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setConfirmFailed(null)}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        ref={keepFailedRef}
+                        onClick={() => {
+                          keptFailed.current = f.file;
+                          setConfirmFailed(null);
+                        }}
+                      >
                         Keep it
                       </Button>
                     </div>
