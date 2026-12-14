@@ -14,7 +14,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LoadFrame, ErrorPanel } from "@/components/Loading";
 import { ErrorState } from "@/components/ErrorState";
-import { Button } from "@/components/Button";
 import { Skeleton } from "@/components/Skeleton";
 import { Panel } from "@/components/Panel";
 import { Segmented } from "@/components/Segmented";
@@ -572,14 +571,6 @@ export function StackBuilder({
                     </span>
                   }
                 >
-                  {deletedLayer && canUndo && (
-                    <p className="eff-note rd-undo-note" role="status">
-                      Layer {deletedLayer} deleted ·{" "}
-                      <Button size="sm" variant="ghost" onClick={undoChange}>
-                        Undo
-                      </Button>
-                    </p>
-                  )}
                   <LayerList
                     layers={draft.layers}
                     picked={picked}
@@ -595,7 +586,6 @@ export function StackBuilder({
                     renameText={edits.renameText}
                     renameProblem={edits.renameProblem}
                     onPick={pick}
-                    onRemove={deleteLayer}
                     onGripDown={dragSession.onGripDown}
                     onGripKey={dragSession.onGripKey}
                     onReorder={edits.reorder}

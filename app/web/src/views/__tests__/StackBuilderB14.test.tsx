@@ -120,27 +120,30 @@ describe("the stack builder after the audit (B14)", () => {
     await waitFor(() => expect(layerRows()).toBe(before + 1));
   });
 
-  it("names the deleted layer in the Undo key and in the Layers note", async () => {
-    await openBuilder();
-    const before = layerRows();
-    const heat = screen.getByText("Heat").closest("li") as HTMLElement;
-    fireEvent.keyDown(heat, { key: "Delete" });
-    await waitFor(() => expect(layerRows()).toBe(before - 1));
-    expect(await screen.findByText(/Layer Heat deleted/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Undo delete Heat" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(layerRows()).toBe(before));
-    expect(screen.queryByText(/Layer Heat deleted/)).toBeNull();
-  });
-
-  it("names the layer deleted from the Inspector's trash key too", async () => {
+  it("names the deleted layer in the Undo key, and Ctrl+Z brings it back", async () => {
     await openBuilder();
     const before = layerRows();
     fireEvent.click(screen.getByText("Heat"));
     fireEvent.click(await screen.findByRole("button", { name: "Delete Heat" }));
     await waitFor(() => expect(layerRows()).toBe(before - 1));
-    expect(await screen.findByText(/Layer Heat deleted/)).toBeTruthy();
+    // The deletion is named where it happened (the toast) and on the stage's Undo key.
+    expect(await screen.findByText("Layer Heat deleted")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo delete Heat" })).toBeTruthy();
+    act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
+    await waitFor(() => expect(layerRows()).toBe(before));
+  });
+
+  it("names the layer deleted from the Inspector's trash key too, and its toast Undo puts it back", async () => {
+    await openBuilder();
+    const before = layerRows();
+    fireEvent.click(screen.getByText("Heat"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Heat" }));
+    await waitFor(() => expect(layerRows()).toBe(before - 1));
+    expect(await screen.findByText("Layer Heat deleted")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo delete Heat" })).toBeTruthy();
+    // The toast's Undo re-inserts the layer as a new step; the count comes back once.
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(layerRows()).toBe(before));
   });
 
   it("keeps one Save on the screen while a draft runs", async () => {
