@@ -21,6 +21,20 @@ export function useAccessKeys(
     const onKey = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key.length !== 1) return;
+      // A press typed into a field is the field's (#796): it inserts nothing and steals
+      // nothing, so the surface's keys wait until the keyboard is on a control. A range or
+      // button-like input holds no typed text, so its presses still count.
+      const pressed = event.target as HTMLElement | null;
+      const field = pressed?.closest?.("input, textarea, select, [contenteditable='true']");
+      if (
+        field &&
+        !(
+          field instanceof HTMLInputElement &&
+          ["button", "checkbox", "file", "radio", "range", "reset", "submit"].includes(field.type)
+        )
+      ) {
+        return;
+      }
       const root = rootRef.current;
       if (!root) return;
       const letter = event.key.toLowerCase();

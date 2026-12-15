@@ -1196,4 +1196,33 @@ describe("the header setup screens", () => {
     expect(document.activeElement).toBe(opener);
     opener.remove();
   });
+
+  // The foot keys under Alt (#796, AK-25): L is Later and S is Start on the introduction, the
+  // letters underline only while Alt is held, and a press typed into a field is the field's.
+  it("Alt+L is Later and Alt+S is Start, with their letters underlined while Alt is held", async () => {
+    const { onClose } = await show(notSetUp(), { intro: "full" });
+    const dialog = screen.getByRole("dialog", { name: "Light setup" });
+    expect(dialog.querySelectorAll("u")).toHaveLength(0);
+    fireEvent.keyDown(window, { key: "Alt" });
+    expect([...dialog.querySelectorAll("u")].map((letter) => letter.textContent)).toEqual(["L", "S"]);
+    fireEvent.keyUp(window, { key: "Alt" });
+    expect(dialog.querySelectorAll("u")).toHaveLength(0);
+
+    fireEvent.keyDown(window, { key: "l", altKey: true });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(api.chains.start).not.toHaveBeenCalled();
+    expect(api.chains.cancel).not.toHaveBeenCalled();
+  });
+
+  it("Alt+N is Next, but Alt+N inside the orange-lights field stays in the field", async () => {
+    await show();
+    const field = screen.getByRole("textbox", { name: "Orange lights" });
+    fireEvent.keyDown(field, { key: "n", altKey: true });
+    await flush();
+    expect(screen.getByText(ASK)).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "n", altKey: true });
+    await flush();
+    expect(screen.getByText(SLIDE_ONE)).toBeTruthy();
+  });
 });

@@ -15,6 +15,9 @@ import {
 } from "react";
 import { Check, X } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
+import { Mnemonic } from "@/components/Mnemonic";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { NumberField } from "@/components/NumberField";
 import { Segmented } from "@/components/Segmented";
 import { Select } from "@/components/Select";
@@ -125,6 +128,10 @@ export function StackAreaPicker({
   const modes = modeOf(layer.area) === "zone" ? [...MODES.slice(0, 2), ZONE_MODE, ...MODES.slice(2)] : MODES;
   const svgRef = useRef<SVGSVGElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  // The foot's keys under Alt (#796, AK-25): U uses this area, C cancels, underlined only while
+  // Alt is held. A press typed into a rectangle number field is the field's, never these keys.
+  const alt = useAltHeld();
+  useAccessKeys(dialogRef);
   const drag = useRef<DeskDrag | null>(null);
 
   // The dialog takes focus once, when it opens, and keeps the keyboard inside it: Tab wraps from
@@ -589,12 +596,14 @@ export function StackAreaPicker({
             variant="primary"
             icon={<Check size={15} />}
             disabled={!chosen || !areaIsOnCanvas(chosen, canvas)}
+            data-access-key="u"
+            aria-keyshortcuts="Alt+U"
             onClick={() => chosen && onUse(chosen)}
           >
-            Use this area
+            {alt ? <Mnemonic text="Use this area" letter="u" /> : "Use this area"}
           </Button>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
+          <Button variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onClose}>
+            {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
           </Button>
         </div>
       </div>

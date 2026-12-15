@@ -9,6 +9,9 @@ import { useRef } from "react";
 import { CaretLeft, CopySimple, FilePlus } from "@phosphor-icons/react";
 import { BusyIcon, Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { Mnemonic } from "@/components/Mnemonic";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { Panel } from "@/components/Panel";
 import { Thumb } from "@/components/Thumb";
 import { useFocusTrap } from "@/components/useFocusTrap";
@@ -39,8 +42,13 @@ export function NewEffectChooser({
   // it opens, Tab stays inside, Escape goes back, and it gives the keyboard back when it goes.
   const layer = useRef<HTMLDivElement>(null);
   useFocusTrap({ panelRef: layer, capture: false, enabled: narrow, onEscape: onCancel });
+  // The chooser's own keys under Alt (#796, AK-25): B starts blank, C cancels, underlined only
+  // while Alt is held. The copy rows carry no keys of their own, so no letter is spent twice.
+  const root = useRef<HTMLDivElement>(null);
+  const alt = useAltHeld();
+  useAccessKeys(root);
   const body = (
-    <div className="eff-choose" data-testid="new-effect">
+    <div className="eff-choose" data-testid="new-effect" ref={root}>
       <div className="eff-choose-head">
         {narrow ? (
           <IconButton label="Back to the effects" icon={<CaretLeft size={18} />} onClick={onCancel} />
@@ -48,8 +56,8 @@ export function NewEffectChooser({
         <h2 className="effect-title">New HTML effect</h2>
         {!narrow && (
           <span className="eff-choose-cancel">
-            <Button size="sm" variant="ghost" onClick={onCancel}>
-              Cancel
+            <Button size="sm" variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onCancel}>
+              {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
             </Button>
           </span>
         )}
@@ -96,8 +104,16 @@ export function NewEffectChooser({
         <p className="dim eff-choose-sub">
           The minimal file from the docs: a canvas, a colour and a draw loop that moves.
         </p>
-        <Button variant="primary" size="sm" icon={<FilePlus size={15} />} disabled={busy !== null} onClick={onBlank}>
-          Blank effect
+        <Button
+          variant="primary"
+          size="sm"
+          icon={<FilePlus size={15} />}
+          disabled={busy !== null}
+          data-access-key="b"
+          aria-keyshortcuts="Alt+B"
+          onClick={onBlank}
+        >
+          {alt ? <Mnemonic text="Blank effect" letter="b" /> : "Blank effect"}
         </Button>
       </Panel>
     </div>
