@@ -90,6 +90,16 @@ describe("the Updates card", () => {
     const skip = screen.getByRole("button", { name: "Skip this version" }) as HTMLButtonElement;
     expect(skip.disabled).toBe(true);
     expect(screen.getByText("Skip is off while the update runs.")).toBeTruthy();
+    expect(screen.getByText("Skip is off while the update runs.").style.visibility).toBe("");
+  });
+
+  it("keeps the Skip note's line when it does not apply, so a starting download moves nothing", () => {
+    host();
+    patchSnap({ update: state({ phase: { kind: "available" }, available: offered }) });
+    render(<UpdatesView />);
+    const note = screen.getByText("Skip is off while the update runs.", { ignore: false });
+    expect(note.style.visibility).toBe("hidden");
+    expect(note.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("says a snoozed offer is snoozed", () => {

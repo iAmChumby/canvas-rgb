@@ -320,8 +320,16 @@ export function UpdatesView() {
                 )}
                 {/* Why the Skip key is off, beside it: a disabled key with no reason is the
                     finding (settings-help-A/F14). "Tray app only" below covers the other case. */}
-                {!isSkipped(u) && busy && acts && (
-                  <span className="mute upd-note">Skip is off while the update runs.</span>
+                {/* Always laid out, shown only while it applies: on a phone the note wraps under
+                    the key, and appearing would push everything below it down a line. */}
+                {!isSkipped(u) && (
+                  <span
+                    className="mute upd-note"
+                    style={busy && acts ? undefined : { visibility: "hidden" }}
+                    aria-hidden={busy && acts ? undefined : true}
+                  >
+                    Skip is off while the update runs.
+                  </span>
                 )}
                 {isSkipped(u) && <span className="mute upd-note">{avail.version} is skipped. Update now still works.</span>}
                 {u.phase.kind === "install_failed" && (
