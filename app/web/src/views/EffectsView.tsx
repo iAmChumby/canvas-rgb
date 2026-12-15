@@ -19,6 +19,7 @@ import {
   Waveform,
   X,
 } from "@phosphor-icons/react";
+import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button, ButtonLink, FileButton, IconButton, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Thumb } from "@/components/Thumb";
@@ -1943,19 +1944,21 @@ export function EffectsView() {
           {replaceWith ? (
             <>
               <span>Replace {replaceWith.fileName}?</span>
-              <div className="row-wrap">
+              <AccessKeyRow className="row-wrap">
                 <Button
                   variant="primary"
                   size="sm"
                   busy={importing}
+                  data-access-key="r"
+                  aria-keyshortcuts="Alt+R"
                   onClick={() => void sendImport(new File([replaceWith.html], replaceWith.fileName), true)}
                 >
-                  Replace
+                  <KeyLabel text="Replace" letter="r" />
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setReplaceWith(null)}>
-                  Cancel
+                <Button variant="ghost" size="sm" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setReplaceWith(null)}>
+                  <KeyLabel text="Cancel" letter="c" />
                 </Button>
-              </div>
+              </AccessKeyRow>
             </>
           ) : (
             <ErrorState compact error={importError} />

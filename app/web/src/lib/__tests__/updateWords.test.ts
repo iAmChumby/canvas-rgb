@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { downloadingLabel, installFailedSentence, slotFill, stateLine } from "@/lib/updateWords";
+import { downloadingLabel, installFailedSentence, slotFill, stateLine, uacLine } from "@/lib/updateWords";
 import type { UpdateState } from "@/proto/UpdateState";
 
 function state(over: Partial<UpdateState>): UpdateState {
@@ -96,6 +96,15 @@ describe("a snoozed update", () => {
   it("says it is snoozed, and for how long, instead of reading as plainly available", () => {
     const u = state({ phase: { kind: "available" }, available: offered, snoozed: true });
     expect(stateLine(u)).toBe("0.3.0 is available. Snoozed until the next check, within a day.");
+  });
+});
+
+describe("the Windows permission sentence", () => {
+  it("is said once: the state line does not repeat what the paragraph under it says", () => {
+    const line = stateLine(state({ phase: { kind: "waiting_for_uac" }, available: offered }));
+    expect(line).toBe("Waiting for your permission.");
+    expect(uacLine("0.3.0")).toContain("Windows will ask for permission to install 0.3.0.");
+    expect(line).not.toContain("Windows will ask");
   });
 });
 

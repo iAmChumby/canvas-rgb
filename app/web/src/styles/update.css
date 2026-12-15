@@ -39,7 +39,9 @@
    app.css zeroes the duration; the 16 px period makes the still frame the same as the moving
    one). */
 .upd-slot-fill[data-unknown="true"] {
-  background: repeating-linear-gradient(90deg, var(--live-soft) 0 8px, transparent 8px 16px);
+  /* Solid live stripes on the soft fill: the soft tint alone is about 15/255 off the light
+     track and reads as an empty slot. */
+  background: repeating-linear-gradient(90deg, var(--live) 0 4px, var(--live-soft) 4px 16px);
   transform: none;
   animation: upd-slot-wait 800ms linear infinite;
 }
@@ -92,6 +94,14 @@
 
 .upd-note {
   font-size: var(--t14);
+}
+
+/* The Skip note takes a line of its own, at every width: its space is kept while it is hidden,
+   and on the keys' line that space would push the next key ("Open logs folder") onto a row of
+   its own. */
+.upd-note-line {
+  flex-basis: 100%;
+  order: 1;
 }
 
 /* The Settings status row: the dot and its words on the left, Undo or What's new on the right.
