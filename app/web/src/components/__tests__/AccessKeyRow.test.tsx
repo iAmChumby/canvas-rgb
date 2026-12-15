@@ -43,4 +43,47 @@ describe("AccessKeyRow", () => {
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Name" }), { key: "r", altKey: true });
     expect(onReplace).not.toHaveBeenCalled();
   });
+  it("gives a shared letter to the newest surface only, so one press never acts twice", () => {
+    const older = vi.fn();
+    const newer = vi.fn();
+    const { rerender } = render(
+      <>
+        <AccessKeyRow>
+          <Button data-access-key="c" onClick={older}>
+            Cancel
+          </Button>
+        </AccessKeyRow>
+      </>,
+    );
+    rerender(
+      <>
+        <AccessKeyRow>
+          <Button data-access-key="c" onClick={older}>
+            Cancel
+          </Button>
+        </AccessKeyRow>
+        <AccessKeyRow>
+          <Button data-access-key="c" onClick={newer}>
+            Cancel
+          </Button>
+        </AccessKeyRow>
+      </>,
+    );
+    fireEvent.keyDown(window, { key: "c", altKey: true });
+    expect(newer).toHaveBeenCalledTimes(1);
+    expect(older).not.toHaveBeenCalled();
+    // When the newer surface goes, the letter is the older one's again.
+    rerender(
+      <>
+        <AccessKeyRow>
+          <Button data-access-key="c" onClick={older}>
+            Cancel
+          </Button>
+        </AccessKeyRow>
+      </>,
+    );
+    fireEvent.keyDown(window, { key: "c", altKey: true });
+    expect(older).toHaveBeenCalledTimes(1);
+    expect(newer).toHaveBeenCalledTimes(1);
+  });
 });

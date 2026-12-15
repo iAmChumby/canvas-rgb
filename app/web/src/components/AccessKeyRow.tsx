@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useRef, type CSSProperties, type ReactNode } from "react";
 import { Mnemonic } from "@/components/Mnemonic";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
@@ -10,11 +10,19 @@ import { useAltHeld } from "@/lib/useAltHeld";
  * its own (Replace / Cancel under the gallery or the builder). Its keys carry `data-access-key`
  * and show their letter with `KeyLabel`.
  */
-export function AccessKeyRow({ children, className }: { children: ReactNode; className?: string }) {
+export function AccessKeyRow({
+  children,
+  className,
+  style,
+}: {
+  children: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useAccessKeys(ref);
   return (
-    <div ref={ref} className={className}>
+    <div ref={ref} className={className} style={style}>
       {children}
     </div>
   );

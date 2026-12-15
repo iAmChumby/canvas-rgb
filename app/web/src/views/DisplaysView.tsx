@@ -4,6 +4,7 @@ import { StaleNotice } from "@/components/StaleNotice";
 
 import { Fragment, useMemo, useState } from "react";
 import { ArrowClockwise, FloppyDisk, Plugs, WarningOctagon } from "@phosphor-icons/react";
+import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button } from "@/components/Button";
 import { Checkbox } from "@/components/Checkbox";
 import { EmptyState } from "@/components/EmptyState";
@@ -357,14 +358,14 @@ function DisplayCard({
               if it has one? The head will show nothing until you set a source again.
             </span>
           )}
-          <div className="row-wrap" style={{ marginLeft: "auto" }}>
-            <Button size="sm" variant="danger" busy={doing === "stop"} onClick={() => void stop()}>
-              Stop and forget
+          <AccessKeyRow className="row-wrap" style={{ marginLeft: "auto" }}>
+            <Button size="sm" variant="danger" busy={doing === "stop"} data-access-key="s" aria-keyshortcuts="Alt+S" onClick={() => void stop()}>
+              <KeyLabel text="Stop and forget" letter="s" />
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmingStop(false)}>
-              Keep driving
+            <Button size="sm" variant="ghost" data-access-key="k" aria-keyshortcuts="Alt+K" onClick={() => setConfirmingStop(false)}>
+              <KeyLabel text="Keep driving" letter="k" />
             </Button>
-          </div>
+          </AccessKeyRow>
         </div>
       )}
       {/* The slot keeps the notice's height in every state (min-height in CSS), so the card does

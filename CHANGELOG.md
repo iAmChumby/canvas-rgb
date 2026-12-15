@@ -7,7 +7,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ## [Unreleased]
 
 ### Added
-- Alt+letter presses Delete and Cancel when deleting a fan profile, and Replace and Cancel when an imported effect or a saved stack would replace one. (#723)
+- Alt+letter presses the keys of every confirm prompt: deleting a fan profile, an effect, a pattern or a file that did not load, replacing an imported effect or a saved stack, removing a device, and stopping a display. (#723)
+- When two open prompts share a letter, Alt+letter presses only the newest one's key. (#723)
 - Dialogs underline a letter on their main keys while Alt is held, and Alt+letter presses that key: light setup, making a new effect, the area picker, a group's sheet and the setup checklist. (#796)
 
 - Updates: Cancel download stops a download in progress; the version stays on offer, and Update now starts it again from the beginning. (#752)

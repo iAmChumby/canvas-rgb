@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Plus, Trash } from "@phosphor-icons/react";
 import { api } from "@/lib/endpoints";
+import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button, IconButton } from "@/components/Button";
 import { notify } from "@/components/Notify";
 import { toastText } from "@/lib/errors";
@@ -241,19 +242,21 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
             Remove <span className="fig">{light.label}</span>? It leaves every group and the lights
             list.
           </span>
-          <div className={s.confirmActions}>
+          <AccessKeyRow className={s.confirmActions}>
             <Button
               size="sm"
               variant="danger"
               busy={removing === light.light.id}
+              data-access-key="r"
+              aria-keyshortcuts="Alt+R"
               onClick={() => void removeLight(light)}
             >
-              Remove
+              <KeyLabel text="Remove" letter="r" />
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-              Cancel
+            <Button size="sm" variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setConfirming(null)}>
+              <KeyLabel text="Cancel" letter="c" />
             </Button>
-          </div>
+          </AccessKeyRow>
         </div>
       )}
     </li>
