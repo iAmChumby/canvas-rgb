@@ -83,6 +83,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Updates: the page title says what is really happening (checking, a failed check, a failed download check, a failed install) instead of "Up to date". (#752)
+- Updates: the progress bar no longer reads full while the download is checked, Windows is waiting, or the install runs, and an unknown size shows a moving bar. (#752)
+- Updates: the Update key shows it is busy while an update runs. (#739)
+- Updates: a snoozed update says it is snoozed, on the Updates page and in Settings. (#752)
+- Updates: a failed check or a failed download check says the cause and the next step, and the key says Try again. (#752)
+- Updates: a greyed-out Skip says why beside it. (#738)
+- Updates: the download key no longer prints a percentage that can disagree with the bar under it. (#752)
+- Updates: the Windows permission sentence is said once. (#752)
 - Scenes: the effect picker counts a stack's HTML layers (also when the scene names the stack by its name, in any capitals) and refuses it when the scene has no HTML runtimes left, instead of allowing it and failing at save; while the stacks cannot be read, HTML choices wait or say the HTML use is unknown instead of guessing. (#717)
 - Effects: the phone's "New HTML effect" chooser keeps the keyboard inside it and closes with Escape. (#717)
 - Stack builder: the stage removes a picked layer only with Ctrl+Delete, so one key cannot throw a layer away. (#717)
