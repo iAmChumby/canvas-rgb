@@ -25,6 +25,7 @@ import { sendUpdate } from "@/lib/updateActions";
 import {
   KEY_LABELS,
   LONGEST_STATE,
+  cardTitle,
   downloadingLabel,
   fmtChecked,
   isInstalling,
@@ -51,7 +52,7 @@ export function stoppedLine(version: string): string {
   return `Download stopped. ${version} is still on offer; Update now starts it again from the beginning.`;
 }
 
-/** The Update now key, and the 4 px slot under it that fills from real bytes. No spinner. */
+/** The Update now key, the 4 px slot under it that fills from real bytes, and the Button's own busy state while the tray works. */
 function UpdateKey({
   u,
   installRef,
@@ -77,8 +78,8 @@ function UpdateKey({
           <Button
             ref={installRef}
             variant="primary"
-            aria-busy={busy || undefined}
-            disabled={busy || !acts}
+            busy={busy}
+            disabled={!acts}
             onClick={() => {
               setErr(null);
               onInstall();
@@ -317,6 +318,11 @@ export function UpdatesView() {
                     Skip this version
                   </Button>
                 )}
+                {/* Why the Skip key is off, beside it: a disabled key with no reason is the
+                    finding (settings-help-A/F14). "Tray app only" below covers the other case. */}
+                {!isSkipped(u) && busy && acts && (
+                  <span className="mute upd-note">Skip is off while the update runs.</span>
+                )}
                 {isSkipped(u) && <span className="mute upd-note">{avail.version} is skipped. Update now still works.</span>}
                 {u.phase.kind === "install_failed" && (
                   <Button
@@ -338,7 +344,7 @@ export function UpdatesView() {
               {err && <ErrorState compact error={err} />}
             </Panel>
           ) : (
-            <Panel title="Up to date">
+            <Panel title={cardTitle(u)}>
               <StateLine u={u} stopped={null} />
               <div className="row-wrap upd-more">
                 <Button
@@ -349,7 +355,7 @@ export function UpdatesView() {
                     void sendUpdate(updateCheckNow).then(setErr);
                   }}
                 >
-                  Check now
+                  {u.phase.kind === "check_failed" ? "Try again" : "Check now"}
                 </Button>
                 <span className="mute upd-note">
                   {acts ? `Last checked ${fmtChecked(u.last_check)}` : "Tray app only"}
