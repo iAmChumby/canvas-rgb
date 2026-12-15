@@ -7,6 +7,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ## [Unreleased]
 
 ### Added
+- Dialogs underline a letter on their main keys while Alt is held, and Alt+letter presses that key: light setup, making a new effect, the area picker, a group's sheet and the setup checklist. (#796)
 
 - Updates: Cancel download stops a download in progress; the version stays on offer, and Update now starts it again from the beginning. (#752)
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
@@ -83,6 +84,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Alt+letter typed inside a text field stays in the field instead of pressing a dialog's key. (#796)
 - Scenes: the effect picker counts a stack's HTML layers (also when the scene names the stack by its name, in any capitals) and refuses it when the scene has no HTML runtimes left, instead of allowing it and failing at save; while the stacks cannot be read, HTML choices wait or say the HTML use is unknown instead of guessing. (#717)
 - Effects: the phone's "New HTML effect" chooser keeps the keyboard inside it and closes with Escape. (#717)
 - Stack builder: the stage removes a picked layer only with Ctrl+Delete, so one key cannot throw a layer away. (#717)
