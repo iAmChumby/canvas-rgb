@@ -2098,3 +2098,7 @@ non-main thread is logged by `exit_log.rs` (`OtherThread`) and the daemon carrie
 frozen render thread that keeps sending heartbeats looks healthy. Neither produces an unclean
 verdict, so neither turns safe start on. Both are UNKNOWN by construction, not a pass: a test
 that needs them must make the daemon's own threads report the fault.
+
+### `cause:dialog-focus`: a dialog, sheet or menu that never takes the keyboard
+
+A surface opened from the keyboard left focus on the page behind it, let Tab walk into covered controls, ignored Escape or dropped focus on the page body when it closed (#722: shell menus, the phone fan sheet, chain setup, the stack name prompt, the phone code layer, the setup checklist; six findings, one shape). **Class fix:** done (#764). `app/web/src/components/useFocusTrap.ts` is the one implementation every modal surface uses: focus in on open, Tab kept inside, Escape closes, focus returned to the opener when it is still on the page. Only one open trap acts on a key: the newest capture trap if any (the command palette), otherwise the newest bubble trap, so a menu opened inside a sheet owns the next Escape. An inner control that uses Escape itself (the colour picker's back-out, the fan reason box) marks the key used so the trap around it does not also close. Left: `NewEffectChooser`'s narrow layer and `StackAreaPicker` keep their own traps outside the shared hook.

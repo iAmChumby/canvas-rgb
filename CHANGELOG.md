@@ -6,11 +6,13 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-14
+
 ### Added
+
 - Alt+letter presses the keys of every confirm prompt: deleting a fan profile, an effect, a pattern or a file that did not load, replacing an imported effect or a saved stack, removing a device, and stopping a display. (#723)
 - When two open prompts share a letter, Alt+letter presses only the newest one's key. (#723)
 - Dialogs underline a letter on their main keys while Alt is held, and Alt+letter presses that key: light setup, making a new effect, the area picker, a group's sheet and the setup checklist. (#796)
-
 - Updates: Cancel download stops a download in progress; the version stays on offer, and Update now starts it again from the beginning. (#752)
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
 - The code editor now keeps what you type and offers it back after the app closes or crashes. (#740)
@@ -22,13 +24,13 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The setup checklist's lights row offers Check again while SignalRGB holds the lights, and ticks when the re-read clears it. (#717)
 
 ### Changed
+
 - A device inside a group moves with Ctrl+Arrow on its grip too; a bare arrow moves nothing. (#723)
 - Ctrl+Arrow moves a scene group, an effect layer or a pattern frame; a bare arrow no longer moves anything. Layer rows and the frame strip take one Tab stop, and the arrow keys move between them. (#723)
 - One Tab stop for the stack builder's library, the Fans table rows and the peripheral keys: the arrow keys move inside each, and looking around changes nothing. (#723)
 - Making a group is now one page: pick devices (several at once), the name comes prefilled, the effect playing now is preselected, and nothing is created until Create group; Cancel leaves the scene untouched. (#751)
 - Adding devices to a group now picks several at once with a count, then one "Add N devices" key; unassigned devices are listed first. (#751)
 - The "+" key in the scene strip now makes a new empty scene, as its name says; duplicating the playing scene is still in the scene menu. (#751)
-
 - The pattern editor's exit key says Close, the same word the effect editor uses. (#731)
 - The Next key in the scene group sheet sits at the sheet's right edge. (#749)
 - A stack is explained where it first appears: a set of effect layers that play together. (#731)
@@ -86,6 +88,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+
 - Updates: the moving bar is visible in the light theme. (#752)
 - Updates: the note beside a greyed-out Skip keeps a line of its own, so it never pushes another key onto a new row. (#738)
 - Alt+letter typed inside a text field stays in the field instead of pressing a dialog's key. (#796)
@@ -112,7 +115,6 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - The setup checklist now says whether to quit SignalRGB's app, stop its service, or both. (#717)
 - Number fields now say the valid range when a typed number is outside it. (#717)
 - Effects: an effect file that is not plain text now says so in plain words and how to fix it, instead of naming its encoding. (#730)
-
 - Displays: when saving or stopping a display fails, the message says in plain words that Windows would not let canvas-rgb write its settings, and what to press next, instead of a raw system error. (#730)
 - Effects: when an effect's file cannot be read, the message says why (another program may be using it, or the app may not be allowed to open it) and what to do. (#730)
 - A scene row's key is named by its group first ("Gaming, edit group"), so voice control can say what is on the row. (#729)
@@ -860,7 +862,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.3...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.3...v0.22.0
 [0.21.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.0...v0.21.1
