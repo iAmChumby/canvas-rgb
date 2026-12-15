@@ -237,7 +237,9 @@ describe("the stack builder", () => {
 
       // The write fails: nothing was deleted, the other stack is untouched, and the error shows.
       putSpy.mockRejectedValueOnce(new ApiFailure(500, "internal", "the store is read-only"));
-      fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+      // Alt+R presses Replace, as a click does (#723, AK-25).
+      expect(screen.getByRole("button", { name: "Replace" }).getAttribute("aria-keyshortcuts")).toBe("Alt+R");
+      fireEvent.keyDown(window, { key: "r", altKey: true });
       await waitFor(() => expect(screen.getByText(/could not write its saved stacks/)).toBeTruthy());
       // The daemon's own sentence (with the store's file name) stays behind Copy error.
       expect(screen.queryByText(/read-only/)).toBeNull();

@@ -4,6 +4,7 @@
 // draft's own note and the taken-name prompt.
 
 import { Warning } from "@phosphor-icons/react";
+import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button } from "@/components/Button";
 
 export function BuilderNotices({
@@ -34,14 +35,14 @@ export function BuilderNotices({
             already exists. Replace it with this stack? Its layers are overwritten; its presets and favourite stay. If
             it is running, the lights change to this stack.
           </span>
-          <div className="row-wrap">
-            <Button size="sm" variant="danger" busy={saving} onClick={onReplace}>
-              Replace
+          <AccessKeyRow className="row-wrap">
+            <Button size="sm" variant="danger" busy={saving} data-access-key="r" aria-keyshortcuts="Alt+R" onClick={onReplace}>
+              <KeyLabel text="Replace" letter="r" />
             </Button>
-            <Button size="sm" variant="ghost" onClick={onCancelClash}>
-              Cancel
+            <Button size="sm" variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onCancelClash}>
+              <KeyLabel text="Cancel" letter="c" />
             </Button>
-          </div>
+          </AccessKeyRow>
         </div>
       )}
     </>

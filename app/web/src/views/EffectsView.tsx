@@ -19,6 +19,7 @@ import {
   Waveform,
   X,
 } from "@phosphor-icons/react";
+import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button, ButtonLink, FileButton, IconButton, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Thumb } from "@/components/Thumb";
@@ -1342,19 +1343,21 @@ export function EffectsView() {
                   <>
                     {/* The daemon's own sentence: it names the scenes that play it. */}
                     <ErrorState compact error={patternRefusal.error} />
-                    <div className="row-wrap">
+                    <AccessKeyRow className="row-wrap">
                       <Button
                         variant="danger"
                         size="sm"
                         busy={patternDeleting}
+                        data-access-key="d"
+                        aria-keyshortcuts="Alt+D"
                         onClick={() => void deletePattern(detail.schema.id, true)}
                       >
-                        Delete anyway
+                        <KeyLabel text="Delete anyway" letter="d" />
                       </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setPatternRefusal(null)}>
-                        Keep it
+                      <Button variant="ghost" size="sm" data-access-key="k" aria-keyshortcuts="Alt+K" onClick={() => setPatternRefusal(null)}>
+                        <KeyLabel text="Keep it" letter="k" />
                       </Button>
-                    </div>
+                    </AccessKeyRow>
                   </>
                 ) : (
                   <>
@@ -1396,28 +1399,33 @@ export function EffectsView() {
                           ? `Delete ${detail.schema.name}? It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
                           : `Delete ${detail.schema.name}? Its file is removed from the effects folder; the message after it offers Undo.`}
                       </span>
-                      <div className="row-wrap">
+                      <AccessKeyRow className="row-wrap">
                         <Button
                           variant="danger"
                           size="sm"
+                          data-access-key="d"
+                          aria-keyshortcuts="Alt+D"
                           onClick={() => void deleteEffect(selectedId)}
                         >
-                          {detail.user_presets.length > 0
-                            ? "Delete with presets"
-                            : `Delete ${detail.schema.name}`}
+                          <KeyLabel
+                            text={detail.user_presets.length > 0 ? "Delete with presets" : `Delete ${detail.schema.name}`}
+                            letter="d"
+                          />
                         </Button>
                         {detail.user_presets.length > 0 && (
                           <Button
                             size="sm"
+                            data-access-key="p"
+                            aria-keyshortcuts="Alt+P"
                             onClick={() => void deleteEffect(selectedId, true)}
                           >
-                            Keep presets
+                            <KeyLabel text="Keep presets" letter="p" />
                           </Button>
                         )}
-                        <Button variant="ghost" size="sm" onClick={() => setDeleting(null)}>
-                          Keep it
+                        <Button variant="ghost" size="sm" data-access-key="k" aria-keyshortcuts="Alt+K" onClick={() => setDeleting(null)}>
+                          <KeyLabel text="Keep it" letter="k" />
                         </Button>
-                      </div>
+                      </AccessKeyRow>
                     </>
                   ) : (
                     <>
@@ -1911,23 +1919,27 @@ export function EffectsView() {
                       <Button
                         variant="danger"
                         size="sm"
+                        data-access-key="d"
+                        aria-keyshortcuts="Alt+D"
                         onClick={() => {
                           setConfirmFailed(null);
                           void deleteFailedFile(f.file);
                         }}
                       >
-                        Delete {f.file}
+                        <KeyLabel text={`Delete ${f.file}`} letter="d" />
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
+                        data-access-key="k"
+                        aria-keyshortcuts="Alt+K"
                         ref={keepFailedRef}
                         onClick={() => {
                           keptFailed.current = f.file;
                           setConfirmFailed(null);
                         }}
                       >
-                        Keep it
+                        <KeyLabel text="Keep it" letter="k" />
                       </Button>
                     </div>
                   </div>
@@ -1943,19 +1955,21 @@ export function EffectsView() {
           {replaceWith ? (
             <>
               <span>Replace {replaceWith.fileName}?</span>
-              <div className="row-wrap">
+              <AccessKeyRow className="row-wrap">
                 <Button
                   variant="primary"
                   size="sm"
                   busy={importing}
+                  data-access-key="r"
+                  aria-keyshortcuts="Alt+R"
                   onClick={() => void sendImport(new File([replaceWith.html], replaceWith.fileName), true)}
                 >
-                  Replace
+                  <KeyLabel text="Replace" letter="r" />
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setReplaceWith(null)}>
-                  Cancel
+                <Button variant="ghost" size="sm" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setReplaceWith(null)}>
+                  <KeyLabel text="Cancel" letter="c" />
                 </Button>
-              </div>
+              </AccessKeyRow>
             </>
           ) : (
             <ErrorState compact error={importError} />

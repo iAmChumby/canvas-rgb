@@ -7,6 +7,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ## [Unreleased]
 
 ### Added
+- Alt+letter presses the keys of every confirm prompt: deleting a fan profile, an effect, a pattern or a file that did not load, replacing an imported effect or a saved stack, removing a device, and stopping a display. (#723)
+- When two open prompts share a letter, Alt+letter presses only the newest one's key. (#723)
 - Dialogs underline a letter on their main keys while Alt is held, and Alt+letter presses that key: light setup, making a new effect, the area picker, a group's sheet and the setup checklist. (#796)
 
 - Updates: Cancel download stops a download in progress; the version stays on offer, and Update now starts it again from the beginning. (#752)
@@ -84,6 +86,8 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Updates: the moving bar is visible in the light theme. (#752)
+- Updates: the note beside a greyed-out Skip keeps a line of its own, so it never pushes another key onto a new row. (#738)
 - Alt+letter typed inside a text field stays in the field instead of pressing a dialog's key. (#796)
 - Updates: the page title says what is really happening (checking, a failed check, a failed download check, a failed install) instead of "Up to date". (#752)
 - Updates: the progress bar no longer reads full while the download is checked, Windows is waiting, or the install runs, and an unknown size shows a moving bar. (#752)

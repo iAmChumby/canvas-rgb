@@ -3,6 +3,7 @@
 import { storeLocal } from "@/lib/storage";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { KeyLabel } from "@/components/AccessKeyRow";
 import { Button, ButtonLink, IconButton, WaitMark } from "@/components/Button";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { Checkbox } from "@/components/Checkbox";
@@ -915,6 +916,8 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                 <Button
                   size="sm"
                   variant="danger"
+                  data-access-key="d"
+                  aria-keyshortcuts="Alt+D"
                   onClick={() =>
                     void run(async () => {
                       await api.deleteFanProfile(confirming);
@@ -923,10 +926,10 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                     })
                   }
                 >
-                  Delete
+                  <KeyLabel text="Delete" letter="d" />
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-                  Cancel
+                <Button size="sm" variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setConfirming(null)}>
+                  <KeyLabel text="Cancel" letter="c" />
                 </Button>
               </div>
             </div>

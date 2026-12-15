@@ -324,7 +324,7 @@ export function UpdatesView() {
                     the key, and appearing would push everything below it down a line. */}
                 {!isSkipped(u) && (
                   <span
-                    className="mute upd-note"
+                    className="mute upd-note upd-note-line"
                     style={busy && acts ? undefined : { visibility: "hidden" }}
                     aria-hidden={busy && acts ? undefined : true}
                   >
