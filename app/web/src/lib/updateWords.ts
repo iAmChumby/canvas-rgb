@@ -18,9 +18,13 @@ export function isExperimentalVersion(version: string): boolean {
   return plus < 0 || dash < plus;
 }
 
-/** The one sentence the person reads before Windows asks for permission. */
+/**
+ * What happens while Windows installs: the consequence first (the lights pause, the fans hand
+ * back to the board), then the permission itself, then the choice. The state line names the wait
+ * and does not repeat the permission sentence (settings-help-B/F2: each fact once on the card).
+ */
 export function uacLine(version: string): string {
-  return `Windows will ask for permission to install ${version}. While it installs, canvas-rgb stops for a moment: the lights pause and the fans run on your motherboard's settings. Choosing No leaves everything as it is.`;
+  return `While it installs, canvas-rgb stops for a moment: the lights pause and the fans run on your motherboard's settings. Windows will ask for permission to install ${version}. Choosing No leaves everything as it is.`;
 }
 
 /** "09:14" for today, "Oct 28, 09:14" for another day. */
@@ -55,6 +59,9 @@ export function keyStep(u: UpdateState): number {
     case "installing":
       return 4;
     case "install_failed":
+    case "verify_failed":
+    case "check_failed":
+      // A failure retries: the key says Try again, the same as the failed install (F13).
       return 5;
     default:
       return 0;
@@ -63,18 +70,22 @@ export function keyStep(u: UpdateState): number {
 
 export const KEY_LABELS = [
   "Update now",
-  "Downloading 100%",
+  "Downloading",
   "Checking download",
   "Waiting for Windows",
   "Installing",
   "Try again",
 ];
 
-/** The text of the Downloading label: a percent when the length is known, megabytes when not. */
+/**
+ * The text of the Downloading label. The bar under the key carries the fraction, so the key
+ * does not print a second number that can disagree with it (settings-help-B/F1); only an
+ * unknown length, where the bar has no number at all, puts the megabytes here.
+ */
 export function downloadingLabel(u: UpdateState): string {
   const p = u.phase;
   if (p.kind !== "downloading") return KEY_LABELS[1] ?? "";
-  if (p.total && p.total > 0) return `Downloading ${Math.floor((p.downloaded / p.total) * 100)}%`;
+  if (p.total && p.total > 0) return "Downloading";
   return `Downloading ${mb(p.downloaded)} MB`;
 }
 
@@ -87,7 +98,9 @@ export function slotFill(u: UpdateState): number | null {
     case "verifying":
     case "waiting_for_uac":
     case "installing":
-      return 1;
+      // These steps have no measure of their own: the bar goes indeterminate instead of
+      // reading done while the tray is still working (settings-help-A/F9).
+      return null;
     default:
       return 0;
   }
@@ -137,33 +150,65 @@ export function stateLine(u: UpdateState): string {
     case "verifying":
       return "Checking the download against canvas-rgb's release key.";
     case "verify_failed":
-      return "The download failed its check and was deleted. Nothing was installed.";
+      return "The download failed its check and was deleted. Nothing was installed. Try again starts a new download.";
     case "waiting_for_uac":
-      return `Windows will ask for permission to install ${v}.`;
+      return "Waiting for your permission.";
     case "declined":
       return "Permission declined. Nothing was changed.";
     case "installing":
       return `Installing ${v}.`;
     case "check_failed":
       return p.reason === "offline"
-        ? "Could not check for updates: no connection."
+        ? "Could not check for updates: no connection. Check your connection, then try again."
         : p.reason === "rate_limited"
-          ? "Could not check for updates: GitHub rate limit."
-          : "Could not check for updates.";
+          ? "Could not check for updates: GitHub is limiting requests. Wait a few minutes, then try again."
+          : "Could not check for updates. Try again in a few minutes.";
     case "install_failed":
       return installFailedSentence(p.message, u.current_version, u.available?.version);
     case "up_to_date":
     case "idle":
     case "available":
     default:
+      if (u.available && u.snoozed)
+        return `${u.available.version} is available. Snoozed until the next check, within a day.`;
       if (u.available) return `${u.available.version} available.`;
       if (u.updated_to) return `Updated to ${u.updated_to.version}.`;
       return "Up to date.";
   }
 }
 
+/**
+ * The Updates card's title when no release is on offer. It names the real state, so a failed or
+ * running check never reads "Up to date" (settings-help-A/F7).
+ */
+export function cardTitle(u: UpdateState): string {
+  switch (u.phase.kind) {
+    case "checking":
+      return "Checking for updates";
+    case "check_failed":
+      return "Update check failed";
+    case "verify_failed":
+      return "Download check failed";
+    case "install_failed":
+      return "Install failed";
+    case "declined":
+      return "Install declined";
+    case "downloading":
+      return "Downloading";
+    case "verifying":
+      return "Checking the download";
+    case "waiting_for_uac":
+      return "Waiting for Windows";
+    case "installing":
+      return "Installing";
+    default:
+      return "Up to date";
+  }
+}
+
 /** The longest line the state can say; the state line reserves room for it, so nothing under it moves. */
-export const LONGEST_STATE = "The download failed its check and was deleted. Nothing was installed.";
+export const LONGEST_STATE =
+  "The download failed its check and was deleted. Nothing was installed. Try again starts a new download.";
 
 /** The tone of the dot beside the state line. */
 export function stateTone(u: UpdateState): DotTone {
@@ -222,6 +267,8 @@ export function settingsStatus(u: UpdateState): { tone: DotTone; text: string } 
       };
     default:
       if (u.available && isSkipped(u)) return { tone: "warn", text: `${u.available.version} skipped` };
+      if (u.available && u.snoozed)
+        return { tone: "mute", text: `${u.available.version} snoozed until the next check` };
       if (u.available) return { tone: "work", text: `${u.available.version} available` };
       return { tone: "ok", text: "Up to date" };
   }
