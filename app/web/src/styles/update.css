@@ -33,10 +33,24 @@
   transition: transform 260ms var(--ease);
 }
 
-/* The length is not known: the slot is lit end to end, and the megabytes say how far. */
+/* The length is not known (a download with no size, or a step with no measure of its own):
+   the slot shows an indeterminate band, never a full bar that reads done. The stripes are a
+   state mark, not decoration, and they stand still under reduced motion (the global block in
+   app.css zeroes the duration; the 16 px period makes the still frame the same as the moving
+   one). */
 .upd-slot-fill[data-unknown="true"] {
-  background: var(--live-soft);
+  background: repeating-linear-gradient(90deg, var(--live-soft) 0 8px, transparent 8px 16px);
   transform: none;
+  animation: upd-slot-wait 800ms linear infinite;
+}
+
+@keyframes upd-slot-wait {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 16px 0;
+  }
 }
 
 /* The state line keeps two lines of room, so a longer sentence does not move what is under it. */
@@ -305,13 +319,6 @@
   .notes-ref + .notes-ref {
     margin-left: var(--s1);
   }
-}
-
-/* The key while the update runs: fully lit and still, so the progress reads as the key's own
-   state, not as a dead control. */
-.btn[aria-busy="true"]:disabled {
-  opacity: 1;
-  cursor: default;
 }
 
 /* The ghost link starts at the row's left edge, so its words line up with the keys above it. */
