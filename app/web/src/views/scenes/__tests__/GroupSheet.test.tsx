@@ -658,3 +658,50 @@ describe("the band and the sheet's pane are two boxes (#469)", () => {
     expect(pane?.contains(picker)).toBe(true);
   });
 });
+
+// The sheet's own action keys under Alt (#796, AK-25): A is Add devices, S opens and then runs
+// Save as preset, C cancels the naming, the letters underline only while Alt is held, and a
+// press typed into the preset name field is the field's.
+describe("the group sheet's access keys", () => {
+  it("Alt+A, Alt+S and Alt+C run the same actions as their clicks, and underline while Alt is held", async () => {
+    api.createPreset.mockReset().mockResolvedValue(undefined);
+    open();
+    await screen.findByRole("slider", { name: "Speed" });
+    const sheet = screen.getByTestId("group-sheet");
+
+    fireEvent.keyDown(window, { key: "Alt" });
+    expect([...sheet.querySelectorAll("u")].map((letter) => letter.textContent)).toEqual(["S", "A"]);
+    fireEvent.keyUp(window, { key: "Alt" });
+    expect(sheet.querySelectorAll("u")).toHaveLength(0);
+
+    // Alt+A is Add devices: the sheet steps to the devices.
+    fireEvent.keyDown(window, { key: "a", altKey: true });
+    expect(sheet.getAttribute("data-step")).toBe("devices");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(sheet.getAttribute("data-step")).toBe("group");
+
+    // Alt+S opens the preset naming, as Save as preset's click does.
+    fireEvent.keyDown(window, { key: "s", altKey: true });
+    const field = await screen.findByRole("textbox", { name: "Preset name" });
+    fireEvent.change(field, { target: { value: "My dusk" } });
+
+    // Alt+S typed into the name field stays in the field: nothing is saved.
+    fireEvent.keyDown(field, { key: "s", altKey: true });
+    expect(api.createPreset).not.toHaveBeenCalled();
+
+    // Outside the field it is Save preset, the same action as its click.
+    fireEvent.keyDown(window, { key: "s", altKey: true });
+    await waitFor(() => expect(api.createPreset).toHaveBeenCalledTimes(1));
+    expect(api.createPreset).toHaveBeenCalledWith("aurora", {
+      name: "My dusk",
+      props: { speed: { type: "number", value: 8 } },
+    });
+
+    // Naming again and cancelling with Alt+C closes it without saving.
+    fireEvent.keyDown(window, { key: "s", altKey: true });
+    await screen.findByRole("textbox", { name: "Preset name" });
+    fireEvent.keyDown(window, { key: "c", altKey: true });
+    expect(screen.queryByRole("textbox", { name: "Preset name" })).toBeNull();
+    expect(api.createPreset).toHaveBeenCalledTimes(1);
+  });
+});

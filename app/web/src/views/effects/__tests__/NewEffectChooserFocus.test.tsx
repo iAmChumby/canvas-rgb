@@ -80,3 +80,48 @@ describe("the phone's new-effect chooser (#722)", () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 });
+
+// The chooser's own keys under Alt (#796, AK-25): B starts blank, C cancels, and the letters
+// underline only while Alt is held, on the wide window and in the phone dialog alike.
+describe("the new-effect chooser's access keys (#796)", () => {
+  function showSpies(narrow = false) {
+    const onBlank = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <NewEffectChooser
+        effects={EFFECTS}
+        busy={null}
+        error={null}
+        narrow={narrow}
+        onBlank={onBlank}
+        onCopy={() => {}}
+        onCancel={onCancel}
+      />,
+    );
+    return { onBlank, onCancel };
+  }
+
+  it("Alt+B starts blank and Alt+C cancels", () => {
+    const { onBlank, onCancel } = showSpies();
+    fireEvent.keyDown(window, { key: "b", altKey: true });
+    expect(onBlank).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: "c", altKey: true });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("underlines C and B only while Alt is held", () => {
+    showSpies();
+    const root = screen.getByTestId("new-effect");
+    expect(root.querySelectorAll("u")).toHaveLength(0);
+    fireEvent.keyDown(window, { key: "Alt" });
+    expect([...root.querySelectorAll("u")].map((letter) => letter.textContent)).toEqual(["C", "B"]);
+    fireEvent.keyUp(window, { key: "Alt" });
+    expect(root.querySelectorAll("u")).toHaveLength(0);
+  });
+
+  it("Alt+B starts blank in the phone dialog too", () => {
+    const { onBlank } = showSpies(true);
+    fireEvent.keyDown(window, { key: "b", altKey: true });
+    expect(onBlank).toHaveBeenCalledTimes(1);
+  });
+});

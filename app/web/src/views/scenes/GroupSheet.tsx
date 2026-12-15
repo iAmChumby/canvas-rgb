@@ -17,6 +17,9 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CaretRight, CircleDashed, CirclesThree, CopySimple, DotsThree, LineSegment, Moon, PencilSimple, Plus, Sparkle, Trash, X } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
+import { Mnemonic } from "@/components/Mnemonic";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { useMediaQuery } from "@/components/MediaQuery";
 import { NameField } from "@/components/NameField";
 import { Popover } from "@/components/Popover";
@@ -146,6 +149,11 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
   const [moveKind, setMoveKind] = useState<"move" | "copy">("move");
   const menuAnchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
+  // The sheet's action keys under Alt (#796, AK-25): A adds devices, S is Save as preset (and
+  // Save preset while naming), C cancels the naming, underlined only while Alt is held. Its
+  // menus keep no keys of their own, as a plain menu does not.
+  const alt = useAltHeld();
+  useAccessKeys(panel);
   /** A group can only go to another scene, and there must be one. */
   const canMove = use.scenes.length > 1;
 
@@ -519,6 +527,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
                     user={effect.user_presets}
                     values={values}
                     defs={effect.schema.properties}
+                    alt={alt}
                     onApply={(preset) =>
                       setProps(groupId, fillDefaults(effect.schema.properties, preset.props))
                     }
@@ -533,9 +542,11 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
                       size="sm"
                       data-testid="sheet-add-devices"
                       icon={<Plus size={14} />}
+                      data-access-key="a"
+                      aria-keyshortcuts="Alt+A"
                       onClick={() => setStep("devices")}
                     >
-                      Add devices
+                      {alt ? <Mnemonic text="Add devices" letter="a" /> : "Add devices"}
                     </Button>
                   </div>
                   <MemberList groupId={groupId} lights={lights} use={use} />
@@ -559,6 +570,7 @@ function Presets({
   user,
   values,
   defs,
+  alt,
   onApply,
   onSaved,
 }: {
@@ -567,6 +579,8 @@ function Presets({
   user: Preset[];
   values: Props;
   defs: PropertyDef[];
+  /** Alt is held: the naming keys draw their underlines (#796). */
+  alt: boolean;
   onApply: (preset: Preset) => void;
   onSaved: () => void;
 }) {
@@ -601,8 +615,8 @@ function Presets({
       <div className={s.sheetBlockHead}>
         <h3 className={s.sheetBlockTitle}>Presets</h3>
         {!naming && (
-          <Button size="sm" onClick={() => setNaming(true)}>
-            Save as preset
+          <Button size="sm" data-access-key="s" aria-keyshortcuts="Alt+S" onClick={() => setNaming(true)}>
+            {alt ? <Mnemonic text="Save as preset" letter="s" /> : "Save as preset"}
           </Button>
         )}
       </div>
@@ -629,18 +643,27 @@ function Presets({
               setError(null);
             }}
           />
-          <Button variant="primary" size="sm" busy={busy} onClick={() => void save()}>
-            Save preset
+          <Button
+            variant="primary"
+            size="sm"
+            busy={busy}
+            data-access-key="s"
+            aria-keyshortcuts="Alt+S"
+            onClick={() => void save()}
+          >
+            {alt ? <Mnemonic text="Save preset" letter="s" /> : "Save preset"}
           </Button>
           <Button
             variant="ghost"
             size="sm"
+            data-access-key="c"
+            aria-keyshortcuts="Alt+C"
             onClick={() => {
               setNaming(false);
               setError(null);
             }}
           >
-            Cancel
+            {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
           </Button>
         </div>
       )}

@@ -299,4 +299,36 @@ describe("the setup checklist", () => {
     mount();
     expect(panel()).not.toBeNull();
   });
+
+  // The checklist's two ways out under Alt (#796, AK-25): N is Not now, F is Finish setup, and
+  // the letters underline only while Alt is held.
+  it("Alt+N is Not now and Alt+F is Finish setup, letters underlined while Alt is held", async () => {
+    patchSnap({ status: status() });
+    mount();
+    const aside = panel()!;
+    expect(aside.querySelectorAll("u")).toHaveLength(0);
+    fireEvent.keyDown(window, { key: "Alt" });
+    expect([...aside.querySelectorAll("u")].map((letter) => letter.textContent)).toEqual(["N", "F"]);
+    fireEvent.keyUp(window, { key: "Alt" });
+    expect(aside.querySelectorAll("u")).toHaveLength(0);
+
+    fireEvent.keyDown(window, { key: "n", altKey: true });
+    expect(panel()).toBeNull();
+    expect(shouldOpen(status())).toBe(false);
+    expect(api.completeOnboarding).not.toHaveBeenCalled();
+  });
+
+  it("Alt+F finishes the setup, the same action as its click", async () => {
+    patchSnap({ status: status() });
+    mount();
+    // The test above put setup off for this launch: Help's way back opens it again.
+    await act(async () => {
+      offerSetupAgain();
+    });
+    expect(panel()).not.toBeNull();
+    fireEvent.keyDown(window, { key: "f", altKey: true });
+    await act(async () => {});
+    expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+    expect(panel()).toBeNull();
+  });
 });

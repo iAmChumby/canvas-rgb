@@ -7,6 +7,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 ## [Unreleased]
 
 ### Added
+- Dialogs underline a letter on their main keys while Alt is held, and Alt+letter presses that key: light setup, making a new effect, the area picker, a group's sheet and the setup checklist. (#796)
 
 - Updates: Cancel download stops a download in progress; the version stays on offer, and Update now starts it again from the beginning. (#752)
 - Lists take one Tab stop: the scene keys and the Effects gallery are crossed with the arrow keys, and looking around never changes anything. (#723)
@@ -83,6 +84,7 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 - Saving a fan profile now leaves a persistent "Saved" beside the profile keys until the next change, instead of only a three-second toast. (#736)
 
 ### Fixed
+- Alt+letter typed inside a text field stays in the field instead of pressing a dialog's key. (#796)
 - Updates: the page title says what is really happening (checking, a failed check, a failed download check, a failed install) instead of "Up to date". (#752)
 - Updates: the progress bar no longer reads full while the download is checked, Windows is waiting, or the install runs, and an unknown size shows a moving bar. (#752)
 - Updates: the Update key shows it is busy while an update runs. (#739)

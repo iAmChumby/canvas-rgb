@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { focusablesIn, useFocusTrap } from "@/components/useFocusTrap";
+import { useAccessKeys } from "@/lib/useAccessKeys";
 import { motionOffNow, readCssMs } from "@/lib/motion";
 
 /** The space between the control and the panel, in css pixels. */
@@ -239,6 +240,10 @@ export function Popover({
   // It listens in the bubble phase, as the popover always did: a control inside it that reads the
   // key first (the colour picker marks an Escape as a back-out, #719) still sees it.
   useFocusTrap({ panelRef, onEscape: onClose, enabled: open && !closing, capture: false });
+  // A popover that holds a dialog's action keys answers them like the dialog does (#796): a
+  // control inside carries its own `data-access-key`, and only this panel's keys answer while
+  // it is open. A plain menu carries none, so nothing answers there.
+  useAccessKeys(panelRef, { enabled: open && !closing });
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {

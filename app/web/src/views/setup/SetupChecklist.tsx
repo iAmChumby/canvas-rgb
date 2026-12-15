@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowsClockwise, Check, EyeSlash } from "@phosphor-icons/react";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { Button } from "@/components/Button";
+import { Mnemonic } from "@/components/Mnemonic";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { notify } from "@/components/Notify";
 import { Figure } from "@/components/Readout";
 import { api } from "@/lib/endpoints";
@@ -122,6 +125,12 @@ export function SetupChecklist({
   const rows = useSetupRows();
   const signalConflict = (status?.conflicts?.length ?? 0) > 0;
   const [busy, setBusy] = useState(false);
+  // The checklist's two ways out under Alt (#796, AK-25): N is Not now, F is Finish setup,
+  // underlined only while Alt is held. The checklist is the surface SetupLayout shows, beside
+  // the page or in its phone sheet, so its keys answer in either place.
+  const root = useRef<HTMLDivElement>(null);
+  const alt = useAltHeld();
+  useAccessKeys(root);
   const finished = setupFinished(rows);
   const title = finished ? "Set up." : welcomeBack(status, rows) ? "Welcome back" : "Setup checklist";
 
@@ -140,7 +149,7 @@ export function SetupChecklist({
   };
 
   return (
-    <div className={s.body}>
+    <div className={s.body} ref={root}>
       <div className={s.head}>
         <h2 className={s.title}>{title}</h2>
         <span className={s.count} data-testid="setup-count">
@@ -158,21 +167,25 @@ export function SetupChecklist({
         <Button
           size="sm"
           variant="ghost"
+          data-access-key="n"
+          aria-keyshortcuts="Alt+N"
           onClick={() => {
             putOffAllSetup();
             onLeave?.();
           }}
         >
-          Not now (returns next launch)
+          {alt ? <Mnemonic text="Not now (returns next launch)" letter="n" /> : "Not now (returns next launch)"}
         </Button>
         <Button
           size="sm"
           variant={finished ? "primary" : "default"}
           busy={busy}
           icon={finished ? <Check size={14} weight="bold" /> : <EyeSlash size={14} />}
+          data-access-key="f"
+          aria-keyshortcuts="Alt+F"
           onClick={() => void complete()}
         >
-          Finish setup
+          {alt ? <Mnemonic text="Finish setup" letter="f" /> : "Finish setup"}
         </Button>
       </div>
       <p className={s.keysNote}>Finish setup ends the checklist; Help and About opens it again.</p>

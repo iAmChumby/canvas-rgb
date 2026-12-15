@@ -18,6 +18,9 @@ import { useEffect, useRef, useState } from "react";
 import { CaretLeft, CaretRight, Check, CheckCircle } from "@phosphor-icons/react";
 
 import { Button } from "@/components/Button";
+import { Mnemonic } from "@/components/Mnemonic";
+import { useAccessKeys } from "@/lib/useAccessKeys";
+import { useAltHeld } from "@/lib/useAltHeld";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import type { ChainView } from "@/proto/ChainView";
 import { ConfirmStep } from "@/views/chain/ConfirmStep";
@@ -96,6 +99,11 @@ export function ChainSetup({
 }: ChainSetupProps) {
   const setup = useChainSetup(chain, intro);
   const root = useRef<HTMLDivElement>(null);
+  // The foot's keys under Alt (#796, AK-25): L is Later, B is Back, and the one primary key on
+  // screen carries its own letter (S Start and Save, N Next, T Try again, R Retry, C Close).
+  // The letters underline only while Alt is held, and only this flow's keys answer while open.
+  const alt = useAltHeld();
+  useAccessKeys(root);
   // The flow is the window's while it is open (#722): the keyboard goes in on open, Tab stays
   // inside, Escape leaves it, and closing it gives the keyboard back to the key that opened it.
   // Escape is the flow's own here, so the owners' listeners behind it never see it twice.
@@ -286,8 +294,8 @@ export function ChainSetup({
   /** The foot: Later and the primary key on the right. Back lives in the bar above (PW46). */
   const foot = (): { later: ReactNode; primary: ReactNode } => {
     const laterKey = (
-      <Button variant="ghost" onClick={later}>
-        Later
+      <Button variant="ghost" data-access-key="l" aria-keyshortcuts="Alt+L" onClick={later}>
+        {alt ? <Mnemonic text="Later" letter="l" /> : "Later"}
       </Button>
     );
     switch (setup.step) {
@@ -295,8 +303,8 @@ export function ChainSetup({
         return {
           later: laterKey,
           primary: (
-            <Button variant="primary" onClick={setup.start}>
-              Start
+            <Button variant="primary" data-access-key="s" aria-keyshortcuts="Alt+S" onClick={setup.start}>
+              {alt ? <Mnemonic text="Start" letter="s" /> : "Start"}
             </Button>
           ),
         };
@@ -308,8 +316,14 @@ export function ChainSetup({
         return {
           later: laterKey,
           primary: (
-            <Button variant="primary" icon={<CaretRight size={16} aria-hidden="true" />} onClick={setup.next}>
-              Next
+            <Button
+              variant="primary"
+              icon={<CaretRight size={16} aria-hidden="true" />}
+              data-access-key="n"
+              aria-keyshortcuts="Alt+N"
+              onClick={setup.next}
+            >
+              {alt ? <Mnemonic text="Next" letter="n" /> : "Next"}
             </Button>
           ),
         };
@@ -321,9 +335,11 @@ export function ChainSetup({
               variant="primary"
               icon={<Check size={16} aria-hidden="true" />}
               busy={finishing}
+              data-access-key="s"
+              aria-keyshortcuts="Alt+S"
               onClick={() => void finish()}
             >
-              Save
+              {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
             </Button>
           ),
         };
@@ -332,8 +348,8 @@ export function ChainSetup({
         return {
           later: laterKey,
           primary: (
-            <Button variant="primary" onClick={setup.tryAgain}>
-              Try again
+            <Button variant="primary" data-access-key="t" aria-keyshortcuts="Alt+T" onClick={setup.tryAgain}>
+              {alt ? <Mnemonic text="Try again" letter="t" /> : "Try again"}
             </Button>
           ),
         };
@@ -341,8 +357,8 @@ export function ChainSetup({
         return {
           later: null,
           primary: (
-            <Button variant="primary" onClick={onClose}>
-              Close
+            <Button variant="primary" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onClose}>
+              {alt ? <Mnemonic text="Close" letter="c" /> : "Close"}
             </Button>
           ),
         };
@@ -350,8 +366,14 @@ export function ChainSetup({
         return {
           later: laterKey,
           primary: (
-            <Button variant="primary" busy={retrying} onClick={() => void retry()}>
-              Retry
+            <Button
+              variant="primary"
+              busy={retrying}
+              data-access-key="r"
+              aria-keyshortcuts="Alt+R"
+              onClick={() => void retry()}
+            >
+              {alt ? <Mnemonic text="Retry" letter="r" /> : "Retry"}
             </Button>
           ),
         };
@@ -382,9 +404,11 @@ export function ChainSetup({
                 variant="ghost"
                 size="sm"
                 icon={<CaretLeft size={16} aria-hidden="true" />}
+                data-access-key="b"
+                aria-keyshortcuts="Alt+B"
                 onClick={back}
               >
-                Back
+                {alt ? <Mnemonic text="Back" letter="b" /> : "Back"}
               </Button>
             ) : null}
           </div>
