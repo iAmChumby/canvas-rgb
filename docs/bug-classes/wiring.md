@@ -158,8 +158,8 @@ anywhere.
   that takes it. `kind` was the only one parsed and never read. The editor's demo backend
   (`app/web/src/lib/demo.ts`) ignored it too, and now does what the daemon does. A `?device=` query for
   the readback was written and never wired to its route; nothing sent it, so it is gone.
-  `Settings.boot_color` is saved and never sent to the service that uses it:
-  [#847](https://github.com/iAmChumby/canvas-rgb/issues/847).
+  `Settings.boot_color` was saved and never sent to the service that uses it: fixed as the eighth
+  mechanism, below ([#847](https://github.com/iAmChumby/canvas-rgb/issues/847)).
 - **The rule:** a new patch handler takes its request apart by name, with no `..`.
 
 **An eighth mechanism, same cause: one choice stored in two places, written to only one.**
