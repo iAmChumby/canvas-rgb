@@ -19,15 +19,6 @@ const GAPS: &[(&str, &str)] = &[
     ("GET", "FAN_PROFILE"),
     ("PUT", "FAN_HOT"),
     ("PUT", "FAN_HEADER_AVAILABILITY"),
-    // Devices and lights
-    ("POST", "DEVICE_IDENTIFY"),
-    ("PATCH", "DEVICE_ZONE"),
-    ("GET", "WHITE_BALANCE"),
-    ("PUT", "DEVICE_WHITE_BALANCE"),
-    ("DELETE", "DEVICE_WHITE_BALANCE"),
-    ("PATCH", "LIGHT"),
-    ("DELETE", "LIGHT"),
-    ("POST", "LIGHTS_FLASH"),
     // Effects
     ("GET", "EFFECT"),
     ("PUT", "EFFECT"),

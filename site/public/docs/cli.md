@@ -22,7 +22,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 ## JSON output
 
-With `--json`, `status` prints the raw status object. `effects list`, `diag readback`, `displays list`, `displays set`, `displays delete`, `displays value`, `peripherals show`, `peripherals set`, `peripherals read`, `audio list`, `audio set`, `audio test start`, `audio test status` and `audio test stop` print the API's answer unchanged. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
 ## Command groups
@@ -34,10 +34,18 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 ### devices
 
 - [`canvas-rgb devices list`](/docs/cli/devices-list)
+- [`canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]`](/docs/cli/devices-identify)
+- [`canvas-rgb devices zone <id> <zone> --leds <n>`](/docs/cli/devices-zone)
+- [`canvas-rgb devices white-balance list`](/docs/cli/devices-white-balance-list)
+- [`canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>`](/docs/cli/devices-white-balance-set)
+- [`canvas-rgb devices white-balance clear <id>`](/docs/cli/devices-white-balance-clear)
 
 ### lights
 
 - [`canvas-rgb lights list`](/docs/cli/lights-list)
+- [`canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]`](/docs/cli/lights-edit)
+- [`canvas-rgb lights delete <id>`](/docs/cli/lights-delete)
+- [`canvas-rgb lights flash [<id>...] [--stop]`](/docs/cli/lights-flash)
 
 ### effects
 

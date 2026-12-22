@@ -40,6 +40,8 @@ mod displays_tests;
 mod parity;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod devices_tests;
 
 pub use audio::*;
 pub use check::*;
