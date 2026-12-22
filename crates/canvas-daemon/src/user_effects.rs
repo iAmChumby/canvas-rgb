@@ -1195,23 +1195,37 @@ pub fn write_atomic_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
-    // The `\\?\` form has no 260-character limit, as in the standard library's own file calls.
-    let long = |path: &Path| -> std::io::Result<HSTRING> {
-        let full = std::path::absolute(path)?;
-        let text = full.as_os_str();
-        let mut wide = std::ffi::OsString::new();
-        match full.components().next() {
-            Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)) => {
-                wide.push(r"\\?\");
-            }
-            _ => {}
-        }
-        wide.push(text);
-        Ok(HSTRING::from(wide.as_os_str()))
-    };
-    let (from, to) = (long(from)?, long(to)?);
+    let from = HSTRING::from(verbatim(from)?.as_os_str());
+    let to = HSTRING::from(verbatim(to)?.as_os_str());
     // SAFETY: both strings are NUL-terminated and live across the call.
     unsafe { MoveFileExW(&from, &to, MOVEFILE_WRITE_THROUGH) }.map_err(|_| std::io::Error::last_os_error())
+}
+
+/// The path with the `\\?\` prefix, which has no 260-character limit. The standard library does
+/// the same inside its own file calls. A path that has a prefix like it already stays as it is.
+fn verbatim(path: &Path) -> std::io::Result<PathBuf> {
+    use std::path::{Component, Prefix};
+    let full = std::path::absolute(path)?;
+    let start = match full.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => std::ffi::OsString::from(r"\\?\"),
+            Prefix::UNC(server, share) => {
+                // `\\server\share\rest` is `\\?\UNC\server\share\rest`.
+                let mut start = std::ffi::OsString::from(r"\\?\UNC\");
+                start.push(server);
+                start.push(r"\");
+                start.push(share);
+                let mut whole = PathBuf::from(start);
+                whole.extend(full.components().skip(2));
+                return Ok(whole);
+            }
+            _ => return Ok(full),
+        },
+        _ => return Ok(full),
+    };
+    let mut whole = start;
+    whole.push(full.as_os_str());
+    Ok(PathBuf::from(whole))
 }
 
 fn read_lock(lock: &RwLock<State>) -> RwLockReadGuard<'_, State> {
@@ -2143,6 +2157,24 @@ mod tests {
         assert!(check_file_name("console.html").is_ok());
         assert!(check_file_name("com10.html").is_ok());
         assert!(check_file_name("nul.a.html.txt").is_err(), "it does not end in .html");
+    }
+
+    #[test]
+    fn a_long_path_gets_the_verbatim_prefix_on_a_disk_and_on_a_share() {
+        for (path, want) in [
+            (r"C:\effects\ink.html", r"\\?\C:\effects\ink.html"),
+            (r"\\nas\rgb\effects\ink.html", r"\\?\UNC\nas\rgb\effects\ink.html"),
+            (r"\\?\C:\effects\ink.html", r"\\?\C:\effects\ink.html"),
+            (r"\\?\UNC\nas\rgb\ink.html", r"\\?\UNC\nas\rgb\ink.html"),
+        ] {
+            assert_eq!(verbatim(Path::new(path)).unwrap(), Path::new(want), "{path}");
+            assert_eq!(verbatim(Path::new(path)).unwrap().as_os_str(), want, "{path}: letter for letter");
+        }
+        let dir = TempDir::new("long-path");
+        let deep = dir.0.join("d".repeat(120)).join("e".repeat(120)).join("ink.html");
+        assert!(deep.as_os_str().len() > 260);
+        write_atomic_new(&deep, b"deep").expect("a path over 260 characters is written");
+        assert_eq!(std::fs::read_to_string(&deep).unwrap(), "deep");
     }
 
     /// #853: a file made by [`write_atomic_new`] can be replaced, every time. With the hard link
