@@ -32,8 +32,10 @@ release.
 
 ## The changelog
 
-Every change users can notice adds a line to `CHANGELOG.md` under `## [Unreleased]`, in the same
-commit, under one of these headings:
+Every change users can notice adds a file to `changelog.d/`, in the same commit, named
+`<issue or slug>.<kind>.md` (`694.fixed.md`). Two pull requests then never edit the same line. The
+release folds the files into `CHANGELOG.md`, and CI fails when one is malformed or when a line was
+written under `## [Unreleased]` instead. The kind is the heading in lower case:
 
 | Heading | For | Matching issue label |
 |---|---|---|
@@ -63,12 +65,14 @@ push and the release workflow runs it before it builds.
 ## Cutting a release
 
 1. Make sure `main` is green in CI.
-2. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`.
+2. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`. It also moves every
+   file in `changelog.d/` into a new `## [0.1.1] - YYYY-MM-DD` section of `CHANGELOG.md`, updates the
+   compare links and deletes the files.
 3. Refresh the dependency ledger and commit it with the release:
    `powershell -NoProfile -File tools/generate-dependency-ledger.ps1`. Run it after the version is set: the
    ledger lists the workspace crates with their version.
-4. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.1.1] - YYYY-MM-DD`, add a fresh empty
-   `## [Unreleased]` above it, and update the compare links at the bottom.
+4. Read the new section in `CHANGELOG.md`: it is what the editor shows as "What's new". Join lines
+   that describe one change.
 5. Commit: `Release: 0.1.1`.
 6. Tag and push: `git tag v0.1.1` then `git push origin main v0.1.1`. The release workflow checks
    that the tag matches `Cargo.toml`, builds `canvas-rgb-setup-0.1.1.exe`, signs it in the `sign` job

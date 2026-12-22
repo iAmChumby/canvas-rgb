@@ -2251,7 +2251,7 @@ try {
             $found += "the sign job has $($checkouts.Count) checkouts, it has one"
         } else {
             $sparse = @((Get-StepBlock -Step $checkouts[0] -Key 'sparse-checkout') -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-            foreach ($p in @('tools/make-update-manifest.ps1', 'CHANGELOG.md')) {
+            foreach ($p in @('tools/make-update-manifest.ps1', 'tools/changelog.ps1', 'CHANGELOG.md', 'changelog.d')) {
                 if ($sparse -cnotcontains $p) { $found += "the sign job does not check out [$p]: the manifest script needs it" }
             }
         }
@@ -2685,6 +2685,20 @@ try {
         $r = Invoke-Experimental -ChangelogPath $empty -Name 'expempty'
         Assert-Equal $r.Exit 0 "exit: $($r.Err)"
         Assert-Equal $r.Manifest.notes 'Experimental build 0.9.1-dev.42.' 'the notes say what the build is'
+    }
+    Test-Case 'manifest: the experimental notes hold the waiting changelog fragments (#694)' {
+        $fragRoot = Join-Path $dir 'exp-fragments'
+        New-Item -ItemType Directory -Path (Join-Path $fragRoot 'changelog.d') -Force | Out-Null
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $log = Join-Path $fragRoot 'CHANGELOG.md'
+        [System.IO.File]::WriteAllText($log, (@('# Changelog', '', '## [Unreleased]', '', '## [0.1.1] - 2026-11-02', '', '- Released.', '', '[0.1.1]: https://example.invalid/tag') -join "`n"), $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $fragRoot 'changelog.d\694.fixed.md'), "- A waiting fix. (#694)`n", $utf8)
+        $r = Invoke-Experimental -ChangelogPath $log -Name 'expfragments'
+        Assert-Equal $r.Exit 0 "exit: $($r.Err)"
+        Assert-Equal $r.Manifest.notes "### Fixed`n`n- A waiting fix. (#694)" 'the fragment is in the notes'
+        [System.IO.File]::WriteAllText((Join-Path $fragRoot 'changelog.d\bad.md'), "- Bad name.`n", $utf8)
+        $r = Invoke-Experimental -ChangelogPath $log -Name 'expbadfragment'
+        Assert-True ($r.Exit -ne 0) 'a misnamed fragment is refused, never dropped'
     }
     Test-Case 'manifest: the experimental mode refuses a changelog with no Unreleased section' {
         $noUnreleased = Join-Path $dir 'NOUNRELEASED-CHANGELOG.md'

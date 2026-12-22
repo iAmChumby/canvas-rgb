@@ -624,7 +624,7 @@ static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 /// Gives the flag back when the first run ends for any reason: its own return, an error, or a
 /// panic in the task. Clearing it after the await alone leaves the flag set for the life of the
-/// daemon when the task does not reach the end (docs/bug-classes.md, `cause:state-token`).
+/// daemon when the task does not reach the end (docs/bug-classes/state-token.md, `cause:state-token`).
 struct RunningGuard;
 
 impl Drop for RunningGuard {
