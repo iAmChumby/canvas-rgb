@@ -400,3 +400,9 @@ line. Three mechanisms, and one bug the timing only exposed.
   (`test_logs::captured`, `test_logs::captured_async`, or the crate's `LogBuf::install`). A capture that
   installs its own subscriber is the #45/#55 shape: go through the shared helper instead. Run
   `cargo test -p canvas-svc --test timing_class`.
+
+- [#826](https://github.com/iAmChumby/canvas-rgb/issues/826) (again #269's symptom, "Unable to find Sunset
+  glow"): a builder test opened the previous test's stack. The clean-up made the history plain and then
+  unmounted, and the unmount can run a waiting guard effect that queues a `history.back()` for the next
+  test. **Class fix:** `cleanupHistory()` in `app/web/src/test/historyGuard.ts` makes the entry plain on
+  both sides of the unmount; a test that renders an editor with a leave guard cleans up with it.
