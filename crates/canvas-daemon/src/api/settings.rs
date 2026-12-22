@@ -221,8 +221,8 @@ pub async fn complete_onboarding(State(app): State<Arc<App>>) -> ApiResult<Json<
 ///
 /// The fans are the config the service holds when it is up (#835): the fan status lists the profiles
 /// by name only. A service that is up and cannot give its config refuses the export, because a
-/// bundle without the fans would look like a whole backup. With the service down, the fans are the
-/// last config the daemon pushed.
+/// bundle without the fans would look like a whole backup. A service that has not been seen since the
+/// daemon started is not asked: the fans are then the last config the daemon pushed.
 pub async fn config_export(State(app): State<Arc<App>>) -> ApiResult<Json<ExportBundle>> {
     let service_is_up = app.fans.read().await.is_some();
     let fans = if service_is_up {
