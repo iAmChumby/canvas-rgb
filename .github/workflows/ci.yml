@@ -219,7 +219,7 @@ jobs:
       # next.config.ts sets output: "export", so `next build` writes app/web/out.
       - name: Build the editor
         working-directory: app/web
-        run: npm ci && npm run build # build runs typecheck, lint and next build
+        run: npm run build # the step above installed app/web; build runs typecheck, lint and next build
 
       # The phone's bottom nav, measured in a real browser: jsdom has no layout, so it cannot see a
       # label pushed off the edge (#42). Playwright comes from tools/poison-compare/js; the runner's

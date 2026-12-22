@@ -14,6 +14,7 @@
 //
 // Usage (after `npm --prefix app/web run build`):
 //   node tools/bar-check.mjs                  exit 1 on any failure
+//   node tools/bar-check.mjs --workers <n>    walk n size and theme pairs at once (default 4)
 //   node tools/bar-check.mjs --shots <dir>    also save a screenshot of every measured state
 //   node tools/bar-check.mjs --mutate-<name>  plant a regression; the check must fail (fix pass 1)
 // Output: .build/bar-check/widths.json.
@@ -36,6 +37,9 @@ const flag = (name) => {
 const shotsDir = flag("--shots");
 const only = flag("--only");
 const onlySizes = flag("--sizes");
+/** Contexts walked at once. Four pages fit a CI runner's four cores. */
+const WORKERS = Number(flag("--workers") ?? 4);
+if (!Number.isInteger(WORKERS) || WORKERS < 1) throw new Error("--workers takes a whole number, 1 or more");
 const mutation = (args.find((a) => a.startsWith("--mutate-")) ?? "").slice(2);
 let CHECK_SIZES;
 let CHECK_STATES;
@@ -753,65 +757,72 @@ async function main() {
     }
   };
   try {
-    for (const size of CHECK_SIZES) {
-      for (const scheme of ["dark", "light"]) {
-        const ctx = await browser.newContext({
-          viewport: { width: size.w, height: size.h }, colorScheme: scheme, deviceScaleFactor: 1,
-          isMobile: size.w <= 720, hasTouch: size.w <= 720,
-        });
-        await ctx.addInitScript((s) => {
-          try {
-            localStorage.setItem("canvas-rgb.theme", s);
-            sessionStorage.setItem("canvas-rgb.launch", "bar-check");
-            localStorage.setItem("canvas-rgb.onboarding-later", "bar-check");
-            localStorage.setItem("canvas-rgb.chains-later", "bar-check");
-            localStorage.setItem("canvas-rgb.demo-onboarded", "1");
-          } catch { /* storage blocked */ }
-        }, scheme);
-        const page = await ctx.newPage();
-        for (const state of CHECK_STATES) {
-          let url = state.url;
-          if (mutation === "mutate-fixture") url = MUTATIONS[mutation].url(url);
-          await page.goto(base + url, { waitUntil: "load" });
-          await page.evaluate(() => document.fonts.ready);
-          if (state.state === "loading") {
-            note(await page.evaluate(MEASURE), state, size, scheme);
-          }
-          // B3: a state that cannot be driven is a failure, never a silent pass.
-          try {
-            await page.waitForFunction(() => document.querySelector('[data-live="on"]') !== null, { timeout: 10000 });
-            await driveState(page, state);
-          } catch (e) {
-            note(await page.evaluate(MEASURE), state, size, scheme, [`${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 120)}`]);
-            continue;
-          }
-          await page.waitForTimeout(350);
-          const mut = MUTATIONS[mutation];
-          if (mut?.css) await page.addStyleTag({ content: mut.css });
-          if (mut?.js) await page.evaluate(mut.js);
-          if (shotsDir) {
-            fs.mkdirSync(shotsDir, { recursive: true });
-            await page.screenshot({ path: path.join(shotsDir, `${state.name}-${state.state}-${size.w}x${size.h}-${scheme}.png`) });
-          }
-          const m = await page.evaluate(MEASURE);
-          const extra = [];
-          // (3) of the class check: at phone width the bar's primary key stays in the viewport
-          // with the page at its bottom. Every view is walked; only pages that draw a primary
-          // have one to lose.
-          if (size.w <= 720 && state.state === "loaded") {
-            await scrollBottom(page);
-            await page.waitForTimeout(100);
-            const bottom = await page.evaluate(MEASURE);
-            if (bottom.primary && !bottom.primary.visible) {
-              extra.push(`${state.name}/${state.state}: the primary action left the viewport at the page's bottom`);
-            }
-          }
-          note(m, state, size, scheme, extra, await page.evaluate(PROBE));
-          if (state.state === "regrow") await page.setViewportSize({ width: size.w, height: size.h });
+    // Each size and scheme is a browser context of its own, so they are walked side by side.
+    const queue = CHECK_SIZES.flatMap((size) => ["dark", "light"].map((scheme) => ({ size, scheme })));
+    // A loading state is measured twice: while it loads, and after.
+    const planned = queue.length * CHECK_STATES.reduce((n, s) => n + (s.state === "loading" ? 2 : 1), 0);
+    const walk = async ({ size, scheme }) => {
+      const ctx = await browser.newContext({
+        viewport: { width: size.w, height: size.h }, colorScheme: scheme, deviceScaleFactor: 1,
+        isMobile: size.w <= 720, hasTouch: size.w <= 720,
+      });
+      await ctx.addInitScript((s) => {
+        try {
+          localStorage.setItem("canvas-rgb.theme", s);
+          sessionStorage.setItem("canvas-rgb.launch", "bar-check");
+          localStorage.setItem("canvas-rgb.onboarding-later", "bar-check");
+          localStorage.setItem("canvas-rgb.chains-later", "bar-check");
+          localStorage.setItem("canvas-rgb.demo-onboarded", "1");
+        } catch { /* storage blocked */ }
+      }, scheme);
+      const page = await ctx.newPage();
+      for (const state of CHECK_STATES) {
+        let url = state.url;
+        if (mutation === "mutate-fixture") url = MUTATIONS[mutation].url(url);
+        await page.goto(base + url, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        if (state.state === "loading") {
+          note(await page.evaluate(MEASURE), state, size, scheme);
         }
-        await ctx.close();
+        // B3: a state that cannot be driven is a failure, never a silent pass.
+        try {
+          await page.waitForFunction(() => document.querySelector('[data-live="on"]') !== null, { timeout: 10000 });
+          await driveState(page, state);
+        } catch (e) {
+          note(await page.evaluate(MEASURE), state, size, scheme, [`${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 120)}`]);
+          continue;
+        }
+        await page.waitForTimeout(350);
+        const mut = MUTATIONS[mutation];
+        if (mut?.css) await page.addStyleTag({ content: mut.css });
+        if (mut?.js) await page.evaluate(mut.js);
+        if (shotsDir) {
+          fs.mkdirSync(shotsDir, { recursive: true });
+          await page.screenshot({ path: path.join(shotsDir, `${state.name}-${state.state}-${size.w}x${size.h}-${scheme}.png`) });
+        }
+        const m = await page.evaluate(MEASURE);
+        const extra = [];
+        // (3) of the class check: at phone width the bar's primary key stays in the viewport
+        // with the page at its bottom. Every view is walked; only pages that draw a primary
+        // have one to lose.
+        if (size.w <= 720 && state.state === "loaded") {
+          await scrollBottom(page);
+          await page.waitForTimeout(100);
+          const bottom = await page.evaluate(MEASURE);
+          if (bottom.primary && !bottom.primary.visible) {
+            extra.push(`${state.name}/${state.state}: the primary action left the viewport at the page's bottom`);
+          }
+        }
+        note(m, state, size, scheme, extra, await page.evaluate(PROBE));
+        if (state.state === "regrow") await page.setViewportSize({ width: size.w, height: size.h });
       }
-    }
+      await ctx.close();
+    };
+    await Promise.all(Array.from({ length: WORKERS }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) await walk(next);
+    }));
+    // A walk that ended early must not read as a pass.
+    if (checks < planned) failures.push(`only ${checks} of at least ${planned} measurements were taken`);
   } finally {
     await browser.close();
     server.close();
