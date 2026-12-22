@@ -25,7 +25,7 @@ Changes a light: its name, what it is, how its LEDs read the group's canvas, whe
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 

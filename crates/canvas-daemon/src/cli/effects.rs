@@ -46,7 +46,16 @@ pub enum DraftCommand {
     /// lights until `effects draft clear` ends it or the lease runs out.
     Set(DraftSetArgs),
     /// End the draft on the lights and put the previous effect back.
-    Clear,
+    Clear(DraftClearArgs),
+}
+
+/// `canvas-rgb effects draft clear [--epoch <epoch>]`
+#[derive(Debug, Args)]
+pub struct DraftClearArgs {
+    /// End only the draft with this epoch (the one `effects draft set --json` reports), leaving
+    /// another page's draft running.
+    #[arg(long, value_name = "EPOCH")]
+    pub epoch: Option<String>,
 }
 
 /// `canvas-rgb effects draft set --html|--stack|--pattern <file> [--prop k=v]...`
@@ -948,13 +957,17 @@ pub fn draft_set(api: &dyn Api, args: &DraftSetArgs, json: bool) -> Result<Outpu
     };
     let body = serde_json::to_string(&request).map_err(|e| CliError::Other(e.to_string()))?;
     let status = api.call("PUT", canvas_proto::api::routes::EFFECT_DRAFT, Some(&body))?;
+    if status.get("applied").and_then(|v| v.as_bool()) == Some(false) {
+        let reason = status
+            .get("note")
+            .and_then(|v| v.as_str())
+            .map(|note| format!("the daemon did not apply the draft: {note}"))
+            .unwrap_or_else(|| "the daemon did not apply the draft; nothing changed".to_string());
+        return Err(CliError::Other(reason));
+    }
     Ok(if json {
         Output::Json(status)
     } else {
-        let applied = status.get("applied").and_then(|v| v.as_bool()).unwrap_or(true);
-        if !applied {
-            return Ok(Output::Text("the daemon did not apply the draft; nothing changed\n".to_string()));
-        }
         let active = status.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
         if !active {
             return Ok(Output::Text(draft_status_text(&status)));
@@ -966,15 +979,25 @@ pub fn draft_set(api: &dyn Api, args: &DraftSetArgs, json: bool) -> Result<Outpu
         } else {
             format!("{:.1}", lease as f64 / 1000.0)
         };
+        let epoch = status
+            .get("epoch")
+            .and_then(|v| v.as_str())
+            .map(|epoch| format!(" (epoch {epoch}; effects draft clear --epoch {epoch} ends only this draft)"))
+            .unwrap_or_default();
         return Ok(Output::Text(format!(
-            "draft {id} on the lights for up to {lease_text} s; canvas-rgb effects draft clear ends it\n"
+            "draft {id} on the lights for up to {lease_text} s; canvas-rgb effects draft clear ends it{epoch}\n"
         )));
     })
 }
 
-/// `canvas-rgb effects draft clear`: ends the draft and puts the previous effect back.
-pub fn draft_clear(api: &dyn Api, json: bool) -> Result<Output, CliError> {
-    let status = api.call("DELETE", canvas_proto::api::routes::EFFECT_DRAFT, None)?;
+/// `canvas-rgb effects draft clear [--epoch <epoch>]`: ends the draft and puts the previous
+/// effect back; with an epoch, only that draft ends.
+pub fn draft_clear(api: &dyn Api, epoch: Option<&str>, json: bool) -> Result<Output, CliError> {
+    let path = match epoch {
+        Some(epoch) => format!("{}?epoch={}", canvas_proto::api::routes::EFFECT_DRAFT, path_segment(epoch)),
+        None => canvas_proto::api::routes::EFFECT_DRAFT.to_string(),
+    };
+    let status = api.call("DELETE", &path, None)?;
     Ok(if json {
         Output::Json(status)
     } else {
@@ -1505,7 +1528,7 @@ pub fn run_effects(api: &dyn Api, command: &EffectsCommand, json: bool) -> Resul
         EffectsCommand::Preview(args) => effects_preview(api, args, json),
         EffectsCommand::Draft(DraftCommand::Show) => draft_show(api, json),
         EffectsCommand::Draft(DraftCommand::Set(args)) => draft_set(api, args, json),
-        EffectsCommand::Draft(DraftCommand::Clear) => draft_clear(api, json),
+        EffectsCommand::Draft(DraftCommand::Clear(args)) => draft_clear(api, args.epoch.as_deref(), json),
         EffectsCommand::Preset(PresetCommand::List(args)) => preset_list(api, args, json),
         EffectsCommand::Preset(PresetCommand::Save(args)) => preset_save(api, args, json),
         EffectsCommand::Preset(PresetCommand::Replace(args)) => preset_replace(api, args, json),

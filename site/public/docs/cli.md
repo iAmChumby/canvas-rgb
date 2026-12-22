@@ -18,7 +18,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed, such as a file that cannot be read or parsed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. Exit code 2 is also what a wrong argument gives: clap prints the usage error and exits 2 without asking the daemon. |
 
 ## JSON output
 
@@ -34,7 +34,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 ### devices
 
-- [`canvas-rgb devices list`](/docs/cli/devices-list)
+- [`canvas-rgb devices list [--rescan]`](/docs/cli/devices-list)
 - [`canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]`](/docs/cli/devices-identify)
 - [`canvas-rgb devices zone <id> <zone> --leds <n>`](/docs/cli/devices-zone)
 - [`canvas-rgb devices white-balance list`](/docs/cli/devices-white-balance-list)
@@ -64,7 +64,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb effects preview <file.html> [--prop <key=value>]... [--out <file>]`](/docs/cli/effects-preview)
 - [`canvas-rgb effects draft show`](/docs/cli/effects-draft-show)
 - [`canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...`](/docs/cli/effects-draft-set)
-- [`canvas-rgb effects draft clear`](/docs/cli/effects-draft-clear)
+- [`canvas-rgb effects draft clear [--epoch <epoch>]`](/docs/cli/effects-draft-clear)
 - [`canvas-rgb effects preset list <effect>`](/docs/cli/effects-preset-list)
 - [`canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]`](/docs/cli/effects-preset-save)
 - [`canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]`](/docs/cli/effects-preset-replace)
@@ -74,8 +74,9 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 - [`canvas-rgb scenes list`](/docs/cli/scenes-list)
 - [`canvas-rgb scenes set <name>`](/docs/cli/scenes-set)
-- [`canvas-rgb scenes create <name> [--from <file>] [--run <run>] [--dry-run]`](/docs/cli/scenes-create)
+- [`canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]`](/docs/cli/scenes-create)
 - [`canvas-rgb scenes edit <scene> --from <file> --run <run> [--dry-run]`](/docs/cli/scenes-edit)
+- [`canvas-rgb scenes rename <scene> <new name> [--dry-run]`](/docs/cli/scenes-rename)
 - [`canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]`](/docs/cli/scenes-delete)
 - [`canvas-rgb scenes order <scene>... [--dry-run]`](/docs/cli/scenes-order)
 - [`canvas-rgb scenes group move <group> --from <scene> --to <scene> [--copy] [--dry-run]`](/docs/cli/scenes-group-move)
@@ -99,7 +100,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb stacks save <name> --from <file> [--run <run>]`](/docs/cli/stacks-save)
 - [`canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`](/docs/cli/stacks-delete)
 - [`canvas-rgb stacks preview start --from <file> [--group <group>]`](/docs/cli/stacks-preview-start)
-- [`canvas-rgb stacks preview stop`](/docs/cli/stacks-preview-stop)
+- [`canvas-rgb stacks preview stop [--epoch <epoch>]`](/docs/cli/stacks-preview-stop)
 
 ### patterns
 
@@ -113,6 +114,8 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb output status`](/docs/cli/output-status)
 - [`canvas-rgb output pause`](/docs/cli/output-pause)
 - [`canvas-rgb output resume`](/docs/cli/output-resume)
+- [`canvas-rgb output brightness <0-100>`](/docs/cli/output-brightness)
+- [`canvas-rgb output warmth <kelvin|off>`](/docs/cli/output-warmth)
 
 ### fans
 
@@ -135,7 +138,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 ### peripherals
 
 - [`canvas-rgb peripherals list`](/docs/cli/peripherals-list)
-- [`canvas-rgb peripherals show <id>`](/docs/cli/peripherals-show)
+- [`canvas-rgb peripherals show <id> [--fresh]`](/docs/cli/peripherals-show)
 - [`canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`](/docs/cli/peripherals-access)
 - [`canvas-rgb peripherals set <id> --prop <key=value>...`](/docs/cli/peripherals-set)
 - [`canvas-rgb peripherals read <id>`](/docs/cli/peripherals-read)

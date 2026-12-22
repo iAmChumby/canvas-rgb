@@ -11,6 +11,9 @@ pub enum PeripheralsCommand {
     Show {
         /// The peripheral's id.
         id: String,
+        /// Read the device now for its values, instead of the values it holds.
+        #[arg(long)]
+        fresh: bool,
     },
     /// Turn reads and config writes on or off for one device.
     Access {
@@ -54,9 +57,14 @@ pub fn peripherals_list(api: &dyn Api, json: bool) -> Result<Output, CliError> {
     })
 }
 
-/// `canvas-rgb peripherals show <id>`: what the device is, what it has and what it holds now.
-pub fn peripherals_show(api: &dyn Api, id: &str, json: bool) -> Result<Output, CliError> {
-    let answer = api.call("GET", &peripheral_path(id), None)?;
+/// `canvas-rgb peripherals show <id> [--fresh]`: what the device is, what it has and what it
+/// holds now, or freshly read with `--fresh`.
+pub fn peripherals_show(api: &dyn Api, id: &str, fresh: bool, json: bool) -> Result<Output, CliError> {
+    let mut path = peripheral_path(id);
+    if fresh {
+        path.push_str("?fresh=true");
+    }
+    let answer = api.call("GET", &path, None)?;
     Ok(if json {
         Output::Json(answer.clone())
     } else {
@@ -306,7 +314,7 @@ pub fn peripherals_read_text(id: &str, answer: &serde_json::Value) -> String {
 pub fn run_peripherals(api: &dyn Api, command: &PeripheralsCommand, json: bool) -> Result<Output, CliError> {
     match command {
         PeripheralsCommand::List => peripherals_list(api, json),
-        PeripheralsCommand::Show { id } => peripherals_show(api, id, json),
+        PeripheralsCommand::Show { id, fresh } => peripherals_show(api, id, *fresh, json),
         PeripheralsCommand::Access { id, reads, writes } => {
             peripherals_access(api, id, reads.map(Switch::is_on), writes.map(Switch::is_on), json)
         }

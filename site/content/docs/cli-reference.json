@@ -27,13 +27,19 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
     "devices-list": {
       "title": "List devices",
-      "flags": [],
+      "flags": [
+        {
+          "flag": "--rescan",
+          "meaning": "Ask OpenRGB to read the devices again, wait for the new list to apply (status, zones and frame sinks, as on every refresh) and answer with it. The scene keeps playing and frames do not wait on it; a changed device set gives the lights new sinks.",
+          "value": "—"
+        }
+      ],
       "needsDaemon": true,
       "exitCodes": [
         {
@@ -46,7 +52,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -86,7 +92,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -111,7 +117,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -130,7 +136,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -165,7 +171,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -184,7 +190,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -203,7 +209,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -253,7 +259,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -272,7 +278,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -297,7 +303,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -316,7 +322,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -341,7 +347,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -371,7 +377,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -427,7 +433,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -462,7 +468,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -481,7 +487,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -506,7 +512,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -531,7 +537,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -550,7 +556,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -575,7 +581,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -605,7 +611,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -624,7 +630,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -664,13 +670,19 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
     "effects-draft-clear": {
       "title": "Clear the draft",
-      "flags": [],
+      "flags": [
+        {
+          "flag": "--epoch",
+          "meaning": "End only the draft with this epoch (the one `effects draft set --json` reports), leaving another page's draft running.",
+          "value": "<epoch>"
+        }
+      ],
       "needsDaemon": true,
       "exitCodes": [
         {
@@ -683,7 +695,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -702,7 +714,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -732,7 +744,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -772,7 +784,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -802,7 +814,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -821,7 +833,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -840,7 +852,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -851,6 +863,11 @@
           "flag": "--from",
           "meaning": "A JSON file holding the groups: an array of `NewGroup`, each with a `sequence` of `\"ring\"`, `\"line\"` or `\"each\"` when the group runs its effect as one.",
           "value": "<file>"
+        },
+        {
+          "flag": "--copy-of",
+          "meaning": "Copy the groups of the scene named (by id or name) instead of giving `--from`.",
+          "value": "<scene>"
         },
         {
           "flag": "--run",
@@ -875,7 +892,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -910,7 +927,32 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
+        }
+      ]
+    },
+    "scenes-rename": {
+      "title": "Rename a scene",
+      "flags": [
+        {
+          "flag": "--dry-run",
+          "meaning": "Run every check and print what would happen; save nothing.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -945,7 +987,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -970,7 +1012,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1010,7 +1052,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1035,7 +1077,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1054,7 +1096,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1073,7 +1115,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1092,7 +1134,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1111,7 +1153,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1141,7 +1183,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1171,7 +1213,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1196,7 +1238,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1221,7 +1263,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1240,7 +1282,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1259,7 +1301,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1289,7 +1331,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1324,7 +1366,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1354,13 +1396,19 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
     "stacks-preview-stop": {
       "title": "Stop a stack preview",
-      "flags": [],
+      "flags": [
+        {
+          "flag": "--epoch",
+          "meaning": "Stop only the preview with this epoch (the one `stacks preview start` reports), leaving another page's preview running.",
+          "value": "<epoch>"
+        }
+      ],
       "needsDaemon": true,
       "exitCodes": [
         {
@@ -1373,7 +1421,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1392,7 +1440,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1411,7 +1459,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1441,7 +1489,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1476,7 +1524,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1495,7 +1543,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1514,7 +1562,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1533,7 +1581,45 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
+        }
+      ]
+    },
+    "output-brightness": {
+      "title": "Set output brightness",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
+        }
+      ]
+    },
+    "output-warmth": {
+      "title": "Set output warmth",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1552,7 +1638,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1571,7 +1657,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1611,7 +1697,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1630,7 +1716,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1660,7 +1746,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1690,7 +1776,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1725,7 +1811,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1744,7 +1830,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1763,7 +1849,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1803,7 +1889,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1822,7 +1908,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1847,7 +1933,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1866,13 +1952,19 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
     "peripherals-show": {
       "title": "Show a peripheral",
-      "flags": [],
+      "flags": [
+        {
+          "flag": "--fresh",
+          "meaning": "Read the device now for its values, instead of the values it holds.",
+          "value": "—"
+        }
+      ],
       "needsDaemon": true,
       "exitCodes": [
         {
@@ -1885,7 +1977,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1915,7 +2007,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1940,7 +2032,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1959,7 +2051,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1978,7 +2070,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -1997,7 +2089,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2022,7 +2114,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2041,7 +2133,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2060,7 +2152,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2096,7 +2188,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2122,7 +2214,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2153,7 +2245,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2172,7 +2264,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2257,7 +2349,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2282,7 +2374,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2301,7 +2393,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2320,7 +2412,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2350,7 +2442,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2369,7 +2461,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2394,7 +2486,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2419,7 +2511,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2438,7 +2530,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2457,7 +2549,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2476,7 +2568,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2495,7 +2587,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2514,7 +2606,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     },
@@ -2533,7 +2625,7 @@
         },
         {
           "code": "2",
-          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
         }
       ]
     }

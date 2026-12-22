@@ -1677,7 +1677,7 @@ fn break_the_record_at_write(path: PathBuf) -> impl Fn() + 'static {
 fn scenes_create_sends_the_groups_and_writes_the_run_record() {
     let home = TempHome::new("create");
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let args = CreateArgs {
+    let args = CreateArgs { copy_of: None,
         name: "Night".into(),
         from: Some(a_groups_file(&home)),
         run: Some("agent-1".into()),
@@ -1713,7 +1713,7 @@ fn a_second_create_by_the_same_run_keeps_its_first_before() {
     let first = a_record(serde_json::json!([{ "id": "night", "name": "Night", "rev": 3 }]), "movie");
     home.write("agent-runs/agent-1.json", &first);
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let args = CreateArgs {
+    let args = CreateArgs { copy_of: None,
         name: "Night".into(),
         from: Some(a_groups_file(&home)),
         run: Some("agent-1".into()),
@@ -1734,7 +1734,7 @@ fn scenes_create_refuses_a_name_another_scene_has_whatever_its_case() {
     let home = TempHome::new("clash");
     let api = RunApi::answering(run_scenes(), a_saved_scene());
     let args =
-        CreateArgs { name: " GAMING ".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+        CreateArgs { copy_of: None, name: " GAMING ".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     let error = scenes_create(&api, &args, false).expect_err("the name is taken");
     assert_eq!(
         error.to_string(),
@@ -1750,7 +1750,7 @@ fn a_dry_run_writes_no_record_and_no_scene_copy() {
     let home = TempHome::new("dry-run");
     let api =
         RunApi::answering(run_scenes(), serde_json::json!({ "saved": false, "scene": a_saved_scene() }));
-    let args = CreateArgs {
+    let args = CreateArgs { copy_of: None,
         name: "Night".into(),
         from: Some(a_groups_file(&home)),
         run: Some("agent-1".into()),
@@ -1782,7 +1782,7 @@ fn a_dry_run_writes_no_record_and_no_scene_copy() {
 fn scenes_create_without_a_run_writes_no_record() {
     let home = TempHome::new("no-run");
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let args = CreateArgs { name: "Night".into(), from: None, run: None, dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: None, dry_run: false };
     assert_eq!(text_of(scenes_create(&api, &args, false).unwrap()), "created night: 1 group\n");
     let (_, _, body) = api.write();
     let body: serde_json::Value = serde_json::from_str(body.as_deref().expect("a body")).unwrap();
@@ -1794,7 +1794,7 @@ fn scenes_create_without_a_run_writes_no_record() {
 fn the_json_answer_of_a_create_is_one_document_with_the_run_and_the_scene() {
     let home = TempHome::new("create-json");
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let args = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     match scenes_create(&api, &args, true).unwrap() {
         Output::Json(value) => {
             assert_eq!(value["saved"], true);
@@ -1952,7 +1952,7 @@ fn a_groups_file_names_the_shape_a_create_asks_for() {
         "groups.json",
         r#"[{"name":"Ring","members":["fake:a#z0"],"plays":{"type":"off"},"sequence":"ring"},{"name":"Each","members":["fake:b#z0"],"plays":{"type":"off"},"sequence":"each"},{"name":"Plain","members":["fake:c#z0"],"plays":{"type":"off"}}]"#,
     );
-    let args = CreateArgs {
+    let args = CreateArgs { copy_of: None,
         name: "Night".into(),
         from: Some(groups),
         run: Some("agent-1".into()),
@@ -2182,7 +2182,7 @@ fn a_bad_run_id_is_refused_before_anything_is_read_or_written() {
         "com0", "LPT0", "conin$", "conout$",
     ] {
         let api = RunApi::answering(run_scenes(), a_saved_scene());
-        let create = CreateArgs { name: "Night".into(), from: None, run: Some(run.to_string()), dry_run: false };
+        let create = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some(run.to_string()), dry_run: false };
         let error = scenes_create(&api, &create, false).expect_err("not a run id");
         assert!(error.to_string().contains("is not a run id"), "{run:?}: {error}");
         assert_eq!(error.exit_code(), 1);
@@ -2212,7 +2212,7 @@ fn an_older_daemon_is_sent_nothing_for_a_create_from_a_file_a_dry_run_or_an_edit
     for which in 0..4 {
         let api = RunApi::answering(run_scenes(), a_saved_scene())
             .with_status(serde_json::json!({ "version": "0.0.1" }));
-        let create = |from: Option<String>, dry_run: bool| CreateArgs {
+        let create = |from: Option<String>, dry_run: bool| CreateArgs { copy_of: None,
             name: "Night".into(),
             from,
             run: Some("agent-1".into()),
@@ -2247,13 +2247,13 @@ fn a_plain_create_never_asks_the_version_and_a_newer_daemon_passes_the_gate() {
     let home = TempHome::new("gate-open");
     let api = RunApi::answering(run_scenes(), a_saved_scene())
         .with_status(serde_json::json!({ "version": "0.0.1" }));
-    let args = CreateArgs { name: "Night".into(), from: None, run: None, dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: None, dry_run: false };
     scenes_create(&api, &args, false).unwrap();
     assert_eq!(api.status_reads(), 0, "a plain create sends nothing an old daemon misreads");
 
     let api = RunApi::answering(run_scenes(), a_saved_scene())
         .with_status(serde_json::json!({ "version": "99.0.0" }));
-    let args = CreateArgs { name: "Night".into(), from: Some(a_groups_file(&home)), run: None, dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: Some(a_groups_file(&home)), run: None, dry_run: false };
     scenes_create(&api, &args, false).unwrap();
     assert_eq!(api.status_reads(), 1);
     api.write();
@@ -2283,7 +2283,7 @@ fn a_dry_run_answer_without_saved_false_is_an_error_and_a_real_write_needs_no_sa
     let groups = a_groups_file(&home);
     // A daemon that ignored dry_run answers the plain scene: it wrote.
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let create = CreateArgs { name: "Night".into(), from: Some(groups.clone()), run: None, dry_run: true };
+    let create = CreateArgs { copy_of: None, name: "Night".into(), from: Some(groups.clone()), run: None, dry_run: true };
     let error = scenes_create(&api, &create, false).expect_err("a dry run needs saved: false");
     assert!(error.to_string().contains("the daemon did not say whether it saved"), "{error}");
     assert_eq!(error.exit_code(), 1);
@@ -2305,7 +2305,7 @@ fn a_dry_run_answer_without_saved_false_is_an_error_and_a_real_write_needs_no_sa
     assert!(error.to_string().contains("the daemon says it saved the scene"), "{error}");
     // A real write answers the plain scene, as the spine says: that is the normal answer.
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let real = CreateArgs { name: "Night".into(), from: None, run: None, dry_run: false };
+    let real = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: None, dry_run: false };
     assert_eq!(text_of(scenes_create(&api, &real, false).unwrap()), "created night: 1 group\n");
 }
 
@@ -2320,7 +2320,7 @@ fn each_write_is_pending_in_the_record_while_its_request_is_on_the_way() {
     // A create.
     let api = RunApi::answering(run_scenes(), a_saved_scene())
         .on_write(record_seen_at_write(record_at(&home), seen.clone()));
-    let args = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     scenes_create(&api, &args, false).unwrap();
     assert_eq!(during(&seen)["pending"], serde_json::json!([{ "op": "create", "scene": "Night" }]));
     assert!(record_json(&home).get("pending").is_none(), "cleared after the record's own update");
@@ -2355,7 +2355,7 @@ fn each_write_is_pending_in_the_record_while_its_request_is_on_the_way() {
 #[test]
 fn a_create_the_daemon_refused_leaves_no_pending_and_one_it_may_have_run_keeps_it() {
     let home = TempHome::new("pending-refused");
-    let args = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     let api = RunApi::failing(run_scenes(), 422, serde_json::json!({ "error": "validation", "message": "no" }));
     scenes_create(&api, &args, false).expect_err("refused");
     assert!(record_json(&home).get("pending").is_none(), "a 422 wrote nothing");
@@ -2374,7 +2374,7 @@ fn a_create_whose_pending_entry_cannot_be_saved_sends_nothing() {
     // A folder where the record's temporary file goes: the record cannot be written.
     home.write("agent-runs/.agent-1.json.tmp/keep", "x");
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let args = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     let error = scenes_create(&api, &args, false).expect_err("the record cannot be written");
     assert!(error.to_string().ends_with("nothing was sent"), "{error}");
     assert_eq!(error.exit_code(), 1);
@@ -2391,7 +2391,7 @@ fn a_record_that_cannot_be_written_after_the_daemon_wrote_says_the_scene_was_mad
     // The daemon's answer arrives, and the record's file has become a folder by then.
     let api = RunApi::answering(run_scenes(), a_saved_scene())
         .on_write(break_the_record_at_write(record_at(&home)));
-    let args = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let args = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     let error = scenes_create(&api, &args, false).expect_err("the record cannot be written");
     let text = error.to_string();
     assert!(text.starts_with("the scene night was created, but its run record could not be written"), "{text}");
@@ -2451,7 +2451,7 @@ fn a_groups_file_that_is_missing_bad_or_too_big_gives_one_sentence_and_sends_not
         (big.clone(), "over 1 MiB"),
     ] {
         let api = RunApi::answering(run_scenes(), a_saved_scene());
-        let create = CreateArgs {
+        let create = CreateArgs { copy_of: None,
             name: "Night".into(),
             from: Some(file.clone()),
             run: Some("agent-1".into()),
@@ -2579,7 +2579,7 @@ fn a_failure_the_daemon_may_have_seen_keeps_the_pending_entry_and_a_certain_refu
     let home = TempHome::new("pending-other");
     let made = a_record(serde_json::json!([{ "id": "movie", "name": "Movie", "rev": 7 }]), "gaming");
     let groups = home.write("groups.json", r#"[{"name":"Lamp","members":["fake:b#z0"],"plays":{"type":"off"}}]"#);
-    let create = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let create = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     let edit = EditArgs { scene: "movie".into(), from: groups, run: "agent-1".into(), dry_run: false };
     let delete = DeleteArgs { scene: "movie".into(), run: "agent-1".into(), force: false, dry_run: false };
 
@@ -2633,7 +2633,7 @@ fn a_failure_the_daemon_may_have_seen_keeps_the_pending_entry_and_a_certain_refu
 fn a_real_write_answered_saved_false_clears_its_pending_entry() {
     let home = TempHome::new("saved-false");
     let not_saved = serde_json::json!({ "saved": false, "scene": a_saved_scene() });
-    let create = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let create = CreateArgs { copy_of: None, name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
     let api = RunApi::answering(run_scenes(), not_saved.clone());
     let error = scenes_create(&api, &create, false).expect_err("the daemon says it did not save");
     assert_eq!(error.to_string(), "the daemon says it did not save the scene");
@@ -2662,7 +2662,7 @@ fn a_real_write_answered_saved_false_clears_its_pending_entry() {
 
 #[test]
 fn under_json_every_failure_of_a_scene_write_is_one_document() {
-    let create = Command::Scenes(ScenesCommand::Create(CreateArgs {
+    let create = Command::Scenes(ScenesCommand::Create(CreateArgs { copy_of: None,
         name: "Night".into(),
         from: None,
         run: Some("agent-1".into()),
@@ -2699,7 +2699,7 @@ fn under_json_every_failure_of_a_scene_write_is_one_document() {
     assert_eq!(api.exit_code(), 1);
     assert_eq!(other.exit_code(), 1);
     // No run named: null. A delete names one. Other commands keep their own output.
-    let bare = Command::Scenes(ScenesCommand::Create(CreateArgs {
+    let bare = Command::Scenes(ScenesCommand::Create(CreateArgs { copy_of: None,
         name: "x".into(),
         from: None,
         run: None,

@@ -3,14 +3,16 @@
 ## Syntax
 
 ```sh
-canvas-rgb stacks preview stop
+canvas-rgb stacks preview stop [--epoch <epoch>]
 ```
 
-Stops the preview. It sends no epoch, so it drops whatever preview is running, and says whether there was one.
+Stops the preview, and says whether there was one. With `--epoch`, only the preview with that epoch stops; another page's preview keeps running. With no epoch it drops whatever preview is running.
 
 ## Flags
 
-No command-specific flags. Global flags still apply.
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--epoch` | `<epoch>` | Stop only the preview with this epoch (the one `stacks preview start` reports), leaving another page's preview running. |
 
 ## Exit codes
 
@@ -18,7 +20,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 

@@ -27,7 +27,16 @@ pub enum StacksPreviewCommand {
     /// replaces it, or the daemon restarts.
     Start(StackPreviewStartArgs),
     /// Stop the preview.
-    Stop,
+    Stop(StackPreviewStopArgs),
+}
+
+/// `canvas-rgb stacks preview stop [--epoch <epoch>]`
+#[derive(Debug, Args)]
+pub struct StackPreviewStopArgs {
+    /// Stop only the preview with this epoch (the one `stacks preview start` reports), leaving
+    /// another page's preview running.
+    #[arg(long, value_name = "EPOCH")]
+    pub epoch: Option<String>,
 }
 
 /// `canvas-rgb stacks show <stack>`
@@ -421,6 +430,9 @@ pub fn stacks_preview_start(
     }
     let body = serde_json::json!({ "stack": document, "epoch": epoch, "seq": seq }).to_string();
     let answer = api.call("PUT", &path, Some(&body))?;
+    if answer.get("applied").and_then(|v| v.as_bool()) == Some(false) {
+        return Err(CliError::Other(stack_preview_text(&id, &answer).trim().to_string()));
+    }
     Ok(if json {
         Output::Json(answer)
     } else {
@@ -455,9 +467,13 @@ fn stack_preview_text(id: &str, answer: &serde_json::Value) -> String {
     text
 }
 
-/// `canvas-rgb stacks preview stop`.
-pub fn stacks_preview_stop(api: &dyn Api, json: bool) -> Result<Output, CliError> {
-    let answer = api.call("DELETE", canvas_proto::api::routes::STACK_PREVIEW, None)?;
+/// `canvas-rgb stacks preview stop [--epoch <epoch>]`: with an epoch, only that preview stops.
+pub fn stacks_preview_stop(api: &dyn Api, epoch: Option<&str>, json: bool) -> Result<Output, CliError> {
+    let path = match epoch {
+        Some(epoch) => format!("{}?epoch={}", canvas_proto::api::routes::STACK_PREVIEW, path_segment(epoch)),
+        None => canvas_proto::api::routes::STACK_PREVIEW.to_string(),
+    };
+    let answer = api.call("DELETE", &path, None)?;
     Ok(if json {
         Output::Json(answer)
     } else {
@@ -486,6 +502,8 @@ pub fn run_stacks(api: &dyn Api, command: &StacksCommand, json: bool) -> Result<
         StacksCommand::Preview(StacksPreviewCommand::Start(args)) => {
             stacks_preview_start(api, args, json)
         }
-        StacksCommand::Preview(StacksPreviewCommand::Stop) => stacks_preview_stop(api, json),
+        StacksCommand::Preview(StacksPreviewCommand::Stop(args)) => {
+            stacks_preview_stop(api, args.epoch.as_deref(), json)
+        }
     }
 }

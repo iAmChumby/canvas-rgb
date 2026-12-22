@@ -59,6 +59,8 @@ mod previews_tests;
 mod tests;
 #[cfg(test)]
 mod devices_tests;
+#[cfg(test)]
+mod fields_tests;
 
 pub use audio::*;
 pub use chains::*;

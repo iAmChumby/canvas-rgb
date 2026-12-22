@@ -72,6 +72,7 @@ const COMMAND_TITLES = {
   "scenes-set": "Set the active scene",
   "scenes-create": "Create a scene",
   "scenes-edit": "Edit a scene",
+  "scenes-rename": "Rename a scene",
   "scenes-delete": "Delete a scene",
   "scenes-order": "Order scenes",
   "scenes-group-move": "Move a group",
@@ -96,6 +97,8 @@ const COMMAND_TITLES = {
   "patterns-delete": "Delete a pattern",
   "output-pause": "Pause the lighting",
   "output-resume": "Resume the lighting",
+  "output-brightness": "Set output brightness",
+  "output-warmth": "Set output warmth",
   "fans-status": "Read fan status",
   "fans-profile": "Switch fan profile",
   "displays-list": "List displays",
@@ -153,6 +156,13 @@ const FLAG_SOURCES = {
   "effects-delete": ["struct EffectDeleteArgs"],
   "effects-preview": ["struct EffectPreviewArgs"],
   "effects-draft-set": ["struct DraftSetArgs"],
+  "effects-draft-clear": ["struct DraftClearArgs"],
+  "scenes-rename": ["struct RenameArgs"],
+  "devices-list": ["variant DevicesCommand::List"],
+  "peripherals-show": ["variant PeripheralsCommand::Show"],
+  "output-brightness": ["variant OutputCommand::Brightness"],
+  "output-warmth": ["variant OutputCommand::Warmth"],
+  "stacks-preview-stop": ["struct StackPreviewStopArgs"],
   "effects-preset-save": ["struct PresetSaveArgs"],
   "effects-preset-replace": ["struct PresetReplaceArgs"],
   "effects-preset-delete": ["struct PresetDeleteArgs"],
@@ -199,7 +209,7 @@ const FLAG_SOURCES = {
 const EXIT_OK = { code: "0", meaning: "The command succeeded." };
 const EXIT_LOCAL = { code: "1", meaning: "A local check failed: a file could not be read or parsed, or an effect or property was unknown." };
 const EXIT_API = { code: "1", meaning: "The API refused the request, or a local check failed." };
-const EXIT_PORT = { code: "2", meaning: "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit." };
+const EXIT_PORT = { code: "2", meaning: "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2." };
 
 /** The index of the matching close bracket, counting the open one. */
 function matchBracket(src, start, open, close) {

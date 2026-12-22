@@ -1616,7 +1616,7 @@ async fn the_cli_prints_the_peripherals_and_the_detail() {
     assert!(text.contains("Fake Mouse"), "{text}");
     assert!(text.contains(&id), "{text}");
 
-    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false)
+    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false, false)
         .expect("the detail prints")
     else {
         panic!("the detail is text");
@@ -1639,7 +1639,7 @@ async fn the_cli_prints_the_peripherals_and_the_detail() {
     let detail = json(call(&router, "GET", &format!("{}?fresh=true", path_of(&id))).await).await;
     let api = FakeApi::new(serde_json::Value::Null)
         .with(&format!("GET {}/{encoded}", routes::PERIPHERALS), detail);
-    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false)
+    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false, false)
         .expect("the detail prints")
     else {
         panic!("the detail is text");

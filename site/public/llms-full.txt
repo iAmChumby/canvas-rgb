@@ -7453,7 +7453,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed, such as a file that cannot be read or parsed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. Exit code 2 is also what a wrong argument gives: clap prints the usage error and exits 2 without asking the daemon. |
 
 ## JSON output
 
@@ -7469,7 +7469,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 ### devices
 
-- [`canvas-rgb devices list`](/docs/cli/devices-list)
+- [`canvas-rgb devices list [--rescan]`](/docs/cli/devices-list)
 - [`canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]`](/docs/cli/devices-identify)
 - [`canvas-rgb devices zone <id> <zone> --leds <n>`](/docs/cli/devices-zone)
 - [`canvas-rgb devices white-balance list`](/docs/cli/devices-white-balance-list)
@@ -7499,7 +7499,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb effects preview <file.html> [--prop <key=value>]... [--out <file>]`](/docs/cli/effects-preview)
 - [`canvas-rgb effects draft show`](/docs/cli/effects-draft-show)
 - [`canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...`](/docs/cli/effects-draft-set)
-- [`canvas-rgb effects draft clear`](/docs/cli/effects-draft-clear)
+- [`canvas-rgb effects draft clear [--epoch <epoch>]`](/docs/cli/effects-draft-clear)
 - [`canvas-rgb effects preset list <effect>`](/docs/cli/effects-preset-list)
 - [`canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]`](/docs/cli/effects-preset-save)
 - [`canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]`](/docs/cli/effects-preset-replace)
@@ -7509,8 +7509,9 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 - [`canvas-rgb scenes list`](/docs/cli/scenes-list)
 - [`canvas-rgb scenes set <name>`](/docs/cli/scenes-set)
-- [`canvas-rgb scenes create <name> [--from <file>] [--run <run>] [--dry-run]`](/docs/cli/scenes-create)
+- [`canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]`](/docs/cli/scenes-create)
 - [`canvas-rgb scenes edit <scene> --from <file> --run <run> [--dry-run]`](/docs/cli/scenes-edit)
+- [`canvas-rgb scenes rename <scene> <new name> [--dry-run]`](/docs/cli/scenes-rename)
 - [`canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]`](/docs/cli/scenes-delete)
 - [`canvas-rgb scenes order <scene>... [--dry-run]`](/docs/cli/scenes-order)
 - [`canvas-rgb scenes group move <group> --from <scene> --to <scene> [--copy] [--dry-run]`](/docs/cli/scenes-group-move)
@@ -7534,7 +7535,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb stacks save <name> --from <file> [--run <run>]`](/docs/cli/stacks-save)
 - [`canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`](/docs/cli/stacks-delete)
 - [`canvas-rgb stacks preview start --from <file> [--group <group>]`](/docs/cli/stacks-preview-start)
-- [`canvas-rgb stacks preview stop`](/docs/cli/stacks-preview-stop)
+- [`canvas-rgb stacks preview stop [--epoch <epoch>]`](/docs/cli/stacks-preview-stop)
 
 ### patterns
 
@@ -7548,6 +7549,8 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb output status`](/docs/cli/output-status)
 - [`canvas-rgb output pause`](/docs/cli/output-pause)
 - [`canvas-rgb output resume`](/docs/cli/output-resume)
+- [`canvas-rgb output brightness <0-100>`](/docs/cli/output-brightness)
+- [`canvas-rgb output warmth <kelvin|off>`](/docs/cli/output-warmth)
 
 ### fans
 
@@ -7570,7 +7573,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 ### peripherals
 
 - [`canvas-rgb peripherals list`](/docs/cli/peripherals-list)
-- [`canvas-rgb peripherals show <id>`](/docs/cli/peripherals-show)
+- [`canvas-rgb peripherals show <id> [--fresh]`](/docs/cli/peripherals-show)
 - [`canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`](/docs/cli/peripherals-access)
 - [`canvas-rgb peripherals set <id> --prop <key=value>...`](/docs/cli/peripherals-set)
 - [`canvas-rgb peripherals read <id>`](/docs/cli/peripherals-read)
@@ -7656,7 +7659,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7676,14 +7679,16 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-list.md
 ## Syntax
 
 ```sh
-canvas-rgb devices list
+canvas-rgb devices list [--rescan]
 ```
 
-Lists the devices OpenRGB found, with their zones and LED counts.
+Lists the devices OpenRGB found, with their zones and LED counts. `--rescan` asks OpenRGB to read the devices again, waits for the new list to apply (status, zones and frame sinks, as on every refresh) and answers with it; the scene keeps playing and frames do not wait on it, but a changed device set gives the lights new sinks. A failed rescan answers with the failure and leaves the held list alone.
 
 ## Flags
 
-No command-specific flags. Global flags still apply.
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--rescan` | `—` | Ask OpenRGB to read the devices again, wait for the new list to apply (status, zones and frame sinks, as on every refresh) and answer with it. The scene keeps playing and frames do not wait on it; a changed device set gives the lights new sinks. |
 
 ## Exit codes
 
@@ -7691,7 +7696,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7731,7 +7736,7 @@ Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7768,7 +7773,7 @@ Sets a resizable zone's LED count and saves it. The daemon refuses a zone that c
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7803,7 +7808,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7842,7 +7847,7 @@ Sets one device's white-balance gains, each a number from 0 to 1. The device nee
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7877,7 +7882,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7912,7 +7917,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7954,7 +7959,7 @@ Changes a light: its name, what it is, how its LEDs read the group's canvas, whe
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -7989,7 +7994,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8026,7 +8031,7 @@ Flashes the named lights white at full brightness, every other LED black. The fl
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8061,7 +8066,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8098,7 +8103,7 @@ Activates an effect. Names ignore case. Properties are `--color #ff0000` style p
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8136,7 +8141,7 @@ Imports a SignalRGB-format HTML effect. The file name is checked and the file is
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8211,7 +8216,7 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8250,7 +8255,7 @@ Deletes an effect this run imported. `--run` is the run that imported it. Its st
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8285,7 +8290,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8322,7 +8327,7 @@ Replaces the effect's saved values, presets and favourite as a whole with the JS
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8359,7 +8364,7 @@ Sets the effect's starting values, merging the given `--prop` pairs over the sav
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8394,7 +8399,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8431,7 +8436,7 @@ Renders the effect's library tile and writes it to a new file: `.png` is a conta
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8469,7 +8474,7 @@ Renders an HTML draft headless through the daemon and lists its schema name and 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8504,7 +8509,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8527,7 +8532,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-set.md
 canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...
 ```
 
-Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties.
+Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties. A stack or pattern draft's answer carries its epoch, and the text prints it: `effects draft clear --epoch <epoch>` ends only that draft. When the daemon answers that the draft was not applied (another page owns the lights), the command prints the reason and exits 1.
 
 ## Flags
 
@@ -8544,7 +8549,7 @@ Puts a draft on the real lights for the lease (15 seconds); `effects draft clear
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8564,14 +8569,16 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-clear.md
 ## Syntax
 
 ```sh
-canvas-rgb effects draft clear
+canvas-rgb effects draft clear [--epoch <epoch>]
 ```
 
-Ends the draft on the lights and puts the previous effect back.
+Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running.
 
 ## Flags
 
-No command-specific flags. Global flags still apply.
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--epoch` | `<epoch>` | End only the draft with this epoch (the one `effects draft set --json` reports), leaving another page's draft running. |
 
 ## Exit codes
 
@@ -8579,7 +8586,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8614,7 +8621,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8652,7 +8659,7 @@ Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` rec
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8692,7 +8699,7 @@ Replaces a user preset this run saved, optionally renaming it. The old preset is
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8730,7 +8737,7 @@ Deletes a preset this run saved. `--run` is the run that saved it. `--dry-run` r
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8765,7 +8772,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8800,7 +8807,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8820,16 +8827,17 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-create.md
 ## Syntax
 
 ```sh
-canvas-rgb scenes create <name> [--from <file>] [--run <run>] [--dry-run]
+canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]
 ```
 
-Creates a scene. `--from` reads a JSON file of groups. `--run` records the run. `--dry-run` runs the checks and saves nothing.
+Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
 | `--from` | `<file>` | A JSON file holding the groups: an array of `NewGroup`, each with a `sequence` of `"ring"`, `"line"` or `"each"` when the group runs its effect as one. |
+| `--copy-of` | `<scene>` | Copy the groups of the scene named (by id or name) instead of giving `--from`. |
 | `--run` | `<run>` | The run this create belongs to: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run every check and print what would happen; save nothing. |
 
@@ -8839,7 +8847,7 @@ Creates a scene. `--from` reads a JSON file of groups. `--run` records the run. 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8878,7 +8886,44 @@ Replaces a scene's groups from the JSON file. `--run` is the run that made the s
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Rename a scene
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-rename.md
+
+# Rename a scene
+
+## Syntax
+
+```sh
+canvas-rgb scenes rename <scene> <new name> [--dry-run]
+```
+
+Renames a scene, keeping its groups. The scene is named by id or name, and may be a scene a person made: rename takes no `--run`. The scene as read goes back through the save with the rev it was read at, so a scene another window changed is a conflict and nothing is overwritten. `--dry-run` runs the checks and saves nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--dry-run` | `—` | Run every check and print what would happen; save nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8917,7 +8962,7 @@ Deletes a scene this run made. `--force` deletes it even when it changed since t
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8954,7 +8999,7 @@ Puts every scene in a new order. Name each scene once, by id or name. `--dry-run
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -8994,7 +9039,7 @@ Moves one group to another scene in one save. `--copy` leaves the group in the s
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9031,7 +9076,7 @@ Sets properties on one group of a scene. The scene and the group are named by id
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9066,7 +9111,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9101,7 +9146,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9136,7 +9181,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9171,7 +9216,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9209,7 +9254,7 @@ Shows coloured runs on the header while its setup is open, and keeps the session
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9247,7 +9292,7 @@ Saves the parts in chain order, resizes the header to their total length and end
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9284,7 +9329,7 @@ Ends the setup and records that nothing is plugged into the header. The header g
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9321,7 +9366,7 @@ Ends the setup and puts the header's earlier length and the scene back. With `--
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9356,7 +9401,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9391,7 +9436,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9429,7 +9474,7 @@ Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --jso
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9468,7 +9513,7 @@ Deletes a stack this run made. `--run` is required, and only a stack that run's 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9491,7 +9536,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-preview-start.md
 canvas-rgb stacks preview start --from <file> [--group <group>]
 ```
 
-Shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. Each start makes a new session epoch and sends sequence 1. The preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts.
+Shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. Each start makes a new session epoch and sends sequence 1; the answer carries the epoch. The preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts. When the daemon answers that the preview was not applied (another page owns it), the command prints the reason and exits 1.
 
 ## Flags
 
@@ -9506,7 +9551,7 @@ Shows a stack on the builder's preview engine, which has no device output, so no
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9526,14 +9571,16 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-preview-stop.md
 ## Syntax
 
 ```sh
-canvas-rgb stacks preview stop
+canvas-rgb stacks preview stop [--epoch <epoch>]
 ```
 
-Stops the preview. It sends no epoch, so it drops whatever preview is running, and says whether there was one.
+Stops the preview, and says whether there was one. With `--epoch`, only the preview with that epoch stops; another page's preview keeps running. With no epoch it drops whatever preview is running.
 
 ## Flags
 
-No command-specific flags. Global flags still apply.
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--epoch` | `<epoch>` | Stop only the preview with this epoch (the one `stacks preview start` reports), leaving another page's preview running. |
 
 ## Exit codes
 
@@ -9541,7 +9588,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9576,7 +9623,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9611,7 +9658,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9649,7 +9696,7 @@ Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> -
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9688,7 +9735,7 @@ Deletes a pattern this run made. `--run` is required, and only a pattern that ru
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9723,7 +9770,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9758,7 +9805,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9793,7 +9840,77 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set output brightness
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/output-brightness.md
+
+# Set output brightness
+
+## Syntax
+
+```sh
+canvas-rgb output brightness <0-100>
+```
+
+Sets the output brightness, from 0 to 100, and saves it.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set output warmth
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/output-warmth.md
+
+# Set output warmth
+
+## Syntax
+
+```sh
+canvas-rgb output warmth <kelvin|off>
+```
+
+Sets the output warmth in kelvin (1800 to 6500), or `off`. `output brightness` and `output warmth` patch one field of the output and save it into Settings, bumping its rev; `settings set brightness=...` instead writes the whole Settings document back under the rev it read.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9828,7 +9945,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9863,7 +9980,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9903,7 +10020,7 @@ Sets one header's mode. Give exactly one of `--bios`, `--fixed` or `--curve`. Th
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9938,7 +10055,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -9976,7 +10093,7 @@ Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `head
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10014,7 +10131,7 @@ Deletes a fan profile this run saved, after copying it into the run's folder. `-
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10053,7 +10170,7 @@ Sets the temperatures not to exceed, in degrees C; `auto` returns one to its aut
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10088,7 +10205,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10123,7 +10240,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10163,7 +10280,7 @@ Saves what a numeric display shows. On a display that already has a saved config
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10198,7 +10315,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10235,7 +10352,7 @@ Sets the number shown on a display using the `api` source, or clears it with `--
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10270,7 +10387,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10290,14 +10407,16 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/peripherals-show.md
 ## Syntax
 
 ```sh
-canvas-rgb peripherals show <id>
+canvas-rgb peripherals show <id> [--fresh]
 ```
 
-Shows one peripheral: what it has, what it holds and what the daemon may do with it.
+Shows one peripheral: what it has, what it holds and what the daemon may do with it. With `--fresh` the daemon reads the device now for its values, instead of answering with the values it holds; a failed fresh read answers with empty values and the problem.
 
 ## Flags
 
-No command-specific flags. Global flags still apply.
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--fresh` | `—` | Read the device now for its values, instead of the values it holds. |
 
 ## Exit codes
 
@@ -10305,7 +10424,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10343,7 +10462,7 @@ Turns reads and config writes on or off for one device. At least one of `--reads
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10380,7 +10499,7 @@ Writes settings to one peripheral. Each value is typed from the schema in `perip
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10415,7 +10534,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10450,7 +10569,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10485,7 +10604,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10522,7 +10641,7 @@ Starts a live audio test lease. A lease lasts 3 seconds unless it is read. Pass 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10557,7 +10676,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10592,7 +10711,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10631,7 +10750,7 @@ Saves pictures of the scene's first group that plays something, as `frame_00000.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10668,7 +10787,7 @@ Prints the colour of every LED, one line per light. With more than one frame, ea
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10706,7 +10825,7 @@ Saves pictures of one group of the active scene, named by its id or name. The da
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10741,7 +10860,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10821,7 +10940,7 @@ Zips the logs and the config. With no `--out` and a daemon running, the daemon w
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10858,7 +10977,7 @@ Makes a temperature source look failed, as a safety test. The source is `cpu`, `
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10893,7 +11012,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10928,7 +11047,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -10966,7 +11085,7 @@ Asks the fan and update service, which runs as SYSTEM, to install a signed build
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11001,7 +11120,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11038,7 +11157,7 @@ Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11075,7 +11194,7 @@ Shows the build: version, commit, build date, operating system, service version 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11110,7 +11229,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11145,7 +11264,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11180,7 +11299,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11215,7 +11334,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11250,7 +11369,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
@@ -11285,7 +11404,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
