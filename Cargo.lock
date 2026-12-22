@@ -590,6 +590,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "tungstenite",
  "ureq",
  "windows",
  "windows-core",

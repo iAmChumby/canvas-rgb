@@ -38,6 +38,56 @@ impl PreviewRegistry {
     }
 }
 
+/// The sockets of the plain preview (`GET /api/v1/preview`). The engine has one preview sink, so
+/// this is it, and every open socket gets each picture: an editor window and `canvas-rgb preview
+/// effect` can watch at once (#831).
+///
+/// The list and the engine's sink change together, under the list's lock. The engine calls
+/// [`PreviewSink::submit`] with no lock of its own held, so the two locks never cross.
+#[derive(Default)]
+pub struct PreviewFan {
+    inner: Mutex<PreviewFanInner>,
+}
+
+#[derive(Default)]
+struct PreviewFanInner {
+    /// The next socket's number.
+    next: u64,
+    sinks: Vec<(u64, Arc<dyn PreviewSink>)>,
+}
+
+impl PreviewFan {
+    /// Adds a socket's sink and returns its number for [`leave`](Self::leave). The engine's sink
+    /// is set again for every socket, so a new one gets a picture at once.
+    pub fn join(self: &Arc<Self>, engine: &dyn Engine, sink: Arc<dyn PreviewSink>) -> u64 {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let id = inner.next;
+        inner.next += 1;
+        inner.sinks.push((id, sink));
+        engine.set_preview(Some(Arc::clone(self) as Arc<dyn PreviewSink>));
+        id
+    }
+
+    /// Drops a socket's sink. The last one to leave takes the sink off the engine, which parks.
+    pub fn leave(&self, engine: &dyn Engine, id: u64) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.sinks.retain(|(owner, _)| *owner != id);
+        if inner.sinks.is_empty() {
+            engine.set_preview(None);
+        }
+    }
+}
+
+impl PreviewSink for PreviewFan {
+    fn submit(&self, width: u32, height: u32, rgb: Vec<u8>) {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // A socket's sink never blocks: it drops the picture when its queue is full.
+        for (_, sink) in &inner.sinks {
+            sink.submit(width, height, rgb.clone());
+        }
+    }
+}
+
 /// The group preview's one place (`GET /api/v1/preview/group`, #378): at most one socket streams
 /// a group's picture, and the newest socket takes the place from the one before it.
 ///
@@ -532,6 +582,8 @@ pub struct App {
     /// The running effect's preview subscribers (`GET /preview`), so the main engine only runs
     /// while the editor watches.
     pub preview_subs: PreviewRegistry,
+    /// The plain preview's sockets, each of which gets every picture.
+    pub preview_fan: Arc<PreviewFan>,
     /// The stack preview engine's subscribers (`GET /preview?stack=1`).
     pub stack_subs: PreviewRegistry,
     /// The group preview socket (`GET /api/v1/preview/group`): one at a time, newest wins.
@@ -770,6 +822,7 @@ impl App {
             leftovers_replayed: AtomicBool::new(false),
             first_run_attempted: AtomicBool::new(false),
             preview_subs: PreviewRegistry::default(),
+            preview_fan: Arc::default(),
             group_preview: GroupPreviewSlot::default(),
             stack_subs: PreviewRegistry::default(),
             stack_preview: crate::preview::StackPreview::new(),

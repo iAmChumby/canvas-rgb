@@ -31,6 +31,7 @@ mod lights;
 mod output;
 mod patterns;
 mod peripherals;
+mod preview;
 mod props;
 mod runs;
 mod scenes;
@@ -52,6 +53,8 @@ mod parity;
 mod scenes_tests;
 #[cfg(test)]
 mod stacks_tests;
+#[cfg(test)]
+mod previews_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -77,6 +80,7 @@ pub use lights::*;
 pub use output::*;
 pub use patterns::*;
 pub use peripherals::*;
+pub use preview::*;
 pub use props::*;
 use runs::*;
 pub use scenes::*;
@@ -141,6 +145,9 @@ pub enum Command {
     /// The audio source and live audio test.
     #[command(subcommand)]
     Audio(AudioCommand),
+    /// The live previews: pictures and LED colours of what plays.
+    #[command(subcommand)]
+    Preview(PreviewCommand),
     /// Diagnostics.
     #[command(subcommand)]
     Diag(DiagCommand),
@@ -154,7 +161,7 @@ pub enum Command {
     Settings(SettingsCommand),
     /// Show the build, the PC and the service.
     About(AboutArgs),
-    /// Restart the daemon in safe start (on) or normally (off).
+    /// Switch safe start on or off. The daemon restarts when that changes the mode.
     SafeStart(SafeStartArgs),
     /// Dismiss or restore a hardware note. Keys are in `status --json`, under `faults`.
     #[command(subcommand)]

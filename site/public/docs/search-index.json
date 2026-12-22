@@ -936,6 +936,24 @@
     "keywords": "stop an audio test audio stops a running audio test lease and releases capture at once. /docs/cli/audio-test-stop"
   },
   {
+    "title": "Save preview pictures",
+    "hint": "preview",
+    "href": "/docs/cli/preview-effect",
+    "keywords": "save preview pictures preview saves pictures of the scene's first group that plays something, as `frame_00000.png` and up in `--out`. a file that is already there is not written over. `--stack` reads the stack preview, which no light shows. a pattern has no picture: when that first group plays one, the command ends after 10 seconds. use `preview group` for another group, or `preview lights` for every led. the editor's own live picture keeps running beside this command. /docs/cli/preview-effect"
+  },
+  {
+    "title": "Read LED colours",
+    "hint": "preview",
+    "href": "/docs/cli/preview-lights",
+    "keywords": "read led colours preview prints the colour of every led, one line per light. with more than one frame, each frame starts with its number. /docs/cli/preview-lights"
+  },
+  {
+    "title": "Save group pictures",
+    "hint": "preview",
+    "href": "/docs/cli/preview-group",
+    "keywords": "save group pictures preview saves pictures of one group of the active scene, named by its id or name. the daemon keeps one group preview open and the newest one wins, so this can interrupt the one open in the app. /docs/cli/preview-group"
+  },
+  {
     "title": "Read colours back",
     "hint": "diag",
     "href": "/docs/cli/diag-readback",
@@ -999,7 +1017,7 @@
     "title": "Set safe start mode",
     "hint": "safe-start",
     "href": "/docs/cli/safe-start",
-    "keywords": "set safe start mode safe-start restarts the daemon in safe start (`on`) or normally (`off`). the command says whether a restart happened or that mode was already in force. /docs/cli/safe-start"
+    "keywords": "set safe start mode safe-start switches safe start on or off. the daemon restarts when that changes the mode; when the mode is already in force nothing happens, and the command says so. /docs/cli/safe-start"
   },
   {
     "title": "Dismiss a hardware note",

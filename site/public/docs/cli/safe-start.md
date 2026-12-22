@@ -6,7 +6,7 @@
 canvas-rgb safe-start <on|off>
 ```
 
-Restarts the daemon in safe start (`on`) or normally (`off`). The command says whether a restart happened or that mode was already in force.
+Switches safe start on or off. The daemon restarts when that changes the mode; when the mode is already in force nothing happens, and the command says so.
 
 ## Flags
 
