@@ -11,6 +11,7 @@ mod common;
 
 mod api;
 mod api_examples;
+mod app_cli;
 mod capture_wiring;
 mod chain_clash;
 mod chain_detach;

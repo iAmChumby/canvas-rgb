@@ -8,18 +8,18 @@ order: 3
 
 The command is `canvas-rgb`. Install puts it on the PATH.
 
-Most commands talk to the daemon over the local API. The client checks who holds port 9430 before it reads the token file or sends anything. Three commands work without a daemon: `effects check`, `diag dump-frames` and `diag bundle`.
+Most commands talk to the daemon over the local API. The client checks who holds port 9430 before it reads the token file or sends anything. Two commands work without a daemon: `effects check` and `diag dump-frames`. `diag bundle` works without one too: with no `--out` it asks the daemon when one answers, and writes the bundle locally when none does or when `--out` is given.
 
 ## Global flags
 
 | Flag | What it does |
 | --- | --- |
-| `--json` | Print the answer as JSON. Honoured by every command except `config export`, `diag dump-frames` and `diag bundle`. |
+| `--json` | Print the answer as JSON. Honoured by every command except `config export` and `diag dump-frames`. |
 | `--api <URL>` | The API base URL. Defaults to `http://127.0.0.1:9430`. Also read from `CANVAS_RGB_API`. |
 | `-h`, `--help` | Print help. No daemon needed. |
 | `-V`, `--version` | Print the version. |
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
 
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
@@ -208,6 +208,10 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 ## output
 
+`canvas-rgb output status`
+
+Shows the output state: power, brightness and warmth.
+
 `canvas-rgb output pause`
 
 Pauses the lighting: black once, then the render loop stops.
@@ -298,9 +302,9 @@ Dumps the colours as the hardware reports them.
 
 Renders frames locally, without the daemon. `--effect` takes a built-in effect id, such as `rainbow_wave`. An `html:` id answers `no effect with the id` because no daemon is there to read the effect file. `--frames` defaults to 60, `--fps` to 60, `--width` to 320 and `--height` to 200. `--prop` repeats to set a property.
 
-`canvas-rgb diag bundle [--out <zip>]`
+`canvas-rgb diag bundle [--out <zip>] [--list]`
 
-Zips the logs and the config. `--out` names the zip, or a folder: when it names a folder, the zip gets a timestamped name inside it. With no `--out`, the zip goes into the current folder as `canvas-rgb-diag-<timestamp>.zip`.
+Zips the logs and the config. With no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. With `--out`, or when no daemon is running, the command writes it itself. Either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. A daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` asks the daemon what a bundle would hold and needs one; it cannot be given with `--out`.
 
 `canvas-rgb diag fail-sensor <source> [--clear]`
 
@@ -321,3 +325,51 @@ Imports a file that `config export` wrote. It replaces every saved setting, scen
 `canvas-rgb update --file <installer> --sig <installer.sig>`
 
 Asks the fan and update service, which runs as SYSTEM, to install a signed build with no permission prompt. Both flags are required. The command prints the signed version it started.
+
+## settings
+
+`canvas-rgb settings show`
+
+Shows the settings, one per line, with the `rev` they were read at. With `--json`, the settings document is printed unchanged.
+
+`canvas-rgb settings set [<key=value>...] [--from <file>]`
+
+Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. An unknown key is refused by name, with the known keys listed, before anything is sent. Only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a colour such as `#ff1000`, or `none` for black. With `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. Give pairs or `--from`, not both.
+
+## about
+
+`canvas-rgb about [--report]`
+
+Shows the build: version, commit, build date, operating system, service version and last exit. With `--report`, prints the shareable support report instead; it is scrubbed by the daemon and holds no serials, device ids or private paths.
+
+## safe-start
+
+`canvas-rgb safe-start <on|off>`
+
+Restarts the daemon in safe start (`on`) or normally (`off`). The command says whether a restart happened or that mode was already in force.
+
+## faults
+
+`canvas-rgb faults dismiss <key>`
+
+Hides a hardware note. The key is in `status --json`, under `faults`. A key that is not active is refused with the daemon's message.
+
+`canvas-rgb faults restore <key>`
+
+Shows a hidden hardware note again. The key is in `status --json`, under `faults`.
+
+## setup
+
+`canvas-rgb setup dismiss-zone-panel`
+
+Dismisses the first-run "size your ARGB headers" panel.
+
+`canvas-rgb setup complete`
+
+Says the first-run onboarding is complete.
+
+## quit
+
+`canvas-rgb quit`
+
+Quits the daemon. It applies the `on_quit` setting and ends. The daemon may close the connection as it answers; the command still exits 0 when the quit worked.

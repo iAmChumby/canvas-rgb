@@ -666,6 +666,12 @@
     "keywords": "cancel a chain setup chains ends the setup and puts the header's earlier length and the scene back. with `--json`, every `chains` command prints the api's answer unchanged. /docs/cli/chains-setup-cancel"
   },
   {
+    "title": "Show output state",
+    "hint": "output",
+    "href": "/docs/cli/output-status",
+    "keywords": "show output state output shows the output state: power, brightness and warmth. /docs/cli/output-status"
+  },
+  {
     "title": "Pause the lighting",
     "hint": "output",
     "href": "/docs/cli/output-pause",
@@ -789,7 +795,7 @@
     "title": "Bundle logs and config",
     "hint": "diag",
     "href": "/docs/cli/diag-bundle",
-    "keywords": "bundle logs and config diag zips the logs and the config. `--out` names the zip, or a folder: when it names a folder, the zip gets a timestamped name inside it. with no `--out`, the zip goes into the current folder as `canvas-rgb-diag-<timestamp>.zip`. /docs/cli/diag-bundle"
+    "keywords": "bundle logs and config diag zips the logs and the config. with no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. with `--out`, or when no daemon is running, the command writes it itself. either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. a daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` asks the daemon what a bundle would hold and needs one; it cannot be given with `--out`. /docs/cli/diag-bundle"
   },
   {
     "title": "Fail a sensor",
@@ -814,6 +820,60 @@
     "hint": "update",
     "href": "/docs/cli/update",
     "keywords": "install an update update asks the fan and update service, which runs as system, to install a signed build with no permission prompt. both flags are required. the command prints the signed version it started. /docs/cli/update"
+  },
+  {
+    "title": "Show settings",
+    "hint": "settings",
+    "href": "/docs/cli/settings-show",
+    "keywords": "show settings settings shows the settings, one per line, with the `rev` they were read at. with `--json`, the settings document is printed unchanged. /docs/cli/settings-show"
+  },
+  {
+    "title": "Change settings",
+    "hint": "settings",
+    "href": "/docs/cli/settings-set",
+    "keywords": "change settings settings changes settings. the keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. an unknown key is refused by name, with the known keys listed, before anything is sent. only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a colour such as `#ff1000`, or `none` for black. with `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. give pairs or `--from`, not both. /docs/cli/settings-set"
+  },
+  {
+    "title": "Show build information",
+    "hint": "about",
+    "href": "/docs/cli/about",
+    "keywords": "show build information about shows the build: version, commit, build date, operating system, service version and last exit. with `--report`, prints the shareable support report instead; it is scrubbed by the daemon and holds no serials, device ids or private paths. /docs/cli/about"
+  },
+  {
+    "title": "Set safe start mode",
+    "hint": "safe-start",
+    "href": "/docs/cli/safe-start",
+    "keywords": "set safe start mode safe-start restarts the daemon in safe start (`on`) or normally (`off`). the command says whether a restart happened or that mode was already in force. /docs/cli/safe-start"
+  },
+  {
+    "title": "Dismiss a hardware note",
+    "hint": "faults",
+    "href": "/docs/cli/faults-dismiss",
+    "keywords": "dismiss a hardware note faults hides a hardware note. the key is in `status --json`, under `faults`. a key that is not active is refused with the daemon's message. /docs/cli/faults-dismiss"
+  },
+  {
+    "title": "Restore a hardware note",
+    "hint": "faults",
+    "href": "/docs/cli/faults-restore",
+    "keywords": "restore a hardware note faults shows a hidden hardware note again. the key is in `status --json`, under `faults`. /docs/cli/faults-restore"
+  },
+  {
+    "title": "Dismiss the zone panel",
+    "hint": "setup",
+    "href": "/docs/cli/setup-dismiss-zone-panel",
+    "keywords": "dismiss the zone panel setup dismisses the first-run \"size your argb headers\" panel. /docs/cli/setup-dismiss-zone-panel"
+  },
+  {
+    "title": "Complete onboarding",
+    "hint": "setup",
+    "href": "/docs/cli/setup-complete",
+    "keywords": "complete onboarding setup says the first-run onboarding is complete. /docs/cli/setup-complete"
+  },
+  {
+    "title": "Quit the daemon",
+    "hint": "quit",
+    "href": "/docs/cli/quit",
+    "keywords": "quit the daemon quit quits the daemon. it applies the `on_quit` setting and ends. the daemon may close the connection as it answers; the command still exits 0 when the quit worked. /docs/cli/quit"
   },
   {
     "title": "Writing an effect",

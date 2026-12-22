@@ -22,7 +22,7 @@ const OUT = path.join(site, "content", "docs", "cli-reference.json");
 /** The clap definitions: one module per area, read as one text. The tests define no command. */
 function readCliSource() {
   return fs.readdirSync(CLI_DIR)
-    .filter((name) => name.endsWith(".rs") && !["tests.rs", "parity.rs"].includes(name))
+    .filter((name) => name.endsWith(".rs") && !/(^|_)tests\.rs$|^parity\.rs$/.test(name))
     .sort()
     .map((name) => fs.readFileSync(path.join(CLI_DIR, name), "utf8"))
     .join("\n");
@@ -30,7 +30,7 @@ function readCliSource() {
 
 /** The commands that never build a daemon client, read from bin/cli.rs's dispatch. Their errors
  * are all CliError::Other, which exits 1; they cannot reach the exit-2 transport errors. */
-const NO_DAEMON = new Set(["effects-check", "diag-dump-frames", "diag-bundle"]);
+const NO_DAEMON = new Set(["effects-check", "diag-dump-frames"]);
 
 /** A hand-written meaning for a flag with no doc comment, keyed by command and flag. A flag with
  * neither a doc comment nor an entry here fails generation: there is no fallback sentence. */
@@ -99,6 +99,16 @@ const COMMAND_TITLES = {
   "config-export": "Export the config",
   "config-import": "Import the config",
   update: "Install an update",
+  "settings-show": "Show settings",
+  "settings-set": "Change settings",
+  about: "Show build information",
+  "output-status": "Show output state",
+  "safe-start": "Set safe start mode",
+  "faults-dismiss": "Dismiss a hardware note",
+  "faults-restore": "Restore a hardware note",
+  "setup-dismiss-zone-panel": "Dismiss the zone panel",
+  "setup-complete": "Complete onboarding",
+  quit: "Quit the daemon",
 };
 
 /** The clap structs and inline enum variants that own each command's flags. */
@@ -134,6 +144,8 @@ const FLAG_SOURCES = {
   "diag-bundle": ["variant DiagCommand::Bundle"],
   "diag-fail-sensor": ["variant DiagCommand::FailSensor"],
   update: ["struct UpdateArgs"],
+  "settings-set": ["struct SettingsSetArgs"],
+  about: ["struct AboutArgs"],
 };
 
 const EXIT_OK = { code: "0", meaning: "The command succeeded." };
@@ -309,7 +321,7 @@ export function generate() {
     throw new Error(`the global flags are not exactly --json and --api: ${globalFlags.map((f) => f.flag).join(", ")}`);
   }
   // A command marked as needing no daemon must really have no client in its handler.
-  for (const [slug, fn] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"], ["diag-bundle", "diag_bundle"]]) {
+  for (const [slug, fn] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"]]) {
     const start = binRs.indexOf(`fn ${fn}(`);
     if (start === -1) throw new Error(`no handler ${fn} in bin/cli.rs for ${slug}`);
     const body = binRs.slice(start, binRs.indexOf("\n}", start));

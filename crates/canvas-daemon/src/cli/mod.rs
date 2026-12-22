@@ -18,6 +18,7 @@ use crate::peer;
 
 mod audio;
 mod chains;
+mod app;
 mod check;
 mod client;
 mod config;
@@ -38,6 +39,8 @@ mod update;
 #[cfg(test)]
 mod displays_tests;
 #[cfg(test)]
+mod app_tests;
+#[cfg(test)]
 mod parity;
 #[cfg(test)]
 mod scenes_tests;
@@ -48,6 +51,7 @@ mod devices_tests;
 
 pub use audio::*;
 pub use chains::*;
+pub use app::*;
 pub use check::*;
 pub use client::*;
 pub use config::*;
@@ -124,6 +128,21 @@ pub enum Command {
     Config(ConfigCommand),
     /// Install a signed build through the service, with no permission prompt.
     Update(UpdateArgs),
+    /// The settings.
+    #[command(subcommand)]
+    Settings(SettingsCommand),
+    /// Show the build, the PC and the service.
+    About(AboutArgs),
+    /// Restart the daemon in safe start (on) or normally (off).
+    SafeStart(SafeStartArgs),
+    /// Dismiss or restore a hardware note. Keys are in `status --json`, under `faults`.
+    #[command(subcommand)]
+    Faults(FaultsCommand),
+    /// The first-run setup panels.
+    #[command(subcommand)]
+    Setup(SetupCommand),
+    /// Quit the daemon. The daemon applies `on_quit` and ends.
+    Quit,
 }
 
 /// What `--json` prints on stdout when `scenes create`, `scenes edit`, `scenes delete` or one of
