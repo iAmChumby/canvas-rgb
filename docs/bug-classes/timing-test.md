@@ -356,7 +356,7 @@ line. Three mechanisms, and one bug the timing only exposed.
     now uses a 30 s cap, waits on the fake's packet-140 count and the adapter's ACK count, and pauses the
     clock only after that I/O is done (a clock paused from the start runs to the cap while the runtime
     waits on the socket); the fake can hold the ACK back (`delay_the_rescan_ack`) so the 700 ms stall is
-    in the test. `cli.rs` `serve_once` stopped accepting at a 2 s wall deadline; it now accepts until a
+    in the test. `cli/tests.rs` `serve_once` stopped accepting at a 2 s wall deadline; it now accepts until a
     stop flag the test sets after the request returns, and the silent daemon reads until the client drops
     instead of sleeping 2 s.
 - **Sibling search:** the allow-list entries marked "open" are the siblings: `timer.rs` upper bounds
