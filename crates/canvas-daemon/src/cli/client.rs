@@ -428,16 +428,20 @@ impl<'a> LazyClient<'a> {
     }
 }
 
-impl Api for LazyClient<'_> {
-    fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, CliError> {
+impl LazyClient<'_> {
+    /// The client, built now when this is its first use.
+    pub(super) fn client(&self) -> Result<&Client, CliError> {
         if self.client.get().is_none() {
             let built = Client::new(self.base)?;
             let _ = self.client.set(built);
         }
-        match self.client.get() {
-            Some(client) => client.request(method, path, body),
-            None => Err(CliError::Other("the client could not be built".to_string())),
-        }
+        self.client.get().ok_or_else(|| CliError::Other("the client could not be built".to_string()))
+    }
+}
+
+impl Api for LazyClient<'_> {
+    fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, CliError> {
+        self.client()?.request(method, path, body)
     }
 
     fn bytes(&self, path: &str) -> Result<Vec<u8>, CliError> {

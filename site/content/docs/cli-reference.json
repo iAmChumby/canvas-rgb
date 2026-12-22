@@ -2059,6 +2059,99 @@
         }
       ]
     },
+    "preview-effect": {
+      "title": "Save preview pictures",
+      "flags": [
+        {
+          "flag": "--frames",
+          "meaning": "How many pictures to save before the command stops. Defaults to 1.",
+          "default": "1",
+          "value": "<n>"
+        },
+        {
+          "flag": "--out",
+          "meaning": "The folder for the PNGs, made when it is missing. A file already there is not written over.",
+          "value": "<dir>"
+        },
+        {
+          "flag": "--stack",
+          "meaning": "Read the stack preview engine, which no light shows, instead of the scene.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "preview-lights": {
+      "title": "Read LED colours",
+      "flags": [
+        {
+          "flag": "--frames",
+          "meaning": "How many frames of LED colours to read before the command stops. Defaults to 1.",
+          "default": "1",
+          "value": "<n>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "preview-group": {
+      "title": "Save group pictures",
+      "flags": [
+        {
+          "flag": "--frames",
+          "meaning": "How many pictures of the group to save before the command stops. Defaults to 1.",
+          "default": "1",
+          "value": "<n>"
+        },
+        {
+          "flag": "--out",
+          "meaning": "The folder for the group's PNGs, made when it is missing. A file already there is kept.",
+          "value": "<dir>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
     "diag-readback": {
       "title": "Read colours back",
       "flags": [],

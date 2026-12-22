@@ -41,6 +41,7 @@ mod peripheral_idle;
 mod peripherals;
 mod peripherals_fakes;
 mod pipe_timeouts;
+mod preview_cli;
 mod preview_group;
 mod rescan_supervisor;
 mod ring_black_paint;

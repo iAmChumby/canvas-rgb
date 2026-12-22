@@ -12,10 +12,6 @@ const ROUTER: &str = include_str!("../api/mod.rs");
 /// The operations with no command yet, by area. A pull request that adds commands removes its own
 /// rows; the list only shrinks.
 const GAPS: &[(&str, &str)] = &[
-    // Live previews
-    ("GET", "PREVIEW"),
-    ("GET", "PREVIEW_LIGHTS"),
-    ("GET", "PREVIEW_GROUP"),
 ];
 
 /// The command that does each operation: the method, the route's name in

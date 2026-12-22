@@ -49,6 +49,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Displays(command) => cli::run_displays(&api, command, json)?,
         Command::Peripherals(command) => cli::run_peripherals(&api, command, json)?,
         Command::Audio(command) => cli::run_audio(&api, command, json)?,
+        Command::Preview(command) => cli::run_previews(&api, command, json)?,
         Command::Diag(command) => cli::run_diag(&api, command, json)?,
         Command::Config(command) => cli::run_config(&api, command, json)?,
         Command::Update(args) => cli::update(&api, args, json)?,

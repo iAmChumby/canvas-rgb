@@ -31,11 +31,9 @@ pub fn output_status(api: &dyn Api, json: bool) -> Result<Output, CliError> {
         return Ok(Output::Json(answer));
     }
     let warmth = match answer.get("warmth").and_then(|v| v.as_u64()) {
-        Some(value) => value.to_string(),
-        None => match answer.get("warmth") {
-            Some(serde_json::Value::Null) => "off".to_string(),
-            _ => "?".to_string(),
-        },
+        Some(value) if value == u64::from(canvas_proto::consts::WARMTH_OFF) => "off".to_string(),
+        Some(value) => format!("{value} K"),
+        None => "?".to_string(),
     };
     Ok(Output::Text(format!(
         "power      {}\nbrightness {}\nwarmth     {}\n",

@@ -286,12 +286,14 @@ fn output_status_prints_power_brightness_and_warmth() {
     let state = serde_json::json!({ "power": "running", "brightness": 75, "warmth": 6500 });
     let api = Fake::scripted(vec![Ok(state.clone()), Ok(state.clone())]);
     let text = text_of(output_status(&api, false).unwrap());
-    assert!(text.contains("running"), "{text}");
-    assert!(text.contains("75"), "{text}");
-    assert!(text.contains("6500"), "{text}");
+    assert_eq!(text, "power      running\nbrightness 75\nwarmth     off\n", "6500 is the daemon's word for off");
     assert_eq!(json_of(output_status(&api, true).unwrap()), state);
     assert_eq!(api.calls()[0].0, "GET");
     assert_eq!(api.calls()[0].1, canvas_proto::api::routes::OUTPUT);
+
+    let warm = serde_json::json!({ "power": "paused", "brightness": 5, "warmth": 3200 });
+    let text = text_of(output_status(&Fake::scripted(vec![Ok(warm)]), false).unwrap());
+    assert_eq!(text, "power      paused\nbrightness 5\nwarmth     3200 K\n");
 }
 
 #[test]

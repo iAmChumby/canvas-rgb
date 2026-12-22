@@ -5145,6 +5145,54 @@ async fn a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks
     drop(stalled);
 }
 
+/// #831: an editor window and `canvas-rgb preview effect` watch at the same time. A second plain
+/// socket used to take the engine's one sink, which closed the first.
+#[tokio::test(start_paused = true)]
+async fn every_plain_preview_socket_gets_the_pictures_until_it_leaves() {
+    let harness = build("r3-two-plain-sockets");
+    let server = serve(harness.router.clone());
+    let limit = Duration::from_secs(5);
+    let subs = || harness.app.preview_subs.subscribers();
+
+    let mut first = open_preview_socket(&server, "").await;
+    wait_while_within(limit, || subs() != 1).await;
+    let mut second = open_preview_socket(&server, "").await;
+    wait_while_within(limit, || subs() != 2).await;
+
+    // The second socket's subscription is counted just before its sink joins, so pictures are
+    // offered until it has one.
+    let submit = async {
+        loop {
+            submit_frame(&preview_sink(&harness.engine).await, &[7, 7, 7, 7, 7, 7]);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let read = async {
+        for socket in [&mut first, &mut second] {
+            let (opcode, payload) = tokio::time::timeout(limit, read_frame(socket)).await.expect("a picture");
+            assert_eq!((opcode, payload.len()), (0x2, 10));
+        }
+    };
+    tokio::select! {
+        _ = submit => unreachable!(),
+        _ = read => {}
+    }
+
+    drop(first);
+    wait_while_within(limit, || subs() != 1).await;
+    assert!(harness.engine.preview.lock().unwrap().is_some(), "one socket still watches");
+    // Whatever was queued before is read first; the new picture must still come.
+    submit_frame(&preview_sink(&harness.engine).await, &[9, 9, 9, 9, 9, 9]);
+    let marked = async {
+        while read_frame(&mut second).await.1[4..] != [9, 9, 9, 9, 9, 9] {}
+    };
+    tokio::time::timeout(limit, marked).await.expect("the second socket keeps streaming");
+
+    drop(second);
+    wait_while_within(limit, || harness.engine.preview.lock().unwrap().is_some()).await;
+    assert!(harness.engine.preview.lock().unwrap().is_none(), "the last one parks the engine");
+}
+
 // ================================================================ the review fixes
 
 /// A spawned HTML draft PUT, so a test can hold one build and move on.

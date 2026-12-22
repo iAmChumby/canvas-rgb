@@ -30,7 +30,7 @@ pub struct SettingsSetArgs {
 /// `canvas-rgb safe-start on|off`
 #[derive(Debug, Args)]
 pub struct SafeStartArgs {
-    /// On for safe start, off to start normally. The daemon restarts either way.
+    /// On for safe start, off to start normally. The daemon restarts when that changes the mode.
     #[arg(value_enum, value_name = "ON|OFF")]
     pub switch: Switch,
 }

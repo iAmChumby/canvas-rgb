@@ -39,6 +39,9 @@ tauri_plugin_updater = app/src-tauri/src/update/mod.rs
 # OpenRGB SDK socket and the supervisor's listener check
 TcpStream::connect = crates/canvas-adapters/src/openrgb.rs
 TcpStream::connect = crates/canvas-daemon/src/openrgb_supervisor.rs
+# The CLI's live previews: a loopback WebSocket to the daemon.
+TcpStream::connect = crates/canvas-daemon/src/cli/preview.rs
+ws:// = crates/canvas-daemon/src/cli/preview.rs
 # The editor's API calls and preview sockets, plus the link opener
 fetch( = app/web/src/lib/api.ts
 fetch( = app/web/src/lib/endpoints.ts
