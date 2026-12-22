@@ -6,13 +6,13 @@
 canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]
 ```
 
-Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect, as its starting values and its favourite mark always do. |
+| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favourite mark set since the import. |
 | `--run` | `<run>` | The run that imported the effect: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run every check and print what would happen; delete nothing. |
 

@@ -2816,6 +2816,8 @@ fn ink_detail() -> serde_json::Value {
         "schema": {
             "id": "html:ink",
             "name": "Ink",
+            "description": "",
+            "needs": { "audio": false, "screen": false },
             "properties": [
                 { "key": "speed", "label": "Speed",
                   "kind": { "type": "number", "min": 0.0, "max": 10.0, "step": 1.0, "default": 5.0 } },
@@ -3959,6 +3961,107 @@ fn a_replace_of_a_name_the_library_does_not_have_is_a_plain_create() {
     assert!(!run_folder(&home, "effects").exists(), "nothing existed, so nothing was copied");
     let sent = crate::agent_run::fingerprint_text("<html>fresh</html>");
     assert_eq!(record_json(&home)["effects"], serde_json::json!([{ "id": "html:fresh", "fingerprint": sent }]));
+}
+
+/// A file that does not load, or was added a moment ago, is in the folder and not in the list. The
+/// run never made it, so its replace must reach the daemon as a plain import, which refuses.
+#[test]
+fn a_replace_never_overwrites_a_file_the_library_does_not_list() {
+    let home = TempHome::new("fx-replace-unlisted");
+    let file = home.write("wip.html", "<html>new</html>");
+    let empty = serde_json::json!({ "effects": [], "active": null, "failed": [] });
+    let api = FxApi::new(run_scenes())
+        .route("GET", canvas_proto::api::routes::EFFECTS, empty)
+        .refuse("POST", canvas_proto::api::routes::EFFECTS_IMPORT, 409, "wip.html is already installed");
+    let error = effects_import(&api, &import_args(&file, true, Some("agent-1")), false).unwrap_err();
+    assert!(
+        error.to_string().contains("cannot be compared with what run agent-1 imported; nothing changed"),
+        "the refusal says why: {error}"
+    );
+    let writes = api.writes();
+    let body: serde_json::Value = serde_json::from_str(writes[0].2.as_deref().unwrap()).unwrap();
+    assert_eq!(body["replace"], false, "the daemon is never told to overwrite: {body}");
+    let record = record_json(&home);
+    assert!(record.get("effects").is_none() && record.get("pending").is_none(), "nothing is recorded as made: {record}");
+}
+
+/// Starting values and the favourite mark go with the effect. An import starts with neither, so
+/// a run's delete stops when one is there.
+#[test]
+fn an_effect_someone_set_up_since_the_import_is_not_deleted_by_the_run() {
+    let home = TempHome::new("fx-edel-settings");
+    let file = home.write("ink.html", "<html>ink</html>");
+    let answer = serde_json::json!({ "effect": { "id": "html:ink", "name": "Ink" }, "replaced": false });
+    let api = FxApi::new(run_scenes()).route("POST", canvas_proto::api::routes::EFFECTS_IMPORT, answer);
+    effects_import(&api, &import_args(&file, false, Some("agent-1")), false).unwrap();
+
+    let mut plain = ink_detail();
+    plain["user_presets"] = serde_json::json!([]);
+    // What the daemon answers when nothing was set: every property at its default.
+    plain["props"] = serde_json::json!({
+        "speed": { "type": "number", "value": 5.0 }, "tint": { "type": "color", "value": "#112233" }
+    });
+    let mut favourite = plain.clone();
+    favourite["favorite"] = serde_json::json!(true);
+    let mut values = plain.clone();
+    values["props"]["speed"]["value"] = serde_json::json!(9.0);
+    let with = |detail: &serde_json::Value| {
+        FxApi::new(run_scenes())
+            .route("GET", &ink_source_route(), serde_json::json!({ "source": "<html>ink</html>", "file_name": "ink.html" }))
+            .route("GET", &ink_route(), detail.clone())
+            .route("DELETE", &ink_route(), serde_json::json!({ "ok": true, "id": "html:ink", "presets_removed": 0 }))
+    };
+    for detail in [&favourite, &values] {
+        for dry_run in [false, true] {
+            let api = with(detail);
+            let error = effects_delete(&api, &effect_delete_args("agent-1", false, dry_run), false).unwrap_err();
+            assert!(error.to_string().contains("starting values or a favourite mark set since"), "{error}");
+            assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
+        }
+    }
+    let api = with(&plain);
+    assert_eq!(text_of(effects_delete(&api, &effect_delete_args("agent-1", false, false), false).unwrap()), "deleted html:ink\n");
+}
+
+/// Commands of one run at the same time: each reads the record, writes and saves it. They take
+/// turns, so no command saves over another one's entry.
+#[test]
+fn commands_of_one_run_at_the_same_time_all_land_in_its_record() {
+    let _home = TempHome::new("run-parallel");
+    std::thread::scope(|scope| {
+        for n in 0..6 {
+            scope.spawn(move || {
+                let mut record = crate::agent_run::read("agent-1")
+                    .unwrap()
+                    .unwrap_or_else(|| crate::agent_run::RunRecord::start("agent-1", &run_scenes()));
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                record.note_effect(&format!("html:e{n}"), None);
+                record.save().unwrap();
+            });
+        }
+    });
+    let record = crate::agent_run::load("AGENT-1").or_else(|_| crate::agent_run::load("agent-1")).unwrap();
+    assert_eq!(record.effects.len(), 6, "every command's entry is there: {:?}", record.effects);
+}
+
+/// A dry run of a preset's rename refuses a name the daemon would refuse.
+#[test]
+fn a_dry_run_of_a_preset_rename_checks_the_new_name() {
+    let home = TempHome::new("fx-prep-name");
+    home.write("agent-runs/agent-1.json", &record_with_ink_and_night());
+    let api = FxApi::new(run_scenes()).route("GET", &ink_route(), ink_detail());
+    for (name, why) in [("n".repeat(60), "at most 40 characters"), ("  ".to_string(), "needs a name"), ("calm".to_string(), "already a preset")] {
+        let args = PresetReplaceArgs {
+            effect: INK.into(),
+            name: "Night".into(),
+            rename_to: Some(name),
+            props: vec!["speed=9".into()],
+            run: "agent-1".into(),
+            dry_run: true,
+        };
+        let error = preset_replace(&api, &args, false).unwrap_err();
+        assert!(error.to_string().contains(why), "{error}");
+    }
 }
 
 #[test]

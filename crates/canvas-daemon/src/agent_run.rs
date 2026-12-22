@@ -493,10 +493,52 @@ fn active_of(answer: &serde_json::Value) -> &str {
     answer.get("active").and_then(|v| v.as_str()).unwrap_or_default()
 }
 
+/// How long a command waits for another command that holds the same run's record.
+#[cfg(windows)]
+const HOLD_WAIT_MS: u32 = 60_000;
+
+/// Takes the run's record for this command, until the process ends: a command reads the record,
+/// sends its write and saves the record, and a second command doing the same in between would
+/// save its own copy over the first one's entry. The lock is a named mutex and not a file, so a
+/// dry run leaves nothing behind, and Windows frees it when a command dies.
+#[cfg(windows)]
+fn hold(run: &str) -> Result<(), String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+
+    thread_local! {
+        static HELD: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+    }
+    // The path as the file system compares it: two spellings of one run share a record.
+    let path = record_path(run).to_string_lossy().to_lowercase();
+    let name = format!("Local\\canvas-rgb-run-{}", sha256_hex(path.as_bytes()));
+    if HELD.with(|held| held.borrow().contains(&name)) {
+        return Ok(());
+    }
+    let failed = |e: String| format!("could not take the record of run {run}: {e}; nothing was sent");
+    // SAFETY: the name is a valid string for the call. The handle stays open for the life of the
+    // process, which is what keeps the mutex held.
+    let handle = unsafe { CreateMutexW(None, false, &HSTRING::from(&name)) }.map_err(|e| failed(e.to_string()))?;
+    // SAFETY: `handle` is the open mutex from the line above.
+    let waited = unsafe { WaitForSingleObject(handle, HOLD_WAIT_MS) };
+    if waited != WAIT_OBJECT_0 && waited != WAIT_ABANDONED {
+        return Err(failed("another command is still using it".to_string()));
+    }
+    HELD.with(|held| held.borrow_mut().insert(name));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn hold(_run: &str) -> Result<(), String> {
+    Ok(())
+}
+
 /// The record of one run, or `Ok(None)` when the run has not written one yet. A record that is
 /// there and cannot be read is an error: a create must not write over a record it cannot see.
 pub fn read(run: &str) -> Result<Option<RunRecord>, String> {
     check_run_id(run)?;
+    hold(run)?;
     read_file(run)
 }
 
@@ -505,6 +547,7 @@ pub fn read(run: &str) -> Result<Option<RunRecord>, String> {
 /// show for the scene, so it may not change or remove it.
 pub fn load(run: &str) -> Result<RunRecord, String> {
     check_run_id(run)?;
+    hold(run)?;
     match read_file(run) {
         Ok(Some(record)) => Ok(record),
         _ => Err(no_record(run)),

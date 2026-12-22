@@ -175,7 +175,7 @@ pub fn safe_start(api: &dyn Api, on: bool, json: bool) -> Result<Output, CliErro
     let restarting = answer.get("restarting").and_then(|v| v.as_bool()).unwrap_or(false);
     let word = if on { "on" } else { "off" };
     let text = if restarting {
-        format!("safe start {word}; the daemon is restarting\n")
+        format!("asked for safe start {word}; the daemon restarts in a moment, and canvas-rgb status shows the mode\n")
     } else {
         format!("safe start is already {word}\n")
     };

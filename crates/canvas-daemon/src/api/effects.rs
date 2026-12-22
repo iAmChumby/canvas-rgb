@@ -444,7 +444,7 @@ fn is_format_char(c: char) -> bool {
 }
 
 /// A preset name as it is stored: trimmed, not empty, short, no control or format characters.
-fn clean_preset_name(name: &str) -> Result<String, ApiFailure> {
+pub(crate) fn clean_preset_name(name: &str) -> Result<String, ApiFailure> {
     let name = name.trim();
     if name.is_empty() {
         return Err(ApiFailure::validation("a preset needs a name"));

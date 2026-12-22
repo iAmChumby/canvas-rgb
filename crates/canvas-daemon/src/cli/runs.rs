@@ -112,6 +112,14 @@ pub(super) fn named_changed(
     }
 }
 
+/// True when a file's `rev` shows it was written from what is there now, so a run may save it over
+/// a thing someone else changed. A thing deleted and made again starts its `rev` over: while that
+/// `rev` has not passed the one the run saved, a file from before the delete can carry the same
+/// number, and it proves nothing.
+pub(super) fn read_since_the_change(file_rev: Option<u64>, current_rev: Option<u64>, same_content: bool, run_rev: Option<u64>) -> bool {
+    current_rev.is_some() && file_rev == current_rev && (same_content || current_rev > run_rev)
+}
+
 /// True when a scene is not what the run saved, by the same three measures as
 /// [`named_changed`]: the flag, then the fingerprint, then the `rev`.
 pub(super) fn scene_changed(made: &crate::agent_run::MadeScene, current: &serde_json::Value) -> bool {

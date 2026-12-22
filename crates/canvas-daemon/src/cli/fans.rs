@@ -527,7 +527,8 @@ pub fn fans_profile_save(api: &dyn Api, args: &FanProfileSaveArgs, json: bool) -
                 if fan_profile_changed(&detail, current_profile) {
                     // Saving over someone else's edit needs the rev just read in the file;
                     // the detail is marked changed before the write goes out.
-                    if rev_of(&document) != rev_of(current_profile) || rev_of(current_profile).is_none() {
+                    let same = detail.fingerprint.as_ref() == Some(&fingerprint_of(current_profile));
+                    if !read_since_the_change(rev_of(&document), rev_of(current_profile), same, detail.rev) {
                         return Err(CliError::Other(changed_sentence(
                             &format!("the fan profile {name}"),
                             run,
