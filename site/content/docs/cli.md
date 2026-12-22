@@ -457,7 +457,7 @@ Exports the configuration as one JSON file.
 
 `canvas-rgb config import <file>`
 
-Imports a file that `config export` wrote. It replaces every saved setting, scene, light, display, stack and pattern with the one the file carries. The fans keep the profiles the fan service has: the file's fan profiles are checked and are not sent to it. Export the current configuration first to keep a copy.
+Imports a file that `config export` wrote. It replaces every saved setting, scene, light, display, stack and pattern with the one the file carries. The file's fan profiles, active profile and hot limits replace the ones the fan service has. The fans stay as they were when the service is down or refuses the profiles, and when the file holds no fan settings, as every export made before 0.23.0 does; the command then says why. Export the current configuration first to keep a copy.
 
 ## update
 

@@ -43,7 +43,13 @@ pub fn config_import(api: &dyn Api, file: &str, json: bool) -> Result<Output, Cl
     Ok(if json {
         Output::Json(answer)
     } else {
-        Output::Text(format!("imported {file}\n"))
+        let fans = match (answer["fans"]["restored"].as_bool(), answer["fans"]["reason"].as_str()) {
+            (Some(true), _) => "the fan profiles were restored\n".to_string(),
+            (_, Some(reason)) => format!("the fan profiles were not restored: {reason}\n"),
+            // A daemon from before #862 says nothing about the fans.
+            _ => String::new(),
+        };
+        Output::Text(format!("imported {file}\n{fans}"))
     })
 }
 

@@ -195,6 +195,14 @@ sent it, and it cannot express "none", so Clear had no path at all.
   daemon's own counter. `boot_color` was the only field with a counterpart in the service's
   config, and the only one nothing wrote to it. The service-native fields (`floor_percent`,
   profiles, hot limits) are already written whole-config from the service's own base (#295).
+- [#864](https://github.com/iAmChumby/canvas-rgb/issues/864): a config import built `config.toml`
+  from the defaults and copied back two fields by name, so each field added later was reset by
+  every import: the welcome screen came back and the first-run setup ran again. The import now
+  starts from this machine's config and replaces the settings, the one part a bundle carries
+  (`crates/canvas-daemon/src/storage.rs`, `import_bundle_with_saved`). Its test names every field
+  of `ConfigFile`, so a new field does not compile until someone gives it a value there.
+  Sibling search: the import writes the other files whole from the bundle, and `fans.last.toml` is
+  put back to what the service holds (#862).
 - **How to check a new setting:** if another process holds a copy of the value, the save is only
   half the wiring. Name the writer of the second store, call it from the save, the import and
   the (re)connection, and prove it with a fake that holds its own copy: set it, change it, clear

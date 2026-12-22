@@ -4304,3 +4304,23 @@ fn the_client_ignores_the_environments_proxy() {
     let said = String::from_utf8_lossy(&child.stdout).into_owned() + &String::from_utf8_lossy(&child.stderr);
     assert!(child.status.success() && said.contains("1 passed"), "{said}");
 }
+
+/// #862: the import says what became of the fans, and a daemon that says nothing about them (0.23.0
+/// and older) gets no line made up for it.
+#[test]
+fn a_config_import_says_whether_the_fan_profiles_were_restored() {
+    let file = std::env::temp_dir().join(format!("canvas-rgb-import-fans-{}.json", std::process::id()));
+    std::fs::write(&file, "{}").unwrap();
+    let name = file.to_string_lossy().into_owned();
+    let said = |answer: serde_json::Value| match config::config_import(&OpsApi::answering(answer), &name, false) {
+        Ok(Output::Text(text)) => text,
+        other => panic!("expected text, got {other:?}"),
+    };
+    let restored = said(serde_json::json!({ "ok": true, "fans": { "restored": true } }));
+    let kept = said(serde_json::json!({ "ok": true, "fans": { "restored": false, "reason": "the service is down" } }));
+    let old = said(serde_json::json!({ "ok": true }));
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(restored, format!("imported {name}\nthe fan profiles were restored\n"));
+    assert_eq!(kept, format!("imported {name}\nthe fan profiles were not restored: the service is down\n"));
+    assert_eq!(old, format!("imported {name}\n"));
+}

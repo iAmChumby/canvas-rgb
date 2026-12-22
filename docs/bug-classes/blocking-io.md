@@ -238,7 +238,8 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   other readers take only the store lock. The same class holds for every other write an async
   handler makes, and each runs on `spawn_blocking`, never under a store guard: the snapshots and
   the chain records (`chain_records::*_async`, used by every `api/chains.rs` call), the pattern
-  and stack `put`s and deletes, the config import's set write and its read-back, the first
+  and stack `put`s and deletes, the config import's set write and its read-back, its writes of
+  `fans.last.toml` around them (#862, under the `fans_last` lock as every fan write is), the first
   run's zone sizes, the peripheral hub's kept values (`save_kept`, serialised by the hub's `kept_writer`: it takes
   the mutex first, builds the snapshot of the values after that, and writes in a spawned task that
   owns the guard, so a dropped caller cannot free the mutex mid-write, two writes never overlap and

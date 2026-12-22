@@ -3,6 +3,7 @@
 
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
+import type { ConfigImported } from "@/proto/ConfigImported";
 import type { ExportBundle } from "@/proto/ExportBundle";
 
 /** Downloads the daemon's config bundle as `canvas-rgb-config-<date>.json`. */
@@ -27,12 +28,12 @@ export async function exportConfig(): Promise<string> {
  * Reads a config file and posts it to the daemon. A file that is not JSON is refused here;
  * anything the daemon refuses comes back as an ApiFailure whose message is shown inline.
  */
-export async function importConfigFile(file: File): Promise<void> {
+export async function importConfigFile(file: File): Promise<ConfigImported> {
   let bundle: ExportBundle;
   try {
     bundle = JSON.parse(await file.text()) as ExportBundle;
   } catch {
     throw new ApiFailure(0, "parse", `${file.name} is not a canvas-rgb config file (it is not valid JSON).`);
   }
-  await api.configImport(bundle);
+  return api.configImport(bundle);
 }

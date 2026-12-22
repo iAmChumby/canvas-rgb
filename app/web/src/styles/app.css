@@ -5815,6 +5815,13 @@ button.chip:active:not(:disabled) {
   margin-bottom: 0;
 }
 
+/* What an export or import did: a sentence, so it wraps inside its card with its mark on the
+   first line. */
+.rd-settings [role="status"] > .state {
+  align-items: flex-start;
+  white-space: normal;
+}
+
 /* The version figure sits in the panel's title row. */
 .rd-settings .rd-version {
   margin-left: auto;

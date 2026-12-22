@@ -387,7 +387,7 @@
     "title": "Config import",
     "hint": "Settings and update",
     "href": "/docs/api/config-import",
-    "keywords": "config import settings and update validates and imports a configuration bundle. the bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. its fan profiles are checked and are not sent to the fan service, which keeps its own. /docs/api/config-import"
+    "keywords": "config import settings and update validates and imports a configuration bundle. the bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. its fan profiles, active profile and hot limits replace the fan service's own, which keeps its floor. the fans stay as they were when the service is down or refuses the profiles, and when the bundle holds no fan settings, as every export made before 0.23.0 does; the rest of the import stands and `fans` in the answer says why. /docs/api/config-import"
   },
   {
     "title": "Dismiss fault",
@@ -1005,7 +1005,7 @@
     "title": "Import the config",
     "hint": "config",
     "href": "/docs/cli/config-import",
-    "keywords": "import the config config imports a file that `config export` wrote. it replaces every saved setting, scene, light, display, stack and pattern with the one the file carries. the fans keep the profiles the fan service has: the file's fan profiles are checked and are not sent to it. export the current configuration first to keep a copy. /docs/cli/config-import"
+    "keywords": "import the config config imports a file that `config export` wrote. it replaces every saved setting, scene, light, display, stack and pattern with the one the file carries. the file's fan profiles, active profile and hot limits replace the ones the fan service has. the fans stay as they were when the service is down or refuses the profiles, and when the file holds no fan settings, as every export made before 0.23.0 does; the command then says why. export the current configuration first to keep a copy. /docs/cli/config-import"
   },
   {
     "title": "Install an update",

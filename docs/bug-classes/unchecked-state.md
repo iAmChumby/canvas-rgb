@@ -397,8 +397,10 @@ or acts as if a step worked without checking that it did.
   on the snapshot's keep list is best effort: a file that cannot be read is skipped, logged and
   recorded in `snapshot-skips.json`, and a restore leaves a recorded file exactly as it is
   instead of deleting or replacing it. A file the import will write that cannot be snapshotted
-  refuses the import before it changes anything, as a conflict that names the file and the
-  reason. Snapshot folders are created new (`<stamp>-<label>`, then `-1`, `-2`, ...), so two
+  refuses the import before it changes anything of the person's, as a conflict that names the file
+  and the reason. One write comes before the snapshot on purpose (#862): `fans.last.toml`, the
+  daemon's copy of the fans, is brought up to what the fan service holds, so that the snapshot can
+  bring those fans back. A refused import leaves that copy newer, and the fans as they were. Snapshot folders are created new (`<stamp>-<label>`, then `-1`, `-2`, ...), so two
   imports in one second never share, reuse or delete each other's folder.
   A crash between two renames of phase two
   still leaves a mixed set: this is failure-atomic, not crash-atomic, and no journal is added;
