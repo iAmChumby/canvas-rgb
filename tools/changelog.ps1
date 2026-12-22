@@ -47,6 +47,7 @@ foreach ($f in $files) {
     }
     $kind = $Matches[1]
     $lines = @([System.IO.File]::ReadAllText($f.FullName).Trim() -split "`r?`n")
+    if (($lines -join '').Contains([string][char]0xFFFD)) { $problems += "changelog.d/$($f.Name): the file is not UTF-8" }
     if ($lines[0] -notmatch '^- \S') { $problems += "changelog.d/$($f.Name): the first line must start with '- '" }
     foreach ($line in $lines) {
         if ($line -notmatch '^(- |  )\S') { $problems += "changelog.d/$($f.Name): '$line' is neither a '- ' item nor its two-space continuation" }

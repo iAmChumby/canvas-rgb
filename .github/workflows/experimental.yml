@@ -85,7 +85,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           # The body of the release is the body file the signing job wrote: what this build is, the
-          # commit it was built from, and the changelog's Unreleased section.
+          # commit it was built from, and the changelog lines waiting in changelog.d/.
           $null = gh release view experimental --json tagName,isPrerelease 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release edit experimental --prerelease --latest=false --title 'Experimental build' --notes-file dist/body.md

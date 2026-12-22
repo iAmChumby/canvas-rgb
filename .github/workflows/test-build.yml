@@ -252,8 +252,8 @@ jobs:
           pwsh -NoProfile -File tools/make-update-manifest.ps1 -Version $v -SigFile "dist/$exe.sig" -OutFile dist/latest.json -NotesFile dist/release-notes.md -Url $url -Experimental
           if ($LASTEXITCODE -ne 0) { throw 'make-update-manifest.ps1 failed' }
           Get-Content dist/latest.json
-          # The body of the rolling release: what this build is, and what is in it (the changelog's
-          # Unreleased section, which is what the feed's notes are too). It is written here, so the
+          # The body of the rolling release: what this build is, and what is in it (the lines
+          # waiting in changelog.d/, which is what the feed's notes are too). It is written here, so the
           # publish job runs no project code beside the write token.
           $notes = [System.IO.File]::ReadAllText('dist/release-notes.md')
           $header = "Experimental build $v, built from main at $env:GITHUB_SHA.`n`nSigned with the release key, like a release. The tray offers it to the PCs that turned the Experimental builds switch on, and the service installs it as SYSTEM, with no prompt.`n`n"

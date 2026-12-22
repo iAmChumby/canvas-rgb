@@ -298,8 +298,8 @@ signed, because the build job runs the project's own code and the sign job signs
 What it publishes: it calls `test-build.yml` as a reusable workflow, so the build and the signing are the ones a
 test build uses, at `<major>.<minor>.<patch+1>-dev.<UTC timestamp>`. The `sign` job of that workflow names the
 `test-build` environment (the key's boundary, above), writes
-`latest.json` with `tools/make-update-manifest.ps1 -Experimental` (the dev version, the changelog's Unreleased
-section as the notes, and the installer's address on the `experimental` release) and puts it in the signed
+`latest.json` with `tools/make-update-manifest.ps1 -Experimental` (the dev version, the lines waiting in
+`changelog.d/` as the notes, and the installer's address on the `experimental` release) and puts it in the signed
 artifact, but only when the caller passed the `experimental` input: a manual test build writes no feed. The
 publish job then runs no project code at all (it checks out nothing), reads the four files out of that artifact,
 and uploads them, in this order:

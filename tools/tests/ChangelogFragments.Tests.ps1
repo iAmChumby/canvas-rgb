@@ -69,6 +69,13 @@ try {
             Assert-True (Test-Path -LiteralPath ([System.IO.Path]::Combine($root, 'changelog.d', $bad.N))) 'the fragment is kept'
         }
     }
+    Test-Case 'a fragment that is not UTF-8 is refused, never folded with a broken character' {
+        $root = New-Root
+        [System.IO.File]::WriteAllBytes([System.IO.Path]::Combine($root, 'changelog.d', '9.fixed.md'), [byte[]](0x2D, 0x20, 0x41, 0xE9, 0x42))
+        $r = Invoke-Changelog $root @('-Check')
+        Assert-Equal $r.Exit 1 $r.Out
+        Assert-True ($r.Out.Contains('not UTF-8')) $r.Out
+    }
     Test-Case 'a line written under Unreleased is refused and pointed at changelog.d' {
         $r = Invoke-Changelog (New-Root -Unreleased "### Fixed`n`n- By hand. (#3)`n") @('-Check')
         Assert-Equal $r.Exit 1 $r.Out
