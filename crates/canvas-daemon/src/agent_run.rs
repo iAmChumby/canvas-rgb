@@ -127,7 +127,7 @@ pub struct MadePreset {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MadeEffect {
     pub id: String,
-    /// What the effect's source held when the run imported it, as the daemon read it back
+    /// What the effect's source held when the run imported it: the text it sent
     /// ([`fingerprint_text`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
@@ -369,8 +369,8 @@ impl RunRecord {
         self.effects.iter().find(|e| e.id.eq_ignore_ascii_case(id))
     }
 
-    /// Notes an effect the run just imported, with the fingerprint of its source as the daemon
-    /// read it back (`None` when there was nothing to read). An entry already there takes the
+    /// Notes an effect the run just imported, with the fingerprint of the source it sent
+    /// (`None` when there is none). An entry already there takes the
     /// new fingerprint and keeps its `changed_by_other`.
     pub fn note_effect(&mut self, id: &str, fingerprint: Option<String>) {
         let at = self.effects.iter().position(|e| e.id.eq_ignore_ascii_case(id));
@@ -667,7 +667,7 @@ pub fn fingerprint_value(value: &serde_json::Value) -> String {
     sha256_hex(text.as_bytes())
 }
 
-/// The fingerprint of an effect's source, as the daemon read it back: the digest of its bytes.
+/// The fingerprint of an effect's source: the digest of its bytes.
 pub fn fingerprint_text(text: &str) -> String {
     sha256_hex(text.as_bytes())
 }
