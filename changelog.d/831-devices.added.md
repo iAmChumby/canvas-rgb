@@ -1,1 +1,1 @@
-New `canvas-rgb` commands: `devices identify`, `devices zone`, `devices white-balance list|set|clear`, `lights edit`, `lights delete` and `lights flash` (#831)
+- Added CLI commands to find a device (`devices identify`), size a zone (`devices zone`), set white balance (`devices white-balance list|set|clear`), and change, delete or flash a light (`lights edit|delete|flash`). (#831)
