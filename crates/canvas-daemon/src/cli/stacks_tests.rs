@@ -445,7 +445,7 @@ fn a_missing_or_unreadable_stack_file_is_refused_before_the_daemon_is_asked() {
     let home = RunHome::new("stack-badfile");
     let file = home.write("bad.json", "{ this is not json");
     let error = stacks_save(&api, &stack_save_args("X", &file, None), false).unwrap_err();
-    assert!(error.to_string().contains("is not JSON"), "{error}");
+    assert!(error.to_string().contains("is not valid JSON"), "{error}");
     assert!(api.calls().is_empty(), "nothing was sent: {:?}", api.calls());
 }
 

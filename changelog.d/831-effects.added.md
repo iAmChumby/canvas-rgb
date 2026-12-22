@@ -1,0 +1,1 @@
+- The command line can show, edit and preview effects, set their starting values and favorite, write thumbnails, replace presets, and try or clear a draft on the lights. (#831)

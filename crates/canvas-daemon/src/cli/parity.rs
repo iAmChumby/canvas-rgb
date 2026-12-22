@@ -19,17 +19,6 @@ const GAPS: &[(&str, &str)] = &[
     ("GET", "FAN_PROFILE"),
     ("PUT", "FAN_HOT"),
     ("PUT", "FAN_HEADER_AVAILABILITY"),
-    // Effects
-    ("GET", "EFFECT"),
-    ("PUT", "EFFECT"),
-    ("PATCH", "EFFECT_DEFAULTS"),
-    ("PUT", "EFFECT_FAVORITE"),
-    ("GET", "EFFECT_THUMBNAIL"),
-    ("PUT", "EFFECT_PRESET"),
-    ("POST", "EFFECT_PREVIEW"),
-    ("GET", "EFFECT_DRAFT"),
-    ("PUT", "EFFECT_DRAFT"),
-    ("DELETE", "EFFECT_DRAFT"),
     // Live previews
     ("GET", "PREVIEW"),
     ("GET", "PREVIEW_LIGHTS"),

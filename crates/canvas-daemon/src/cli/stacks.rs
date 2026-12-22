@@ -428,21 +428,6 @@ pub fn stacks_preview_start(
     })
 }
 
-/// A session epoch: 16 hexadecimal characters, drawn from the operating system's random
-/// source, as a page makes one.
-fn new_epoch() -> String {
-    use rand::rngs::SysRng;
-    use rand::TryCryptoRng;
-
-    fn fill<R: TryCryptoRng>(rng: &mut R, bytes: &mut [u8]) -> Result<(), R::Error> {
-        rng.try_fill_bytes(bytes)
-    }
-
-    let mut bytes = [0u8; 8];
-    fill(&mut SysRng, &mut bytes).expect("OS random source must fill an epoch");
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// The text `stacks preview start` prints: whether the preview applied, and every layer that
 /// is not running.
 fn stack_preview_text(id: &str, answer: &serde_json::Value) -> String {

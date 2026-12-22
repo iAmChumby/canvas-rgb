@@ -109,7 +109,22 @@ pub(super) fn read_json_document(file: &str) -> Result<serde_json::Value, CliErr
             "{file} is over 1 MiB, more than a document file may hold"
         )));
     }
-    serde_json::from_str(&text).map_err(|e| CliError::Other(format!("{file} is not JSON: {e}")))
+    serde_json::from_str(&text).map_err(|e| CliError::Other(format!("{file} is not valid JSON: {e}")))
+}
+
+/// A session epoch: 16 hexadecimal characters, drawn from the operating system's random
+/// source, as a page makes one.
+pub(super) fn new_epoch() -> String {
+    use rand::rngs::SysRng;
+    use rand::TryCryptoRng;
+
+    fn fill<R: TryCryptoRng>(rng: &mut R, bytes: &mut [u8]) -> Result<(), R::Error> {
+        rng.try_fill_bytes(bytes)
+    }
+
+    let mut bytes = [0u8; 8];
+    fill(&mut SysRng, &mut bytes).expect("OS random source must fill an epoch");
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Writes `bytes` to a file that does not exist yet.

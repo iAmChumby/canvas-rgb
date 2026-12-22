@@ -7411,8 +7411,8 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 ## JSON output
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
-With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
+With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 With `--json`, every `chains` command prints the API's answer unchanged.
 
 ## Command groups
@@ -7445,8 +7445,18 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...`](/docs/cli/effects-check)
 - [`canvas-rgb effects source <id> [--out <file>]`](/docs/cli/effects-source)
 - [`canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`](/docs/cli/effects-delete)
+- [`canvas-rgb effects show <effect>`](/docs/cli/effects-show)
+- [`canvas-rgb effects edit <effect> --from <file>`](/docs/cli/effects-edit)
+- [`canvas-rgb effects defaults <effect> --prop <key=value>...`](/docs/cli/effects-defaults)
+- [`canvas-rgb effects favorite <effect> on|off`](/docs/cli/effects-favorite)
+- [`canvas-rgb effects thumbnail <effect> --out <file>`](/docs/cli/effects-thumbnail)
+- [`canvas-rgb effects preview <file.html> [--prop <key=value>]... [--out <file>]`](/docs/cli/effects-preview)
+- [`canvas-rgb effects draft show`](/docs/cli/effects-draft-show)
+- [`canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...`](/docs/cli/effects-draft-set)
+- [`canvas-rgb effects draft clear`](/docs/cli/effects-draft-clear)
 - [`canvas-rgb effects preset list <effect>`](/docs/cli/effects-preset-list)
 - [`canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]`](/docs/cli/effects-preset-save)
+- [`canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]`](/docs/cli/effects-preset-replace)
 - [`canvas-rgb effects preset delete <effect> <name> --run <run> [--dry-run]`](/docs/cli/effects-preset-delete)
 
 ### scenes
@@ -8192,6 +8202,335 @@ Deletes an effect this run imported. `--run` is the run that imported it. `--kee
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
 
+## Show an effect
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-show.md
+
+# Show an effect
+
+## Syntax
+
+```sh
+canvas-rgb effects show <effect>
+```
+
+Shows one effect: its id, name, description, whether it is a favourite, its values and its presets. `--json` prints the API's answer unchanged, which `effects edit --from` accepts.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Replace an effect
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-edit.md
+
+# Replace an effect
+
+## Syntax
+
+```sh
+canvas-rgb effects edit <effect> --from <file>
+```
+
+Replaces the effect's saved values, presets and favourite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | A JSON file holding the whole effect document, as `effects show <effect> --json` prints it. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set effect starting values
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-defaults.md
+
+# Set effect starting values
+
+## Syntax
+
+```sh
+canvas-rgb effects defaults <effect> --prop <key=value>...
+```
+
+Sets the effect's starting values, merging the given `--prop` pairs over the saved ones. A group already playing the effect keeps its own values. At least one `--prop` is required.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--prop` | `<key=value>` | A starting value for the property, as `key=value`. Repeatable; at least one is required. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Favorite an effect
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-favorite.md
+
+# Favorite an effect
+
+## Syntax
+
+```sh
+canvas-rgb effects favorite <effect> on|off
+```
+
+Marks the effect as a favourite, or removes it.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Write an effect thumbnail
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-thumbnail.md
+
+# Write an effect thumbnail
+
+## Syntax
+
+```sh
+canvas-rgb effects thumbnail <effect> --out <file>
+```
+
+Renders the effect's library tile and writes it to a new file: `.png` is a contact sheet of the tile's frames, `.gif` is the loop. Any other ending is refused before a request is made, and an existing file is never written over.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--out` | `<file>` | Write the tile to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Preview an effect draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-preview.md
+
+# Preview an effect draft
+
+## Syntax
+
+```sh
+canvas-rgb effects preview <file.html> [--prop <key=value>]... [--out <file>]
+```
+
+Renders an HTML draft headless through the daemon and lists its schema name and id, source hash, warnings and runtime errors. `--prop` repeats to render with those values. `--out` writes the loop to a new `.png` contact sheet or `.gif`, like `effects thumbnail`.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--prop` | `<key=value>` | A property to render with, as `key=value`. Repeatable. |
+| `--out` | `<file>` | Write the preview to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show the draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-show.md
+
+# Show the draft
+
+## Syntax
+
+```sh
+canvas-rgb effects draft show
+```
+
+Shows the draft that is on the lights, if any, with its lease left and values.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set the draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-set.md
+
+# Set the draft
+
+## Syntax
+
+```sh
+canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...
+```
+
+Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--html` | `<file>` | The HTML file to put on the lights. |
+| `--stack` | `<file>` | A JSON file holding a whole stack to put on the lights. |
+| `--pattern` | `<file>` | A JSON file holding a whole pattern to put on the lights. |
+| `--prop` | `<key=value>` | A property to run the draft with, as `key=value`. Repeatable; not with `--pattern`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Clear the draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-clear.md
+
+# Clear the draft
+
+## Syntax
+
+```sh
+canvas-rgb effects draft clear
+```
+
+Ends the draft on the lights and puts the previous effect back.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
 ## List presets
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-preset-list.md
@@ -8247,6 +8586,46 @@ Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` rec
 | --- | --- | --- |
 | `--prop` | `<key=value>` | A property of the preset, as `key=value`. Repeatable. |
 | `--run` | `<run>` | The run this save belongs to: its record is `agent-runs/<run>.json`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Replace a preset
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-preset-replace.md
+
+# Replace a preset
+
+## Syntax
+
+```sh
+canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]
+```
+
+Replaces a user preset this run saved, optionally renaming it. The old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. A preset changed in another window is a conflict and is not overwritten. `--dry-run` runs the checks and saves nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--rename-to` | `<name>` | The preset's new name, or leave it out to keep the name. |
+| `--prop` | `<key=value>` | A property of the preset, as `key=value`. Repeatable; the preset's values are replaced by these. |
+| `--run` | `<run>` | The run that saved the preset: its record is `agent-runs/<run>.json`. |
+| `--dry-run` | `—` | Run every check and print what would happen; replace nothing. |
 
 ## Exit codes
 
