@@ -9,7 +9,7 @@
 //! The fakes: the fake OpenRGB server and the real OpenRGB adapter, so the whole link is
 //! walked. No hardware is touched.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

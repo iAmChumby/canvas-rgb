@@ -74,7 +74,7 @@ fn the_daemon_entry_point_asks_for_a_windowless_release() {
 ///
 /// In release this reads `2` (windows GUI: no launcher can give it a console) and in debug `3`
 /// (console, so `cargo run` and the tests keep their terminal). Run it with
-/// `cargo test --release --test console_window` to measure the payload the installer ships.
+/// `cargo test --release -p canvas-daemon --test it console_window::` to measure the payload the installer ships.
 #[test]
 fn the_daemon_binary_has_the_subsystem_the_installer_ships() {
     let (path, bytes) = built("canvas-rgbd");

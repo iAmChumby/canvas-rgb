@@ -3,7 +3,7 @@
 //!
 //! These tests use the in-test fakes: no pipe, device or port is opened.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

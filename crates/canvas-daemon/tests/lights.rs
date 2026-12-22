@@ -4,7 +4,7 @@
 //! The rig is the one `tests/api.rs` uses: the daemon's state built from the in-test fakes,
 //! a temporary home, and a router driven with `oneshot`. These tests never touch hardware.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

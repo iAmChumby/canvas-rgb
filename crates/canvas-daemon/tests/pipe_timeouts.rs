@@ -7,7 +7,7 @@
 //! The tests use a private named pipe for the fake service (`PipeClient::connect_named`) and
 //! tokio's paused clock, so a ten-second bound costs no wall time (`cause:timing-test`).
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -5,7 +5,7 @@
 //! the sinks are handed rather than by what the handler says. No device, no port 9430: the router
 //! is driven in-process. Nothing here touches hardware.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

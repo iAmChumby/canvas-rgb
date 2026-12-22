@@ -9,7 +9,7 @@
 //! The fakes: the in-test adapter that waits for a permit, and the daemon's own path to a
 //! frame sink (the one the daemon builds). No hardware is touched.
 
-mod common;
+use crate::common;
 
 use canvas_daemon::state::App;
 use canvas_proto::device::{DeviceId, DeviceKind};

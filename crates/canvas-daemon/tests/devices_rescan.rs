@@ -5,7 +5,7 @@
 //! supervisor is the daemon's own (`device_sync::supervise_app`), so a rescan takes the path it
 //! takes in the daemon: the one path every device list takes.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

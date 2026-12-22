@@ -4,7 +4,7 @@
 //! fake records every connect, read and write, so the tests can check that the daemon opened
 //! nothing it was not told to.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

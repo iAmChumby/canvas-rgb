@@ -18,6 +18,12 @@ pwsh -NoProfile -File installer/tests/run-all.ps1
 
 Run the installer tests when you touch `installer/`. The release workflow runs them too.
 
+The daemon's integration tests in `crates/canvas-daemon/tests/` build as one binary, `it`. Run one
+file with `cargo test -p canvas-daemon --test it devices::`, where the last part is the file's
+name. A new file needs a `mod` line in `tests/it.rs`. A file that changes state the whole process
+shares gets its own `[[test]]` in the crate's `Cargo.toml` instead; `--test <file>` runs it. Two
+tests in `it.rs` fail when a file is in neither list or is in the wrong one.
+
 ## Fakes by default
 
 Tests run against fakes, and no test needs real hardware:
