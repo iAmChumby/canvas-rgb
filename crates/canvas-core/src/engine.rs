@@ -56,6 +56,13 @@ struct SinkEntry {
     led_count: u32,
 }
 
+/// The main preview's selection (#837): where the first playing group's picture goes, and which
+/// `set_preview` call chose it.
+struct MainPreview {
+    sink: Arc<dyn PreviewSink>,
+    serial: u64,
+}
+
 /// The group preview's selection (#378): which group, where its picture goes, and which call
 /// chose it.
 struct GroupPreview {
@@ -78,7 +85,11 @@ struct State {
     devices: Vec<DeviceInfo>,
     /// Sinks, in the order their devices appear in the plan.
     sinks: Vec<SinkEntry>,
-    preview: Option<Arc<dyn PreviewSink>>,
+    /// Scenes (#837): where the first playing group's picture goes. At most one: the newest
+    /// `set_preview` call replaces the one before it.
+    preview: Option<MainPreview>,
+    /// Scenes (#837): the number the next `set_preview` selection gets.
+    preview_counter: u64,
     /// Scenes: where the editor's live LEDs go.
     light_preview: Option<Arc<dyn LightPreviewSink>>,
     /// Scenes (#378): the one group whose picture goes to a sink of its own. At most one: the
@@ -139,6 +150,7 @@ impl State {
             devices: Vec::new(),
             sinks: Vec::new(),
             preview: None,
+            preview_counter: 0,
             light_preview: None,
             group_preview: None,
             group_preview_counter: 0,
@@ -175,6 +187,15 @@ impl State {
         let tap = self.group_preview.as_ref()?;
         let current = self.scene.as_ref()?.generation == frame.generation;
         (current && tap.serial == frame.serial).then(|| Arc::clone(&tap.sink))
+    }
+
+    /// The sink a main-preview picture goes to, when the picture is still wanted: the scene it
+    /// was built under is the running one and the `set_preview` call it was built for is the
+    /// current one (#837, the group preview's guard over its own selection).
+    fn preview_sink_for(&self, frame: &GroupFrame) -> Option<Arc<dyn PreviewSink>> {
+        let selection = self.preview.as_ref()?;
+        let current = self.scene.as_ref()?.generation == frame.generation;
+        (current && selection.serial == frame.serial).then(|| Arc::clone(&selection.sink))
     }
 
     /// The measured fps over the last second.
@@ -488,7 +509,15 @@ impl Engine for CoreEngine {
 
     fn set_preview(&self, sink: Option<Arc<dyn PreviewSink>>) {
         let enabled = sink.is_some();
-        self.mutate(|state| state.preview = sink);
+        self.mutate(|state| {
+            state.preview = match sink {
+                Some(sink) => {
+                    state.preview_counter += 1;
+                    Some(MainPreview { sink, serial: state.preview_counter })
+                }
+                None => None,
+            };
+        });
         info!(enabled, "preview changed");
     }
 
@@ -914,6 +943,14 @@ fn render_scene_frame(
             let index = scene.groups.iter().position(|g| g.id == tap.group)?;
             Some(GroupTap { index, serial: tap.serial })
         });
+        // The main preview's group (#837): the first in scene order that plays something (an
+        // effect or a stack, not an Off group, and not one whose effect has failed). Found
+        // here, before the effects leave their slots, exactly as the group preview's place is.
+        let preview = state.preview.as_ref().and_then(|selection| {
+            let index =
+                scene.groups.iter().position(|g| g.effect.is_some() && g.failed.is_none())?;
+            Some(GroupTap { index, serial: selection.serial })
+        });
         let input = scene.take_input(&state.devices, generation, works);
         let dt = frame_start.duration_since(*last_frame_at).as_secs_f32();
         *last_frame_at = frame_start;
@@ -926,6 +963,7 @@ fn render_scene_frame(
             input_source: state.input_source.clone(),
             want_light_preview: state.light_preview.is_some(),
             group_preview,
+            preview,
         };
         (input, params)
     };
@@ -937,7 +975,7 @@ fn render_scene_frame(
     }
 
     // The effects go back, the frames go out.
-    let (superseded, light_sink, group_sink) = {
+    let (superseded, light_sink, group_sink, preview_sink) = {
         let mut state = engine.state.lock().unwrap_or_else(|e| e.into_inner());
         let superseded = match state.scene.as_mut() {
             Some(scene) => scene.put_back(runner.done()),
@@ -979,7 +1017,9 @@ fn render_scene_frame(
         // The group picture goes out only if its scene is still the running one and its
         // selection is still the current one.
         let group_sink = output.group_frame.as_ref().and_then(|frame| state.group_sink_for(frame));
-        (superseded, state.light_preview.clone(), group_sink)
+        let preview_sink =
+            output.preview_frame.as_ref().and_then(|frame| state.preview_sink_for(frame));
+        (superseded, state.light_preview.clone(), group_sink, preview_sink)
     };
     engine.drop_effects(superseded);
     if let (Some(sink), Some(frame)) = (light_sink, output.light_frame) {
@@ -987,6 +1027,9 @@ fn render_scene_frame(
     }
     // Like the light sink: handed over with no lock held, and the sink never blocks.
     if let (Some(sink), Some(frame)) = (group_sink, output.group_frame) {
+        sink.submit(frame.width, frame.height, frame.rgb);
+    }
+    if let (Some(sink), Some(frame)) = (preview_sink, output.preview_frame) {
         sink.submit(frame.width, frame.height, frame.rgb);
     }
 
@@ -1122,8 +1165,9 @@ mod power_tests {
     }
 }
 
-/// The delivery guard of the group preview (#378): a picture is handed over only while the scene
-/// it was built under and the selection it was built for are both still current.
+/// The delivery guards of the previews: the group preview's (#378) and the main preview's
+/// (#837). A picture is handed over only while the scene it was built under and the selection
+/// it was built for are both still current.
 #[cfg(test)]
 mod group_preview_guard_tests {
     use super::*;
@@ -1195,6 +1239,50 @@ mod group_preview_guard_tests {
         let mut s = state_with_scene(1);
         assert!(!s.has_consumers());
         select(&mut s, 1);
+        assert!(s.has_consumers(), "the stage animates even with no device sink");
+    }
+
+    fn select_main(s: &mut State, serial: u64) {
+        s.preview = Some(MainPreview { sink: Arc::new(Null), serial });
+    }
+
+    #[test]
+    fn a_main_picture_for_the_running_scene_and_the_current_selection_is_delivered() {
+        let mut s = state_with_scene(4);
+        select_main(&mut s, 9);
+        assert!(s.preview_sink_for(&picture(4, 9)).is_some());
+    }
+
+    #[test]
+    fn a_main_picture_built_under_a_replaced_scene_is_dropped() {
+        let mut s = state_with_scene(5);
+        select_main(&mut s, 9);
+        assert!(
+            s.preview_sink_for(&picture(4, 9)).is_none(),
+            "the scene changed after the frame started: the old scene is never shown"
+        );
+    }
+
+    #[test]
+    fn a_main_picture_for_an_older_selection_is_dropped() {
+        let mut s = state_with_scene(4);
+        select_main(&mut s, 10);
+        assert!(s.preview_sink_for(&picture(4, 9)).is_none(), "a newer call took over");
+    }
+
+    #[test]
+    fn no_main_picture_without_a_sink_or_without_a_scene() {
+        let mut s = state_with_scene(4);
+        assert!(s.preview_sink_for(&picture(4, 9)).is_none(), "no sink");
+        select_main(&mut s, 9);
+        s.scene = None;
+        assert!(s.preview_sink_for(&picture(4, 9)).is_none(), "no scene");
+    }
+
+    #[test]
+    fn a_main_selection_alone_keeps_the_engine_awake() {
+        let mut s = state_with_scene(1);
+        select_main(&mut s, 1);
         assert!(s.has_consumers(), "the stage animates even with no device sink");
     }
 }

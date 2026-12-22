@@ -734,6 +734,10 @@ fn reports(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use canvas_proto::props::{InputNeeds, PropertySchema};
+    use canvas_proto::scene::{zone_light_id, Arrangement, GroupMode, Light};
+    use canvas_proto::traits::{Canvas, EngineGroup, Inputs, PreviewSink};
+    use std::time::Duration;
 
     #[test]
     fn the_preview_engine_runs_at_fifteen_fps() {
@@ -742,5 +746,101 @@ mod tests {
         assert_eq!(settings.fps, 15);
         assert_eq!(settings.brightness, 100);
         assert_eq!(settings.power, canvas_proto::api::Power::Running);
+    }
+
+    /// An effect that paints the whole canvas one colour.
+    struct Solid;
+
+    impl Effect for Solid {
+        fn schema(&self) -> PropertySchema {
+            PropertySchema {
+                id: "test_solid".into(),
+                name: "Test Solid".into(),
+                description: "Paints the canvas one colour.".into(),
+                needs: InputNeeds::default(),
+                properties: vec![],
+                presets: vec![],
+                thumbnail: None,
+            }
+        }
+
+        fn init(&mut self, _props: &Props) {}
+
+        fn update(&mut self, _dt: f32, canvas: &mut Canvas, _inputs: &Inputs) {
+            canvas.fill([1.0, 0.0, 0.0]);
+        }
+    }
+
+    /// #837: the stack preview's own engine (one group, no device sink) sends its group's
+    /// picture to the main preview sink, which is what `?stack=1` reads. On a channel, so
+    /// the test waits for the picture itself, never for a guessed duration.
+    #[test]
+    fn the_stack_preview_engine_sends_its_group_to_the_main_preview_sink() {
+        struct ChanSink(std::sync::mpsc::Sender<(u32, u32, Vec<u8>)>);
+
+        impl PreviewSink for ChanSink {
+            fn submit(&self, width: u32, height: u32, rgb: Vec<u8>) {
+                let _ = self.0.send((width, height, rgb));
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let engine = real_engine();
+        engine.set_preview(Some(Arc::new(ChanSink(tx))));
+        let device_id = canvas_proto::device::DeviceId("d1".into());
+        let device = canvas_proto::device::DeviceInfo {
+            id: device_id.clone(),
+            name: "d1".into(),
+            vendor: "test".into(),
+            kind: canvas_proto::device::DeviceKind::Other,
+            adapter: "fake".into(),
+            adapter_index: 0,
+            serial: String::new(),
+            location: String::new(),
+            zones: vec![canvas_proto::device::ZoneInfo {
+                index: 0,
+                name: "zone0".into(),
+                kind: canvas_proto::device::ZoneKind::Linear,
+                led_count: 12,
+                min_leds: 12,
+                max_leds: 12,
+                resizable: false,
+            }],
+            connected: true,
+        };
+        let light = Light {
+            id: zone_light_id(&device_id, 0),
+            device_id: device_id.clone(),
+            zone_index: 0,
+            leds: None,
+            name: None,
+            arrangement: Arrangement::Strip,
+            reversed: false,
+            kind: None,
+            copies: None,
+            first_led: None,
+        };
+        engine.set_scene(
+            vec![light],
+            vec![device],
+            vec![EngineGroup {
+                id: "g".into(),
+                members: vec![zone_light_id(&device_id, 0)],
+                mode: GroupMode::FlowAcross,
+                brightness: 100,
+                effect: Some(Box::new(Solid)),
+                props: Props::new(),
+                sequence: None,
+            }],
+            false,
+        );
+        // The deadline is a ceiling a starved runner gets, not the wait: the receive
+        // returns on the first picture.
+        let (width, height, rgb) =
+            rx.recv_timeout(Duration::from_secs(20)).expect("the stack preview engine sent a picture");
+        assert!(width > 0 && height > 0, "a sized picture: {width}x{height}");
+        assert_eq!(rgb.len(), (width * height * 3) as usize, "width*height*3 RGB bytes");
+        assert_eq!(&rgb[0..3], &[255, 0, 0], "the one group's red");
+        engine.shutdown();
     }
 }
