@@ -192,8 +192,17 @@ pub fn patterns_save(api: &dyn Api, args: &PatternSaveArgs, json: bool) -> Resul
             None => record_for_write(api, run, None)?,
         };
         if let Some(current) = &current {
-            if started.made_named("pattern", &id).is_none() {
+            let Some(made) = started.made_named("pattern", &id).cloned() else {
                 return Err(not_made_by(&started, run, &format!("the pattern {id}")));
+            };
+            let current_rev = current.get("rev").and_then(|v| v.as_u64());
+            if named_changed(&made, current, current_rev) {
+                // Saving over someone else's edit needs the rev just read in the file; the
+                // entry is marked changed before the write, so the run may never delete it.
+                if pattern_document_rev(&document) != current_rev || current_rev.is_none() {
+                    return Err(CliError::Other(changed_sentence(&id, run, "nothing changed")));
+                }
+                started.mark_named_changed("pattern", &id);
             }
             // The copy goes first: the pattern is still there if the save fails.
             crate::agent_run::save_named_copy(run, "pattern", &id, current)?;
@@ -218,7 +227,7 @@ pub fn patterns_save(api: &dyn Api, args: &PatternSaveArgs, json: bool) -> Resul
     };
     if let Some(mut record) = record {
         let rev = answer.get("rev").and_then(|v| v.as_u64()).unwrap_or_default();
-        record.note_named("pattern", &id, pattern_name(&id), rev);
+        record.note_named("pattern", &id, pattern_name(&id), rev, Some(fingerprint_of(&answer)));
         record.finish("pattern-save", &id);
         record.save().map_err(|e| {
             CliError::Other(format!(
@@ -264,7 +273,7 @@ pub fn patterns_delete(api: &dyn Api, args: &PatternDeleteArgs, json: bool) -> R
     let Some(made) = record.made_named("pattern", &id) else {
         return Err(not_made_by(&record, &args.run, &format!("the pattern {id}")));
     };
-    refuse_if_changed(made, current.get("rev"), &args.run, args.force)?;
+    refuse_if_changed(made, &current, &args.run, args.force)?;
     let mut answer = serde_json::Value::Null;
     if !args.dry_run {
         // The copy goes first: the pattern is still there if the delete fails.

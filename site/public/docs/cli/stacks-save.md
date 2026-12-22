@@ -6,7 +6,7 @@
 canvas-rgb stacks save <name> --from <file> [--run <run>]
 ```
 
-Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first.
+Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. Saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev`; the refusal marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good.
 
 ## Flags
 

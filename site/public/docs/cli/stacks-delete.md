@@ -6,7 +6,7 @@
 canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]
 ```
 
-Deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. A stack that changed since the run last saved it is refused. The stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
+Deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. A stack whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a stack deleted and recreated under the same name can sit at the same `rev` with different content. The stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
 
 ## Flags
 

@@ -6,7 +6,7 @@
 canvas-rgb patterns delete <pattern> [--force] --run <run> [--dry-run]
 ```
 
-Deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. A pattern that changed since the run last saved it is refused. The pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
+Deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. A pattern whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a pattern deleted and recreated under the same name can sit at the same `rev` with different content. The pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
 
 ## Flags
 

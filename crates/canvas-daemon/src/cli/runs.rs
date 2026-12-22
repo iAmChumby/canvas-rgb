@@ -82,3 +82,88 @@ pub(super) fn begin_write(record: &mut crate::agent_run::RunRecord, op: &str, wh
 pub(super) fn not_made_by(record: &crate::agent_run::RunRecord, run: &str, what: &str) -> CliError {
     CliError::Other(format!("{what} was not made by run {run}; nothing changed{}", pending_note(record, run)))
 }
+
+/// The fingerprint of a document as the daemon answered it: [`crate::agent_run::fingerprint_value`].
+pub(super) fn fingerprint_of(value: &serde_json::Value) -> String {
+    crate::agent_run::fingerprint_value(value)
+}
+
+/// `<thing> changed since run <run> saved it; <tail>`: the #856 refusal for content the run
+/// did not save. `tail` is `nothing deleted` or `nothing changed`, with any `--force` sentence
+/// the caller adds after it.
+pub(super) fn changed_sentence(thing: &str, run: &str, tail: &str) -> String {
+    format!("{thing} changed since run {run} saved it; {tail}")
+}
+
+/// True when what the run saved is not what is there now. A `changed_by_other` the run saved
+/// over the person's edit settles it for good; a recorded fingerprint compares content (its
+/// `rev` aside); with neither, the `rev` is all there is, as before.
+pub(super) fn named_changed(
+    made: &crate::agent_run::MadeNamed,
+    current: &serde_json::Value,
+    current_rev: Option<u64>,
+) -> bool {
+    if made.changed_by_other {
+        return true;
+    }
+    match &made.fingerprint {
+        Some(fingerprint) => fingerprint_of(current) != *fingerprint,
+        None => current_rev.unwrap_or_default() != made.rev,
+    }
+}
+
+/// True when a scene is not what the run saved, by the same three measures as
+/// [`named_changed`]: the flag, then the fingerprint, then the `rev`.
+pub(super) fn scene_changed(made: &crate::agent_run::MadeScene, current: &serde_json::Value) -> bool {
+    if made.changed_by_other {
+        return true;
+    }
+    match &made.fingerprint {
+        Some(fingerprint) => fingerprint_of(current) != *fingerprint,
+        None => current.get("rev").and_then(|v| v.as_u64()).unwrap_or_default() != made.rev,
+    }
+}
+
+/// True when a fan profile is not what the run saved: the flag, then the fingerprint over
+/// its content, then (no fingerprint recorded) the `rev` when both sides carry one.
+pub(super) fn fan_profile_changed(detail: &crate::agent_run::MadeFanProfile, current: &serde_json::Value) -> bool {
+    if detail.changed_by_other {
+        return true;
+    }
+    match &detail.fingerprint {
+        Some(fingerprint) => fingerprint_of(current) != *fingerprint,
+        None => match (detail.rev, current.get("rev").and_then(|v| v.as_u64())) {
+            (Some(was), Some(now)) => now != was,
+            _ => false,
+        },
+    }
+}
+
+/// True when a preset's props are not what the run saved: the flag, then the fingerprint over
+/// the props. A record with no fingerprint keeps today's behavior: nothing to compare.
+pub(super) fn preset_changed(made: &crate::agent_run::MadePreset, props: &serde_json::Value) -> bool {
+    if made.changed_by_other {
+        return true;
+    }
+    match &made.fingerprint {
+        Some(fingerprint) => fingerprint_of(props) != *fingerprint,
+        None => false,
+    }
+}
+
+/// The fingerprint of a preset's props, for noting what a save or replace saved.
+pub(super) fn preset_fingerprint(props: &serde_json::Value) -> String {
+    fingerprint_of(props)
+}
+
+/// True when an effect's source is not what the run imported: the flag, then the fingerprint
+/// over the source as the daemon read it back.
+pub(super) fn effect_source_changed(made: &crate::agent_run::MadeEffect, source: &str) -> bool {
+    if made.changed_by_other {
+        return true;
+    }
+    match &made.fingerprint {
+        Some(fingerprint) => crate::agent_run::fingerprint_text(source) != *fingerprint,
+        None => false,
+    }
+}

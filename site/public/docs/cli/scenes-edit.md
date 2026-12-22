@@ -6,7 +6,7 @@
 canvas-rgb scenes edit <scene> --from <file> --run <run> [--dry-run]
 ```
 
-Replaces a scene's groups from the JSON file. `--run` is the run that made the scene. `--dry-run` runs the checks and saves nothing.
+Replaces a scene's groups from the JSON file. `--run` is the run that made the scene. An edit over a scene the person has changed since the run saved it is still saved — but the run record then marks the scene as changed by someone else, so a later `scenes delete --run` for it is refused for good, even after more saves by the run. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 

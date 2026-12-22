@@ -6,7 +6,7 @@
 canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]
 ```
 
-Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to.
+Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to, with a fingerprint of the preset's properties as saved, taken from the daemon's answer.
 
 ## Flags
 

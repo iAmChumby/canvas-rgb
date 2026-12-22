@@ -492,3 +492,32 @@ or acts as if a step worked without checking that it did.
   (`crates/canvas-client/tests/privacy_allowlist.rs`) fails for a new client that does not.
   **Sibling search:** the live preview connects a socket to the loopback address itself, and the
   update check talks to GitHub and may use the proxy.
+- [#856](https://github.com/iAmChumby/canvas-rgb/issues/856): a run record stated "the run made
+  this" and the delete and save-over paths acted on that statement without checking the thing
+  still held what the run saved. A fan profile the person had edited was deleted under `--run`;
+  a stack, scene or pattern deleted and recreated under the same name sat at the same `rev` and
+  was deleted under `--run`; a preset the person had edited was deleted; and `fans profile-save
+  --run` overwrote a profile the run never made. Fixed: the record keeps, for every kind (scene,
+  effect, preset, stack, pattern, fan profile), a SHA-256 fingerprint of the thing's canonical
+  JSON without `rev`, taken from the daemon's version after the run's write (the effect's source
+  read back, a preset's props), stored next to the existing `rev`
+  (`crates/canvas-daemon/src/agent_run.rs`), and every `--run` delete and save-over compares what
+  is there now before touching it (`crates/canvas-daemon/src/cli/runs.rs`). A mismatch refuses,
+  naming the run, the thing and that it changed since the run saved it; `--dry-run` refuses the
+  same cases. A save-over the run still went ahead with (a scene edit always goes ahead; a stack,
+  pattern or fan profile save whose `--from` document carries the current `rev` goes ahead)
+  marks the entry changed by someone else, so a later run delete refuses it for good.
+  `effects delete --run` also refuses an effect holding presets the run did not save or that
+  changed since, naming them unless `--keep-presets` is given. Records written before fingerprints
+  existed fall back to the checks they had (the `rev` where the kind had one); the new fields are
+  additive with defaults, so old and new readers both load either record. Tests: the six cases
+  from the issue on fakes (`cli/tests.rs`, `cli/stacks_tests.rs`, `cli/fans_tests.rs`), each red
+  on the old code, plus untouched save-then-delete round trips for every kind through the real
+  router (`crates/canvas-daemon/tests/run_safety.rs`). **Sibling search:** every kind a run can
+  make was checked — scenes, effects, presets, stacks, patterns and fan profiles all fingerprint
+  and refuse the same way, and a save-over of a thing the run did not make is refused for fan
+  profiles as it already was for stacks and patterns. Commands with no `--run` are untouched by
+  design, including `scenes group`, which changes a scene with no run record; the consequence is
+  documented in `site/content/docs/cli.md` (the run delete then refuses; delete in the app, or
+  `scenes delete --force`). **The rule:** a record that a run made a thing is checked against the
+  thing's content every time the run touches it again, never trusted from the day it was made.

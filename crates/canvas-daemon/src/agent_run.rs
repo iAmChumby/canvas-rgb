@@ -86,12 +86,26 @@ pub fn scene_copy_path(run: &str, id: &str, rev: u64) -> PathBuf {
     run_dir(run).join(format!("{id}.rev{rev}.json"))
 }
 
+/// True when a `changed_by_other` is false: the flag is left out of the record then, so a
+/// record of a run nobody else has touched reads as it always did.
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 /// One scene the run made, and the `rev` it was at when the run last wrote it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MadeScene {
     pub id: String,
     pub name: String,
     pub rev: u64,
+    /// What the scene held when the run last saved it, over its content but not its `rev`
+    /// ([`fingerprint_value`]): a recreated scene at the same `rev` is another scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Someone else changed the scene after the run saved it and the run then saved over it:
+    /// the run may never delete it again, whatever the `rev` or the content say now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed_by_other: bool,
 }
 
 /// One user preset the run saved: the effect it belongs to and its name.
@@ -101,12 +115,25 @@ pub struct MadePreset {
     pub effect: String,
     /// The preset's name, as the daemon stored it.
     pub name: String,
+    /// What the preset's props held when the run last saved it ([`fingerprint_value`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Someone else changed the preset after the run saved it: the run may not delete it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed_by_other: bool,
 }
 
 /// One user effect the run imported: its id (`html:` and the file's stem).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MadeEffect {
     pub id: String,
+    /// What the effect's source held when the run imported it, as the daemon read it back
+    /// ([`fingerprint_text`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Someone else changed the effect after the run imported it: the run may not delete it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed_by_other: bool,
 }
 
 /// One stack or pattern the run made, and the `rev` it was at when the run last wrote it.
@@ -120,6 +147,34 @@ pub struct MadeNamed {
     pub name: String,
     /// The `rev` the run's last write saved at.
     pub rev: u64,
+    /// What the stack or pattern held when the run last saved it, over its content but not
+    /// its `rev` ([`fingerprint_value`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Someone else changed it after the run saved it and the run then saved over it: the
+    /// run may never delete it again, whatever the `rev` or the content say now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed_by_other: bool,
+}
+
+/// One fan profile the run saved, with the `rev` and content it last saved it at: what the
+/// name-only [`RunRecord::fan_profiles`] list cannot say (#856). An older record has no
+/// details, and deletes by name alone, as before.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MadeFanProfile {
+    /// The profile's name, as the service holds it.
+    pub name: String,
+    /// The `rev` the run's last write saved at, when the daemon's answer carried one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
+    /// What the profile held when the run last saved it, over its content but not its `rev`
+    /// ([`fingerprint_value`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Someone else changed it after the run saved it and the run then saved over it: the
+    /// run may never delete it again, whatever the `rev` or the content say now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub changed_by_other: bool,
 }
 
 /// A write that was about to be sent, or was sent and not yet noted: saved to the record before
@@ -177,6 +232,10 @@ pub struct RunRecord {
     /// The fan profiles the run saved (#831).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fan_profiles: Vec<String>,
+    /// The same profiles with the `rev` and content each was last saved at (#856). Additive:
+    /// the names stay in [`fan_profiles`](Self::fan_profiles) for a reader that knows no more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fan_profile_details: Vec<MadeFanProfile>,
     /// Writes sent, or about to be sent, that the record has not caught up with. An entry that
     /// stays is a write whose outcome this CLI never saw.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -195,6 +254,7 @@ impl RunRecord {
             effects: Vec::new(),
             named: Vec::new(),
             fan_profiles: Vec::new(),
+            fan_profile_details: Vec::new(),
             pending: Vec::new(),
         }
     }
@@ -218,10 +278,38 @@ impl RunRecord {
 
     /// Notes a scene the run just made or saved: its `id`, its `name` and the `rev` it is at now.
     pub fn note(&mut self, scene: &Scene) {
-        let made = MadeScene { id: scene.id.clone(), name: scene.name.clone(), rev: scene.rev };
+        let value = serde_json::to_value(scene).unwrap_or(serde_json::Value::Null);
+        self.note_value(&value);
+    }
+
+    /// Notes a scene from the document as the daemon answered it, fingerprint included. A
+    /// `changed_by_other` the entry already carries survives: more saves by the run do not
+    /// give a delete back once someone else is in the scene's history.
+    pub fn note_value(&mut self, scene: &serde_json::Value) {
+        let id = scene
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let changed_by_other = self.made(&id).is_some_and(|old| old.changed_by_other);
+        let made = MadeScene {
+            id,
+            name: scene.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            rev: scene.get("rev").and_then(|v| v.as_u64()).unwrap_or_default(),
+            fingerprint: Some(fingerprint_value(scene)),
+            changed_by_other,
+        };
         match self.scenes.iter().position(|old| old.id == made.id) {
             Some(at) => self.scenes[at] = made,
             None => self.scenes.push(made),
+        }
+    }
+
+    /// Marks the scene `id` as changed by someone else since the run saved it. Saved with the
+    /// write that goes out next, so it stands even if that write fails.
+    pub fn mark_scene_changed(&mut self, id: &str) {
+        if let Some(old) = self.scenes.iter_mut().find(|scene| scene.id == id) {
+            old.changed_by_other = true;
         }
     }
 
@@ -238,10 +326,30 @@ impl RunRecord {
             .find(|p| p.effect.eq_ignore_ascii_case(effect) && p.name.eq_ignore_ascii_case(name))
     }
 
-    /// Notes a preset the run just saved.
-    pub fn note_preset(&mut self, effect: &str, name: &str) {
-        if self.made_preset(effect, name).is_none() {
-            self.presets.push(MadePreset { effect: effect.to_string(), name: name.to_string() });
+    /// Notes a preset the run just saved, with the fingerprint of what the daemon answered
+    /// (`None` when the answer carried no such preset). An entry already there takes the new
+    /// fingerprint and keeps its `changed_by_other`.
+    pub fn note_preset(&mut self, effect: &str, name: &str, fingerprint: Option<String>) {
+        let at = self
+            .presets
+            .iter()
+            .position(|p| p.effect.eq_ignore_ascii_case(effect) && p.name.eq_ignore_ascii_case(name));
+        match at {
+            Some(at) => {
+                let changed_by_other = self.presets[at].changed_by_other;
+                self.presets[at] = MadePreset {
+                    effect: effect.to_string(),
+                    name: name.to_string(),
+                    fingerprint,
+                    changed_by_other,
+                };
+            }
+            None => self.presets.push(MadePreset {
+                effect: effect.to_string(),
+                name: name.to_string(),
+                fingerprint,
+                changed_by_other: false,
+            }),
         }
     }
 
@@ -261,10 +369,21 @@ impl RunRecord {
         self.effects.iter().find(|e| e.id.eq_ignore_ascii_case(id))
     }
 
-    /// Notes an effect the run just imported.
-    pub fn note_effect(&mut self, id: &str) {
-        if self.made_effect(id).is_none() {
-            self.effects.push(MadeEffect { id: id.to_string() });
+    /// Notes an effect the run just imported, with the fingerprint of its source as the daemon
+    /// read it back (`None` when there was nothing to read). An entry already there takes the
+    /// new fingerprint and keeps its `changed_by_other`.
+    pub fn note_effect(&mut self, id: &str, fingerprint: Option<String>) {
+        let at = self.effects.iter().position(|e| e.id.eq_ignore_ascii_case(id));
+        match at {
+            Some(at) => {
+                let changed_by_other = self.effects[at].changed_by_other;
+                self.effects[at] = MadeEffect { id: id.to_string(), fingerprint, changed_by_other };
+            }
+            None => self.effects.push(MadeEffect {
+                id: id.to_string(),
+                fingerprint,
+                changed_by_other: false,
+            }),
         }
     }
 
@@ -278,13 +397,32 @@ impl RunRecord {
         self.named.iter().find(|made| made.kind == kind && made.id == id)
     }
 
-    /// Notes a stack or pattern the run just made or saved: its `kind`, its id, its name and the
-    /// `rev` it is at now.
-    pub fn note_named(&mut self, kind: &str, id: &str, name: &str, rev: u64) {
-        let made = MadeNamed { kind: kind.to_string(), id: id.to_string(), name: name.to_string(), rev };
+    /// Notes a stack or pattern the run just made or saved: its `kind`, its id, its name, the
+    /// `rev` it is at now and the fingerprint of the document the daemon answered. A
+    /// `changed_by_other` the entry already carries survives.
+    pub fn note_named(&mut self, kind: &str, id: &str, name: &str, rev: u64, fingerprint: Option<String>) {
+        let changed_by_other = self
+            .made_named(kind, id)
+            .is_some_and(|old| old.changed_by_other);
+        let made = MadeNamed {
+            kind: kind.to_string(),
+            id: id.to_string(),
+            name: name.to_string(),
+            rev,
+            fingerprint,
+            changed_by_other,
+        };
         match self.named.iter().position(|old| old.kind == kind && old.id == id) {
             Some(at) => self.named[at] = made,
             None => self.named.push(made),
+        }
+    }
+
+    /// Marks the stack or pattern `id` as changed by someone else since the run saved it.
+    /// Saved with the write that goes out next, so it stands even if that write fails.
+    pub fn mark_named_changed(&mut self, kind: &str, id: &str) {
+        if let Some(old) = self.named.iter_mut().find(|made| made.kind == kind && made.id == id) {
+            old.changed_by_other = true;
         }
     }
 
@@ -294,21 +432,51 @@ impl RunRecord {
     }
 
     /// True when the run saved the fan profile `name`. Fan profile names are matched exactly, as
-    /// the service matches them.
+    /// the service matches them. An older record lists the name alone; a newer one has the
+    /// detail to match.
     pub fn made_fan_profile(&self, name: &str) -> bool {
         self.fan_profiles.iter().any(|p| p == name)
+            || self.fan_profile_details.iter().any(|d| d.name == name)
     }
 
-    /// Notes a fan profile the run just saved.
-    pub fn note_fan_profile(&mut self, name: &str) {
-        if !self.made_fan_profile(name) {
+    /// What the record says, beyond the name, about the fan profile `name`, if it has a detail.
+    pub fn made_fan_profile_detail(&self, name: &str) -> Option<&MadeFanProfile> {
+        self.fan_profile_details.iter().find(|d| d.name == name)
+    }
+
+    /// Notes a fan profile the run just saved: its name in the old list, and its `rev` and
+    /// fingerprint in the detail. A `changed_by_other` the detail already carries survives.
+    pub fn note_fan_profile(&mut self, name: &str, rev: Option<u64>, fingerprint: Option<String>) {
+        if !self.fan_profiles.iter().any(|p| p == name) {
             self.fan_profiles.push(name.to_string());
+        }
+        let changed_by_other = self
+            .made_fan_profile_detail(name)
+            .is_some_and(|old| old.changed_by_other);
+        let detail = MadeFanProfile {
+            name: name.to_string(),
+            rev,
+            fingerprint,
+            changed_by_other,
+        };
+        match self.fan_profile_details.iter().position(|d| d.name == name) {
+            Some(at) => self.fan_profile_details[at] = detail,
+            None => self.fan_profile_details.push(detail),
+        }
+    }
+
+    /// Marks the fan profile `name` as changed by someone else since the run saved it. Saved
+    /// with the write that goes out next, so it stands even if that write fails.
+    pub fn mark_fan_profile_changed(&mut self, name: &str) {
+        if let Some(old) = self.fan_profile_details.iter_mut().find(|d| d.name == name) {
+            old.changed_by_other = true;
         }
     }
 
     /// Drops a fan profile the run just deleted.
     pub fn forget_fan_profile(&mut self, name: &str) {
         self.fan_profiles.retain(|p| p != name);
+        self.fan_profile_details.retain(|d| d.name != name);
     }
 
     /// Writes the record where [`read`] looks for it.
@@ -488,6 +656,139 @@ pub fn save_named_copy(
     Ok(path)
 }
 
+/// What a thing held when the run last saved it, as a SHA-256 hex digest over its canonical
+/// JSON: object keys sorted at every level, arrays in order, and the top-level `rev` left
+/// out, so a `rev` bump with the same content is the same fingerprint and other content at
+/// the same `rev` is not. The digest is over the document the daemon answered, never over
+/// what a command meant to send.
+pub fn fingerprint_value(value: &serde_json::Value) -> String {
+    let mut text = String::new();
+    canonical_into(value, true, &mut text);
+    sha256_hex(text.as_bytes())
+}
+
+/// The fingerprint of an effect's source, as the daemon read it back: the digest of its bytes.
+pub fn fingerprint_text(text: &str) -> String {
+    sha256_hex(text.as_bytes())
+}
+
+/// Canonical JSON into `out`, as [`fingerprint_value`] describes it. `top` is the document
+/// itself, whose own `rev` is left out.
+fn canonical_into(value: &serde_json::Value, top: bool, out: &mut String) {
+    match value {
+        serde_json::Value::Null => out.push_str("null"),
+        serde_json::Value::Bool(true) => out.push_str("true"),
+        serde_json::Value::Bool(false) => out.push_str("false"),
+        serde_json::Value::Number(number) => out.push_str(&number.to_string()),
+        serde_json::Value::String(text) => {
+            out.push_str(&serde_json::to_string(text).unwrap_or_default())
+        }
+        serde_json::Value::Array(items) => {
+            out.push('[');
+            for (at, item) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push(',');
+                }
+                canonical_into(item, false, out);
+            }
+            out.push(']');
+        }
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            let mut first = true;
+            for key in keys {
+                if top && key == "rev" {
+                    continue;
+                }
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push(':');
+                canonical_into(map.get(key).unwrap_or(&serde_json::Value::Null), false, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// The round constants of SHA-256 (FIPS 180-4): the fractional parts of the cube roots of the
+/// first sixty-four primes. Hand-rolled so the record needs no new dependency.
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+/// SHA-256 of `bytes`, as lowercase hex (FIPS 180-4).
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut state: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let mut message = bytes.to_vec();
+    let bit_len = (bytes.len() as u64).wrapping_mul(8);
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bit_len.to_be_bytes());
+    // The padding above makes the length a whole number of 64-byte blocks.
+    for chunk in message.chunks(64) {
+        let mut words = [0u32; 64];
+        for (at, word) in words.iter_mut().take(16).enumerate() {
+            *word = u32::from_be_bytes([
+                chunk[4 * at],
+                chunk[4 * at + 1],
+                chunk[4 * at + 2],
+                chunk[4 * at + 3],
+            ]);
+        }
+        for at in 16..64 {
+            let s0 = words[at - 15].rotate_right(7) ^ words[at - 15].rotate_right(18) ^ (words[at - 15] >> 3);
+            let s1 = words[at - 2].rotate_right(17) ^ words[at - 2].rotate_right(19) ^ (words[at - 2] >> 10);
+            words[at] = words[at - 16]
+                .wrapping_add(s0)
+                .wrapping_add(words[at - 7])
+                .wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h) = (
+            state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7],
+        );
+        for at in 0..64 {
+            let sum1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let choose = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(sum1)
+                .wrapping_add(choose)
+                .wrapping_add(SHA256_K[at])
+                .wrapping_add(words[at]);
+            let sum0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = sum0.wrapping_add(majority);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        for (slot, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+            *slot = slot.wrapping_add(value);
+        }
+    }
+    state.iter().map(|word| format!("{word:08x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,10 +832,10 @@ mod tests {
         let text = serde_json::to_string(&record).unwrap();
         assert!(!text.contains("presets") && !text.contains("effects"), "empty lists are left out: {text}");
 
-        record.note_preset("html:ink", "Night");
-        record.note_preset("HTML:INK", "NIGHT");
-        record.note_effect("html:ink");
-        record.note_effect("HTML:Ink");
+        record.note_preset("html:ink", "Night", None);
+        record.note_preset("HTML:INK", "NIGHT", None);
+        record.note_effect("html:ink", None);
+        record.note_effect("HTML:Ink", None);
         assert_eq!(record.presets.len(), 1, "one preset, whatever the case: {:?}", record.presets);
         assert_eq!(record.effects.len(), 1, "one effect, whatever the case: {:?}", record.effects);
         assert!(record.made_preset("html:INK", "night").is_some());
@@ -547,12 +848,20 @@ mod tests {
         let back: RunRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(back, record, "a record with the lists reads back the same");
 
-        record.note_preset("html:ink", "Day");
-        record.note_preset("html:other", "Day");
+        record.note_preset("html:ink", "Day", None);
+        record.note_preset("html:other", "Day", None);
         record.forget_preset("html:ink", "night");
         assert_eq!(record.presets.len(), 2, "only Night of html:ink went: {:?}", record.presets);
         record.forget_presets_of("HTML:ink");
-        assert_eq!(record.presets, vec![MadePreset { effect: "html:other".into(), name: "Day".into() }]);
+        assert_eq!(
+            record.presets,
+            vec![MadePreset {
+                effect: "html:other".into(),
+                name: "Day".into(),
+                fingerprint: None,
+                changed_by_other: false,
+            }]
+        );
         record.forget_effect("html:INK");
         assert!(record.effects.is_empty());
     }
@@ -578,5 +887,74 @@ mod tests {
         assert_eq!(a.parent().unwrap(), run_dir("r").join("effects"));
         let file = a.file_name().unwrap().to_string_lossy().into_owned();
         assert!(file.ends_with(".html_con.json"), "{file}");
+    }
+
+    #[test]
+    fn sha256_matches_the_published_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+    }
+
+    #[test]
+    fn a_fingerprint_ignores_the_rev_and_the_key_order_but_not_the_content() {
+        let first: serde_json::Value = serde_json::from_str(r#"{"id":"s","rev":3,"layers":[{"opacity":70,"id":"l2"}]}"#).unwrap();
+        let same: serde_json::Value = serde_json::from_str(r#"{"layers":[{"id":"l2","opacity":70}],"rev":9,"id":"s"}"#).unwrap();
+        let other: serde_json::Value = serde_json::from_str(r#"{"id":"s","rev":3,"layers":[{"id":"l2","opacity":60}]}"#).unwrap();
+        assert_eq!(fingerprint_value(&first), fingerprint_value(&same), "the rev and the key order are not content");
+        assert_ne!(fingerprint_value(&first), fingerprint_value(&other), "other content at the same rev is not the same thing");
+        // A nested rev is content: only the document's own is left out.
+        let nested: serde_json::Value = serde_json::from_str(r#"{"id":"s","rev":3,"layer":{"rev":1}}"#).unwrap();
+        let nested_other: serde_json::Value = serde_json::from_str(r#"{"id":"s","rev":3,"layer":{"rev":2}}"#).unwrap();
+        assert_ne!(fingerprint_value(&nested), fingerprint_value(&nested_other));
+    }
+
+    #[test]
+    fn a_record_without_fingerprints_loads_and_a_changed_flag_survives_a_later_note() {
+        let old = r#"{
+            "run": "r", "prior_active": "a", "before": {},
+            "scenes": [{ "id": "night", "name": "Night", "rev": 4 }],
+            "presets": [{ "effect": "html:ink", "name": "Night" }],
+            "effects": [{ "id": "html:ink" }],
+            "named": [{ "kind": "stack", "id": "stack:x", "name": "x", "rev": 2 }],
+            "fan_profiles": ["Night"]
+        }"#;
+        let mut record: RunRecord = serde_json::from_str(old).expect("an old record loads");
+        assert!(record.scenes[0].fingerprint.is_none() && !record.scenes[0].changed_by_other);
+        assert!(record.presets[0].fingerprint.is_none() && !record.presets[0].changed_by_other);
+        assert!(record.effects[0].fingerprint.is_none() && !record.effects[0].changed_by_other);
+        assert!(record.named[0].fingerprint.is_none() && !record.named[0].changed_by_other);
+        assert!(record.made_fan_profile("Night"), "a name-only record still lists its profiles");
+        assert!(record.made_fan_profile_detail("Night").is_none(), "but has no detail to check against");
+        let text = serde_json::to_string(&record).unwrap();
+        assert!(!text.contains("fingerprint") && !text.contains("changed_by_other"), "defaults are left out: {text}");
+        assert!(!text.contains("fan_profile_details"), "{text}");
+
+        record.mark_scene_changed("night");
+        record.mark_named_changed("stack", "stack:x");
+        record.note_value(&serde_json::json!({ "id": "night", "name": "Night", "rev": 5, "groups": [] }));
+        record.note_named("stack", "stack:x", "x", 3, Some("fp".into()));
+        assert!(record.scenes[0].changed_by_other, "a later note does not clear the flag");
+        assert!(record.scenes[0].fingerprint.is_some(), "and the note still records the content");
+        assert!(record.named[0].changed_by_other);
+
+        record.note_fan_profile("Night", Some(1), Some("fp".into()));
+        assert_eq!(record.fan_profiles, ["Night"], "the name is listed once");
+        let detail = record.made_fan_profile_detail("Night").expect("a detail");
+        assert_eq!((detail.rev, detail.fingerprint.as_deref()), (Some(1), Some("fp")));
+        record.mark_fan_profile_changed("Night");
+        record.note_fan_profile("Night", Some(2), Some("fp2".into()));
+        assert!(record.made_fan_profile_detail("Night").expect("a detail").changed_by_other);
+        record.forget_fan_profile("Night");
+        assert!(!record.made_fan_profile("Night") && record.fan_profile_details.is_empty());
     }
 }

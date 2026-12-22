@@ -595,7 +595,8 @@ pub fn scenes_create(api: &dyn Api, args: &CreateArgs, json: bool) -> Result<Out
         }
     };
     if let Some(mut record) = record {
-        record.note(&scene);
+        let raw_scene = answer.get("scene").cloned().unwrap_or_else(|| answer.clone());
+        record.note_value(&raw_scene);
         record.finish("create", &key);
         record.save().map_err(|e| {
             CliError::Other(format!(
@@ -621,18 +622,24 @@ pub fn scenes_edit(api: &dyn Api, args: &EditArgs, json: bool) -> Result<Output,
     let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
     let found = resolve_scene(&list, &args.scene, json)?;
     let id = str_of(&found, "id").to_string();
-    if record.made(&id).is_none() {
+    let Some(made) = record.made(&id).cloned() else {
         return Err(CliError::Other(format!(
             "{id} was not made by run {}; nothing changed{}",
             args.run,
             pending_note(&record, &args.run)
         )));
-    }
+    };
+    let changed_by_other = scene_changed(&made, &found);
     let current: canvas_proto::scene::Scene = serde_json::from_value(found.clone())
         .map_err(|e| CliError::Other(format!("the daemon's answer was not a scene: {e}")))?;
     let groups = groups_with_ids(&groups, &current.groups);
     let scene = canvas_proto::scene::Scene { groups, ..current };
     if !args.dry_run {
+        // An edit always works, even over the person's edit; the entry is marked changed
+        // before the write goes out, so the run may never delete the scene again.
+        if changed_by_other {
+            record.mark_scene_changed(&id);
+        }
         // The copy goes first: a failed write still leaves the scene as it was.
         crate::agent_run::save_scene_copy(&args.run, &found)?;
         record.begin("edit", &id);
@@ -667,7 +674,8 @@ pub fn scenes_edit(api: &dyn Api, args: &EditArgs, json: bool) -> Result<Output,
         }
     };
     if !args.dry_run {
-        record.note(&scene);
+        let raw_scene = answer.get("scene").cloned().unwrap_or_else(|| answer.clone());
+        record.note_value(&raw_scene);
         record.finish("edit", &id);
         record.save().map_err(|e| {
             CliError::Other(format!("the scene {} was saved, but its run record could not be written: {e}", scene.id))
@@ -738,7 +746,13 @@ pub fn scenes_delete(api: &dyn Api, args: &DeleteArgs, json: bool) -> Result<Out
         )));
     }
     let now = found.get("rev").and_then(|v| v.as_u64()).unwrap_or_default();
-    if now != made.rev && !args.force {
+    if !args.force && (made.changed_by_other || made.fingerprint.is_some()) && scene_changed(&made, &found) {
+        return Err(CliError::Other(format!(
+            "{}. Use --force to delete it anyway.",
+            changed_sentence(&name, &args.run, "nothing deleted")
+        )));
+    }
+    if now != made.rev && !args.force && made.fingerprint.is_none() && !made.changed_by_other {
         return Err(CliError::Other(format!(
             "{name} changed since run {} made it (rev {now}, was {}); nothing deleted. Use --force to delete it anyway.",
             args.run, made.rev

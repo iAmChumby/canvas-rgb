@@ -6,7 +6,7 @@
 canvas-rgb fans profile-delete <name> --run <run> [--dry-run]
 ```
 
-Deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing. The daemon refuses to delete the active profile or the last one.
+Deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. The delete is refused when the profile's content has changed since the run saved it. `--dry-run` runs the checks and saves nothing. The daemon refuses to delete the active profile or the last one.
 
 ## Flags
 

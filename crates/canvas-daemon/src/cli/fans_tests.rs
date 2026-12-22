@@ -234,6 +234,11 @@ fn profile(name: &str, rev: u64) -> Value {
     json!({ "name": name, "rev": rev, "headers": { "sys_fan1": { "mode": "fixed", "percent": 40 } } })
 }
 
+/// The same profile with the person's own values in it.
+fn person_profile(name: &str, rev: u64) -> Value {
+    json!({ "name": name, "rev": rev, "headers": { "sys_fan1": { "mode": "fixed", "percent": 55 } } })
+}
+
 /// A daemon with `saved` profiles, `Default` current. `write` answers a save or a delete.
 fn profiles(saved: Vec<Value>, write: Reply) -> Fake {
     Fake::new(move |method, path| {
@@ -321,8 +326,11 @@ fn profile_show_prints_the_answer_and_writes_a_curve_out() {
 fn a_run_owns_only_a_profile_it_made() {
     let _home = TempHome::new("fans-own");
     let api = profiles(vec![profile("Default", 3), profile("Mine", 1)], Ok(profile("Night", 1)));
-    let said = text(&api, &["profile-save", "Mine", "--run", "r1"]);
-    assert_eq!(said, "saved fan profile Mine; it was there before run r1, so the run cannot delete it\n");
+    // #856 case 1: a run may not save over a profile it did not make.
+    let before_writes = api.writes().len();
+    let error = run(&api, &["profile-save", "Mine", "--run", "r1"]).unwrap_err().to_string();
+    assert_eq!(error, "the fan profile Mine was not made by run r1; nothing changed");
+    assert_eq!(api.writes().len(), before_writes, "nothing was sent");
     assert!(crate::agent_run::read("r1").unwrap().is_none(), "nothing to record");
 
     assert_eq!(text(&api, &["profile-save", "Night", "--run", "r1"]), "saved fan profile Night\n");
@@ -358,7 +366,7 @@ fn a_refused_save_leaves_no_pending_write_in_the_record() {
 /// A run record that says it made `Night`.
 fn made_night() {
     let mut record = crate::agent_run::RunRecord::start("r1", &json!({}));
-    record.note_fan_profile("Night");
+    record.note_fan_profile("Night", None, None);
     record.save().unwrap();
 }
 
@@ -391,4 +399,52 @@ fn a_refused_delete_keeps_the_profile_in_the_record() {
     let record = crate::agent_run::load("r1").unwrap();
     assert_eq!(record.fan_profiles, ["Night"]);
     assert!(record.pending.is_empty());
+}
+
+/// #856 case 2: the person edits the profile the run saved (at the same rev, and at a newer
+/// one); the run's delete is then refused, dry run included, and nothing is sent.
+#[test]
+fn a_profile_the_person_changed_since_the_run_saved_it_is_not_deleted() {
+    let _home = TempHome::new("fans-changed-delete");
+    let api = profiles(vec![profile("Default", 3)], Ok(profile("Night", 1)));
+    text(&api, &["profile-save", "Night", "--run", "r1"]);
+
+    for edited in [person_profile("Night", 1), person_profile("Night", 2)] {
+        let api = profiles(vec![profile("Default", 3), edited], Ok(json!({ "ok": true, "name": "Night" })));
+        for line in [
+            &["profile-delete", "Night", "--run", "r1"][..],
+            &["profile-delete", "Night", "--run", "r1", "--dry-run"][..],
+        ] {
+            let error = run(&api, line).unwrap_err().to_string();
+            assert!(error.contains("changed since run r1 saved it"), "{line:?}: {error}");
+            assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.writes());
+        }
+    }
+}
+
+/// #856 case 4, for a fan profile: the run may save over its own profile the person has since
+/// changed only from a file carrying the rev it just read, and then it may not delete it any
+/// more. Without that rev the save is refused and sends nothing.
+#[test]
+fn a_run_saving_over_its_own_changed_profile_needs_the_rev_it_read() {
+    let home = TempHome::new("fans-save-over");
+    let api = profiles(vec![profile("Default", 3)], Ok(profile("Night", 1)));
+    text(&api, &["profile-save", "Night", "--run", "r1"]);
+
+    let persons = person_profile("Night", 2);
+    let api = profiles(vec![profile("Default", 3), persons.clone()], Ok(profile("Night", 3)));
+    // No --from: the document is built from the current profile and carries no rev.
+    let error = run(&api, &["profile-save", "Night", "--run", "r1"]).unwrap_err().to_string();
+    assert!(error.contains("changed since run r1 saved it"), "{error}");
+    assert!(api.writes().is_empty(), "{:?}", api.writes());
+
+    // With the current rev in the file, the save goes through...
+    let with_rev = home.write("with.json", &persons.to_string());
+    assert_eq!(text(&api, &["profile-save", "Night", "--from", &with_rev, "--run", "r1"]), "saved fan profile Night\n");
+
+    // ...and the run may not delete it any more, even at the rev it just saved.
+    let api = profiles(vec![profile("Default", 3), profile("Night", 3)], Ok(json!({ "ok": true, "name": "Night" })));
+    let error = run(&api, &["profile-delete", "Night", "--run", "r1"]).unwrap_err().to_string();
+    assert!(error.contains("changed since run r1 saved it"), "{error}");
+    assert!(api.writes().is_empty(), "{:?}", api.writes());
 }

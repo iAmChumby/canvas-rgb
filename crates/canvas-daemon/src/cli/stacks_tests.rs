@@ -33,6 +33,19 @@ impl Fake {
         self
     }
 
+    /// Changes what one route answers, as the daemon would after the person saved in the app.
+    fn set(&self, method: &str, path: &str, value: serde_json::Value) {
+        self.replies
+            .lock()
+            .unwrap()
+            .insert(format!("{method} {path}"), Reply::Ok(value));
+    }
+
+    /// What `PUT <path>?expected_rev=<rev>` answers: the save of a document made from that rev.
+    fn answers_put_replaced(&self, path: &str, rev: u64, value: serde_json::Value) {
+        self.set("PUT", &format!("{path}?expected_rev={rev}"), value);
+    }
+
     fn refuses(
         self,
         method: &str,
@@ -700,6 +713,135 @@ fn a_delete_of_a_stack_or_a_pattern_the_person_changed_since_is_refused() {
     }
     assert!(api.writes().is_empty(), "nothing was sent");
     assert_eq!(home.files(), before, "no copy, no pending entry");
+}
+
+/// The run saves the stack at rev 3; then it is replaced at the same rev with other layers
+/// (someone deleted it and made a new one of the same name, or the daemon was reset). The rev
+/// matches, so only the content can tell the run's stack from the other one.
+#[test]
+fn a_stack_recreated_at_the_same_rev_with_other_layers_is_not_deleted() {
+    let home = RunHome::new("stack-recreated");
+    let id = "stack:Sunset glow";
+    let document = home.write("stack.json", &stack_named(id, None).to_string());
+    let mut other = stack_named(id, Some(3));
+    other["layers"][1]["opacity"] = serde_json::json!(60);
+    let api = Fake::new()
+        .refuses("GET", &stack_path(id), 404, "no such stack", serde_json::json!({}))
+        .answers("PUT", &stack_path(id), stack_named(id, Some(3)))
+        .answers("DELETE", &stack_path(id), serde_json::json!({ "deleted": id }));
+    stacks_save(&api, &stack_save_args("Sunset glow", &document, Some("agent-1")), false).unwrap();
+    // Deleted and made again: the same name, the same rev, other layers.
+    api.set("GET", &stack_path(id), serde_json::json!({ "stack": other, "layers": [] }));
+
+    for dry_run in [false, true] {
+        let error = stacks_delete(&api, &stack_delete_args("Sunset glow", false, "agent-1", dry_run), false)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("changed since run agent-1 saved it"),
+            "recreated at the same rev, the delete is refused with the changed sentence: {error}"
+        );
+    }
+    assert!(api.writes().iter().all(|(m, _, _)| m == "PUT"), "the delete was never sent: {:?}", api.writes());
+
+    // --force keeps its present meaning: it deletes the changed stack anyway.
+    let text = text_of(stacks_delete(&api, &stack_delete_args("Sunset glow", true, "agent-1", false), false).unwrap());
+    assert_eq!(text, "deleted stack \"Sunset glow\"\n");
+}
+
+/// #856 case 4, for a stack: the person edits the run's stack, the run saves over it (its file
+/// carries the rev it just read), and from then on the run must never delete it: the person is
+/// in its history now, whatever the rev says. A second save-over changes nothing about that.
+#[test]
+fn a_stack_the_person_edited_and_the_run_saved_over_is_never_deleted_by_the_run_again() {
+    let home = RunHome::new("stack-save-over");
+    let id = "stack:Sunset glow";
+    let document = home.write("stack.json", &stack_named(id, None).to_string());
+    let mut persons = stack_named(id, Some(4));
+    persons["layers"][1]["opacity"] = serde_json::json!(55);
+    let api = Fake::new()
+        .refuses("GET", &stack_path(id), 404, "no such stack", serde_json::json!({}))
+        .answers("PUT", &stack_path(id), stack_named(id, Some(3)))
+        .answers("DELETE", &stack_path(id), serde_json::json!({ "deleted": id }));
+    stacks_save(&api, &stack_save_args("Sunset glow", &document, Some("agent-1")), false).unwrap();
+
+    // Without the rev it read, a save over the person's edit is refused and sends nothing.
+    api.set("GET", &stack_path(id), serde_json::json!({ "stack": persons.clone(), "layers": [] }));
+    let error = stacks_save(&api, &stack_save_args("Sunset glow", &document, Some("agent-1")), false).unwrap_err();
+    assert!(
+        error.to_string().contains("changed since run agent-1 saved it"),
+        "a save-over with no current rev in the file is refused: {error}"
+    );
+    assert_eq!(api.writes().len(), 1, "only the first save was sent: {:?}", api.writes());
+
+    // With the current rev in the file, the save goes through.
+    let over = home.write("over.json", &persons.to_string());
+    api.answers_put_replaced(&stack_path(id), 4, stack_named(id, Some(5)));
+    stacks_save(&api, &stack_save_args("Sunset glow", &over, Some("agent-1")), false).unwrap();
+    api.set("GET", &stack_path(id), serde_json::json!({ "stack": stack_named(id, Some(5)), "layers": [] }));
+
+    // The rev matches what the run last saved, but the person is in the stack's history.
+    let error = stacks_delete(&api, &stack_delete_args("Sunset glow", false, "agent-1", false), false).unwrap_err();
+    assert!(
+        error.to_string().contains("changed since run agent-1 saved it"),
+        "the delete is still refused after the save-over: {error}"
+    );
+
+    // And after another save-over of its own: still refused, for good.
+    let again = home.write("again.json", &stack_named(id, Some(5)).to_string());
+    api.answers_put_replaced(&stack_path(id), 5, stack_named(id, Some(6)));
+    stacks_save(&api, &stack_save_args("Sunset glow", &again, Some("agent-1")), false).unwrap();
+    api.set("GET", &stack_path(id), serde_json::json!({ "stack": stack_named(id, Some(6)), "layers": [] }));
+    let error = stacks_delete(&api, &stack_delete_args("Sunset glow", false, "agent-1", true), false).unwrap_err();
+    assert!(
+        error.to_string().contains("changed since run agent-1 saved it"),
+        "more run saves do not give the delete back: {error}"
+    );
+}
+
+/// The person changed the stack and changed it back: what is there is what the run saved, so
+/// the run may delete it. The content, not the history of revs, is what counts.
+#[test]
+fn a_stack_changed_and_changed_back_is_deleted() {
+    let home = RunHome::new("stack-undone");
+    let id = "stack:Sunset glow";
+    let document = home.write("stack.json", &stack_named(id, None).to_string());
+    let api = Fake::new()
+        .refuses("GET", &stack_path(id), 404, "no such stack", serde_json::json!({}))
+        .answers("PUT", &stack_path(id), stack_named(id, Some(3)))
+        .answers("DELETE", &stack_path(id), serde_json::json!({ "deleted": id }));
+    stacks_save(&api, &stack_save_args("Sunset glow", &document, Some("agent-1")), false).unwrap();
+    api.set(
+        "GET",
+        &stack_path(id),
+        serde_json::json!({ "stack": stack_named(id, Some(3)), "layers": [] }),
+    );
+    let text = text_of(stacks_delete(&api, &stack_delete_args("Sunset glow", false, "agent-1", false), false).unwrap());
+    assert_eq!(text, "deleted stack \"Sunset glow\"\n", "unchanged content deletes, whatever happened between");
+}
+
+/// #856 case 3, for a pattern: recreated at the same rev with other frames.
+#[test]
+fn a_pattern_recreated_at_the_same_rev_with_other_frames_is_not_deleted() {
+    let home = RunHome::new("pattern-recreated");
+    let id = "pattern:Wave";
+    let mut fresh = pattern_named(id, 3);
+    fresh.as_object_mut().expect("an object").remove("rev");
+    let document = home.write("pattern.json", &fresh.to_string());
+    let mut other = pattern_named(id, 3);
+    other["frames"][0]["colors"] = serde_json::json!(["#111111", "#222222"]);
+    let api = Fake::new()
+        .refuses("GET", &pattern_path(id), 404, "no such pattern", serde_json::json!({}))
+        .answers("PUT", &pattern_path(id), pattern_named(id, 3))
+        .answers("DELETE", &pattern_path(id), serde_json::json!({ "deleted": id }));
+    patterns_save(&api, &pattern_save_args("Wave", &document, Some("agent-1")), false).unwrap();
+    api.set("GET", &pattern_path(id), other);
+
+    let error = patterns_delete(&api, &pattern_delete_args("Wave", false, "agent-1", false), false).unwrap_err();
+    assert!(
+        error.to_string().contains("changed since run agent-1 saved it"),
+        "recreated at the same rev, the delete is refused: {error}"
+    );
+    assert!(api.writes().iter().all(|(m, _, _)| m == "PUT"), "the delete was never sent: {:?}", api.writes());
 }
 
 #[test]

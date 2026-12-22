@@ -6,7 +6,7 @@
 canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]
 ```
 
-Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run. `--dry-run` runs the checks and saves nothing.
+Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run, with a fingerprint of the scene as the daemon saved it. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 

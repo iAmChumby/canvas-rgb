@@ -175,6 +175,11 @@ path = "tests/request_bounds.rs"
 name = "resume_guard"
 path = "tests/resume_guard.rs"
 
+# moves `CANVAS_RGB_HOME`
+[[test]]
+name = "run_safety"
+path = "tests/run_safety.rs"
+
 # a resume; the global log capture
 [[test]]
 name = "safe_start"

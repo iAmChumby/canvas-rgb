@@ -6,7 +6,7 @@
 canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]
 ```
 
-Deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. `--dry-run` runs the checks and saves nothing.
+Deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. Without `--force`, the delete is refused when the scene's content has changed since the run last saved it — a matching `rev` is not enough, because a scene deleted and recreated under the same name can sit at the same `rev` with different content. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
