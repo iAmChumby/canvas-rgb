@@ -80,6 +80,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | PUT | `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET | `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH | `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET | `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT | `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE | `/api/v1/fans/profiles/{name}` | none | JSON object |
 

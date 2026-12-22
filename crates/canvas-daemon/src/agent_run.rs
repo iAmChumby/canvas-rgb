@@ -174,6 +174,9 @@ pub struct RunRecord {
     /// The stacks and patterns the run made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named: Vec<MadeNamed>,
+    /// The fan profiles the run saved (#831).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fan_profiles: Vec<String>,
     /// Writes sent, or about to be sent, that the record has not caught up with. An entry that
     /// stays is a write whose outcome this CLI never saw.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -191,6 +194,7 @@ impl RunRecord {
             presets: Vec::new(),
             effects: Vec::new(),
             named: Vec::new(),
+            fan_profiles: Vec::new(),
             pending: Vec::new(),
         }
     }
@@ -287,6 +291,24 @@ impl RunRecord {
     /// Drops a stack or pattern the run just deleted: it is not one the run made any more.
     pub fn forget_named(&mut self, kind: &str, id: &str) {
         self.named.retain(|made| !(made.kind == kind && made.id == id));
+    }
+
+    /// True when the run saved the fan profile `name`. Fan profile names are matched exactly, as
+    /// the service matches them.
+    pub fn made_fan_profile(&self, name: &str) -> bool {
+        self.fan_profiles.iter().any(|p| p == name)
+    }
+
+    /// Notes a fan profile the run just saved.
+    pub fn note_fan_profile(&mut self, name: &str) {
+        if !self.made_fan_profile(name) {
+            self.fan_profiles.push(name.to_string());
+        }
+    }
+
+    /// Drops a fan profile the run just deleted.
+    pub fn forget_fan_profile(&mut self, name: &str) {
+        self.fan_profiles.retain(|p| p != name);
     }
 
     /// Writes the record where [`read`] looks for it.
@@ -408,6 +430,19 @@ pub fn save_preset_copy(run: &str, effect: &str, preset: &serde_json::Value) -> 
     let doc = serde_json::json!({ "effect": effect, "preset": preset });
     crate::storage::write_json(&path, &doc)
         .map_err(|e| format!("could not save the preset to {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Writes a fan profile, as the daemon answered it, to its copy in the run's folder,
+/// `<home>/agent-runs/<run>/fan-profiles/<hash>.<name>.json`; the path is returned. The file is
+/// the API's own document, so `fans profile-save <name> --from` reads it back (without its `rev`).
+pub fn save_fan_profile_copy(run: &str, name: &str, profile: &serde_json::Value) -> Result<PathBuf, String> {
+    check_run_id(run)?;
+    let content = serde_json::to_string(profile).map_err(|e| e.to_string())?;
+    let hash = fnv1a(&format!("{name}\0{content}"));
+    let path = run_dir(run).join("fan-profiles").join(format!("{hash:016x}.{}.json", safe_stem(name)));
+    crate::storage::write_json(&path, profile)
+        .map_err(|e| format!("could not save the fan profile to {}: {e}", path.display()))?;
     Ok(path)
 }
 

@@ -45,6 +45,8 @@ mod app_tests;
 #[cfg(test)]
 mod effects_tests;
 #[cfg(test)]
+mod fans_tests;
+#[cfg(test)]
 mod parity;
 #[cfg(test)]
 mod scenes_tests;
@@ -164,11 +166,12 @@ pub enum Command {
     Quit,
 }
 
-/// What `--json` prints on stdout when `scenes create`, `scenes edit`, `scenes delete` or one of
-/// the effects commands of #377 (`effects import`, `check`, `source`, `delete` and `preset
-/// list|save|delete`) fails: one document, `{"saved": false, "run": <run or null>, "error":
-/// "<text>"}`, for every kind of failure. Any other command answers `None` and keeps its own
-/// output.
+/// What `--json` prints on stdout when a command that writes under a run fails (`scenes
+/// create|edit|delete`, `effects import|delete`, `effects preset save|replace|delete`, `stacks
+/// save|delete`, `patterns save|delete`, `fans profile-save|profile-delete`), or one of `effects
+/// check`, `effects source` and `effects preset list`: one document, `{"saved": false, "run":
+/// <run or null>, "error": "<text>"}`, for every kind of failure. Any other command answers
+/// `None` and keeps its own output.
 pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_json::Value> {
     let run = match command {
         Command::Scenes(ScenesCommand::Create(args)) => args.run.as_deref(),
@@ -181,6 +184,12 @@ pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_jso
         Command::Effects(EffectsCommand::Preset(PresetCommand::Save(args))) => args.run.as_deref(),
         Command::Effects(EffectsCommand::Preset(PresetCommand::Replace(args))) => Some(args.run.as_str()),
         Command::Effects(EffectsCommand::Preset(PresetCommand::Delete(args))) => Some(args.run.as_str()),
+        Command::Stacks(StacksCommand::Save(args)) => args.run.as_deref(),
+        Command::Stacks(StacksCommand::Delete(args)) => Some(args.run.as_str()),
+        Command::Patterns(PatternsCommand::Save(args)) => args.run.as_deref(),
+        Command::Patterns(PatternsCommand::Delete(args)) => Some(args.run.as_str()),
+        Command::Fans(FansCommand::ProfileSave(args)) => args.run.as_deref(),
+        Command::Fans(FansCommand::ProfileDelete(args)) => Some(args.run.as_str()),
         _ => return None,
     };
     Some(serde_json::json!({ "saved": false, "run": run, "error": error.to_string() }))

@@ -1570,6 +1570,179 @@
         }
       ]
     },
+    "fans-set": {
+      "title": "Set a fan header",
+      "flags": [
+        {
+          "flag": "--bios",
+          "meaning": "Give the header back to the BIOS.",
+          "value": "—"
+        },
+        {
+          "flag": "--fixed",
+          "meaning": "Hold the header at this percent.",
+          "value": "<percent>"
+        },
+        {
+          "flag": "--curve",
+          "meaning": "Follow a curve on this temperature: `cpu`, `gpu` or `board:<name>`.",
+          "value": "<source>"
+        },
+        {
+          "flag": "--point",
+          "meaning": "One point of the curve, in rising temperature. Give it once per point, 2 to 8 times.",
+          "value": "<temp>:<percent>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "fans-profile-show": {
+      "title": "Show a fan profile",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "fans-profile-save": {
+      "title": "Save a fan profile",
+      "flags": [
+        {
+          "flag": "--from",
+          "meaning": "A fan profile as JSON, as `profile-show --json` prints it. Without it, the current profile is copied.",
+          "value": "<file>"
+        },
+        {
+          "flag": "--run",
+          "meaning": "The run this save belongs to: its record is `agent-runs/<run>.json`.",
+          "value": "<run>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "fans-profile-delete": {
+      "title": "Delete a fan profile",
+      "flags": [
+        {
+          "flag": "--run",
+          "meaning": "The run that saved the profile: its record is `agent-runs/<run>.json`.",
+          "value": "<run>"
+        },
+        {
+          "flag": "--dry-run",
+          "meaning": "Run the checks and print what would happen; delete nothing.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "fans-hot": {
+      "title": "Set temperature limits",
+      "flags": [
+        {
+          "flag": "--cpu",
+          "meaning": "The CPU limit in degrees C, or `auto`.",
+          "value": "<c|auto>"
+        },
+        {
+          "flag": "--gpu",
+          "meaning": "The GPU limit in degrees C, or `auto`.",
+          "value": "<c|auto>"
+        },
+        {
+          "flag": "--board",
+          "meaning": "The limit for every board sensor in degrees C, or `auto`.",
+          "value": "<c|auto>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "fans-availability": {
+      "title": "Set header availability",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
     "displays-list": {
       "title": "List displays",
       "flags": [],

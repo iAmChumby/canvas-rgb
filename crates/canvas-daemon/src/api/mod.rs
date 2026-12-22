@@ -148,7 +148,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::FAN_HEADER, patch(fans::patch_header))
         .route(routes::FAN_HEADER_AVAILABILITY, put(fans::put_header_availability))
         .route(routes::FAN_PROFILE, get(fans::get_profile).patch(fans::patch_profile))
-        .route(routes::FAN_PROFILES, put(fans::put_profile).delete(fans::delete_profile))
+        .route(
+            routes::FAN_PROFILES,
+            get(fans::get_saved_profile).put(fans::put_profile).delete(fans::delete_profile),
+        )
         .route(routes::SETTINGS, get(settings::get_settings).put(settings::put_settings))
         .route(routes::AUDIO_SOURCES, get(audio::get_sources))
         .route(routes::AUDIO_SOURCE, put(audio::put_source))

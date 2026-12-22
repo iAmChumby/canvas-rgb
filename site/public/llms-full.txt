@@ -222,6 +222,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | PUT | `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET | `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH | `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET | `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT | `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE | `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3455,6 +3456,7 @@ No field list is published for this body.
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3538,6 +3540,7 @@ The fields the daemon sends: the header whose mode changed and the mode that was
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3628,6 +3631,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3714,6 +3718,7 @@ const data = await response.json();
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3821,6 +3826,7 @@ No field list is published for this body.
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3848,11 +3854,30 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/api/fans-profiles-name.md
 
 # Fan profiles
 
-Method and path: PUT / DELETE /api/v1/fans/profiles/{name}.
+Method and path: GET / PUT / DELETE /api/v1/fans/profiles/{name}.
 
 Area: Fans.
 
 ## Request
+
+**GET /api/v1/fans/profiles/{name}**
+
+Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X GET -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/fans/profiles/<name>"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/fans/profiles/<name>", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
 
 **PUT /api/v1/fans/profiles/{name}**
 
@@ -3896,6 +3921,20 @@ const data = await response.json();
 
 ## Types
 
+**GET**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `FanProfile`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
+| `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
+
 **PUT**
 
 **Request body**: `FanProfile`.
@@ -3935,7 +3974,7 @@ The fields the daemon sends: the profile that was deleted.
 
 | Path | Type | What it holds |
 | --- | --- | --- |
-| `name` | `string` | The name of the fan profile to change. |
+| `name` | `string` | The name of the fan profile. |
 
 ## Route index
 
@@ -3947,10 +3986,17 @@ The fields the daemon sends: the profile that was deleted.
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
 ## Example
+
+**GET**
+
+Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.
+
+This route takes no request body.
 
 **PUT**
 
@@ -7411,8 +7457,8 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 ## JSON output
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
-With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `fans profile-save` with `--run` prints `saved`, `run`, `owned` and `profile`; `fans profile-delete` prints `saved`, `run` and `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
+With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace`, `effects preset delete`, `stacks save`, `stacks delete`, `patterns save`, `patterns delete`, `fans profile-save` or `fans profile-delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 With `--json`, every `chains` command prints the API's answer unchanged.
 
 ## Command groups
@@ -7506,7 +7552,13 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 ### fans
 
 - [`canvas-rgb fans status`](/docs/cli/fans-status)
-- [`canvas-rgb fans profile <name>`](/docs/cli/fans-profile)
+- [`canvas-rgb fans profile [<name>]`](/docs/cli/fans-profile)
+- [`canvas-rgb fans set <header> [--bios] [--fixed <percent>] [--curve <source>] [--point <temp>:<percent>]...`](/docs/cli/fans-set)
+- [`canvas-rgb fans profile-show <name>`](/docs/cli/fans-profile-show)
+- [`canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]`](/docs/cli/fans-profile-save)
+- [`canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`](/docs/cli/fans-profile-delete)
+- [`canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`](/docs/cli/fans-hot)
+- [`canvas-rgb fans availability <header> <shown|hidden|auto>`](/docs/cli/fans-availability)
 
 ### displays
 
@@ -9789,10 +9841,235 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile.md
 ## Syntax
 
 ```sh
-canvas-rgb fans profile <name>
+canvas-rgb fans profile [<name>]
 ```
 
-Switches to a fan profile.
+With a name, switches to that fan profile. With no name, prints the profile in force.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set a fan header
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-set.md
+
+# Set a fan header
+
+## Syntax
+
+```sh
+canvas-rgb fans set <header> [--bios] [--fixed <percent>] [--curve <source>] [--point <temp>:<percent>]...
+```
+
+Sets one header's mode. Give exactly one of `--bios`, `--fixed` or `--curve`. The curve's source is `cpu`, `gpu` or `board:<name>`, with the name `fans status` shows, and `--point` repeats once per point, 2 to 8 points in rising temperature. The change is saved in the active profile, and the command prints that profile's name. The daemon and the service hold the floors and refuse a speed or a curve outside them.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--bios` | `—` | Give the header back to the BIOS. |
+| `--fixed` | `<percent>` | Hold the header at this percent. |
+| `--curve` | `<source>` | Follow a curve on this temperature: `cpu`, `gpu` or `board:<name>`. |
+| `--point` | `<temp>:<percent>` | One point of the curve, in rising temperature. Give it once per point, 2 to 8 times. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-show.md
+
+# Show a fan profile
+
+## Syntax
+
+```sh
+canvas-rgb fans profile-show <name>
+```
+
+Shows one saved fan profile: every header it sets, with a curve's points written out. Headers it does not list stay on BIOS. With `--json` the answer can be edited and given back to `profile-save --from`.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Save a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-save.md
+
+# Save a fan profile
+
+## Syntax
+
+```sh
+canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]
+```
+
+Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev`. With no `--from`, the profile is a copy of the current one. `--run` records a profile that did not exist before, so that run can delete it.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | A fan profile as JSON, as `profile-show --json` prints it. Without it, the current profile is copied. |
+| `--run` | `<run>` | The run this save belongs to: its record is `agent-runs/<run>.json`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Delete a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-delete.md
+
+# Delete a fan profile
+
+## Syntax
+
+```sh
+canvas-rgb fans profile-delete <name> --run <run> [--dry-run]
+```
+
+Deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing. The daemon refuses to delete the active profile or the last one.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--run` | `<run>` | The run that saved the profile: its record is `agent-runs/<run>.json`. |
+| `--dry-run` | `—` | Run the checks and print what would happen; delete nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set temperature limits
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-hot.md
+
+# Set temperature limits
+
+## Syntax
+
+```sh
+canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]
+```
+
+Sets the temperatures not to exceed, in degrees C; `auto` returns one to its automatic value. A limit you do not name stays as it is.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--cpu` | `<c\|auto>` | The CPU limit in degrees C, or `auto`. |
+| `--gpu` | `<c\|auto>` | The GPU limit in degrees C, or `auto`. |
+| `--board` | `<c\|auto>` | The limit for every board sensor in degrees C, or `auto`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set header availability
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-availability.md
+
+# Set header availability
+
+## Syntax
+
+```sh
+canvas-rgb fans availability <header> <shown|hidden|auto>
+```
+
+Says whether a header is on your board. `hidden` is "not on my board", `shown` is "show anyway" and `auto` leaves it to the board's own list.
 
 ## Flags
 
