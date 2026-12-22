@@ -2,8 +2,8 @@
 // state is built once per page from the URL's `state`, so this file's own URL carries the
 // `stack-gone-mask` scenario.
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { plainEntry } from "@/test/historyGuard";
+import { render, screen, waitFor } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { refreshAll } from "@/lib/store";
@@ -42,8 +42,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
 });
 
 describe("a mask effect that is gone", () => {

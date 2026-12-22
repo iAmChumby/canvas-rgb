@@ -3,8 +3,8 @@
 // picked layer, Ctrl+D copies it, the Make-rectangle key converts an area by name, and undo and
 // redo take a whole drag back in one press.
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { plainEntry } from "@/test/historyGuard";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { refreshAll } from "@/lib/store";
@@ -61,8 +61,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
   vi.restoreAllMocks();
   act(() => dismissNotifications());
   // A change undone back to the saved stack drops the builder's guard entry with
