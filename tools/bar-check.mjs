@@ -759,7 +759,8 @@ async function main() {
   try {
     // Each size and scheme is a browser context of its own, so they are walked side by side.
     const queue = CHECK_SIZES.flatMap((size) => ["dark", "light"].map((scheme) => ({ size, scheme })));
-    const planned = queue.length * CHECK_STATES.length;
+    // A loading state is measured twice: while it loads, and after.
+    const planned = queue.length * CHECK_STATES.reduce((n, s) => n + (s.state === "loading" ? 2 : 1), 0);
     const walk = async ({ size, scheme }) => {
       const ctx = await browser.newContext({
         viewport: { width: size.w, height: size.h }, colorScheme: scheme, deviceScaleFactor: 1,
