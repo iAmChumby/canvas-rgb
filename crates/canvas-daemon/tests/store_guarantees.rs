@@ -15,7 +15,7 @@
 //! (`storage::write_gate_in`), so tests that run side by side in one process do not meet each
 //! other's gate. The tests wait on conditions, never on a sleep.
 
-use crate::common;
+mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

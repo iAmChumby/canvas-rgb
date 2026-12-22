@@ -25,7 +25,7 @@
 //! 4. The store's lock is given back before the engine is asked, so a writer queued
 //!    behind a stuck scenes request does not stop the other readers.
 
-use crate::common;
+mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -192,3 +192,18 @@ path = "tests/stack_frame_alloc.rs"
 [[test]]
 name = "tile_quality"
 path = "tests/tile_quality.rs"
+
+# asserts how long a route took on the real clock
+[[test]]
+name = "engine_calls"
+path = "tests/engine_calls.rs"
+
+# measures the daemon's exit on the real clock
+[[test]]
+name = "quit"
+path = "tests/quit.rs"
+
+# parks a save, and the process has one save lock (`storage::SET_WRITER`)
+[[test]]
+name = "store_guarantees"
+path = "tests/store_guarantees.rs"
