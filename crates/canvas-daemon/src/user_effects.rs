@@ -1173,27 +1173,59 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Writes `bytes` to `path`, but only when nothing is there.
 ///
-/// The file is written to a temp file and then hard-linked to its final name: a link
-/// fails when the name is taken, so a file that appears between the check and the
-/// write is never overwritten.
+/// The file is written to a temp file and then moved to its final name with a move that
+/// fails when the name is taken, so a file that appears between the check and the write is
+/// never overwritten. It was a hard link and a delete of the temp name before #853: Windows then
+/// refused about one in forty of the later replaces of that file with "Access is denied".
 pub fn write_atomic_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| std::io::Error::other("the path has no folder"))?;
     std::fs::create_dir_all(dir)?;
     let temp = temp_path(path)?;
-    std::fs::write(&temp, bytes)?;
-    match std::fs::hard_link(&temp, path) {
-        Ok(()) => {
-            // The temp file is only a means to an atomic create; it goes now.
-            let _ = std::fs::remove_file(&temp);
-            Ok(())
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&temp);
-            Err(e)
-        }
+    let moved = std::fs::write(&temp, bytes).and_then(|()| move_new(&temp, path));
+    if moved.is_err() {
+        let _ = std::fs::remove_file(&temp);
     }
+    moved
+}
+
+/// Moves `from` to `to`, and fails with `AlreadyExists` when `to` is taken. `std::fs::rename`
+/// always replaces.
+fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+    let from = HSTRING::from(verbatim(from)?.as_os_str());
+    let to = HSTRING::from(verbatim(to)?.as_os_str());
+    // SAFETY: both strings are NUL-terminated and live across the call.
+    unsafe { MoveFileExW(&from, &to, MOVEFILE_WRITE_THROUGH) }.map_err(|_| std::io::Error::last_os_error())
+}
+
+/// The path with the `\\?\` prefix, which has no 260-character limit. The standard library does
+/// the same inside its own file calls. A path that has a prefix like it already stays as it is.
+fn verbatim(path: &Path) -> std::io::Result<PathBuf> {
+    use std::path::{Component, Prefix};
+    let full = std::path::absolute(path)?;
+    let start = match full.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => std::ffi::OsString::from(r"\\?\"),
+            Prefix::UNC(server, share) => {
+                // `\\server\share\rest` is `\\?\UNC\server\share\rest`.
+                let mut start = std::ffi::OsString::from(r"\\?\UNC\");
+                start.push(server);
+                start.push(r"\");
+                start.push(share);
+                let mut whole = PathBuf::from(start);
+                whole.extend(full.components().skip(2));
+                return Ok(whole);
+            }
+            _ => return Ok(full),
+        },
+        _ => return Ok(full),
+    };
+    let mut whole = start;
+    whole.push(full.as_os_str());
+    Ok(PathBuf::from(whole))
 }
 
 fn read_lock(lock: &RwLock<State>) -> RwLockReadGuard<'_, State> {
@@ -2125,6 +2157,46 @@ mod tests {
         assert!(check_file_name("console.html").is_ok());
         assert!(check_file_name("com10.html").is_ok());
         assert!(check_file_name("nul.a.html.txt").is_err(), "it does not end in .html");
+    }
+
+    #[test]
+    fn a_long_path_gets_the_verbatim_prefix_on_a_disk_and_on_a_share() {
+        for (path, want) in [
+            (r"C:\effects\ink.html", r"\\?\C:\effects\ink.html"),
+            (r"\\nas\rgb\effects\ink.html", r"\\?\UNC\nas\rgb\effects\ink.html"),
+            (r"\\?\C:\effects\ink.html", r"\\?\C:\effects\ink.html"),
+            (r"\\?\UNC\nas\rgb\ink.html", r"\\?\UNC\nas\rgb\ink.html"),
+        ] {
+            assert_eq!(verbatim(Path::new(path)).unwrap(), Path::new(want), "{path}");
+            assert_eq!(verbatim(Path::new(path)).unwrap().as_os_str(), want, "{path}: letter for letter");
+        }
+        let dir = TempDir::new("long-path");
+        let deep = dir.0.join("d".repeat(120)).join("e".repeat(120)).join("ink.html");
+        assert!(deep.as_os_str().len() > 260);
+        write_atomic_new(&deep, b"deep").expect("a path over 260 characters is written");
+        assert_eq!(std::fs::read_to_string(&deep).unwrap(), "deep");
+    }
+
+    /// #853: a file made by [`write_atomic_new`] can be replaced, every time. With the hard link
+    /// it was made with before, about one replace in forty was refused, so this count of files
+    /// fails on that code.
+    #[test]
+    fn a_new_file_can_be_replaced_every_time() {
+        let dir = TempDir::new("replace-new");
+        std::thread::scope(|scope| {
+            for worker in 0..4 {
+                let dir = &dir.0;
+                scope.spawn(move || {
+                    for n in 0..150 {
+                        let path = dir.join(format!("effect-{worker}-{n}.html"));
+                        write_atomic_new(&path, b"<script>1</script>").expect("the file is new");
+                        std::fs::read(&path).expect("the library reads it");
+                        write_atomic(&path, b"<script>2</script>")
+                            .unwrap_or_else(|e| panic!("replace {n} of worker {worker}: {e}"));
+                    }
+                });
+            }
+        });
     }
 
     #[test]

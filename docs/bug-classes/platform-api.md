@@ -58,6 +58,14 @@ APIs, so the tests pass.
   `pawnio_load.rs`, and the scan's own fixtures. UNKNOWN until the first hardware session:
   whether the installed `PawnIOLib.dll` has a dependency outside its folder and System32; the
   fix holds whichever way that answers.
+- [#853](https://github.com/iAmChumby/canvas-rgb/issues/853): replacing an imported effect failed
+  with "Access is denied" (os error 5) about one time in forty, for good. A new effect file was made
+  by hard-linking a temp file to its final name and deleting the temp name
+  (`write_atomic_new`, `crates/canvas-daemon/src/user_effects.rs`). Windows refused a replace of 81 in
+  3,413 files made that way and 0 in 6,617 made by a rename. Fixed: the file is moved with
+  `MoveFileExW` and no replace flag, which still fails when the name is taken. Test:
+  `a_new_file_can_be_replaced_every_time`. **Sibling search:** no other product code makes a hard
+  link; every other save is a rename.
 - **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is
