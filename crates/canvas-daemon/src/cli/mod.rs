@@ -16,11 +16,13 @@ use canvas_proto::traits::Effect;
 
 use crate::peer;
 
+mod audio;
 mod check;
 mod client;
 mod config;
 mod devices;
 mod diag;
+mod displays;
 mod effects;
 mod fans;
 mod lights;
@@ -33,15 +35,19 @@ mod shared;
 mod status;
 mod update;
 #[cfg(test)]
+mod displays_tests;
+#[cfg(test)]
 mod parity;
 #[cfg(test)]
 mod tests;
 
+pub use audio::*;
 pub use check::*;
 pub use client::*;
 pub use config::*;
 pub use devices::*;
 pub use diag::*;
+pub use displays::*;
 pub use effects::*;
 pub use fans::*;
 pub use lights::*;
@@ -92,9 +98,15 @@ pub enum Command {
     /// The fans.
     #[command(subcommand)]
     Fans(FansCommand),
+    /// The numeric displays.
+    #[command(subcommand)]
+    Displays(DisplaysCommand),
     /// The peripherals: the mouse and the controller.
     #[command(subcommand)]
     Peripherals(PeripheralsCommand),
+    /// The audio source and live audio test.
+    #[command(subcommand)]
+    Audio(AudioCommand),
     /// Diagnostics.
     #[command(subcommand)]
     Diag(DiagCommand),

@@ -588,6 +588,30 @@
     "keywords": "switch fan profile fans switches to a fan profile. /docs/cli/fans-profile"
   },
   {
+    "title": "List displays",
+    "hint": "displays",
+    "href": "/docs/cli/displays-list",
+    "keywords": "list displays displays lists numeric displays, their saved config and what they show now. /docs/cli/displays-list"
+  },
+  {
+    "title": "Save display settings",
+    "hint": "displays",
+    "href": "/docs/cli/displays-set",
+    "keywords": "save display settings displays saves what a numeric display shows. on a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. a `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking. /docs/cli/displays-set"
+  },
+  {
+    "title": "Delete display settings",
+    "hint": "displays",
+    "href": "/docs/cli/displays-delete",
+    "keywords": "delete display settings displays removes a display's saved config, stops writing and closes the device so its vendor app can take it back. /docs/cli/displays-delete"
+  },
+  {
+    "title": "Set display value",
+    "hint": "displays",
+    "href": "/docs/cli/displays-value",
+    "keywords": "set display value displays sets the number shown on a display using the `api` source, or clears it with `--clear` (sends `value: null`; the display holds what it shows). /docs/cli/displays-value"
+  },
+  {
     "title": "List peripherals",
     "hint": "peripherals",
     "href": "/docs/cli/peripherals-list",
@@ -604,6 +628,48 @@
     "hint": "peripherals",
     "href": "/docs/cli/peripherals-access",
     "keywords": "set peripheral access peripherals turns reads and config writes on or off for one device. at least one of `--reads` or `--writes` is required; a call with neither is refused. `--reads` off means the daemon never opens it. `--writes` needs reads on. /docs/cli/peripherals-access"
+  },
+  {
+    "title": "Write peripheral settings",
+    "hint": "peripherals",
+    "href": "/docs/cli/peripherals-set",
+    "keywords": "write peripheral settings peripherals writes settings to one peripheral. each value is typed from the schema in `peripherals show`. `--prop` repeats and is required. /docs/cli/peripherals-set"
+  },
+  {
+    "title": "Check peripheral read progress",
+    "hint": "peripherals",
+    "href": "/docs/cli/peripherals-read",
+    "keywords": "check peripheral read progress peripherals shows the stage of a peripheral read that is running now (`idle`, `opening`, `waking` or `reading`). /docs/cli/peripherals-read"
+  },
+  {
+    "title": "List audio sources",
+    "hint": "audio",
+    "href": "/docs/cli/audio-list",
+    "keywords": "list audio sources audio lists audio endpoints and what the current audio source resolved to. /docs/cli/audio-list"
+  },
+  {
+    "title": "Set the audio source",
+    "hint": "audio",
+    "href": "/docs/cli/audio-set",
+    "keywords": "set the audio source audio picks the audio source. pass `default` to follow the windows default output, or an endpoint id or name. names match without regard to case; an ambiguous name is refused and the matches are listed. /docs/cli/audio-set"
+  },
+  {
+    "title": "Start an audio test",
+    "hint": "audio",
+    "href": "/docs/cli/audio-test-start",
+    "keywords": "start an audio test audio starts a live audio test lease. a lease lasts 3 seconds unless it is read. pass `--listen` to open a picked microphone or line-in input. /docs/cli/audio-test-start"
+  },
+  {
+    "title": "Read audio test status",
+    "hint": "audio",
+    "href": "/docs/cli/audio-test-status",
+    "keywords": "read audio test status audio reads and renews a running audio test lease. an unknown or expired lease returns status 410. /docs/cli/audio-test-status"
+  },
+  {
+    "title": "Stop an audio test",
+    "hint": "audio",
+    "href": "/docs/cli/audio-test-stop",
+    "keywords": "stop an audio test audio stops a running audio test lease and releases capture at once. /docs/cli/audio-test-stop"
   },
   {
     "title": "Read colours back",

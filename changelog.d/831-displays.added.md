@@ -1,0 +1,1 @@
+- Added CLI commands for numeric displays (`displays list|set|delete|value`), peripheral writes and read progress (`peripherals set|read`), and audio sources and live test leases (`audio list|set`, `audio test start|status|stop`). (#831)

@@ -833,7 +833,8 @@ const cliFresh = generateCli();
 
 test("the committed CLI reference matches a fresh generation from the clap definitions", () => {
   assert.equal(cliCommitted, serializeCli(cliFresh), "cli-reference.json is stale; run node site/scripts/gen-cli-reference.mjs");
-  assert.equal(Object.keys(cliDoc.commands).length, 33, "the CLI reference does not cover every command page");
+  const syntax = fs.readFileSync(path.join(site, "content", "docs", "cli.md"), "utf8").match(/^`canvas-rgb\s[^`]+`\s*$/gm);
+  assert.equal(Object.keys(cliDoc.commands).length, syntax.length, "the CLI reference does not cover every command page");
 });
 
 test("every command flag has its own meaning from the clap doc comment and default", () => {
@@ -855,7 +856,7 @@ test("every command flag has its own meaning from the clap doc comment and defau
       flags++;
     }
   }
-  assert.equal(flags, 41, `only ${flags} command flags were documented`);
+  assert.ok(flags >= 48, `only ${flags} command flags were documented`);
   const frames = cliDoc.commands["diag-dump-frames"].flags;
   const distinct = new Set(frames.filter((f) => ["--frames", "--fps", "--width", "--height"].includes(f.flag)).map((f) => f.meaning));
   assert.equal(distinct.size, 4, "the frame flags share one meaning");

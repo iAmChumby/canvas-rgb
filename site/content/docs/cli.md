@@ -19,7 +19,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | `-h`, `--help` | Print help. No daemon needed. |
 | `-V`, `--version` | Print the version. |
 
-With `--json`, `status` prints the raw status object. `effects list`, `diag readback` and `peripherals show` print the API's answer unchanged. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
+With `--json`, `status` prints the raw status object. `effects list`, `diag readback`, `displays list`, `displays set`, `displays delete`, `displays value`, `peripherals show`, `peripherals set`, `peripherals read`, `audio list`, `audio set`, `audio test start`, `audio test status` and `audio test stop` print the API's answer unchanged. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
 
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
@@ -154,6 +154,24 @@ Shows the fan headers, the temperatures and the active profile.
 
 Switches to a fan profile.
 
+## displays
+
+`canvas-rgb displays list`
+
+Lists numeric displays, their saved config and what they show now.
+
+`canvas-rgb displays set <id> [--source <s>] [--unit <u>] [--decimals <n>] [--blink-above <v|off>]`
+
+Saves what a numeric display shows. On a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. A `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking.
+
+`canvas-rgb displays delete <id>`
+
+Removes a display's saved config, stops writing and closes the device so its vendor app can take it back.
+
+`canvas-rgb displays value <id> [<number>] [--clear]`
+
+Sets the number shown on a display using the `api` source, or clears it with `--clear` (sends `value: null`; the display holds what it shows).
+
 ## peripherals
 
 `canvas-rgb peripherals list`
@@ -167,6 +185,36 @@ Shows one peripheral: what it has, what it holds and what the daemon may do with
 `canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`
 
 Turns reads and config writes on or off for one device. At least one of `--reads` or `--writes` is required; a call with neither is refused. `--reads` off means the daemon never opens it. `--writes` needs reads on.
+
+`canvas-rgb peripherals set <id> --prop <key=value>...`
+
+Writes settings to one peripheral. Each value is typed from the schema in `peripherals show`. `--prop` repeats and is required.
+
+`canvas-rgb peripherals read <id>`
+
+Shows the stage of a peripheral read that is running now (`idle`, `opening`, `waking` or `reading`).
+
+## audio
+
+`canvas-rgb audio list`
+
+Lists audio endpoints and what the current audio source resolved to.
+
+`canvas-rgb audio set <target>`
+
+Picks the audio source. Pass `default` to follow the Windows default output, or an endpoint id or name. Names match without regard to case; an ambiguous name is refused and the matches are listed.
+
+`canvas-rgb audio test start [--listen]`
+
+Starts a live audio test lease. A lease lasts 3 seconds unless it is read. Pass `--listen` to open a picked microphone or line-in input.
+
+`canvas-rgb audio test status <lease>`
+
+Reads and renews a running audio test lease. An unknown or expired lease returns status 410.
+
+`canvas-rgb audio test stop <lease>`
+
+Stops a running audio test lease and releases capture at once.
 
 ## diag
 

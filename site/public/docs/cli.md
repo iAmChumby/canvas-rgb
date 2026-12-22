@@ -22,7 +22,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 ## JSON output
 
-With `--json`, `status` prints the raw status object. `effects list`, `diag readback` and `peripherals show` print the API's answer unchanged. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
+With `--json`, `status` prints the raw status object. `effects list`, `diag readback`, `displays list`, `displays set`, `displays delete`, `displays value`, `peripherals show`, `peripherals set`, `peripherals read`, `audio list`, `audio set`, `audio test start`, `audio test status` and `audio test stop` print the API's answer unchanged. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
 ## Command groups
@@ -71,11 +71,28 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 - [`canvas-rgb fans status`](/docs/cli/fans-status)
 - [`canvas-rgb fans profile <name>`](/docs/cli/fans-profile)
 
+### displays
+
+- [`canvas-rgb displays list`](/docs/cli/displays-list)
+- [`canvas-rgb displays set <id> [--source <s>] [--unit <u>] [--decimals <n>] [--blink-above <v|off>]`](/docs/cli/displays-set)
+- [`canvas-rgb displays delete <id>`](/docs/cli/displays-delete)
+- [`canvas-rgb displays value <id> [<number>] [--clear]`](/docs/cli/displays-value)
+
 ### peripherals
 
 - [`canvas-rgb peripherals list`](/docs/cli/peripherals-list)
 - [`canvas-rgb peripherals show <id>`](/docs/cli/peripherals-show)
 - [`canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`](/docs/cli/peripherals-access)
+- [`canvas-rgb peripherals set <id> --prop <key=value>...`](/docs/cli/peripherals-set)
+- [`canvas-rgb peripherals read <id>`](/docs/cli/peripherals-read)
+
+### audio
+
+- [`canvas-rgb audio list`](/docs/cli/audio-list)
+- [`canvas-rgb audio set <target>`](/docs/cli/audio-set)
+- [`canvas-rgb audio test start [--listen]`](/docs/cli/audio-test-start)
+- [`canvas-rgb audio test status <lease>`](/docs/cli/audio-test-status)
+- [`canvas-rgb audio test stop <lease>`](/docs/cli/audio-test-stop)
 
 ### diag
 
