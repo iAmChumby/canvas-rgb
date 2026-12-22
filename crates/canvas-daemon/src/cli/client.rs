@@ -195,6 +195,9 @@ pub(super) fn bounded_agent() -> ureq::Agent {
 pub(super) fn bounded_agent_with(connect: Duration, global: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
+        // The daemon is on this PC. A proxy from HTTP_PROXY would get the API token, and the
+        // check of who holds the port says nothing about it (#855).
+        .proxy(None)
         .timeout_connect(Some(connect))
         .timeout_global(Some(global))
         .build()

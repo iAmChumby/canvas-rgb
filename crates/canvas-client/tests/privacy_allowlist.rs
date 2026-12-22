@@ -366,6 +366,39 @@ fn shipped_sources(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// ureq takes a proxy from the environment unless it is told otherwise, and a request for the
+/// local API then carries the API token to that proxy (#855). So every ureq client in shipped code
+/// turns the proxy off, except the one that asks GitHub for the update feed.
+#[test]
+fn every_ureq_client_turns_the_proxy_off_or_is_the_update_feeds() {
+    const ASKS_GITHUB: &str = "app/src-tauri/src/update/mod.rs";
+    let root = Path::new(ROOT);
+    let (mut clients, mut bad) = (0, Vec::new());
+    for path in shipped_sources(root) {
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let name = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        let text = fs::read_to_string(&path).unwrap();
+        let lines = shipped_lines(&text, "rs");
+        for (at, (number, line)) in lines.iter().enumerate() {
+            if ["ureq::get(", "ureq::agent(", "ureq::post(", "Agent::new_with_defaults"].iter().any(|t| line.contains(t)) {
+                bad.push(format!("{name}:{number} has no config, so it uses the environment's proxy"));
+            }
+            if !line.contains("Agent::config_builder") {
+                continue;
+            }
+            clients += 1;
+            let built = lines[at..].iter().take_while(|(_, l)| !l.contains(".build()"));
+            if name != ASKS_GITHUB && !built.clone().any(|(_, l)| l.contains(".proxy(None)")) {
+                bad.push(format!("{name}:{number} needs .proxy(None)"));
+            }
+        }
+    }
+    assert!(clients >= 3, "the scan saw {clients} clients");
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
 #[test]
 fn every_outbound_host_and_client_is_in_the_privacy_table() {
     let allow = read_allow_list();

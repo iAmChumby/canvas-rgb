@@ -85,6 +85,9 @@ fn build_client(base: String) -> Client {
     let config = ureq::Agent::config_builder()
         // Answer 4xx and 5xx with the response, so the API's own message can be shown.
         .http_status_as_error(false)
+        // The daemon is on this PC. A proxy from HTTP_PROXY would get the API token, and the
+        // check of who holds the port says nothing about it (#855).
+        .proxy(None)
         .timeout_global(Some(TIMEOUT))
         .build();
     Client { base, agent: config.into() }
@@ -234,6 +237,28 @@ pub(crate) fn closed_port() -> ClosedPort {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The API token never goes through a proxy (#855). ureq reads the proxy from the environment,
+    /// so the test runs itself again in a process that has one set.
+    #[test]
+    fn the_client_ignores_the_environments_proxy() {
+        const CHILD: &str = "CANVAS_RGB_TEST_PROXY_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            assert!(ureq::Agent::new_with_defaults().config().proxy().is_some(), "the environment's proxy is read");
+            assert!(build_client("http://127.0.0.1:1".into()).agent.config().proxy().is_none());
+            return;
+        }
+        let name = "api::tests::the_client_ignores_the_environments_proxy";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("ALL_PROXY", "http://127.0.0.1:1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&child.stdout).into_owned() + &String::from_utf8_lossy(&child.stderr);
+        assert!(child.status.success() && said.contains("1 passed"), "{said}");
+    }
 
     /// The update fallback rests on this: a daemon that is not listening must read as
     /// `Unreachable` (nothing was sent), never `Lost` (maybe sent), or the tray would not fall back.
