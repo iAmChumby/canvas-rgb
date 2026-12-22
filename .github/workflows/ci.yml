@@ -264,7 +264,7 @@ jobs:
 
       # The page bar, the status strip and the rail (#586): nothing in them may draw a title, a
       # primary action, a value or a sentence short. The shard count comes from the matrix, so the
-      # shards always add up to the whole check.
+      # shards add up to the whole check while `shard` is the matrix's only dimension.
       - name: Check the bar (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         timeout-minutes: 10
         run: node tools/bar-check.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}

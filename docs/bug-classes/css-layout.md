@@ -196,7 +196,7 @@ scroll, so the content was clipped and unreachable.
   [#596](https://github.com/iAmChumby/canvas-rgb/issues/596): Credits had no scrolling pane of its own, so on a desktop window everything below the first panel was cut off by `.content` and could not be reached.
   [#597](https://github.com/iAmChumby/canvas-rgb/issues/597): Devices in a wide, short window pinned its rows at 36 px after the wide layout had let a long name wrap, so the name drew over the row below (and an ARGB header's state words ran under the Set up key).
   [#591](https://github.com/iAmChumby/canvas-rgb/issues/591): below 720 px the page bar (Save, Apply, Revert) scrolled away with the page, so a change made far down Fans or Peripherals had no key left to send it.
-- **Class fix, seventh mechanism:** done (#591, #596, #597). `tools/bar-check.mjs` (already in the editor CI job, `.github/workflows/ci.yml`) walks every view and state it already measures, at the six editor sizes and 360x780, in both themes, and fails when
+- **Class fix, seventh mechanism:** done (#591, #596, #597). `tools/bar-check.mjs` (the `editor-layout` CI job, `.github/workflows/ci.yml`) walks every view and state it already measures, at the six editor sizes and 360x780, in both themes, and fails when
   (1) content that carries words or media reaches past the page box on an axis the page box clips, with no scroller between it and the page to bring it back (#596);
   (2) two sibling rows' boxes overlap, or a row whose content spills below its own box paints over the row under it (#597); or
   (3) at phone width the bar's primary action is outside the viewport with the page scrolled to its bottom (#591).
