@@ -50,9 +50,236 @@
         }
       ]
     },
+    "devices-identify": {
+      "title": "Identify a device",
+      "flags": [
+        {
+          "flag": "--zone",
+          "meaning": "The zone to light the LED in.",
+          "value": "<n>"
+        },
+        {
+          "flag": "--led",
+          "meaning": "The LED to light, from the start of the zone.",
+          "value": "<n>"
+        },
+        {
+          "flag": "--count",
+          "meaning": "How many LEDs from `--led` to light. One by default.",
+          "value": "<n>"
+        },
+        {
+          "flag": "--stop",
+          "meaning": "Stop identifying: put the normal scene back.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "devices-zone": {
+      "title": "Resize a zone",
+      "flags": [
+        {
+          "flag": "--leds",
+          "meaning": "The zone's new LED count.",
+          "value": "<n>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "devices-white-balance-list": {
+      "title": "List white balances",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "devices-white-balance-set": {
+      "title": "Set a white balance",
+      "flags": [
+        {
+          "flag": "--red",
+          "meaning": "The red gain, from 0 to 1.",
+          "value": "<f>"
+        },
+        {
+          "flag": "--green",
+          "meaning": "The green gain, from 0 to 1.",
+          "value": "<f>"
+        },
+        {
+          "flag": "--blue",
+          "meaning": "The blue gain, from 0 to 1.",
+          "value": "<f>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "devices-white-balance-clear": {
+      "title": "Clear a white balance",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
     "lights-list": {
       "title": "List lights",
       "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "lights-edit": {
+      "title": "Edit a light",
+      "flags": [
+        {
+          "flag": "--name",
+          "meaning": "The light's new name.",
+          "value": "<n>"
+        },
+        {
+          "flag": "--clear-name",
+          "meaning": "Clear the light's name, back to the device and zone name.",
+          "value": "—"
+        },
+        {
+          "flag": "--arrangement",
+          "meaning": "How the light's LEDs read the group's canvas.",
+          "value": "<single|strip|ring|grid>"
+        },
+        {
+          "flag": "--reversed",
+          "meaning": "Run the light backwards, or forwards again.",
+          "value": "<on|off>"
+        },
+        {
+          "flag": "--first-led",
+          "meaning": "Which LED is first. 0 puts it back to the start of the run.",
+          "value": "<n>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "lights-delete": {
+      "title": "Delete a light",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "lights-flash": {
+      "title": "Flash lights",
+      "flags": [
+        {
+          "flag": "--stop",
+          "meaning": "Stop flashing: put the normal scene back.",
+          "value": "—"
+        }
+      ],
       "needsDaemon": true,
       "exitCodes": [
         {

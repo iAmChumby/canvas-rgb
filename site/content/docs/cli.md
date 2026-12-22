@@ -19,7 +19,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | `-h`, `--help` | Print help. No daemon needed. |
 | `-V`, `--version` | Print the version. |
 
-With `--json`, `status` prints the raw status object. `effects list`, `diag readback`, `displays list`, `displays set`, `displays delete`, `displays value`, `peripherals show`, `peripherals set`, `peripherals read`, `audio list`, `audio set`, `audio test start`, `audio test status` and `audio test stop` print the API's answer unchanged. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
 
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
@@ -41,11 +41,43 @@ Prints the daemon's status: version, power, brightness, frame rate and the scene
 
 Lists the devices OpenRGB found, with their zones and LED counts.
 
+`canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]`
+
+Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness, with every other LED black, so the owner can find it. One LED by default. `--stop` ends identifying and puts the normal scene back. Giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent.
+
+`canvas-rgb devices zone <id> <zone> --leds <n>`
+
+Sets a resizable zone's LED count and saves it. The daemon refuses a zone that cannot be resized, a count outside its range, and a zone being set up as a chain.
+
+`canvas-rgb devices white-balance list`
+
+Lists every device that carries a white balance, with its red, green and blue gains. A device not listed is neutral.
+
+`canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>`
+
+Sets one device's white-balance gains, each a number from 0 to 1. The device need not be connected. Neutral gains (1, 1, 1) store no entry.
+
+`canvas-rgb devices white-balance clear <id>`
+
+Clears one device's white balance, back to neutral.
+
 ## lights
 
 `canvas-rgb lights list`
 
 Lists every light with its id, LED count and whether it is connected.
+
+`canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]`
+
+Changes a light: its name, how its LEDs read the group's canvas, whether it runs backwards, or which LED is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. With no flag the command refuses and sends nothing.
+
+`canvas-rgb lights delete <id>`
+
+Removes a light the daemon does not drive, and prints every group the delete left empty. A light on a driven device is refused: those go through chain setup.
+
+`canvas-rgb lights flash [<id>...] [--stop]`
+
+Flashes the named lights white at full brightness, every other LED black, until stopped. `--stop` ends the flash and puts the normal scene back. With no id and no `--stop` the command refuses and sends nothing.
 
 ## effects
 

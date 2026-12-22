@@ -462,10 +462,58 @@
     "keywords": "list devices devices lists the devices openrgb found, with their zones and led counts. /docs/cli/devices-list"
   },
   {
+    "title": "Identify a device",
+    "hint": "devices",
+    "href": "/docs/cli/devices-identify",
+    "keywords": "identify a device devices lights `--count` leds from `--led` in `--zone` of the device, at full brightness, with every other led black, so the owner can find it. one led by default. `--stop` ends identifying and puts the normal scene back. giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent. /docs/cli/devices-identify"
+  },
+  {
+    "title": "Resize a zone",
+    "hint": "devices",
+    "href": "/docs/cli/devices-zone",
+    "keywords": "resize a zone devices sets a resizable zone's led count and saves it. the daemon refuses a zone that cannot be resized, a count outside its range, and a zone being set up as a chain. /docs/cli/devices-zone"
+  },
+  {
+    "title": "List white balances",
+    "hint": "devices",
+    "href": "/docs/cli/devices-white-balance-list",
+    "keywords": "list white balances devices lists every device that carries a white balance, with its red, green and blue gains. a device not listed is neutral. /docs/cli/devices-white-balance-list"
+  },
+  {
+    "title": "Set a white balance",
+    "hint": "devices",
+    "href": "/docs/cli/devices-white-balance-set",
+    "keywords": "set a white balance devices sets one device's white-balance gains, each a number from 0 to 1. the device need not be connected. neutral gains (1, 1, 1) store no entry. /docs/cli/devices-white-balance-set"
+  },
+  {
+    "title": "Clear a white balance",
+    "hint": "devices",
+    "href": "/docs/cli/devices-white-balance-clear",
+    "keywords": "clear a white balance devices clears one device's white balance, back to neutral. /docs/cli/devices-white-balance-clear"
+  },
+  {
     "title": "List lights",
     "hint": "lights",
     "href": "/docs/cli/lights-list",
     "keywords": "list lights lights lists every light with its id, led count and whether it is connected. /docs/cli/lights-list"
+  },
+  {
+    "title": "Edit a light",
+    "hint": "lights",
+    "href": "/docs/cli/lights-edit",
+    "keywords": "edit a light lights changes a light: its name, how its leds read the group's canvas, whether it runs backwards, or which led is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. with no flag the command refuses and sends nothing. /docs/cli/lights-edit"
+  },
+  {
+    "title": "Delete a light",
+    "hint": "lights",
+    "href": "/docs/cli/lights-delete",
+    "keywords": "delete a light lights removes a light the daemon does not drive, and prints every group the delete left empty. a light on a driven device is refused: those go through chain setup. /docs/cli/lights-delete"
+  },
+  {
+    "title": "Flash lights",
+    "hint": "lights",
+    "href": "/docs/cli/lights-flash",
+    "keywords": "flash lights lights flashes the named lights white at full brightness, every other led black, until stopped. `--stop` ends the flash and puts the normal scene back. with no id and no `--stop` the command refuses and sends nothing. /docs/cli/lights-flash"
   },
   {
     "title": "List effects",
