@@ -32,8 +32,10 @@ release.
 
 ## The changelog
 
-Every change users can notice adds a line to `CHANGELOG.md` under `## [Unreleased]`, in the same
-commit, under one of these headings:
+Every change users can notice adds a file to `changelog.d/`, in the same commit, named
+`<issue or slug>.<kind>.md` (`694.fixed.md`). Two pull requests then never edit the same line. The
+release folds the files into `CHANGELOG.md`, and CI fails when one is malformed or when a line was
+written under `## [Unreleased]` instead. The kind is the heading in lower case:
 
 | Heading | For | Matching issue label |
 |---|---|---|
@@ -63,12 +65,14 @@ push and the release workflow runs it before it builds.
 ## Cutting a release
 
 1. Make sure `main` is green in CI.
-2. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`.
+2. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`. It also moves every
+   file in `changelog.d/` into a new `## [0.1.1] - YYYY-MM-DD` section of `CHANGELOG.md`, updates the
+   compare links and deletes the files.
 3. Refresh the dependency ledger and commit it with the release:
    `powershell -NoProfile -File tools/generate-dependency-ledger.ps1`. Run it after the version is set: the
    ledger lists the workspace crates with their version.
-4. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.1.1] - YYYY-MM-DD`, add a fresh empty
-   `## [Unreleased]` above it, and update the compare links at the bottom.
+4. Read the new section in `CHANGELOG.md`: it is what the editor shows as "What's new". Join lines
+   that describe one change.
 5. Commit: `Release: 0.1.1`.
 6. Tag and push: `git tag v0.1.1` then `git push origin main v0.1.1`. The release workflow checks
    that the tag matches `Cargo.toml`, builds `canvas-rgb-setup-0.1.1.exe`, signs it in the `sign` job
@@ -294,8 +298,8 @@ signed, because the build job runs the project's own code and the sign job signs
 What it publishes: it calls `test-build.yml` as a reusable workflow, so the build and the signing are the ones a
 test build uses, at `<major>.<minor>.<patch+1>-dev.<UTC timestamp>`. The `sign` job of that workflow names the
 `test-build` environment (the key's boundary, above), writes
-`latest.json` with `tools/make-update-manifest.ps1 -Experimental` (the dev version, the changelog's Unreleased
-section as the notes, and the installer's address on the `experimental` release) and puts it in the signed
+`latest.json` with `tools/make-update-manifest.ps1 -Experimental` (the dev version, the lines waiting in
+`changelog.d/` as the notes, and the installer's address on the `experimental` release) and puts it in the signed
 artifact, but only when the caller passed the `experimental` input: a manual test build writes no feed. The
 publish job then runs no project code at all (it checks out nothing), reads the four files out of that artifact,
 and uploads them, in this order:

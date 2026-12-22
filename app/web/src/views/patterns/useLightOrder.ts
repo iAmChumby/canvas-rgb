@@ -8,7 +8,7 @@
 // or a save clears it. A field goes back only while the light still holds what this editor last
 // wrote: a light changed from another window keeps that change, and the editor says so. Writes to
 // one light run one at a time, and the restore waits for them, so a late write cannot land after
-// it (#481, docs/bug-classes.md). A closed window cannot wait: its restore goes with `keepalive`
+// it (#481, docs/bug-classes/react-lifecycle.md). A closed window cannot wait: its restore goes with `keepalive`
 // and the next open offers to finish it.
 
 import { useCallback, useEffect, useRef, useState } from "react";

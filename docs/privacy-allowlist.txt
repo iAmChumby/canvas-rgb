@@ -12,8 +12,8 @@
 # rather than listing several paths on one line.
 #
 # Known limits: a listed token is allowed anywhere in its file, so a second call of the same
-# kind in that file passes; the scan counts in the test are a tripwire, so a new shipped file
-# fails CI until the count is updated; download commands with no token here (BITS, WinHTTP,
+# kind in that file passes; a listed token its file no longer uses fails, so remove the row with the
+# call; download commands with no token here (BITS, WinHTTP,
 # DownloadFile, curl, winget) are not scanned.
 
 [hosts]

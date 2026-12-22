@@ -19,8 +19,8 @@
   GitHub's list of merged pull requests. One extractor, so the two never drift.
   -Experimental writes the manifest of the experimental feed (#203), the rolling pre-release the tray
   reads when the person turned the Experimental builds switch on. There the version is a dev version
-  (X.Y.Z-dev.N), the notes are the changelog's "## [Unreleased]" section (what has not been released
-  yet) and the address is the asset of the `experimental` release. Without the switch the script is
+  (X.Y.Z-dev.N), the notes are the changelog's "## [Unreleased]" section and the fragments in
+  changelog.d/ beside it (what has not been released yet) and the address is the asset of the `experimental` release. Without the switch the script is
   unchanged: a stable version, its own dated section, and the address of a v* release.
 .PARAMETER Experimental
   The manifest is the experimental feed's: a dev version, the Unreleased section as the notes, and the
@@ -129,6 +129,17 @@ for ($i = $start + 1; $i -lt $lines.Count; $i++) {
 if ($end -lt 0) { $end = $lines.Count }
 $notes = ''
 if ($end -gt $start + 1) { $notes = (($lines[($start + 1)..($end - 1)]) -join "`n").Trim() }
+if ($Experimental) {
+    # Changes wait in changelog.d/ until a release folds them in (#694), so a dev build's notes are
+    # those fragments, after anything written under Unreleased by hand.
+    $root = Split-Path -Parent ([System.IO.Path]::GetFullPath($ChangelogFile))
+    if (Test-Path -LiteralPath (Join-Path $root 'changelog.d')) {
+        $global:LASTEXITCODE = 0
+        $waiting = (& (Join-Path $PSScriptRoot 'changelog.ps1') -Print -Root $root) -join "`n"
+        if ($LASTEXITCODE -ne 0) { throw 'tools/changelog.ps1 could not read the changelog fragments.' }
+        $notes = "$notes`n`n$($waiting.Trim())".Trim()
+    }
+}
 if (-not $notes) {
     if ($Experimental) {
         # A dev build with nothing new in the changelog still says what it is: the tray shows the
