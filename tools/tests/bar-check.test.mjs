@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { judge, SIZES, ROUTES, STATES, LONG_NAME, LONG_SCENE, USER_TITLE_FLOOR } from "../bar-check.mjs";
+import { judge, walks, SIZES, ROUTES, STATES, LONG_NAME, LONG_SCENE, USER_TITLE_FLOOR } from "../bar-check.mjs";
 
 const source = (p) => readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", p), "utf8");
 
@@ -28,6 +28,17 @@ test("the check covers the seven sizes, every route and the driven states", () =
   assert.ok(STATES.some((s) => s.state === "popover"));
   assert.ok(STATES.some((s) => s.state === "pending" && s.name === "peripherals"));
   assert.ok(STATES.some((s) => s.state === "long-name" && s.url.includes(encodeURIComponent(LONG_NAME))));
+});
+
+test("the shards together walk every size and theme pair exactly once", () => {
+  const key = ({ size, scheme }) => `${size.w}x${size.h} ${scheme}`;
+  const all = walks(SIZES).map(key);
+  assert.equal(new Set(all).size, SIZES.length * 2);
+  for (const n of [1, 2, 3, 4, 14]) {
+    const shards = Array.from({ length: n }, (_, i) => walks(SIZES, `${i + 1}/${n}`).map(key));
+    assert.deepEqual(shards.flat().sort(), [...all].sort(), `${n} shards`);
+  }
+  for (const bad of ["0/3", "4/3", "3", "1/0", "a/b", ""]) assert.throws(() => walks(SIZES, bad), /--shard takes/, bad);
 });
 
 test("B1: sideways scroll and a page that must fit are failures", () => {
