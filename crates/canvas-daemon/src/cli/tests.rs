@@ -282,6 +282,44 @@ fn a_client_that_arrives_late_is_still_served() {
     assert_eq!(answer.to_string().trim(), "{}", "the body the server sent");
 }
 
+/// Every method a command uses goes out over a real socket, with a body and without one. A fake
+/// `Api` takes any method, so it cannot see one the client refuses to send (#831: `DELETE` with a
+/// body was refused, and `chains setup cancel` never reached the daemon).
+#[test]
+fn the_client_sends_every_method_with_a_body_and_without_one() {
+    use std::io::{Read, Write};
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+        for body in [None, Some(r#"{"session":"setup-1"}"#)] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
+            let port = listener.local_addr().expect("the local address").port();
+            let (sent, received) = std::sync::mpsc::channel();
+            let server = serve_once(listener, move |mut stream| {
+                stream.set_nonblocking(false).expect("the connection blocks");
+                stream.set_read_timeout(Some(Duration::from_secs(30))).expect("the hang guard is set");
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 1024];
+                let end = body.unwrap_or("\r\n\r\n").as_bytes();
+                while !request.ends_with(end) {
+                    match stream.read(&mut chunk) {
+                        Ok(read) if read > 0 => request.extend_from_slice(&chunk[..read]),
+                        _ => break,
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+                let _ = sent.send(String::from_utf8_lossy(&request).into_owned());
+            });
+            let answered = client_for(port, bounded_agent()).request(method, "/api/v1/x", body);
+            server.finish();
+            answered.unwrap_or_else(|error| panic!("{method} with the body {body:?}: {error}"));
+            let request = received.recv().expect("the server saw the request");
+            assert!(request.starts_with(&format!("{method} /api/v1/x HTTP/1.1\r\n")), "{request}");
+            if let Some(body) = body {
+                assert!(request.ends_with(body), "{method} lost its body: {request}");
+            }
+        }
+    }
+}
+
 /// #328: a body that cannot be read is a failed command, not an empty answer. The limit
 /// makes a body cut short reachable, so it must not read as a 2xx with no content.
 #[test]

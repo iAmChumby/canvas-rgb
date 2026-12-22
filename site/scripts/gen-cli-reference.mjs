@@ -65,6 +65,15 @@ const COMMAND_TITLES = {
   "scenes-delete": "Delete a scene",
   "scenes-order": "Order scenes",
   "scenes-group-move": "Move a group",
+  "scenes-group-props": "Set group properties",
+  "scenes-group-brightness": "Set group brightness",
+  "scenes-group-order": "Order scene groups",
+  "chains-list": "List chains",
+  "chains-setup-start": "Start a chain setup",
+  "chains-setup-cancel": "Cancel a chain setup",
+  "chains-setup-light": "Light a chain setup",
+  "chains-setup-commit": "Commit a chain setup",
+  "chains-setup-empty": "Mark a chain empty",
   "output-pause": "Pause the lighting",
   "output-resume": "Resume the lighting",
   "fans-status": "Read fan status",
@@ -113,6 +122,11 @@ const FLAG_SOURCES = {
   "devices-white-balance-set": ["variant WhiteBalanceCommand::Set"],
   "lights-edit": ["struct LightEditArgs"],
   "lights-flash": ["variant LightsCommand::Flash"],
+  "scenes-group-props": ["struct GroupPropsArgs"],
+  "chains-setup-cancel": ["struct SetupCancelArgs"],
+  "chains-setup-light": ["struct SetupLightArgs"],
+  "chains-setup-commit": ["struct SetupCommitArgs"],
+  "chains-setup-empty": ["struct SetupEmptyArgs"],
   "peripherals-access": ["variant PeripheralsCommand::Access"],
   "peripherals-set": ["struct PeripheralSetArgs"],
   "audio-test-start": ["struct AudioTestStartArgs"],
@@ -184,7 +198,7 @@ function readFields(body) {
   for (const raw of body.split(/\r?\n/)) {
     const doc = /^\s*\/\/\/\s?(.*)$/.exec(raw);
     if (doc) { docs.push(doc[1]); continue; }
-    const attr = /^\s*#\[([^\]]*)\]\s*$/.exec(raw);
+    const attr = /^\s*#\[(.*)\]\s*$/.exec(raw);
     if (attr) { attrs.push(attr[1]); continue; }
     const field = /^\s*(?:pub\s+)?(\w+)\s*:\s*[^\n]+,?\s*$/.exec(raw);
     if (field) {
@@ -320,6 +334,11 @@ export function generate() {
       if (byMeaning.has(key)) throw new Error(`${slug}: ${flag.flag} and ${byMeaning.get(key)} share a meaning`);
       byMeaning.set(key, flag.flag);
     }
+    // The syntax line in cli.md and the clap definition name the same flags.
+    const named = [...values.keys()].filter((key) => key.startsWith(`${slug} --`)).map((key) => key.slice(slug.length + 1));
+    const defined = flags.map((flag) => flag.flag);
+    for (const flag of named) if (!defined.includes(flag)) throw new Error(`${slug}: cli.md names ${flag}, and no clap field was read for it`);
+    for (const flag of defined) if (!named.includes(flag)) throw new Error(`${slug}: ${flag} is missing from its syntax line in cli.md`);
     const needsDaemon = !NO_DAEMON.has(slug);
     const title = COMMAND_TITLES[slug];
     if (!title) throw new Error(`no published title for command ${slug}`);

@@ -308,6 +308,13 @@ impl Client {
                 .content_type("application/json")
                 .send(text.as_bytes()),
             ("DELETE", None) => self.agent.delete(&url).header("Authorization", &auth).call(),
+            ("DELETE", Some(text)) => self
+                .agent
+                .delete(&url)
+                .header("Authorization", &auth)
+                .header("Content-Type", "application/json")
+                .force_send_body()
+                .send(text.as_bytes()),
             (other, _) => {
                 return Err(Attempt::Answer(CliError::Other(format!(
                     "unsupported HTTP method {other}"

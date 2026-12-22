@@ -91,6 +91,12 @@ pub struct OrderArgs {
 pub enum ScenesGroupCommand {
     /// Move or copy a group to another scene (#368).
     Move(GroupMoveArgs),
+    /// Set properties on one group of a scene.
+    Props(GroupPropsArgs),
+    /// Set one group's brightness, 0 to 100.
+    Brightness(GroupBrightnessArgs),
+    /// Put a scene's groups in a new order: name every group once.
+    Order(GroupOrderArgs),
 }
 
 /// `canvas-rgb scenes group move <group> --from <scene> --to <scene> [--copy] [--dry-run]` (#368)
@@ -110,6 +116,39 @@ pub struct GroupMoveArgs {
     /// Run every check and print what would happen; save nothing.
     #[arg(long)]
     pub dry_run: bool,
+}
+
+/// `canvas-rgb scenes group props <scene> <group> --prop <key=value>...`
+#[derive(Debug, Args)]
+pub struct GroupPropsArgs {
+    /// The scene, by id or name.
+    pub scene: String,
+    /// The group, by id or name.
+    pub group: String,
+    /// One property to set, as `key=value`; repeat it for each property.
+    #[arg(long = "prop", value_name = "KEY=VALUE", required = true)]
+    pub props: Vec<String>,
+}
+
+/// `canvas-rgb scenes group brightness <scene> <group> <0-100>`
+#[derive(Debug, Args)]
+pub struct GroupBrightnessArgs {
+    /// The scene, by id or name.
+    pub scene: String,
+    /// The group, by id or name.
+    pub group: String,
+    /// The brightness, 0 to 100.
+    pub brightness: u8,
+}
+
+/// `canvas-rgb scenes group order <scene> <group>...`
+#[derive(Debug, Args)]
+pub struct GroupOrderArgs {
+    /// The scene, by id or name.
+    pub scene: String,
+    /// Every group of the scene once, in the new order, by id or name.
+    #[arg(required = true, num_args = 1..)]
+    pub groups: Vec<String>,
 }
 
 /// `canvas-rgb scenes list`: the scenes, the active one marked.
@@ -234,36 +273,7 @@ pub fn scenes_group_move(api: &dyn Api, args: &GroupMoveArgs, json: bool) -> Res
     let from = resolve_scene(&list, &args.from, json)?;
     let to = resolve_scene(&list, &args.to, json)?;
     let groups = from.get("groups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    let group = match groups.iter().find(|g| str_of(g, "id") == args.group) {
-        Some(found) => found.clone(),
-        None => {
-            let named: Vec<&serde_json::Value> =
-                groups.iter().filter(|g| str_of(g, "name").eq_ignore_ascii_case(&args.group)).collect();
-            match named.as_slice() {
-                [one] => (*one).clone(),
-                [] => {
-                    let names: Vec<&str> = groups.iter().map(|g| str_of(g, "name")).collect();
-                    return Err(CliError::Other(format!(
-                        "{} has no group named {}; its groups are: {}",
-                        str_of(&from, "name"),
-                        args.group,
-                        names.join(", ")
-                    )));
-                }
-                many => {
-                    let ids: Vec<String> =
-                        many.iter().map(|g| format!("{} ({})", str_of(g, "id"), str_of(g, "name"))).collect();
-                    return Err(CliError::Other(format!(
-                        "{} names {} groups in {}: {}; name one of them by its id",
-                        args.group,
-                        many.len(),
-                        str_of(&from, "name"),
-                        ids.join(", ")
-                    )));
-                }
-            }
-        }
-    };
+    let group = resolve_group(&groups, str_of(&from, "name"), &args.group)?;
     let rev = |scene: &serde_json::Value| scene.get("rev").and_then(|v| v.as_u64()).unwrap_or_default();
     let body = serde_json::to_string(&canvas_proto::api::GroupMove {
         to: str_of(&to, "id").to_string(),
@@ -289,6 +299,172 @@ pub fn scenes_group_move(api: &dyn Api, args: &GroupMoveArgs, json: bool) -> Res
         str_of(&to, "name"),
         &done,
     )))
+}
+
+/// The group `group` means in a scene's groups: an exact id first, then a name without regard
+/// to case. A name that matches nothing fails and lists the scene's groups; a name that matches
+/// several groups is refused and the matches are listed.
+pub(super) fn resolve_group(groups: &[serde_json::Value], scene_name: &str, group: &str) -> Result<serde_json::Value, CliError> {
+    if let Some(found) = groups.iter().find(|g| str_of(g, "id") == group) {
+        return Ok(found.clone());
+    }
+    let named: Vec<&serde_json::Value> =
+        groups.iter().filter(|g| str_of(g, "name").eq_ignore_ascii_case(group)).collect();
+    match named.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => {
+            let names: Vec<&str> = groups.iter().map(|g| str_of(g, "name")).collect();
+            Err(CliError::Other(format!(
+                "{scene_name} has no group named {group}; its groups are: {}",
+                names.join(", ")
+            )))
+        }
+        many => {
+            let ids: Vec<String> =
+                many.iter().map(|g| format!("{} ({})", str_of(g, "id"), str_of(g, "name"))).collect();
+            Err(CliError::Other(format!(
+                "{group} names {} groups in {scene_name}: {}; name one of them by its id",
+                many.len(),
+                ids.join(", ")
+            )))
+        }
+    }
+}
+
+/// `canvas-rgb scenes group props <scene> <group> --prop <key=value>...`: sets the named
+/// properties on one group. The scene and the group resolve by id or name first, so their ids
+/// can go in the route. For a group playing a normal effect the values are checked against that
+/// effect's schema here, as `effects preset save` checks them; a group playing nothing, or a
+/// stack, sends an empty patch, so the daemon's own refusal reaches the person whole.
+pub fn scenes_group_props(api: &dyn Api, args: &GroupPropsArgs, json: bool) -> Result<Output, CliError> {
+    if args.props.is_empty() {
+        return Err(CliError::Other("give at least one --prop key=value".to_string()));
+    }
+    let pairs = parse_prop_args(&args.props)?;
+    let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
+    let scene = resolve_scene(&list, &args.scene, json)?;
+    let groups = scene.get("groups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let group = resolve_group(&groups, str_of(&scene, "name"), &args.group)?;
+    let plays = group.get("plays");
+    let effect = plays
+        .and_then(|p| p.get("effect"))
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty() && !id.starts_with(canvas_proto::stack::STACK_ID_PREFIX));
+    let plays_effect = plays.and_then(|p| p.get("type")).and_then(|v| v.as_str()) == Some("effect");
+    let props = match (plays_effect, effect) {
+        (true, Some(effect)) => {
+            let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, effect), None)?;
+            let properties = detail
+                .get("schema")
+                .and_then(|schema| schema.get("properties"))
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            typed_props(&pairs, |key| json_prop_kind(&properties, key))?
+        }
+        _ => canvas_proto::props::Props::new(),
+    };
+    let body = serde_json::to_string(&props).map_err(|e| CliError::Other(e.to_string()))?;
+    let path = canvas_proto::api::routes::GROUP_PROPS
+        .replace("{id}", &path_segment(str_of(&scene, "id")))
+        .replace("{group}", &path_segment(str_of(&group, "id")));
+    let answer = api.call("PATCH", &path, Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        let keys: Vec<&str> = pairs.iter().map(|(key, _)| key.as_str()).collect();
+        Output::Text(format!(
+            "set {} on {} in {}\n",
+            keys.join(", "),
+            str_of(&group, "name"),
+            str_of(&scene, "name")
+        ))
+    })
+}
+
+/// `canvas-rgb scenes group brightness <scene> <group> <0-100>`: sets one group's brightness.
+/// A value over 100 is the daemon's refusal to pass through, so it is sent as typed.
+pub fn scenes_group_brightness(api: &dyn Api, args: &GroupBrightnessArgs, json: bool) -> Result<Output, CliError> {
+    let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
+    let scene = resolve_scene(&list, &args.scene, json)?;
+    let groups = scene.get("groups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let group = resolve_group(&groups, str_of(&scene, "name"), &args.group)?;
+    let body = serde_json::to_string(&canvas_proto::api::GroupBrightnessPut { brightness: args.brightness })
+        .map_err(|e| CliError::Other(e.to_string()))?;
+    let path = canvas_proto::api::routes::GROUP_BRIGHTNESS
+        .replace("{id}", &path_segment(str_of(&scene, "id")))
+        .replace("{group}", &path_segment(str_of(&group, "id")));
+    let answer = api.call("PUT", &path, Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text(format!(
+            "set {} in {} to {}\n",
+            str_of(&group, "name"),
+            str_of(&scene, "name"),
+            args.brightness
+        ))
+    })
+}
+
+/// `canvas-rgb scenes group order <scene> <group>...`: puts a scene's groups in a new order.
+/// There is no route of its own: the scene is read, its groups reordered, and the whole scene
+/// saved through `PUT /scenes/{id}` with the `rev` that was read, so a scene another window
+/// changed since is a `409` and nothing is lost. Every group is named once, as `scenes order`
+/// names every scene once.
+pub fn scenes_group_order(api: &dyn Api, args: &GroupOrderArgs, json: bool) -> Result<Output, CliError> {
+    let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
+    let found = resolve_scene(&list, &args.scene, json)?;
+    let current: canvas_proto::scene::Scene = serde_json::from_value(found.clone())
+        .map_err(|e| CliError::Other(format!("the daemon's answer was not a scene: {e}")))?;
+    let groups = found.get("groups").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let mut order: Vec<String> = Vec::with_capacity(args.groups.len());
+    let mut names: Vec<String> = Vec::with_capacity(args.groups.len());
+    for name in &args.groups {
+        let group = resolve_group(&groups, str_of(&found, "name"), name)?;
+        order.push(str_of(&group, "id").to_string());
+        names.push(str_of(&group, "name").to_string());
+    }
+    let now: Vec<String> = current.groups.iter().map(|g| g.id.clone()).collect();
+    let mut sorted = order.clone();
+    sorted.sort();
+    let mut sorted_now = now.clone();
+    sorted_now.sort();
+    if sorted != sorted_now {
+        let all: Vec<&str> = current.groups.iter().map(|g| g.name.as_str()).collect();
+        return Err(CliError::Other(if json {
+            format!("name every group in {} once; its groups are: {}", str_of(&found, "name"), all.join(", "))
+        } else {
+            format!(
+                "name every group in {} once, in the order you want; its groups are: {}\n",
+                str_of(&found, "name"),
+                all.join(", ")
+            )
+        }));
+    }
+    let mut by_id: std::collections::BTreeMap<String, canvas_proto::scene::Group> = std::collections::BTreeMap::new();
+    for group in current.groups.iter() {
+        by_id.insert(group.id.clone(), group.clone());
+    }
+    let reordered: Vec<canvas_proto::scene::Group> = order.iter().map(|id| by_id[id].clone()).collect();
+    let scene = canvas_proto::scene::Scene { groups: reordered, ..current };
+    let body = serde_json::to_string(&canvas_proto::api::ScenePut {
+        scene,
+        expected_rev: found.get("rev").and_then(|v| v.as_u64()).unwrap_or_default(),
+        dry_run: false,
+    })
+    .map_err(|e| CliError::Other(e.to_string()))?;
+    let path = canvas_proto::api::routes::SCENE.replace("{id}", &path_segment(str_of(&found, "id")));
+    let answer = api.call("PUT", &path, Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text(format!(
+            "the groups in {} are in this order: {}\n",
+            str_of(&found, "name"),
+            names.join(", ")
+        ))
+    })
 }
 
 /// One line: `moved Desk from Gaming to Movie: 2 devices taken from Everything; 1 group removed`.
@@ -752,5 +928,8 @@ pub fn run_scenes(api: &dyn Api, command: &ScenesCommand, json: bool) -> Result<
         ScenesCommand::Edit(args) => scenes_edit(api, args, json),
         ScenesCommand::Delete(args) => scenes_delete(api, args, json),
         ScenesCommand::Group(ScenesGroupCommand::Move(args)) => scenes_group_move(api, args, json),
+        ScenesCommand::Group(ScenesGroupCommand::Props(args)) => scenes_group_props(api, args, json),
+        ScenesCommand::Group(ScenesGroupCommand::Brightness(args)) => scenes_group_brightness(api, args, json),
+        ScenesCommand::Group(ScenesGroupCommand::Order(args)) => scenes_group_order(api, args, json),
     }
 }

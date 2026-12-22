@@ -17,6 +17,7 @@ use canvas_proto::traits::Effect;
 use crate::peer;
 
 mod audio;
+mod chains;
 mod check;
 mod client;
 mod config;
@@ -39,11 +40,14 @@ mod displays_tests;
 #[cfg(test)]
 mod parity;
 #[cfg(test)]
+mod scenes_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod devices_tests;
 
 pub use audio::*;
+pub use chains::*;
 pub use check::*;
 pub use client::*;
 pub use config::*;
@@ -94,6 +98,9 @@ pub enum Command {
     /// The scenes.
     #[command(subcommand)]
     Scenes(ScenesCommand),
+    /// The chains: resizable headers, and setting one up.
+    #[command(subcommand)]
+    Chains(ChainsCommand),
     /// The lighting output.
     #[command(subcommand)]
     Output(OutputCommand),

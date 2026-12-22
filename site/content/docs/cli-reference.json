@@ -748,6 +748,217 @@
         }
       ]
     },
+    "scenes-group-props": {
+      "title": "Set group properties",
+      "flags": [
+        {
+          "flag": "--prop",
+          "meaning": "One property to set, as `key=value`; repeat it for each property.",
+          "value": "<key=value>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "scenes-group-brightness": {
+      "title": "Set group brightness",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "scenes-group-order": {
+      "title": "Order scene groups",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "chains-list": {
+      "title": "List chains",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "chains-setup-start": {
+      "title": "Start a chain setup",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "chains-setup-light": {
+      "title": "Light a chain setup",
+      "flags": [
+        {
+          "flag": "--session",
+          "meaning": "The setup session `chains setup start` answered with.",
+          "value": "<session>"
+        },
+        {
+          "flag": "--run",
+          "meaning": "One coloured run, `start:count:#rrggbb`; repeat it for each run.",
+          "value": "<start:count:color>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "chains-setup-commit": {
+      "title": "Commit a chain setup",
+      "flags": [
+        {
+          "flag": "--session",
+          "meaning": "The setup session `chains setup start` answered with.",
+          "value": "<session>"
+        },
+        {
+          "flag": "--part",
+          "meaning": "One part, `name:leds:kind` or `name:leds:copies:kind`, in chain order; repeat it. The kind is `fan`, `strip` or `other`, and the name holds no `:`.",
+          "value": "<name:leds[:copies"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "chains-setup-empty": {
+      "title": "Mark a chain empty",
+      "flags": [
+        {
+          "flag": "--session",
+          "meaning": "The setup session `chains setup start` answered with.",
+          "value": "<session>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "chains-setup-cancel": {
+      "title": "Cancel a chain setup",
+      "flags": [
+        {
+          "flag": "--session",
+          "meaning": "The setup session `chains setup start` answered with.",
+          "value": "<session>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
     "output-pause": {
       "title": "Pause the lighting",
       "flags": [],

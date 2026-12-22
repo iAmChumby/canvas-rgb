@@ -7413,6 +7413,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
+With `--json`, every `chains` command prints the API's answer unchanged.
 
 ## Command groups
 
@@ -7457,6 +7458,18 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 - [`canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]`](/docs/cli/scenes-delete)
 - [`canvas-rgb scenes order <scene>... [--dry-run]`](/docs/cli/scenes-order)
 - [`canvas-rgb scenes group move <group> --from <scene> --to <scene> [--copy] [--dry-run]`](/docs/cli/scenes-group-move)
+- [`canvas-rgb scenes group props <scene> <group> --prop <key=value>...`](/docs/cli/scenes-group-props)
+- [`canvas-rgb scenes group brightness <scene> <group> <0-100>`](/docs/cli/scenes-group-brightness)
+- [`canvas-rgb scenes group order <scene> <group>...`](/docs/cli/scenes-group-order)
+
+### chains
+
+- [`canvas-rgb chains list`](/docs/cli/chains-list)
+- [`canvas-rgb chains setup start <device> <zone>`](/docs/cli/chains-setup-start)
+- [`canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...`](/docs/cli/chains-setup-light)
+- [`canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...`](/docs/cli/chains-setup-commit)
+- [`canvas-rgb chains setup empty <device> <zone> --session <session>`](/docs/cli/chains-setup-empty)
+- [`canvas-rgb chains setup cancel <device> <zone> --session <session>`](/docs/cli/chains-setup-cancel)
 
 ### output
 
@@ -8492,6 +8505,333 @@ Moves one group to another scene in one save. `--copy` leaves the group in the s
 | `--to` | `<scene>` | The scene the group goes to, by id or name. |
 | `--copy` | `—` | Copy the group: the source scene keeps it. |
 | `--dry-run` | `—` | Run every check and print what would happen; save nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set group properties
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-group-props.md
+
+# Set group properties
+
+## Syntax
+
+```sh
+canvas-rgb scenes group props <scene> <group> --prop <key=value>...
+```
+
+Sets properties on one group of a scene. The scene and the group are named by id or by name; a name that matches several groups is refused and the matches are listed. `--prop` repeats, at least one is required, and each property is given once. With `--json`, the scene the daemon saved is printed unchanged.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--prop` | `<key=value>` | One property to set, as `key=value`; repeat it for each property. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set group brightness
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-group-brightness.md
+
+# Set group brightness
+
+## Syntax
+
+```sh
+canvas-rgb scenes group brightness <scene> <group> <0-100>
+```
+
+Sets one group's brightness, 0 to 100. The scene and the group are named by id or by name. With `--json`, the scene the daemon saved is printed unchanged.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Order scene groups
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-group-order.md
+
+# Order scene groups
+
+## Syntax
+
+```sh
+canvas-rgb scenes group order <scene> <group>...
+```
+
+Puts a scene's groups in a new order. Name every group of the scene once, by id or name. The scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. With `--json`, the scene the daemon saved is printed unchanged.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List chains
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-list.md
+
+# List chains
+
+## Syntax
+
+```sh
+canvas-rgb chains list
+```
+
+Lists the chains: the resizable headers, with their state, length and parts. With `--json`, the API's answer is printed unchanged.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Start a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-start.md
+
+# Start a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup start <device> <zone>
+```
+
+Starts a setup on one header: the header is raised to its maximum length and the lights are held while the parts are walked. The answer carries the session the other setup commands need. `commit`, `cancel` or `empty` ends the setup. A setup also cancels itself 6 seconds after it starts or after the last `light`, so send `light` again to keep it open.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Light a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-light.md
+
+# Light a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...
+```
+
+Shows coloured runs on the header while its setup is open, and keeps the session alive. Each `--run` is `start:count:#rrggbb` by LED index inside the zone; `--run` repeats and at least one is required.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
+| `--run` | `<start:count:color>` | One coloured run, `start:count:#rrggbb`; repeat it for each run. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Commit a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-commit.md
+
+# Commit a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...
+```
+
+Saves the parts in chain order, resizes the header to their total length and ends the setup. Each `--part` is `name:leds:kind`, or `name:leds:copies:kind` when the header shows this run more than once; the kind is `fan`, `strip` or `other`, and a part name holds no `:`. At least one part is required.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
+| `--part` | `<name:leds[:copies` | One part, `name:leds:kind` or `name:leds:copies:kind`, in chain order; repeat it. The kind is `fan`, `strip` or `other`, and the name holds no `:`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Mark a chain empty
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-empty.md
+
+# Mark a chain empty
+
+## Syntax
+
+```sh
+canvas-rgb chains setup empty <device> <zone> --session <session>
+```
+
+Ends the setup and records that nothing is plugged into the header. The header goes back to its earlier length and is driven black.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Cancel a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-cancel.md
+
+# Cancel a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup cancel <device> <zone> --session <session>
+```
+
+Ends the setup and puts the header's earlier length and the scene back. With `--json`, every `chains` command prints the API's answer unchanged.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
 
 ## Exit codes
 

@@ -166,6 +166,46 @@ Puts every scene in a new order. Name each scene once, by id or name. `--dry-run
 
 Moves one group to another scene in one save. `--copy` leaves the group in the source scene. Both scene flags are required. `--dry-run` runs the checks and saves nothing.
 
+`canvas-rgb scenes group props <scene> <group> --prop <key=value>...`
+
+Sets properties on one group of a scene. The scene and the group are named by id or by name; a name that matches several groups is refused and the matches are listed. `--prop` repeats, at least one is required, and each property is given once. With `--json`, the scene the daemon saved is printed unchanged.
+
+`canvas-rgb scenes group brightness <scene> <group> <0-100>`
+
+Sets one group's brightness, 0 to 100. The scene and the group are named by id or by name. With `--json`, the scene the daemon saved is printed unchanged.
+
+`canvas-rgb scenes group order <scene> <group>...`
+
+Puts a scene's groups in a new order. Name every group of the scene once, by id or name. The scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. With `--json`, the scene the daemon saved is printed unchanged.
+
+## chains
+
+`canvas-rgb chains list`
+
+Lists the chains: the resizable headers, with their state, length and parts. With `--json`, the API's answer is printed unchanged.
+
+`canvas-rgb chains setup start <device> <zone>`
+
+Starts a setup on one header: the header is raised to its maximum length and the lights are held while the parts are walked. The answer carries the session the other setup commands need. `commit`, `cancel` or `empty` ends the setup. A setup also cancels itself 6 seconds after it starts or after the last `light`, so send `light` again to keep it open.
+
+`canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...`
+
+Shows coloured runs on the header while its setup is open, and keeps the session alive. Each `--run` is `start:count:#rrggbb` by LED index inside the zone; `--run` repeats and at least one is required.
+
+`canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...`
+
+Saves the parts in chain order, resizes the header to their total length and ends the setup. Each `--part` is `name:leds:kind`, or `name:leds:copies:kind` when the header shows this run more than once; the kind is `fan`, `strip` or `other`, and a part name holds no `:`. At least one part is required.
+
+`canvas-rgb chains setup empty <device> <zone> --session <session>`
+
+Ends the setup and records that nothing is plugged into the header. The header goes back to its earlier length and is driven black.
+
+`canvas-rgb chains setup cancel <device> <zone> --session <session>`
+
+Ends the setup and puts the header's earlier length and the scene back.
+
+With `--json`, every `chains` command prints the API's answer unchanged.
+
 ## output
 
 `canvas-rgb output pause`

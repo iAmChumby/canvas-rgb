@@ -759,6 +759,7 @@ async fn cancel_restores_the_length_and_the_lights_and_deletes_the_record() {
     assert_eq!(status, StatusCode::OK);
     let (status, body) = cancel(&rig, 0, &answer.session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({ "ok": true, "leds": EARLIER }));
     assert_eq!(rig.server.zone_leds(0, 0), Some(EARLIER), "the earlier length is back");
     assert!(!rig.home.join(CHAIN_RESTORE_FILE).exists(), "the record is deleted");
     assert!(
@@ -1025,6 +1026,7 @@ async fn an_empty_header_goes_back_to_its_length_is_not_a_light_and_is_driven_bl
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({ "ok": true, "leds": EARLIER }));
     assert_eq!(rig.server.zone_leds(0, 0), Some(EARLIER), "the earlier length is back");
     assert_eq!(rig.server.resize_count(0), before + 2, "one raise, one put back, nothing more");
     assert!(!rig.home.join(CHAIN_RESTORE_FILE).exists(), "the record is deleted");
@@ -2420,4 +2422,56 @@ async fn r7_chain_routes_in_safe_start_apply_only_the_safe_scene() {
     assert!(wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(300)).await);
     committed(&rig, 0, &setup.session, &seven_parts()).await;
     assert_eq!(on_lights(), vec!["safe-start".to_string()], "after a commit");
+}
+
+/// An API that answers one fixed value, for the CLI tests: the CLI reads the router's own
+/// answers through it, as `tests/peripherals.rs` does.
+struct ListApi(serde_json::Value);
+
+impl canvas_daemon::cli::Api for ListApi {
+    fn call(
+        &self,
+        _method: &str,
+        _path: &str,
+        _body: Option<&str>,
+    ) -> Result<serde_json::Value, canvas_daemon::cli::CliError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// #831: the CLI prints what the real router answered: the chains list, and a setup start the
+/// handler opened on the fake hardware.
+#[tokio::test]
+async fn the_cli_prints_what_the_router_answers_for_chains() {
+    let rig = rig("cli-chains", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+
+    let listed = serde_json::to_value(chains(&rig).await).expect("the list serializes");
+    let api = ListApi(listed);
+    let canvas_daemon::cli::Output::Text(text) =
+        canvas_daemon::cli::chains_list(&api, false).expect("the list prints")
+    else {
+        panic!("the list is text");
+    };
+    assert!(text.contains("JARGB1"), "{text}");
+    assert!(text.contains("not set up"), "{text}");
+    assert!(text.contains(&EARLIER.to_string()), "{text}");
+
+    let (status, body) = start(&rig, 0).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let session = body["session"].as_str().expect("a session").to_string();
+    let api = ListApi(body);
+    let canvas_daemon::cli::Output::Text(text) = canvas_daemon::cli::chains_setup_start(
+        &api,
+        &canvas_daemon::cli::SetupStartArgs { device: BOARD.into(), zone: 0 },
+        false,
+    )
+    .expect("the start prints")
+    else {
+        panic!("the start is text");
+    };
+    assert!(text.contains(&session), "{text}");
+    assert!(text.contains("commit or cancel ends it"), "{text}");
+    let (status, body) = cancel(&rig, 0, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
