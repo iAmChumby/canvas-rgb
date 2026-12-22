@@ -146,14 +146,15 @@ pub(super) fn preset_changed(made: &crate::agent_run::MadePreset, props: &serde_
         return true;
     }
     match &made.fingerprint {
-        Some(fingerprint) => fingerprint_of(props) != *fingerprint,
+        Some(fingerprint) => preset_fingerprint(props) != *fingerprint,
         None => false,
     }
 }
 
-/// The fingerprint of a preset's props, for noting what a save or replace saved.
+/// The fingerprint of a preset's props, for noting what a save or replace saved. The props go in
+/// one level down: at the top a `rev` is left out, and an effect may have a property of that name.
 pub(super) fn preset_fingerprint(props: &serde_json::Value) -> String {
-    fingerprint_of(props)
+    fingerprint_of(&serde_json::json!({ "props": props }))
 }
 
 /// True when an effect's source is not what the run imported: the flag, then the fingerprint

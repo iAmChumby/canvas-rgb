@@ -621,7 +621,7 @@
     "title": "Replace a preset",
     "hint": "effects",
     "href": "/docs/cli/effects-preset-replace",
-    "keywords": "replace a preset effects replaces a user preset this run saved, optionally renaming it. the old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. a preset changed in another window is a conflict and is not overwritten. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-preset-replace"
+    "keywords": "replace a preset effects replaces a user preset this run saved, optionally renaming it. the old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. a preset changed since the run saved it is refused, and one changed in another window while the command runs is a conflict; neither is overwritten. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-preset-replace"
   },
   {
     "title": "Delete a preset",
@@ -747,7 +747,7 @@
     "title": "Save a stack",
     "hint": "stacks",
     "href": "/docs/cli/stacks-save",
-    "keywords": "save a stack stacks saves a stack from a json file in the api's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. a new name is created and an existing one replaced. the command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. with `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev`; the refusal marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good. /docs/cli/stacks-save"
+    "keywords": "save a stack stacks saves a stack from a json file in the api's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. a new name is created and an existing one replaced. the command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. with `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev`; that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good. /docs/cli/stacks-save"
   },
   {
     "title": "Delete a stack",
@@ -783,7 +783,7 @@
     "title": "Save a pattern",
     "hint": "patterns",
     "href": "/docs/cli/patterns-save",
-    "keywords": "save a pattern patterns saves a pattern from a json file in the api's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. a new name is created and an existing one replaced. the command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. with `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev`; the refusal marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good. /docs/cli/patterns-save"
+    "keywords": "save a pattern patterns saves a pattern from a json file in the api's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. a new name is created and an existing one replaced. the command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. with `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev`; that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good. /docs/cli/patterns-save"
   },
   {
     "title": "Delete a pattern",

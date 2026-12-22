@@ -6,7 +6,7 @@
 canvas-rgb patterns save <name> --from <file> [--run <run>]
 ```
 
-Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev`; the refusal marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
+Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev`; that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
 
 ## Flags
 

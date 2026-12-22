@@ -6,7 +6,7 @@
 canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]
 ```
 
-Replaces a user preset this run saved, optionally renaming it. The old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. A preset changed in another window is a conflict and is not overwritten. `--dry-run` runs the checks and saves nothing.
+Replaces a user preset this run saved, optionally renaming it. The old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. A preset changed since the run saved it is refused, and one changed in another window while the command runs is a conflict; neither is overwritten. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 

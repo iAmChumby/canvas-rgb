@@ -386,6 +386,14 @@ pub(super) fn user_presets_of<'a>(detail: &'a serde_json::Value, after: &str) ->
         .ok_or_else(|| CliError::Other(format!("could not read the effect's presets; {after}")))
 }
 
+/// The effect's source as it is now, to compare with what the run imported. An effect whose
+/// source cannot be read is left alone: `tail` says what did not happen.
+fn source_to_compare(api: &dyn Api, id: &str, tail: &str) -> Result<String, CliError> {
+    let answer = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT_SOURCE, id), None)?;
+    let source = answer.get("source").and_then(|v| v.as_str()).map(str::to_string);
+    source.ok_or_else(|| CliError::Other(format!("could not read the source of {id}; {tail}")))
+}
+
 /// The fingerprint of the preset `name`'s props in a `user_presets` answer, when the answer
 /// carries that preset with props: what a save or a replace actually saved, never what was sent.
 pub(super) fn preset_fingerprint_from(answer: &serde_json::Value, name: &str) -> Option<String> {
@@ -463,14 +471,9 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
                 };
                 let made = made_entry.id.clone();
                 if made_entry.fingerprint.is_some() || made_entry.changed_by_other {
-                    let source = api
-                        .call("GET", &effect_route(canvas_proto::api::routes::EFFECT_SOURCE, &made), None)
-                        .ok()
-                        .and_then(|a| a.get("source").and_then(|v| v.as_str()).map(str::to_string));
-                    if let Some(source) = source {
-                        if effect_source_changed(&made_entry, &source) {
-                            return Err(CliError::Other(changed_sentence(&made, run, "nothing changed")));
-                        }
+                    let source = source_to_compare(api, &made, "nothing changed")?;
+                    if effect_source_changed(&made_entry, &source) {
+                        return Err(CliError::Other(changed_sentence(&made, run, "nothing changed")));
                     }
                 }
                 // The copy goes first: a failed copy sends nothing.
@@ -502,12 +505,9 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
                 "the daemon's answer named no effect, so {file_name} is not in the run record; check canvas-rgb effects list"
             )));
         };
-        // The fingerprint is over the source as the daemon reads it back, never the file sent.
-        let fingerprint = api
-            .call("GET", &effect_route(canvas_proto::api::routes::EFFECT_SOURCE, id), None)
-            .ok()
-            .and_then(|a| a.get("source").and_then(|v| v.as_str()).map(crate::agent_run::fingerprint_text));
-        record.note_effect(id, fingerprint);
+        // The fingerprint is over the text sent: the daemon writes it to the file as it is, and
+        // reading it back could miss an answer, or read what someone else wrote in between.
+        record.note_effect(id, Some(crate::agent_run::fingerprint_text(&html)));
         record.finish("import", &file_name);
         record.save().map_err(|e| {
             CliError::Other(format!("the effect {id} was imported, but its run record could not be written: {e}"))
@@ -1117,24 +1117,20 @@ pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Res
         )));
     }
     // #856: an effect the run imported may still not be the run's to delete. Its source is
-    // compared with what the import read back, and its user presets with what the run saved:
+    // compared with what the run imported, and its user presets with what the run saved:
     // a preset someone else saved, or changed since, is named and the delete refused unless
     // `--keep-presets` leaves it behind. An older record, with no fingerprints to compare,
     // checks neither, as before.
+    // A source that cannot be read stops the delete: nothing says it is still the run's.
     let checked = made_entry.fingerprint.is_some()
         || made_entry.changed_by_other
         || record.presets.iter().any(|p| {
             p.effect.eq_ignore_ascii_case(&made) && (p.fingerprint.is_some() || p.changed_by_other)
         });
     if checked {
-        let source = api
-            .call("GET", &effect_route(canvas_proto::api::routes::EFFECT_SOURCE, &made), None)
-            .ok()
-            .and_then(|a| a.get("source").and_then(|v| v.as_str()).map(str::to_string));
-        if let Some(source) = source {
-            if effect_source_changed(&made_entry, &source) {
-                return Err(CliError::Other(changed_sentence(&made, &args.run, "nothing deleted")));
-            }
+        let source = source_to_compare(api, &made, "nothing deleted")?;
+        if effect_source_changed(&made_entry, &source) {
+            return Err(CliError::Other(changed_sentence(&made, &args.run, "nothing deleted")));
         }
         if !args.keep_presets {
             let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &made), None)?;

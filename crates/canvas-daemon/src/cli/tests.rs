@@ -3793,6 +3793,42 @@ fn an_effect_whose_source_changed_since_the_import_is_not_deleted_by_the_run() {
     assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
 }
 
+/// An effect whose source the daemon cannot give is not known to be the run's any more: the delete
+/// and the replace stop, and the person's preset check is never skipped.
+#[test]
+fn an_effect_whose_source_cannot_be_read_is_left_alone() {
+    let home = TempHome::new("fx-source-unread");
+    let file = home.write("ink.html", "<html>ink</html>");
+    // The import itself never reads the source back, so a lost answer cannot weaken the record.
+    let api = FxApi::new(run_scenes()).route(
+        "POST",
+        canvas_proto::api::routes::EFFECTS_IMPORT,
+        serde_json::json!({ "effect": { "id": "html:ink", "name": "Ink" }, "replaced": false }),
+    );
+    effects_import(&api, &import_args(&file, false, Some("agent-1")), false).unwrap();
+
+    for source in [None, Some(serde_json::json!({ "file_name": "ink.html" }))] {
+        let mut api = FxApi::new(run_scenes())
+            .route("GET", canvas_proto::api::routes::EFFECTS, serde_json::json!({ "effects": [{ "id": "html:ink" }] }))
+            .route("GET", &ink_route(), ink_detail())
+            .route("DELETE", &ink_route(), serde_json::json!({ "ok": true, "id": "html:ink", "presets_removed": 1 }));
+        if let Some(answer) = source {
+            api = api.route("GET", &ink_source_route(), answer);
+        }
+        assert!(effects_delete(&api, &effect_delete_args("agent-1", false, false), false).is_err());
+        assert!(effects_import(&api, &import_args(&file, true, Some("agent-1")), false).is_err());
+        assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
+    }
+}
+
+/// `rev` is left out of a document's fingerprint, and a preset's props are not a document: an
+/// effect may have a property called `rev`.
+#[test]
+fn a_presets_property_called_rev_counts_as_content() {
+    let props = |rev: f64| serde_json::json!({ "rev": { "type": "number", "value": rev } });
+    assert_ne!(preset_fingerprint(&props(2.0)), preset_fingerprint(&props(5.0)));
+}
+
 #[test]
 fn an_import_with_a_run_is_pending_while_it_is_sent_and_the_effect_is_noted() {
     let home = TempHome::new("fx-import");
@@ -3814,7 +3850,8 @@ fn an_import_with_a_run_is_pending_while_it_is_sent_and_the_effect_is_noted() {
         "the record held the import as pending when the request went out"
     );
     let record = record_json(&home);
-    assert_eq!(record["effects"], serde_json::json!([{ "id": "html:ink" }]), "{record}");
+    let sent = crate::agent_run::fingerprint_text("<html>ink</html>");
+    assert_eq!(record["effects"], serde_json::json!([{ "id": "html:ink", "fingerprint": sent }]), "{record}");
     assert!(record.get("pending").is_none(), "{record}");
     assert_eq!(record["before"], run_scenes());
     assert!(seen.lock().unwrap().files.is_empty(), "a plain import copies nothing");
@@ -3920,7 +3957,8 @@ fn a_replace_of_a_name_the_library_does_not_have_is_a_plain_create() {
     effects_import(&api, &import_args(&file, true, Some("agent-1")), false).unwrap();
     assert_eq!(api.writes().len(), 1, "{:?}", api.asked());
     assert!(!run_folder(&home, "effects").exists(), "nothing existed, so nothing was copied");
-    assert_eq!(record_json(&home)["effects"], serde_json::json!([{ "id": "html:fresh" }]));
+    let sent = crate::agent_run::fingerprint_text("<html>fresh</html>");
+    assert_eq!(record_json(&home)["effects"], serde_json::json!([{ "id": "html:fresh", "fingerprint": sent }]));
 }
 
 #[test]

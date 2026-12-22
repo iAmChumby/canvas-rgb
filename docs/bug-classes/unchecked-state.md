@@ -499,8 +499,8 @@ or acts as if a step worked without checking that it did.
   was deleted under `--run`; a preset the person had edited was deleted; and `fans profile-save
   --run` overwrote a profile the run never made. Fixed: the record keeps, for every kind (scene,
   effect, preset, stack, pattern, fan profile), a SHA-256 fingerprint of the thing's canonical
-  JSON without `rev`, taken from the daemon's version after the run's write (the effect's source
-  read back, a preset's props), stored next to the existing `rev`
+  JSON without `rev`, taken from the daemon's version after the run's write (an effect's
+  source as sent, a preset's props), stored next to the existing `rev`
   (`crates/canvas-daemon/src/agent_run.rs`), and every `--run` delete and save-over compares what
   is there now before touching it (`crates/canvas-daemon/src/cli/runs.rs`). A mismatch refuses,
   naming the run, the thing and that it changed since the run saved it; `--dry-run` refuses the
