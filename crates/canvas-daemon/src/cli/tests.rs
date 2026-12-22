@@ -3933,3 +3933,25 @@ fn a_stale_save_says_what_is_there_now() {
     let text = said(serde_json::json!({ "error": "stale", "message": "changed" }));
     assert_eq!(text, "the API returned 409: changed");
 }
+
+/// The API token never goes through a proxy (#855). ureq reads the proxy from the environment, so
+/// the test runs itself again in a process that has one set.
+#[test]
+fn the_client_ignores_the_environments_proxy() {
+    const CHILD: &str = "CANVAS_RGB_TEST_PROXY_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(ureq::Agent::new_with_defaults().config().proxy().is_some(), "the environment's proxy is read");
+        assert!(bounded_agent().config().proxy().is_none());
+        return;
+    }
+    // token: the test's own, this test program runs itself again.
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["cli::tests::the_client_ignores_the_environments_proxy", "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .env("HTTP_PROXY", "http://127.0.0.1:1")
+        .env("ALL_PROXY", "http://127.0.0.1:1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&child.stdout).into_owned() + &String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success() && said.contains("1 passed"), "{said}");
+}

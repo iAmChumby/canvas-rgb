@@ -484,3 +484,11 @@ or acts as if a step worked without checking that it did.
   `deleting_a_user_effect_removes_its_starting_values_and_its_favourite`. **Sibling search:** the
   stack and pattern deletes already clear what is keyed by their id, and the demo backend clears all
   three. **The rule:** a delete clears every map in `effects.json` that is keyed by the id.
+- [#855](https://github.com/iAmChumby/canvas-rgb/issues/855): the command line and the tray check that
+  `canvas-rgbd.exe` holds the port before they send the API token, and then sent it through the proxy
+  in `HTTP_PROXY` or `ALL_PROXY` when one was set: the check was about a connection they did not make.
+  Fixed: both local clients turn the proxy off (`crates/canvas-daemon/src/cli/client.rs`,
+  `app/src-tauri/src/api.rs`). `every_ureq_client_turns_the_proxy_off_or_is_the_update_feeds`
+  (`crates/canvas-client/tests/privacy_allowlist.rs`) fails for a new client that does not.
+  **Sibling search:** the live preview connects a socket to the loopback address itself, and the
+  update check talks to GitHub and may use the proxy.
