@@ -1161,41 +1161,37 @@ pub async fn delete_effect(
     }
     tracing::info!(effect = %id, "a user effect was deleted");
 
-    // The effect's presets go with it unless the owner chose to keep them: left behind they
-    // would come back, unseen, the day the same file is imported again.
-    let mut presets_removed = 0usize;
-    if !query.keep_presets {
-        let key = id.clone();
-        // effects.json is rewritten only when the effect had presets, as before #241.
-        let had_presets = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = Arc::clone(&had_presets);
-        presets_removed = crate::store_io::store_save_rolled(
-            &app,
-            |store| {
-                let Some(list) = store.effects.presets.remove(&key) else {
-                    return Ok((0, None));
-                };
-                flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok((list.len(), Some((key.clone(), list))))
-            },
-            move |store| {
-                if had_presets.load(std::sync::atomic::Ordering::SeqCst) {
-                    store.save_effects()
-                } else {
-                    Ok(())
-                }
-            },
-            |before, store, e, _| {
-                if let Some((key, list)) = before {
-                    store.effects.presets.insert(key, list);
-                }
-                ApiFailure::internal(format!(
-                    "the effect file is gone but its presets could not be removed: {e}"
-                ))
-            },
-        )
-        .await?;
-    }
+    // Its starting values and its favourite go with it, and its presets unless the owner chose to
+    // keep them: left behind they would come back, unseen, the day the same file is imported again.
+    let key = id.clone();
+    // effects.json is rewritten only when it held something of the effect, as before #241.
+    let changed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&changed);
+    let presets_removed = crate::store_io::store_save_rolled(
+        &app,
+        |store| {
+            let before = store.effects.clone();
+            store.effects.saved.remove(&key);
+            store.effects.favorites.retain(|favorite| favorite != &key);
+            let taken = if query.keep_presets { None } else { store.effects.presets.remove(&key) };
+            flag.store(store.effects != before, std::sync::atomic::Ordering::SeqCst);
+            Ok((taken.map_or(0, |list| list.len()), before))
+        },
+        move |store| {
+            if changed.load(std::sync::atomic::Ordering::SeqCst) {
+                store.save_effects()
+            } else {
+                Ok(())
+            }
+        },
+        |before, store, e, _| {
+            store.effects = before;
+            ApiFailure::internal(format!(
+                "the effect file is gone but its saved values and presets could not be removed: {e}"
+            ))
+        },
+    )
+    .await?;
 
     // The effect was the active one: the daemon falls back the same way it does when
     // the file is missing. The active scene still names it, so the restore path

@@ -476,3 +476,11 @@ or acts as if a step worked without checking that it did.
   never `effects.json`, so there is no file-then-favourite pair on that path; a test pins it. The
   service's settings and token are one file each and stay out. **The rule:** files that must agree
   are written as one set through `storage::write_set`, never one after another.
+- [#851](https://github.com/iAmChumby/canvas-rgb/issues/851): deleting an imported effect answered as
+  if all of it was gone, and left its starting values and its favourite in `effects.json`
+  (`delete_effect` in `crates/canvas-daemon/src/api/effects.rs`). The same file imported again got
+  both back. Fixed: they leave in the same write as the presets, and a failed write puts all three
+  back in memory; only the presets can be kept. Test:
+  `deleting_a_user_effect_removes_its_starting_values_and_its_favourite`. **Sibling search:** the
+  stack and pattern deletes already clear what is keyed by their id, and the demo backend clears all
+  three. **The rule:** a delete clears every map in `effects.json` that is keyed by the id.

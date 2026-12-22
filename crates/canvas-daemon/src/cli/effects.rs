@@ -217,7 +217,8 @@ pub struct SourceArgs {
 pub struct EffectDeleteArgs {
     /// The effect's id.
     pub effect: String,
-    /// Keep the effect's presets in the library. Without it they go with the effect.
+    /// Keep the effect's presets in the library. Without it they go with the effect, as its
+    /// starting values and its favourite mark always do.
     #[arg(long)]
     pub keep_presets: bool,
     /// The run that imported the effect: its record is `agent-runs/<run>.json`.

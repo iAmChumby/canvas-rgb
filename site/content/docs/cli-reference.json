@@ -431,7 +431,7 @@
       "flags": [
         {
           "flag": "--keep-presets",
-          "meaning": "Keep the effect's presets in the library. Without it they go with the effect.",
+          "meaning": "Keep the effect's presets in the library. Without it they go with the effect, as its starting values and its favourite mark always do.",
           "value": "—"
         },
         {

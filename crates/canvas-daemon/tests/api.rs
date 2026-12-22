@@ -4194,6 +4194,47 @@ async fn deleting_a_user_effect_removes_its_presets_unless_they_are_kept() {
     assert_eq!(preset_names(&detail), ["Fast"], "the kept preset is back");
 }
 
+/// A deleted effect takes its starting values and its favourite with it, with its presets kept or
+/// not: the same file imported again starts from the file's own values. An effect with none of the
+/// three leaves `effects.json` alone.
+#[tokio::test]
+async fn deleting_a_user_effect_removes_its_starting_values_and_its_favourite() {
+    for query in ["", "?keep_presets=true"] {
+        let (router, app, home, folder) = build_with_speed_effect();
+        let fancy = "/api/v1/effects/html:fancy";
+        let (_, fresh) = send(&router, "GET", fancy, serde_json::json!({})).await;
+        // Another effect's entries, which the delete must leave alone.
+        for id in ["html:fancy", "aurora"] {
+            let base = format!("/api/v1/effects/{id}");
+            let speed = serde_json::json!({ "speed": num(90.0) });
+            let (status, _) = send(&router, "PATCH", &format!("{base}/defaults"), speed).await;
+            assert_eq!(status, StatusCode::OK, "{id}: starting value");
+            let on = serde_json::json!({ "favorite": true });
+            let (status, _) = send(&router, "PUT", &format!("{base}/favorite"), on).await;
+            assert_eq!(status, StatusCode::OK, "{id}: favourite");
+        }
+        let (status, _) = send(&router, "DELETE", &format!("{fancy}{query}"), serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let on_disk = canvas_daemon::storage::Store::load_from(&home.path);
+        for (place, effects) in [("memory", &app.store.read().await.effects), ("disk", &on_disk.effects)] {
+            assert!(!effects.saved.contains_key("html:fancy"), "{query} {place}: no starting values left");
+            assert_eq!(effects.favorites, ["aurora"], "{query} {place}: only the other favourite");
+            assert!(effects.saved.contains_key("aurora"), "{query} {place}: the other values stay");
+        }
+        std::fs::write(folder.join("fancy.html"), "max=100").expect("the file is imported again");
+        app.user_effects.rescan(&folder);
+        let (_, again) = send(&router, "GET", fancy, serde_json::json!({})).await;
+        assert_eq!(again["props"], fresh["props"], "{query}: the old values did not come back");
+        assert_eq!(again["favorite"], false, "{query}");
+
+        // Nothing of it in effects.json: the delete does not rewrite the file.
+        std::fs::remove_file(home.path.join("effects.json")).expect("effects.json was written");
+        let (status, _) = send(&router, "DELETE", &format!("{fancy}{query}"), serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!home.path.join("effects.json").exists(), "{query}: effects.json was left alone");
+    }
+}
+
 // ---- Issue #146: PUT /api/v1/fans/headers/{h}/availability ----
 
 /// The route for one header's availability.
