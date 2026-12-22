@@ -303,7 +303,7 @@ fn safe_start_sends_the_mode_and_reports_the_restart() {
         Ok(serde_json::json!({ "mode": "normal", "restarting": false })),
     ]);
     let text = text_of(safe_start(&api, true, false).unwrap());
-    assert!(text.contains("restarting"), "{text}");
+    assert!(text.contains("asked for safe start on") && text.contains("restarts"), "{text}");
     let text = text_of(safe_start(&api, false, false).unwrap());
     assert!(text.contains("already off"), "{text}");
     let calls = api.calls();

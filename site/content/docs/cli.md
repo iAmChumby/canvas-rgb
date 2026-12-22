@@ -23,7 +23,7 @@ With `--json`, a command prints the API's answer unchanged, unless this paragrap
 
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace`, `effects preset delete`, `stacks save`, `stacks delete`, `patterns save`, `patterns delete`, `fans profile-save` or `fans profile-delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
-A `--run` record keeps, for every scene, effect, preset, stack, pattern and fan profile the run saved, a fingerprint of the thing as the daemon holds it after the run's last write, next to the `rev` the run already kept. A later `delete --run` or a save over that thing under the same run first reads what is there now: when its content differs from what the run saved — in its `rev` or not, because a thing deleted and recreated under the same name can sit at the same `rev` with different content — the command refuses and changes nothing, naming the run, the thing and that it changed since the run saved it. `--dry-run` refuses the same cases. A `scenes edit`, and a stack, pattern or fan profile save whose file carries the current `rev`, go ahead over a changed thing and mark it as changed by someone else. Without `--run`, nothing here changes. A run record written before fingerprints existed keeps the older checks: the `rev` where the kind had one, and the behaviour the kind had before where it did not.
+A `--run` record keeps, for every scene, effect, preset, stack, pattern and fan profile the run saved, a fingerprint of the thing as the daemon holds it after the run's last write, next to the `rev` the run already kept. A later `delete --run` or a save over that thing under the same run first reads what is there now: when its content differs from what the run saved — in its `rev` or not, because a thing deleted and recreated under the same name can sit at the same `rev` with different content — the command refuses and changes nothing, naming the run, the thing and that it changed since the run saved it. `--dry-run` refuses the same cases. A `scenes edit`, and a stack, pattern or fan profile save whose file carries the current `rev`, go ahead over a changed thing and mark it as changed by someone else. A thing deleted and made again starts its `rev` over: until that `rev` passes the one the run saved, a save over it is refused, because the file may be from before the delete. Commands of one run take turns: each waits up to 60 seconds for the one before it, so parallel commands all land in the record. Without `--run`, nothing here changes. A run record written before fingerprints existed keeps the older checks: the `rev` where the kind had one, and the behaviour the kind had before where it did not.
 
 ## Exit codes
 
@@ -93,7 +93,7 @@ Activates an effect. Names ignore case. Properties are `--color #ff0000` style p
 
 `canvas-rgb effects import <file> [--replace] [--run <run>]`
 
-Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
+Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. A file in the effects folder that `effects list` does not show (it does not load, or was added a moment ago) is never overwritten under `--run`. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
 
 `canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...`
 
@@ -105,7 +105,7 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 
 `canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`
 
-Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb effects show <effect>`
 
@@ -183,7 +183,7 @@ Renames a scene, keeping its groups. The scene is named by id or name, and may b
 
 ### The `--from` groups file
 
-The file is a JSON array of `NewGroup` objects, at most 1 MiB. A `NewGroup` is one group: it has a `name`, `members` (light ids in order), and `plays`. `plays` is `{ "type": "off" }` or `{ "type": "effect", "effect": "<id>", "props": {} }`. A `NewGroup` may also carry `mode` (`flow_across` or `each_its_own`), `brightness` from 0 to 100, and `sequence`.
+The file is a JSON array of `NewGroup` objects, at most 1 MiB. A `NewGroup` is one group: it has a `name`, `members` (light ids in order), and `plays`. The light ids are the `ID` column of `canvas-rgb lights list`; the two in the example stand for your own. `plays` is `{ "type": "off" }` or `{ "type": "effect", "effect": "<id>", "props": {} }`. A `NewGroup` may also carry `mode` (`flow_across` or `each_its_own`), `brightness` from 0 to 100, and `sequence`.
 
 The API accepts `ring` and `line` for `sequence`. `ring` joins the members end to end with the last meeting the first; `line` joins them with two ends. Leaving `sequence` out makes each light play the pattern on its own. The CLI's `each` maps to leaving the field out.
 
@@ -191,7 +191,7 @@ The API accepts `ring` and `line` for `sequence`. `ring` joins the members end t
 [
   {
     "name": "Fans",
-    "members": ["fan-1", "fan-2"],
+    "members": ["openrgb:mb#z3", "openrgb:kb#z0"],
     "plays": { "type": "effect", "effect": "rainbow_wave", "props": {} },
     "mode": "flow_across",
     "brightness": 80,

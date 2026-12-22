@@ -227,9 +227,12 @@ a stack uses as a layer or as a layer's mask, naming the scenes or the stacks (`
 This skill makes no stacks, so a stack that names the run's effect is the person's: say the
 sentence and leave the effect. `effects delete` takes the effect's starting values, favourite and presets
 with it; `--keep-presets` keeps the presets. Each command refuses what the run did not make, and
-what the run made but the person has changed since: a delete, a save over, or an effect whose
-source changed since import is refused with "changed since run {run} saved it" (`refusals.md`).
-Leave what is refused where it is; the person decides. `effects delete` also refuses an effect
+what the run made but the person has changed since: a delete, a stack, pattern or fan profile saved
+over, or an effect whose source changed since import is refused with "changed since run {run} saved it" (`refusals.md`).
+`scenes edit` is the exception: it goes ahead over the person's change, with a copy of the scene in
+the run's folder, so read the scene again before an edit and keep what the person changed.
+Leave what is refused where it is; the person decides. `effects delete` also refuses an effect with
+starting values or a favourite mark set since the import, and one
 holding a preset the run did not save, or one changed since, naming those presets.
 
 One gap stays open, and the daemon does not close it: `effects delete` reads the scenes and the

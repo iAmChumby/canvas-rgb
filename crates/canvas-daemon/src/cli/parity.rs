@@ -172,6 +172,19 @@ fn every_operation_of_the_router_names_its_command() {
     assert!(gone.is_empty(), "rows in COMMANDS for operations the router does not have: {gone:?}");
 }
 
+/// The reader sees `.route(` with get, post, put, patch and delete. An operation added in another
+/// form would pass unseen, so the router uses none until the reader knows it.
+#[test]
+fn the_router_uses_no_form_the_reader_cannot_see() {
+    for form in [".nest(", ".nest_service(", ".merge(", ".route_service(", "any(", "head(", "options(", "on("] {
+        let found = ROUTER.match_indices(form).any(|(at, _)| {
+            form.starts_with('.')
+                || !ROUTER[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        });
+        assert!(!found, "the router uses `{form}`: teach router_operations to read it");
+    }
+}
+
 #[test]
 fn every_command_in_the_list_exists() {
     let missing: Vec<_> = COMMANDS.iter().filter(|(_, _, words)| !command_exists(words)).collect();

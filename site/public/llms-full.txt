@@ -8127,7 +8127,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-import.md
 canvas-rgb effects import <file> [--replace] [--run <run>]
 ```
 
-Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
+Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. A file in the effects folder that `effects list` does not show (it does not load, or was added a moment ago) is never overwritten under `--run`. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
 
 ## Flags
 
@@ -8240,7 +8240,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-delete.md
 canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]
 ```
 
-Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 

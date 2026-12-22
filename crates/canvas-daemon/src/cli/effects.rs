@@ -386,6 +386,15 @@ pub(super) fn user_presets_of<'a>(detail: &'a serde_json::Value, after: &str) ->
         .ok_or_else(|| CliError::Other(format!("could not read the effect's presets; {after}")))
 }
 
+/// True when an effect's answer shows a favourite mark, or a starting value that is not the
+/// effect's own default. An answer that cannot be read is an error, never "no".
+fn has_settings(detail: &serde_json::Value) -> Result<bool, CliError> {
+    let detail: canvas_proto::api::EffectDetail = serde_json::from_value(detail.clone())
+        .map_err(|e| CliError::Other(format!("could not read the effect's settings; nothing deleted: {e}")))?;
+    let defaults = detail.schema.defaults();
+    Ok(detail.favorite || detail.props.iter().any(|(key, value)| defaults.get(key) != Some(value)))
+}
+
 /// The effect's source as it is now, to compare with what the run imported. An effect whose
 /// source cannot be read is left alone: `tail` says what did not happen.
 fn source_to_compare(api: &dyn Api, id: &str, tail: &str) -> Result<String, CliError> {
@@ -451,6 +460,7 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
     let html = read_effect_source_file(&args.file)?;
 
     let mut record = None;
+    let mut replace = args.replace;
     if let Some(run) = &args.run {
         if args.replace {
             // The id the file will have, as the daemon derives it: `html:` and the file's stem.
@@ -478,18 +488,29 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
                 }
                 // The copy goes first: a failed copy sends nothing.
                 copy_effect(api, run, &made, false)?;
+            } else {
+                // The list leaves out a file that does not load and one added a moment ago. No
+                // effect to replace is known, so the daemon is asked for a plain import: it
+                // refuses when the folder does hold a file of that name.
+                replace = false;
             }
         }
         let mut started = record_for_write(api, run, existing)?;
         begin_write(&mut started, "import", &file_name)?;
         record = Some(started);
     }
-    let body = serde_json::json!({ "file_name": file_name, "html": html, "replace": args.replace }).to_string();
+    let body = serde_json::json!({ "file_name": file_name, "html": html, "replace": replace }).to_string();
     let answer = match api.call("POST", canvas_proto::api::routes::EFFECTS_IMPORT, Some(&body)) {
         Ok(answer) => answer,
         Err(e) => {
             if let Some(record) = record.as_mut() {
                 settle_pending(record, "import", &file_name, &e);
+            }
+            if args.replace && !replace && matches!(&e, CliError::Api { status: 409, .. }) {
+                return Err(CliError::Other(format!(
+                    "{file_name} is in the effects folder but not among the effects the daemon lists, so nothing says run {} made it; nothing changed",
+                    args.run.as_deref().unwrap_or_default()
+                )));
             }
             return Err(e);
         }
@@ -1132,8 +1153,17 @@ pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Res
         if effect_source_changed(&made_entry, &source) {
             return Err(CliError::Other(changed_sentence(&made, &args.run, "nothing deleted")));
         }
+        let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &made), None)?;
+        // The delete also clears the starting values and the favourite mark. An import starts
+        // with neither, so one that is there was set since.
+        if made_entry.fingerprint.is_some() && has_settings(&detail)? {
+            return Err(CliError::Other(format!(
+                "{made} has starting values or a favourite mark set since run {} imported it; nothing deleted. \
+                 Whoever set them can delete it in the app.",
+                args.run
+            )));
+        }
         if !args.keep_presets {
-            let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &made), None)?;
             let held: Vec<String> = user_presets_of(&detail, "nothing deleted")?
                 .iter()
                 .filter(|preset| {
@@ -1259,6 +1289,10 @@ pub fn preset_replace(api: &dyn Api, args: &PresetReplaceArgs, json: bool) -> Re
             .map_err(|e| CliError::Other(format!("could not read the preset's values; nothing changed: {e}")))?;
     let rename_trimmed = args.rename_to.as_deref().map(str::trim).map(str::to_string);
     let renamed = rename_trimmed.is_some();
+    // The daemon's own rules for the new name, so a dry run refuses what the write would.
+    if let Some(new_name) = &rename_trimmed {
+        crate::api::effects::clean_preset_name(new_name).map_err(|e| CliError::Other(format!("{}; nothing changed", e.message)))?;
+    }
     let preview_name = rename_trimmed.clone().unwrap_or_else(|| name.clone());
     let what = format!("{effect}/{name}");
     if args.dry_run {

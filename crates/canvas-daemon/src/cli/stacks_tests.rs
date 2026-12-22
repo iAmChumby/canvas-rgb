@@ -748,6 +748,27 @@ fn a_stack_recreated_at_the_same_rev_with_other_layers_is_not_deleted() {
     assert_eq!(text, "deleted stack \"Sunset glow\"\n");
 }
 
+/// A file kept from before the stack was deleted and made again carries the same rev, and shows
+/// nothing about the new stack: the run may not save it over that.
+#[test]
+fn a_file_from_before_the_stack_was_recreated_is_not_saved_over_it() {
+    let home = RunHome::new("stack-stale-file");
+    let id = "stack:Sunset glow";
+    let document = home.write("stack.json", &stack_named(id, None).to_string());
+    let api = Fake::new()
+        .refuses("GET", &stack_path(id), 404, "no such stack", serde_json::json!({}))
+        .answers("PUT", &stack_path(id), stack_named(id, Some(1)));
+    stacks_save(&api, &stack_save_args("Sunset glow", &document, Some("agent-1")), false).unwrap();
+    let kept = home.write("kept.json", &stack_named(id, Some(1)).to_string());
+    let mut other = stack_named(id, Some(1));
+    other["layers"][1]["opacity"] = serde_json::json!(60);
+    api.set("GET", &stack_path(id), serde_json::json!({ "stack": other, "layers": [] }));
+    let sent = api.writes().len();
+    let error = stacks_save(&api, &stack_save_args("Sunset glow", &kept, Some("agent-1")), false).unwrap_err();
+    assert!(error.to_string().contains("changed since run agent-1 saved it; nothing changed"), "{error}");
+    assert_eq!(api.writes().len(), sent, "nothing was sent: {:?}", api.writes());
+}
+
 /// #856 case 4, for a stack: the person edits the run's stack, the run saves over it (its file
 /// carries the rev it just read), and from then on the run must never delete it: the person is
 /// in its history now, whatever the rev says. A second save-over changes nothing about that.

@@ -286,7 +286,8 @@ pub fn stacks_save(api: &dyn Api, args: &StackSaveArgs, json: bool) -> Result<Ou
             if named_changed(&made, current_stack, current_rev) {
                 // Saving over someone else's edit needs the rev just read in the file; the
                 // entry is marked changed before the write, so the run may never delete it.
-                if stack_document_rev(&document) != current_rev || current_rev.is_none() {
+                let same = made.fingerprint.as_ref() == Some(&fingerprint_of(current_stack));
+                if !read_since_the_change(stack_document_rev(&document), current_rev, same, Some(made.rev)) {
                     return Err(CliError::Other(changed_sentence(&id, run, "nothing changed")));
                 }
                 started.mark_named_changed("stack", &id);

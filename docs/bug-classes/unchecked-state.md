@@ -521,3 +521,15 @@ or acts as if a step worked without checking that it did.
   documented in `site/content/docs/cli.md` (the run delete then refuses; delete in the app, or
   `scenes delete --force`). **The rule:** a record that a run made a thing is checked against the
   thing's content every time the run touches it again, never trusted from the day it was made.
+- [#860](https://github.com/iAmChumby/canvas-rgb/issues/860): the same guards trusted three more
+  things unchecked. "Not in `effects list`" was read as "not there", so `effects import --replace
+  --run` overwrote a file that does not load; the import now goes out without `replace` and the
+  daemon, which sees the folder, refuses. A run record was read, changed and saved with nothing held
+  in between, so parallel commands of one run saved over each other's entries; reading a record now
+  takes a named mutex until the command ends (`hold` in `crates/canvas-daemon/src/agent_run.rs`). A
+  file's `rev` equal to the current one was read as "written from what is there", which a delete and
+  recreate breaks (`read_since_the_change` in `crates/canvas-daemon/src/cli/runs.rs`). `effects delete
+  --run` also refuses an effect with starting values or a favourite set since the import.
+  **Sibling search:** scenes, stacks, patterns, fan profiles and presets are read by name from the
+  daemon before a write, so only effects had a listing that leaves things out; every run command
+  reads its record through `read` or `load`, which take the mutex.
