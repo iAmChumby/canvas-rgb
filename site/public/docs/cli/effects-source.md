@@ -26,7 +26,7 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |

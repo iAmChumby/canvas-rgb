@@ -28,7 +28,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs the command. An area's `run_<area>` answers what to print; the three commands that need
+/// Runs the command. An area's `run_<area>` answers what to print; the two commands that need
 /// no daemon run here.
 fn run(cli: &Cli) -> Result<(), CliError> {
     let api = cli::LazyClient::new(cli.api.as_deref());
@@ -36,7 +36,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
     let output = match &cli.command {
         Command::Effects(EffectsCommand::Check(args)) => return effects_check(cli, args),
         Command::Diag(DiagCommand::DumpFrames(args)) => return diag_dump_frames(args),
-        Command::Diag(DiagCommand::Bundle { out }) => return diag_bundle(out),
         Command::Status => cli::status(&api, json)?,
         Command::Devices(command) => cli::run_devices(&api, command, json)?,
         Command::Lights(command) => cli::run_lights(&api, command, json)?,
@@ -51,6 +50,12 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Diag(command) => cli::run_diag(&api, command, json)?,
         Command::Config(command) => cli::run_config(&api, command, json)?,
         Command::Update(args) => cli::update(&api, args, json)?,
+        Command::Settings(command) => cli::run_settings(&api, command, json)?,
+        Command::About(args) => cli::about(&api, args, json)?,
+        Command::SafeStart(args) => cli::safe_start(&api, args.switch.is_on(), json)?,
+        Command::Faults(command) => cli::run_faults(&api, command, json)?,
+        Command::Setup(command) => cli::run_setup(&api, command, json)?,
+        Command::Quit => cli::quit(&api, json)?,
     };
     print_output(cli, output);
     Ok(())
@@ -296,15 +301,3 @@ fn diag_dump_frames(args: &canvas_daemon::cli::DumpFramesArgs) -> Result<(), Cli
     Ok(())
 }
 
-/// `canvas-rgb diag bundle [--out <zip>]`.
-fn diag_bundle(out: &Option<String>) -> Result<(), CliError> {
-    let target = match out {
-        Some(path) => std::path::PathBuf::from(path),
-        None => std::env::current_dir()
-            .map_err(|e| CliError::Other(e.to_string()))?
-            .join(format!("canvas-rgb-diag-{}.zip", canvas_daemon::storage::timestamp())),
-    };
-    let path = canvas_daemon::bundle::write_bundle(&target).map_err(|e| CliError::Other(e.to_string()))?;
-    println!("wrote {}", path.display());
-    Ok(())
-}

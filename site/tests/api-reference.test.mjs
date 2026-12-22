@@ -905,7 +905,7 @@ test("only the two real global flags are called global", () => {
 
 test("no-daemon commands carry no API-listener exit code", () => {
   const bin = fs.readFileSync(path.join(repo, "crates", "canvas-daemon", "src", "bin", "cli.rs"), "utf8");
-  for (const [slug, handler] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"], ["diag-bundle", "diag_bundle"]]) {
+  for (const [slug, handler] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"]]) {
     const at = bin.indexOf(`fn ${handler}(`);
     assert.notEqual(at, -1, `no handler ${handler} in bin/cli.rs`);
     assert.doesNotMatch(bin.slice(at, bin.indexOf("\n}", at)), /\b(api|LazyClient|Client)\b/, `${slug} builds a daemon client`);
@@ -913,7 +913,7 @@ test("no-daemon commands carry no API-listener exit code", () => {
     assert.deepEqual(codes, ["0", "1"], `${slug} has the wrong exit codes: ${codes}`);
   }
   for (const [slug, command] of Object.entries(cliDoc.commands)) {
-    if (["effects-check", "diag-dump-frames", "diag-bundle"].includes(slug)) continue;
+    if (["effects-check", "diag-dump-frames"].includes(slug)) continue;
     assert.equal(command.needsDaemon, true, `${slug} is marked as needing no daemon`);
     assert.deepEqual(command.exitCodes.map((c) => c.code), ["0", "1", "2"], `${slug} has the wrong exit codes`);
     assert.match(command.exitCodes.find((c) => c.code === "2").meaning, /no listener/);

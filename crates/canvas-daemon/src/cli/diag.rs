@@ -9,11 +9,16 @@ pub enum DiagCommand {
     Readback,
     /// Render frames locally, without the daemon.
     DumpFrames(DumpFramesArgs),
-    /// Zip the logs and the config.
+    /// Zip the logs and the config. With a daemon running and no `--out`, the daemon writes the
+    /// bundle; with `--out`, or with no daemon, it is written locally.
     Bundle {
-        /// Where to write the zip.
+        /// Write the bundle without asking the daemon. It always goes to the app's own diagnostics
+        /// folder, whatever this path says, and the command prints where.
         #[arg(long)]
         out: Option<String>,
+        /// List what the bundle would hold, from the daemon. Needs a daemon.
+        #[arg(long)]
+        list: bool,
     },
     /// Make a temperature source look failed (the safety test).
     FailSensor {
@@ -95,13 +100,86 @@ pub fn diag_fail_sensor(api: &dyn Api, source: &str, clear: bool, json: bool) ->
     })
 }
 
+/// `canvas-rgb diag bundle [--out <zip>] [--list]`: the daemon's bundle when it answers, a local
+/// bundle when `--out` is given or no daemon is running. A daemon that is up and refuses is an
+/// error, never a silent fallback.
+pub fn diag_bundle(api: &dyn Api, out: &Option<String>, list: bool, json: bool) -> Result<Output, CliError> {
+    if list && out.is_some() {
+        return Err(CliError::Other(
+            "--list asks the daemon what a bundle would hold; give --out or --list, not both".to_string(),
+        ));
+    }
+    if list {
+        let answer = api.call("GET", canvas_proto::api::routes::DIAG_BUNDLE, None)?;
+        return Ok(if json {
+            Output::Json(answer)
+        } else {
+            Output::Text(diag_bundle_list_text(&answer))
+        });
+    }
+    if out.is_none() {
+        match api.call("POST", canvas_proto::api::routes::DIAG_BUNDLE, None) {
+            Ok(answer) => {
+                return Ok(if json {
+                    Output::Json(answer)
+                } else {
+                    Output::Text(diag_bundle_written_text(&answer))
+                });
+            }
+            // No daemon answered: the token was never sent, so the bundle is written locally,
+            // exactly as `diag bundle` always was. Any other failure is the person's to see.
+            Err(CliError::NotRunning(_) | CliError::NotTrusted(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    local_bundle(out, json)
+}
+
+/// `canvas-rgb diag bundle` written here: the bundle writer of `canvas-daemon`, unchanged.
+fn local_bundle(out: &Option<String>, json: bool) -> Result<Output, CliError> {
+    let target = match out {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::env::current_dir()
+            .map_err(|e| CliError::Other(e.to_string()))?
+            .join(format!("canvas-rgb-diag-{}.zip", crate::storage::timestamp())),
+    };
+    let path = crate::bundle::write_bundle(&target).map_err(|e| CliError::Other(e.to_string()))?;
+    Ok(if json {
+        Output::Json(serde_json::json!({ "path": path.display().to_string() }))
+    } else {
+        Output::Text(format!("wrote {}\n", path.display()))
+    })
+}
+
+/// The files a bundle would hold, one per line.
+fn diag_bundle_list_text(answer: &serde_json::Value) -> String {
+    let mut text = String::new();
+    if let Some(files) = answer.get("files").and_then(|v| v.as_array()) {
+        for file in files {
+            let name = file.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+            let bytes = file.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+            text.push_str(&format!("{name}  {bytes}\n"));
+        }
+    }
+    text
+}
+
+/// Where the daemon wrote the bundle.
+fn diag_bundle_written_text(answer: &serde_json::Value) -> String {
+    match answer.get("path").and_then(|v| v.as_str()) {
+        Some(path) => format!("wrote {path}\n"),
+        None => "wrote the diagnostics bundle\n".to_string(),
+    }
+}
+
 /// Runs one `canvas-rgb diag` command.
 pub fn run_diag(api: &dyn Api, command: &DiagCommand, json: bool) -> Result<Output, CliError> {
     match command {
         DiagCommand::Readback => diag_readback(api, json),
         DiagCommand::FailSensor { source, clear } => diag_fail_sensor(api, source, *clear, json),
-        // The binary runs these itself: neither needs the daemon.
-        DiagCommand::DumpFrames(_) | DiagCommand::Bundle { .. } => {
+        DiagCommand::Bundle { out, list } => diag_bundle(api, out, *list, json),
+        // The binary runs this itself: it needs no daemon.
+        DiagCommand::DumpFrames(_) => {
             Err(CliError::Other("this command runs without the daemon".to_string()))
         }
     }
