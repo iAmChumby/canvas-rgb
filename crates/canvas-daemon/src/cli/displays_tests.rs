@@ -595,3 +595,39 @@ fn audio_test_start_status_stop_and_expired_lease() {
     let err = audio_test_status(&expired, "old", false).unwrap_err();
     assert!(err.to_string().contains("410") && err.to_string().contains("unknown or expired"), "{err}");
 }
+
+/// A fan speed takes no decimals. A display that has none configured, or one that showed a
+/// temperature with a decimal, moves to a fan without the person having to know that rule.
+#[test]
+fn a_fan_source_drops_the_decimals_unless_a_number_is_named() {
+    struct Listed(serde_json::Value, std::cell::RefCell<Vec<serde_json::Value>>);
+    impl Api for Listed {
+        fn call(&self, method: &str, _path: &str, body: Option<&str>) -> Result<serde_json::Value, CliError> {
+            if method == "GET" {
+                return Ok(self.0.clone());
+            }
+            let sent: serde_json::Value = serde_json::from_str(body.unwrap()).unwrap();
+            self.1.borrow_mut().push(sent.clone());
+            Ok(sent)
+        }
+    }
+    let saved = serde_json::json!([{ "info": { "id": "a" }, "config": {
+        "device": "a", "source": { "kind": "cpu_temp" }, "unit": "celsius", "decimals": 1, "blink_above": null
+    }, "shown": null }]);
+    for (listed, decimals, expected) in [
+        (serde_json::json!([]), None, 0),
+        (saved.clone(), None, 0),
+        (saved, Some(1), 1),
+    ] {
+        let api = Listed(listed, Default::default());
+        let args = DisplaySetArgs {
+            id: "a".into(),
+            source: Some("fan-rpm:sys1".into()),
+            unit: None,
+            decimals,
+            blink_above: None,
+        };
+        displays_set(&api, &args, true).unwrap();
+        assert_eq!(api.1.borrow()[0]["decimals"], expected);
+    }
+}

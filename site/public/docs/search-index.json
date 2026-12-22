@@ -597,7 +597,7 @@
     "title": "Save display settings",
     "hint": "displays",
     "href": "/docs/cli/displays-set",
-    "keywords": "save display settings displays saves what a numeric display shows. on a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1` (fan rpm uses `0`). `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking. /docs/cli/displays-set"
+    "keywords": "save display settings displays saves what a numeric display shows. on a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. a `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking. /docs/cli/displays-set"
   },
   {
     "title": "Delete display settings",

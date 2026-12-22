@@ -631,7 +631,7 @@
         },
         {
           "flag": "--decimals",
-          "meaning": "Decimal digits to show (0 or 1; fan RPM uses 0).",
+          "meaning": "Decimal digits to show: 0 or 1. A `fan-rpm` source takes 0, which it gets when this is not given.",
           "value": "<n>"
         },
         {

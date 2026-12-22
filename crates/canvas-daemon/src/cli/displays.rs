@@ -31,7 +31,7 @@ pub struct DisplaySetArgs {
     /// Temperature unit: `celsius` (`c`) or `fahrenheit` (`f`).
     #[arg(long, value_name = "UNIT")]
     pub unit: Option<String>,
-    /// Decimal digits to show (0 or 1; fan RPM uses 0).
+    /// Decimal digits to show: 0 or 1. A `fan-rpm` source takes 0, which it gets when this is not given.
     #[arg(long, value_name = "N")]
     pub decimals: Option<u8>,
     /// Blink while the shown value is at or above this number, or `off` to stop blinking.
@@ -171,6 +171,10 @@ pub fn displays_set(api: &dyn Api, args: &DisplaySetArgs, json: bool) -> Result<
     };
 
     if let Some(source) = source {
+        // A fan speed has no decimals, so moving to one drops them unless the person names a number.
+        if matches!(source, DisplaySource::FanRpm { .. }) {
+            config.decimals = 0;
+        }
         config.source = source;
     }
     if let Some(unit) = unit {
