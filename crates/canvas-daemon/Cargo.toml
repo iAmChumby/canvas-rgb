@@ -103,7 +103,7 @@ tokio = { workspace = true, features = ["test-util"] }
 name = "it"
 path = "tests/it.rs"
 
-# moves `CANVAS_RGB_HOME` and the profile folders
+# moves `CANVAS_RGB_HOME` and the temp folder every other test puts its home in
 [[test]]
 name = "api_fuzz"
 path = "tests/api_fuzz.rs"
