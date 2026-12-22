@@ -249,6 +249,7 @@ mod tests {
             return;
         }
         let name = "api::tests::the_client_ignores_the_environments_proxy";
+        // token: the test's own, this test program runs itself again.
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture"])
             .env(CHILD, "1")

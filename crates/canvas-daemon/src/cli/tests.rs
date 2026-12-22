@@ -3944,6 +3944,7 @@ fn the_client_ignores_the_environments_proxy() {
         assert!(bounded_agent().config().proxy().is_none());
         return;
     }
+    // token: the test's own, this test program runs itself again.
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["cli::tests::the_client_ignores_the_environments_proxy", "--exact", "--nocapture"])
         .env(CHILD, "1")
