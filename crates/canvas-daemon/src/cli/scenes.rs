@@ -384,7 +384,6 @@ pub fn scenes_group_props(api: &dyn Api, args: &GroupPropsArgs, json: bool) -> R
 }
 
 /// `canvas-rgb scenes group brightness <scene> <group> <0-100>`: sets one group's brightness.
-/// A value over 100 is the daemon's refusal to pass through, so it is sent as typed.
 pub fn scenes_group_brightness(api: &dyn Api, args: &GroupBrightnessArgs, json: bool) -> Result<Output, CliError> {
     let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
     let scene = resolve_scene(&list, &args.scene, json)?;

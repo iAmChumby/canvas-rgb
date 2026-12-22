@@ -29,7 +29,7 @@
 
 use std::path::{Path, PathBuf};
 
-use canvas_proto::fans::{FanHeaderStatus, FanMode, FansStatus, HotKind, TempReading, TempSource};
+use canvas_proto::fans::{FanHeaderStatus, FanMode, FanProfile, FansStatus, HotKind, TempReading, TempSource};
 use canvas_proto::pipe::{PipeRequest, PipeResponse};
 
 /// The flag that turns fakes mode on. Debug builds only.
@@ -750,7 +750,7 @@ impl Default for FakePipeLink {
 
 impl FakePipeLink {
     /// [`fake_fans_status`] with what the fan writes changed since.
-    fn status(&self) -> FansStatus {
+    fn fans_shown(&self) -> FansStatus {
         let config = self.config.lock().unwrap();
         let availability = self.availability.lock().unwrap();
         let mut status = fake_fans_status();
@@ -770,6 +770,60 @@ impl FakePipeLink {
             *row = canvas_proto::fans::hot_limit_status(row.kind, &config.hot_limits, row.rated_max_c);
         }
         status
+    }
+
+    /// The fan writes, with the refusals and the revs of the real service (`FanController` in
+    /// `crates/canvas-svc/src/fans.rs`).
+    fn write_fans(&self, request: &PipeRequest) -> Result<(), (&'static str, String)> {
+        use canvas_proto::api::error_codes::{CONFLICT, NOT_FOUND, VALIDATION};
+        let known = |header: &String| match fake_fans_status().headers.iter().any(|h| h.id == *header) {
+            true => Ok(()),
+            false => Err((VALIDATION, format!("unknown header {header}"))),
+        };
+        let mut config = self.config.lock().unwrap();
+        let config = &mut *config;
+        match request {
+            PipeRequest::SetHeaderMode { header, mode } => {
+                known(header)?;
+                let active = &config.active_profile;
+                if let Some(profile) = config.profiles.iter_mut().find(|p| p.name == *active) {
+                    profile.headers.insert(header.clone(), mode.clone());
+                    profile.rev = profile.rev.saturating_add(1);
+                }
+            }
+            PipeRequest::SetHeaderAvailability { header, available } => {
+                known(header)?;
+                let mut availability = self.availability.lock().unwrap();
+                match available {
+                    Some(word) => availability.insert(header.clone(), *word),
+                    None => availability.remove(header),
+                };
+            }
+            PipeRequest::SetProfile { name } => {
+                if !config.profiles.iter().any(|p| p.name == *name) {
+                    return Err((NOT_FOUND, format!("no profile named {name}")));
+                }
+                config.active_profile = name.clone();
+            }
+            PipeRequest::PutProfile { profile } => {
+                profile.headers.keys().try_for_each(known)?;
+                match config.profiles.iter_mut().find(|p| p.name == profile.name) {
+                    Some(saved) => *saved = FanProfile { rev: saved.rev.saturating_add(1), ..profile.clone() },
+                    None => config.profiles.push(FanProfile { rev: 1, ..profile.clone() }),
+                }
+            }
+            PipeRequest::DeleteProfile { name } => {
+                if !config.profiles.iter().any(|p| p.name == *name) {
+                    return Err((NOT_FOUND, format!("no fan profile named {name:?}")));
+                }
+                if *name == config.active_profile {
+                    return Err((CONFLICT, format!("{name:?} is the active profile; switch to another one first")));
+                }
+                config.profiles.retain(|p| p.name != *name);
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 
@@ -792,7 +846,7 @@ impl crate::pipe_client::PipeLink for FakePipeLink {
                 },
                 safe_start: None,
             }),
-            PipeRequest::FanStatus => Ok(PipeResponse::FanStatus { status: self.status() }),
+            PipeRequest::FanStatus => Ok(PipeResponse::FanStatus { status: self.fans_shown() }),
             PipeRequest::OpenRgbState => Ok(PipeResponse::OpenRgb {
                 state: canvas_proto::pipe::OpenRgbServerState::Running,
                 port: fake_openrgb_port(),
@@ -800,45 +854,14 @@ impl crate::pipe_client::PipeLink for FakePipeLink {
             PipeRequest::GetFanConfig => Ok(PipeResponse::FanConfig {
                 config: self.config.lock().unwrap().clone(),
             }),
-            PipeRequest::SetHeaderMode { header, mode } => {
-                let mut config = self.config.lock().unwrap();
-                let active = config.active_profile.clone();
-                if let Some(profile) = config.profiles.iter_mut().find(|p| p.name == active) {
-                    profile.headers.insert(header.clone(), mode.clone());
-                }
-                Ok(PipeResponse::Ok)
-            }
-            PipeRequest::SetHeaderAvailability { header, available } => {
-                let mut availability = self.availability.lock().unwrap();
-                match available {
-                    Some(word) => availability.insert(header.clone(), *word),
-                    None => availability.remove(header),
-                };
-                Ok(PipeResponse::Ok)
-            }
-            PipeRequest::SetProfile { name } => {
-                self.config.lock().unwrap().active_profile = name.clone();
-                Ok(PipeResponse::Ok)
-            }
-            PipeRequest::PutProfile { profile } => {
-                let mut config = self.config.lock().unwrap();
-                match config.profiles.iter_mut().find(|p| p.name == profile.name) {
-                    Some(saved) => *saved = profile.clone(),
-                    None => config.profiles.push(profile.clone()),
-                }
-                Ok(PipeResponse::Ok)
-            }
-            PipeRequest::DeleteProfile { name } => {
-                let mut config = self.config.lock().unwrap();
-                if *name == config.active_profile {
-                    return Ok(PipeResponse::Error {
-                        code: canvas_proto::api::error_codes::CONFLICT.into(),
-                        message: format!("{name:?} is the active profile; switch to another one first"),
-                    });
-                }
-                config.profiles.retain(|p| p.name != *name);
-                Ok(PipeResponse::Ok)
-            }
+            PipeRequest::SetHeaderMode { .. }
+            | PipeRequest::SetHeaderAvailability { .. }
+            | PipeRequest::SetProfile { .. }
+            | PipeRequest::PutProfile { .. }
+            | PipeRequest::DeleteProfile { .. } => Ok(match self.write_fans(request) {
+                Ok(()) => PipeResponse::Ok,
+                Err((code, message)) => PipeResponse::Error { code: code.into(), message },
+            }),
             PipeRequest::PutFanConfig { config } => {
                 *self.config.lock().unwrap() = config.clone();
                 Ok(PipeResponse::Ok)
@@ -870,7 +893,7 @@ mod tests {
     async fn the_fake_status_shows_every_fan_write() {
         use crate::pipe_client::PipeLink;
         let link = FakePipeLink::default();
-        assert_eq!(link.status().headers, fake_fans_status().headers, "nothing written: the plain fakes");
+        assert_eq!(link.fans_shown().headers, fake_fans_status().headers, "nothing written: the plain fakes");
         let send = |request: PipeRequest| {
             let link = &link;
             async move { link.exchange(&request).await.unwrap() }
@@ -878,20 +901,33 @@ mod tests {
         let fixed = FanMode::Fixed { percent: 60 };
         send(PipeRequest::SetHeaderMode { header: "sys_fan1".into(), mode: fixed.clone() }).await;
         send(PipeRequest::SetHeaderAvailability { header: "cpu_fan".into(), available: Some(false) }).await;
-        let night = canvas_proto::fans::FanProfile { name: "Night".into(), rev: 4, headers: Default::default() };
+        let night = FanProfile { name: "Night".into(), rev: 4, headers: Default::default() };
         send(PipeRequest::PutProfile { profile: night }).await;
-        let status = link.status();
+        let status = link.fans_shown();
         assert_eq!((&status.headers[1].mode, status.headers[1].pwm_percent), (&fixed, Some(60)));
         assert_eq!((status.headers[0].available, status.headers[0].override_available), (false, Some(false)));
-        assert_eq!((status.profiles.last().unwrap().as_str(), status.profile_revs["Night"]), ("Night", 4));
+        assert_eq!((status.profiles.last().unwrap().as_str(), status.profile_revs["Night"]), ("Night", 1), "the service sets the rev");
+        assert_eq!(status.profile_revs["Default"], 1, "a header write is a change to the active profile");
 
         send(PipeRequest::SetProfile { name: "Night".into() }).await;
-        assert_eq!(link.status().active_profile, "Night");
+        assert_eq!(link.fans_shown().active_profile, "Night");
         let refused = send(PipeRequest::DeleteProfile { name: "Night".into() }).await;
         assert!(matches!(refused, PipeResponse::Error { .. }), "the active profile stays: {refused:?}");
         send(PipeRequest::SetProfile { name: "Default".into() }).await;
         assert_eq!(send(PipeRequest::DeleteProfile { name: "Night".into() }).await, PipeResponse::Ok);
-        assert!(!link.status().profiles.contains(&"Night".to_string()));
+        assert!(!link.fans_shown().profiles.contains(&"Night".to_string()));
+
+        let before = link.fans_shown();
+        for unknown in [
+            PipeRequest::SetHeaderMode { header: "nope".into(), mode: FanMode::Bios },
+            PipeRequest::SetHeaderAvailability { header: "nope".into(), available: Some(true) },
+            PipeRequest::SetProfile { name: "Nope".into() },
+            PipeRequest::DeleteProfile { name: "Nope".into() },
+        ] {
+            let answer = send(unknown.clone()).await;
+            assert!(matches!(answer, PipeResponse::Error { .. }), "{unknown:?}: {answer:?}");
+        }
+        assert_eq!(link.fans_shown(), before, "a refused write changes nothing");
     }
 
     #[test]

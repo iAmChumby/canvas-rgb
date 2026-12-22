@@ -65,8 +65,8 @@ its stick and trigger ranges.
 - A local API on `127.0.0.1:9430`. Every route except status and the live preview needs the API
   token.
 - The `canvas-rgb` CLI has a command for every operation of that API: lights, scenes, effects,
-  stacks, patterns, fans, displays, peripherals, audio, settings and the live previews. Add
-  `--json` and a script can read the answers. The
+  stacks, patterns, fans, displays, peripherals, audio, settings and the live previews. With
+  `--json`, almost every command answers in JSON for a script to read. The
   [CLI reference](site/content/docs/cli.md) lists them all.
 - New devices are adapters, a Rust module behind the `DeviceAdapter` trait in
   `crates/canvas-proto/src/traits.rs`. [docs/adapters.md](docs/adapters.md) walks through one.
