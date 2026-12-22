@@ -927,3 +927,22 @@ fn a_run_pattern_save_and_delete_record_copy_and_forget_it() {
     );
     assert!(api.writes().is_empty());
 }
+
+#[test]
+fn a_failed_stack_or_pattern_write_has_the_run_failure_document() {
+    use clap::Parser as _;
+    let error = CliError::Other("boom".into());
+    for (words, run) in [
+        (vec!["stacks", "save", "Night", "--from", "f.json"], serde_json::Value::Null),
+        (vec!["stacks", "delete", "Night", "--run", "r1"], serde_json::json!("r1")),
+        (vec!["patterns", "save", "Wave", "--from", "f.json", "--run", "r1"], serde_json::json!("r1")),
+        (vec!["patterns", "delete", "Wave", "--run", "r1"], serde_json::json!("r1")),
+    ] {
+        let cli = Cli::parse_from(std::iter::once("canvas-rgb").chain(words.iter().copied()));
+        assert_eq!(
+            failure_document(&cli.command, &error),
+            Some(serde_json::json!({ "saved": false, "run": run, "error": "boom" })),
+            "{words:?}"
+        );
+    }
+}

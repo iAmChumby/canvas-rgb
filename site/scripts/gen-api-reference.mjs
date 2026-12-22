@@ -100,6 +100,7 @@ const DESCRIPTIONS = {
   "FAN_HOT:PUT": "Sets the temperatures at which fans are driven at full duty.",
   "FAN_PROFILE:GET": "Returns the name of the active fan profile.",
   "FAN_PROFILE:PATCH": "Changes the active fan profile.",
+  "FAN_PROFILES:GET": "Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.",
   "FAN_PROFILES:PUT": "Creates or replaces a named fan profile. A name in the body that differs from the path, or a value below the configured fan floor, answers 422.",
   "FAN_PROFILES:DELETE": "Deletes a named fan profile.",
   "DISPLAYS:GET": "Lists the numeric displays with their settings and current values.",
@@ -636,7 +637,7 @@ const PATH_PARAM_INFO = {
   "GROUP_MOVE.group": { type: "string", meaning: "The id of a group in the scene named by the `id` path parameter. Any scene, active or not." },
   "GROUP_PROPS.group": { type: "string", meaning: "The id of a group in the scene named by the `id` path parameter. Any scene, active or not." },
   "STACK.id": { type: "string", meaning: "The id of the stack the route names." },
-  "FAN_PROFILES.name": { type: "string", meaning: "The name of the fan profile to change." },
+  "FAN_PROFILES.name": { type: "string", meaning: "The name of the fan profile." },
   "FAULT_DISMISS.key": { type: "string", meaning: "The dismissal key of the note to hide, read from the status response." },
 };
 

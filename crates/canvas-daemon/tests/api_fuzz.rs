@@ -413,6 +413,7 @@ const TABLE: &[Route] = &[
     r("FAN_HEADER_AVAILABILITY", "PUT", routes::FAN_HEADER_AVAILABILITY, BodyKind::JsonValue, IdKind::Validation),
     r("FAN_PROFILE", "GET", routes::FAN_PROFILE, BodyKind::None, IdKind::None),
     r("FAN_PROFILE", "PATCH", routes::FAN_PROFILE, BodyKind::JsonProfileName, IdKind::None),
+    r("FAN_PROFILES", "GET", routes::FAN_PROFILES, BodyKind::None, IdKind::FanProfile),
     r("FAN_PROFILES", "PUT", routes::FAN_PROFILES, BodyKind::JsonStrict, IdKind::BodyRefused),
     r("FAN_PROFILES", "DELETE", routes::FAN_PROFILES, BodyKind::None, IdKind::FanProfile),
     r("SETTINGS", "GET", routes::SETTINGS, BodyKind::None, IdKind::None),

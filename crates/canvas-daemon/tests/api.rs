@@ -1170,7 +1170,8 @@ async fn issue130_put_fans_hot_valid_sends_put_fan_config_with_the_values() {
     assert_eq!(cpu.get("user_set").and_then(|v| v.as_bool()), Some(true));
 
     let sent = sent.lock().unwrap();
-    assert_eq!(sent.len(), 2, "the base the service holds, then the whole config: {sent:?}");
+    assert_eq!(sent.len(), 3, "the base the service holds, the whole config, then the status again: {sent:?}");
+    assert!(matches!(&sent[2], canvas_proto::pipe::PipeRequest::FanStatus), "{sent:?}");
     assert!(
         matches!(&sent[0], canvas_proto::pipe::PipeRequest::GetFanConfig),
         "the push starts from the config the service holds, not from a file the daemon read: {sent:?}"
@@ -4927,8 +4928,11 @@ async fn issue295_a_hot_limit_put_starts_from_the_config_the_service_holds() {
         "the push starts from the config the service holds: {sent:?}"
     );
     assert!(
-        matches!(sent.last(), Some(canvas_proto::pipe::PipeRequest::PutFanConfig { .. })),
-        "and pushes the whole config after it: {sent:?}"
+        matches!(
+            sent.as_slice(),
+            [.., canvas_proto::pipe::PipeRequest::PutFanConfig { .. }, canvas_proto::pipe::PipeRequest::FanStatus]
+        ),
+        "pushes the whole config after it, then reads the status again: {sent:?}"
     );
 }
 

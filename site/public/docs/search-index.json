@@ -231,7 +231,7 @@
     "title": "Fan profiles",
     "hint": "Fans",
     "href": "/docs/api/fans-profiles-name",
-    "keywords": "fan profiles fans creates or replaces a named fan profile. a name in the body that differs from the path, or a value below the configured fan floor, answers 422. /docs/api/fans-profiles-name"
+    "keywords": "fan profiles fans returns one saved fan profile with its `rev`, as the fan service holds it. an unknown name answers 404. /docs/api/fans-profiles-name"
   },
   {
     "title": "Chains",
@@ -813,7 +813,43 @@
     "title": "Switch fan profile",
     "hint": "fans",
     "href": "/docs/cli/fans-profile",
-    "keywords": "switch fan profile fans switches to a fan profile. /docs/cli/fans-profile"
+    "keywords": "switch fan profile fans with a name, switches to that fan profile. with no name, prints the profile in force. /docs/cli/fans-profile"
+  },
+  {
+    "title": "Set a fan header",
+    "hint": "fans",
+    "href": "/docs/cli/fans-set",
+    "keywords": "set a fan header fans sets one header's mode. give exactly one of `--bios`, `--fixed` or `--curve`. the curve's source is `cpu`, `gpu` or `board:<name>`, with the name `fans status` shows, and `--point` repeats once per point, 2 to 8 points in rising temperature. the change is saved in the active profile, and the command prints that profile's name. the daemon and the service hold the floors and refuse a speed or a curve outside them. /docs/cli/fans-set"
+  },
+  {
+    "title": "Show a fan profile",
+    "hint": "fans",
+    "href": "/docs/cli/fans-profile-show",
+    "keywords": "show a fan profile fans shows one saved fan profile: every header it sets, with a curve's points written out. headers it does not list stay on bios. with `--json` the answer can be edited and given back to `profile-save --from`. /docs/cli/fans-profile-show"
+  },
+  {
+    "title": "Save a fan profile",
+    "hint": "fans",
+    "href": "/docs/cli/fans-profile-save",
+    "keywords": "save a fan profile fans creates or replaces a fan profile. `--from` reads a json file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. to save it under a new name, change `name` and remove `rev`. with no `--from`, the profile is a copy of the current one. `--run` records a profile that did not exist before, so that run can delete it. /docs/cli/fans-profile-save"
+  },
+  {
+    "title": "Delete a fan profile",
+    "hint": "fans",
+    "href": "/docs/cli/fans-profile-delete",
+    "keywords": "delete a fan profile fans deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing. the daemon refuses to delete the active profile or the last one. /docs/cli/fans-profile-delete"
+  },
+  {
+    "title": "Set temperature limits",
+    "hint": "fans",
+    "href": "/docs/cli/fans-hot",
+    "keywords": "set temperature limits fans sets the temperatures not to exceed, in degrees c; `auto` returns one to its automatic value. a limit you do not name stays as it is. /docs/cli/fans-hot"
+  },
+  {
+    "title": "Set header availability",
+    "hint": "fans",
+    "href": "/docs/cli/fans-availability",
+    "keywords": "set header availability fans says whether a header is on your board. `hidden` is \"not on my board\", `shown` is \"show anyway\" and `auto` leaves it to the board's own list. /docs/cli/fans-availability"
   },
   {
     "title": "List displays",

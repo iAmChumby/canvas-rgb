@@ -1,10 +1,29 @@
 # Fan profiles
 
-Method and path: PUT / DELETE /api/v1/fans/profiles/{name}.
+Method and path: GET / PUT / DELETE /api/v1/fans/profiles/{name}.
 
 Area: Fans.
 
 ## Request
+
+**GET /api/v1/fans/profiles/{name}**
+
+Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X GET -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/fans/profiles/<name>"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/fans/profiles/<name>", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
 
 **PUT /api/v1/fans/profiles/{name}**
 
@@ -48,6 +67,20 @@ const data = await response.json();
 
 ## Types
 
+**GET**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `FanProfile`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
+| `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
+
 **PUT**
 
 **Request body**: `FanProfile`.
@@ -87,7 +120,7 @@ The fields the daemon sends: the profile that was deleted.
 
 | Path | Type | What it holds |
 | --- | --- | --- |
-| `name` | `string` | The name of the fan profile to change. |
+| `name` | `string` | The name of the fan profile. |
 
 ## Route index
 
@@ -99,10 +132,17 @@ The fields the daemon sends: the profile that was deleted.
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
 ## Example
+
+**GET**
+
+Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.
+
+This route takes no request body.
 
 **PUT**
 

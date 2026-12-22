@@ -10,7 +10,7 @@ use canvas_proto::api::{FanProfileName, PutFanHot};
 use canvas_proto::config::FansFile;
 use canvas_proto::fans::{
     hot_limit_status, validate_hot_limits, validate_mode, validate_profile, FanMode, FanProfile, FansStatus,
-    HotKind,
+    HotKind, HotLimitStatus,
 };
 use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
@@ -78,6 +78,12 @@ pub async fn patch_header(
         // Issue #225: the service's refusal is the answer (a pipe `Error` maps through
         // `service_failure`); only an `Ok` means the mode changed.
         expect_ok(response)?;
+        refresh_fan_status(&app, |status| {
+            if let Some(h) = status.headers.iter_mut().find(|h| h.id == header) {
+                h.mode = mode.clone();
+            }
+        })
+        .await;
     }
 
     tracing::info!(header = %header, mode = ?mode, "the fan header mode changed");
@@ -210,10 +216,25 @@ pub async fn patch_profile(
         fans.active_profile = request.name.clone();
         crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
     }
+    refresh_fan_status(&app, |status| status.active_profile = request.name.clone()).await;
     drop(guard);
 
     tracing::info!(profile = %request.name, "the fan profile changed");
     Ok(Json(request))
+}
+
+/// `GET /api/v1/fans/profiles/{name}`.
+///
+/// The saved profile, with its `rev`, from the service's own config. 404 when there is no such
+/// profile and 503 when the service's config cannot be read.
+pub async fn get_saved_profile(State(app): State<Arc<App>>, Path(name): Path<String>) -> ApiResult<Json<FanProfile>> {
+    base_fans_config(&app)
+        .await?
+        .profiles
+        .into_iter()
+        .find(|p| p.name == name)
+        .map(Json)
+        .ok_or_else(|| ApiFailure::not_found(format!("no fan profile named {name:?}")))
 }
 
 /// `DELETE /api/v1/fans/profiles/{name}`.
@@ -240,6 +261,11 @@ pub async fn delete_profile(
             fans.profiles.retain(|p| p.name != name);
             crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
         }
+        refresh_fan_status(&app, |status| {
+            status.profiles.retain(|p| p != &name);
+            status.profile_revs.remove(&name);
+        })
+        .await;
     }
 
     tracing::info!(profile = %name, "the fan profile was deleted");
@@ -420,6 +446,13 @@ pub async fn put_profile(
     expect_ok(response)?;
     crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
     *guard = Some(next);
+    refresh_fan_status(&app, |status| {
+        if !status.profiles.contains(&profile.name) {
+            status.profiles.push(profile.name.clone());
+        }
+        status.profile_revs.insert(profile.name.clone(), profile.rev);
+    })
+    .await;
 
     tracing::info!(profile = %profile.name, "the fan profile was saved");
     Ok(Json(profile))
@@ -452,7 +485,7 @@ pub async fn put_fan_hot(
     // so two PUTs cannot lose each other's change. Send first: the daemon's copy is
     // saved only after the service said Ok; a refusal (a pipe `Error`, like
     // `delete_profile` maps) saves nothing.
-    {
+    let refreshed = {
         let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
         let mut guard = app.fans_last.write().await;
         // The base is the config the service holds (`GetFanConfig`), and its `floor_percent` is the
@@ -463,29 +496,46 @@ pub async fn put_fan_hot(
         expect_ok(response)?;
         crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
         *guard = Some(next.clone());
-    }
+        refresh_fan_status(&app, |status| status.hot = hot_rows(&limits, rated_cpu, rated_gpu)).await
+    };
 
     tracing::info!(?limits, "the fan hot limits changed");
 
-    // Answer the new status: the last one the service reported, with its hot rows
-    // recomputed for the limits just saved. With no status cached, ask the service.
-    let mut new_status = match status {
+    // Answer the status just read, or the last one the service reported, with its hot rows
+    // recomputed for the limits just saved.
+    let mut new_status = match refreshed.or(status) {
         Some(status) => status,
-        None => match crate::pipe_client::send(&app, &canvas_proto::pipe::PipeRequest::FanStatus).await {
-            Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) => status,
-            _ => return Err(ApiFailure::service_unavailable("the fan service is not reachable")),
-        },
+        None => return Err(ApiFailure::service_unavailable("the fan service is not reachable")),
     };
-    new_status.hot = [HotKind::Cpu, HotKind::Gpu, HotKind::Board]
-        .iter()
-        .map(|kind| {
-            let rated = match kind {
-                HotKind::Cpu => rated_cpu,
-                HotKind::Gpu => rated_gpu,
-                HotKind::Board => None,
-            };
-            hot_limit_status(*kind, &limits, rated)
-        })
-        .collect();
+    new_status.hot = hot_rows(&limits, rated_cpu, rated_gpu);
     Ok(Json(new_status))
+}
+
+/// The hot rows of a status for `limits`.
+fn hot_rows(limits: &PutFanHot, rated_cpu: Option<f32>, rated_gpu: Option<f32>) -> Vec<HotLimitStatus> {
+    [(HotKind::Cpu, rated_cpu), (HotKind::Gpu, rated_gpu), (HotKind::Board, None)]
+        .into_iter()
+        .map(|(kind, rated)| hot_limit_status(kind, limits, rated))
+        .collect()
+}
+
+/// Call after the service accepted a fan write, while still holding the `fans_last` lock: asks
+/// for the fan status again and caches it, so the next read shows the write and does not wait
+/// for the one-second poll. Returns the cached status. When the service does not answer, `patch`
+/// puts what the write changed into the cached copy; the write stands either way.
+async fn refresh_fan_status(app: &Arc<App>, patch: impl FnOnce(&mut FansStatus)) -> Option<FansStatus> {
+    match send_under_fans_lock(app, &canvas_proto::pipe::PipeRequest::FanStatus).await {
+        Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) => {
+            *app.fans.write().await = Some(status.clone());
+            Some(status)
+        }
+        _ => {
+            tracing::warn!("the fan status could not be read after a write; the cached status is patched");
+            let mut cached = app.fans.write().await;
+            if let Some(status) = cached.as_mut() {
+                patch(status);
+            }
+            cached.clone()
+        }
+    }
 }

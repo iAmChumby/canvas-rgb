@@ -3,10 +3,10 @@
 ## Syntax
 
 ```sh
-canvas-rgb fans profile <name>
+canvas-rgb fans profile [<name>]
 ```
 
-Switches to a fan profile.
+With a name, switches to that fan profile. With no name, prints the profile in force.
 
 ## Flags
 

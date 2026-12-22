@@ -1390,14 +1390,14 @@ fn an_answer_with_no_headers_says_so() {
 /// A scratch `CANVAS_RGB_HOME` for one test, removed when the test ends. The variable is
 /// process-wide, so the tests that read a record take one at a time, and the value it had
 /// before is put back.
-struct TempHome {
+pub(super) struct TempHome {
     dir: PathBuf,
     previous: Option<std::ffi::OsString>,
     _one_at_a_time: std::sync::MutexGuard<'static, ()>,
 }
 
 impl TempHome {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         let one_at_a_time = super::HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("canvas-rgb-runs-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1407,12 +1407,12 @@ impl TempHome {
         Self { dir, previous, _one_at_a_time: one_at_a_time }
     }
 
-    fn path(&self) -> &std::path::Path {
+    pub(super) fn path(&self) -> &std::path::Path {
         &self.dir
     }
 
     /// Writes a file under the home (making its folder) and answers its path.
-    fn write(&self, name: &str, text: &str) -> String {
+    pub(super) fn write(&self, name: &str, text: &str) -> String {
         let path = self.dir.join(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("the folder is made");
@@ -1422,7 +1422,7 @@ impl TempHome {
     }
 
     /// Every file under the home, so a dry run can be shown to have written nothing.
-    fn files(&self) -> Vec<PathBuf> {
+    pub(super) fn files(&self) -> Vec<PathBuf> {
         fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
             let Ok(entries) = std::fs::read_dir(dir) else { return };
             for entry in entries.flatten() {
@@ -3913,4 +3913,23 @@ fn under_json_every_failure_of_an_effects_command_is_one_document() {
     assert_eq!(refused.exit_code(), 1);
     // Commands outside this set keep their own output.
     assert_eq!(failure_document(&Command::Effects(EffectsCommand::List), &other), None);
+}
+
+/// The text of a stale save names what changed: by id, by name when it has no id (a fan profile),
+/// and as "it" when it has neither (the settings).
+#[test]
+fn a_stale_save_says_what_is_there_now() {
+    let said = |body: serde_json::Value| api_error_text(409, "changed", &Some(body));
+    for (current, end) in [
+        (serde_json::json!({ "id": "stack:Night", "rev": 4 }), " (stack:Night is at rev 4 now)"),
+        (serde_json::json!({ "name": "Quiet", "rev": 7, "headers": {} }), " (Quiet is at rev 7 now)"),
+        (serde_json::json!({ "rev": 9, "fps": 60 }), " (it is at rev 9 now)"),
+        (serde_json::Value::Null, " (it was removed in another window)"),
+    ] {
+        let text = said(serde_json::json!({ "error": "stale", "message": "changed", "current": current }));
+        assert_eq!(text, format!("the API returned 409: changed{end}"));
+    }
+    // No `current` in the answer: nothing is known, so nothing is added.
+    let text = said(serde_json::json!({ "error": "stale", "message": "changed" }));
+    assert_eq!(text, "the API returned 409: changed");
 }

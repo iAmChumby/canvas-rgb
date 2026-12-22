@@ -12,13 +12,6 @@ const ROUTER: &str = include_str!("../api/mod.rs");
 /// The operations with no command yet, by area. A pull request that adds commands removes its own
 /// rows; the list only shrinks.
 const GAPS: &[(&str, &str)] = &[
-    // Fans
-    ("PATCH", "FAN_HEADER"),
-    ("PUT", "FAN_PROFILES"),
-    ("DELETE", "FAN_PROFILES"),
-    ("GET", "FAN_PROFILE"),
-    ("PUT", "FAN_HOT"),
-    ("PUT", "FAN_HEADER_AVAILABILITY"),
     // Live previews
     ("GET", "PREVIEW"),
     ("GET", "PREVIEW_LIGHTS"),
@@ -101,6 +94,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("PUT", "FAN_HEADER_AVAILABILITY", "fans availability"),
     ("GET", "FAN_PROFILE", "fans profile"),
     ("PATCH", "FAN_PROFILE", "fans profile"),
+    ("GET", "FAN_PROFILES", "fans profile-show"),
     ("PUT", "FAN_PROFILES", "fans profile-save"),
     ("DELETE", "FAN_PROFILES", "fans profile-delete"),
     ("GET", "SETTINGS", "settings show"),

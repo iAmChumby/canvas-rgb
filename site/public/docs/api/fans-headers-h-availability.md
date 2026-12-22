@@ -69,6 +69,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 

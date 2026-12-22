@@ -3173,6 +3173,7 @@
       "title": "Fan profiles",
       "area": "Fans",
       "methods": [
+        "GET",
         "PUT",
         "DELETE"
       ],
@@ -3180,22 +3181,26 @@
         {
           "name": "name",
           "type": "string",
-          "meaning": "The name of the fan profile to change."
+          "meaning": "The name of the fan profile."
         }
       ],
       "descriptions": {
+        "GET": "Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.",
         "PUT": "Creates or replaces a named fan profile. A name in the body that differs from the path, or a value below the configured fan floor, answers 422.",
         "DELETE": "Deletes a named fan profile."
       },
       "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/fans/profiles/<name>\"",
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"name\":\"Default\",\"headers\":{}}' \"http://127.0.0.1:9430/api/v1/fans/profiles/<name>\"",
         "DELETE": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X DELETE -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/fans/profiles/<name>\""
       },
       "requestType": {
+        "GET": "none",
         "PUT": "FanProfile",
         "DELETE": "none"
       },
       "responseType": {
+        "GET": "FanProfile",
         "PUT": "FanProfile",
         "DELETE": "JSON object"
       },
@@ -3239,6 +3244,27 @@
             }
           ]
         },
+        "GET": {
+          "label": "FanProfile",
+          "fields": [
+            {
+              "name": "name",
+              "type": "string",
+              "meaning": "The name of the fan profile."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
+              "name": "headers",
+              "type": "an object keyed by text, with FanMode values",
+              "meaning": "The mode of each fan header, by header id. Headers that are not listed stay on BIOS."
+            }
+          ]
+        },
         "PUT": {
           "label": "FanProfile",
           "fields": [
@@ -3262,6 +3288,7 @@
         }
       },
       "queryParams": {
+        "GET": [],
         "PUT": [
           {
             "name": "expected_rev",
