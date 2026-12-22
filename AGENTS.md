@@ -35,7 +35,8 @@ Every operation of the local API has a command.
   since the run saved it — content, not just `rev`, because a recreated thing can share a `rev` —
   is refused on delete and on save-over, naming the run and the thing, and an effect that a scene
   plays or a stack uses is refused too. `fans profile-save --run` over a profile the run did not
-  make is refused the same way.
+  make is refused the same way. Some refusals offer `--force`: leave the thing, tell the person, and
+  use it only when they say so.
 - These change the person's app at once, take no run id and have no undo. Run one only when the
   person asked for that change, and read the old value first so that you can put it back:
   `settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`,

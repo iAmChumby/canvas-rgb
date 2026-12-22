@@ -1861,7 +1861,7 @@ fn scenes_edit_sends_the_rev_it_read_and_updates_the_record() {
 fn a_scene_recreated_at_the_same_rev_with_other_groups_is_not_deleted() {
     let _home = TempHome::new("scene-recreated");
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let create = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let create = CreateArgs { name: "Night".into(), from: None, copy_of: None, run: Some("agent-1".into()), dry_run: false };
     scenes_create(&api, &create, false).unwrap();
 
     let mut list = run_scenes();
@@ -1893,7 +1893,7 @@ fn a_scene_recreated_at_the_same_rev_with_other_groups_is_not_deleted() {
 fn a_scene_the_person_edited_and_the_run_edited_is_not_deleted_by_the_run_again() {
     let home = TempHome::new("scene-edit-over");
     let api = RunApi::answering(run_scenes(), a_saved_scene());
-    let create = CreateArgs { name: "Night".into(), from: None, run: Some("agent-1".into()), dry_run: false };
+    let create = CreateArgs { name: "Night".into(), from: None, copy_of: None, run: Some("agent-1".into()), dry_run: false };
     scenes_create(&api, &create, false).unwrap();
 
     // The person edits Night in the app: rev 2, their own brightness.
