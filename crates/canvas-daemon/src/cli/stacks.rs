@@ -278,8 +278,18 @@ pub fn stacks_save(api: &dyn Api, args: &StackSaveArgs, json: bool) -> Result<Ou
             None => record_for_write(api, run, None)?,
         };
         if let Some(current) = &current {
-            if started.made_named("stack", &id).is_none() {
+            let Some(made) = started.made_named("stack", &id).cloned() else {
                 return Err(not_made_by(&started, run, &format!("the stack {id}")));
+            };
+            let current_stack = current.pointer("/stack").unwrap_or(current);
+            let current_rev = current_stack.get("rev").and_then(|v| v.as_u64());
+            if named_changed(&made, current_stack, current_rev) {
+                // Saving over someone else's edit needs the rev just read in the file; the
+                // entry is marked changed before the write, so the run may never delete it.
+                if stack_document_rev(&document) != current_rev || current_rev.is_none() {
+                    return Err(CliError::Other(changed_sentence(&id, run, "nothing changed")));
+                }
+                started.mark_named_changed("stack", &id);
             }
             // The copy goes first: the stack is still there if the save fails.
             crate::agent_run::save_named_copy(run, "stack", &id, current)?;
@@ -304,7 +314,8 @@ pub fn stacks_save(api: &dyn Api, args: &StackSaveArgs, json: bool) -> Result<Ou
     };
     if let Some(mut record) = record {
         let rev = answer.get("rev").and_then(|v| v.as_u64()).unwrap_or_default();
-        record.note_named("stack", &id, stack_name(&id), rev);
+        let saved_stack = answer.get("stack").filter(|v| v.is_object()).unwrap_or(&answer);
+        record.note_named("stack", &id, stack_name(&id), rev, Some(fingerprint_of(saved_stack)));
         record.finish("stack-save", &id);
         record.save().map_err(|e| {
             CliError::Other(format!(
@@ -337,15 +348,30 @@ fn stack_name(id: &str) -> &str {
 }
 
 /// Refuses a delete of a stack or a pattern someone changed since the run last saved it, as
-/// `scenes delete` does, unless `--force` was given.
+/// `scenes delete` does, unless `--force` was given. `current` is the document as the daemon
+/// answered it (a stack's own document, its `layers` statuses aside). A record with a
+/// fingerprint, or one marked changed by someone else, gets the changed sentence; an older
+/// record keeps the `rev` sentence it has always had.
 pub(super) fn refuse_if_changed(
     made: &crate::agent_run::MadeNamed,
-    now: Option<&serde_json::Value>,
+    current: &serde_json::Value,
     run: &str,
     force: bool,
 ) -> Result<(), CliError> {
-    let now = now.and_then(|v| v.as_u64()).unwrap_or_default();
-    if force || now == made.rev {
+    if force {
+        return Ok(());
+    }
+    let now = current.get("rev").and_then(|v| v.as_u64()).unwrap_or_default();
+    if made.changed_by_other || made.fingerprint.is_some() {
+        if named_changed(made, current, Some(now)) {
+            return Err(CliError::Other(format!(
+                "{}. Use --force to delete it anyway.",
+                changed_sentence(&made.id, run, "nothing deleted")
+            )));
+        }
+        return Ok(());
+    }
+    if now == made.rev {
         return Ok(());
     }
     Err(CliError::Other(format!(
@@ -373,7 +399,7 @@ pub fn stacks_delete(api: &dyn Api, args: &StackDeleteArgs, json: bool) -> Resul
     let Some(made) = record.made_named("stack", &id) else {
         return Err(not_made_by(&record, &args.run, &format!("the stack {id}")));
     };
-    refuse_if_changed(made, current.pointer("/stack/rev"), &args.run, args.force)?;
+    refuse_if_changed(made, current.pointer("/stack").unwrap_or(&current), &args.run, args.force)?;
     let mut answer = serde_json::Value::Null;
     if !args.dry_run {
         // The copy goes first: the stack is still there if the delete fails.

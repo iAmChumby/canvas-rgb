@@ -23,6 +23,8 @@ With `--json`, a command prints the API's answer unchanged, unless this paragrap
 
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace`, `effects preset delete`, `stacks save`, `stacks delete`, `patterns save`, `patterns delete`, `fans profile-save` or `fans profile-delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
+A `--run` record keeps, for every scene, effect, preset, stack, pattern and fan profile the run saved, a fingerprint of the thing as the daemon holds it after the run's last write, next to the `rev` the run already kept. A later `delete --run` or a save over that thing under the same run first reads what is there now: when its content differs from what the run saved — in its `rev` or not, because a thing deleted and recreated under the same name can sit at the same `rev` with different content — the command refuses and changes nothing, naming the run, the thing and that it changed since the run saved it. `--dry-run` refuses the same cases. A `scenes edit`, and a stack, pattern or fan profile save whose file carries the current `rev`, go ahead over a changed thing and mark it as changed by someone else. Without `--run`, nothing here changes. A run record written before fingerprints existed keeps the older checks: the `rev` where the kind had one, and the behaviour the kind had before where it did not.
+
 ## Exit codes
 
 - 0: The command succeeded.
@@ -91,7 +93,7 @@ Activates an effect. Names ignore case. Properties are `--color #ff0000` style p
 
 `canvas-rgb effects import <file> [--replace] [--run <run>]`
 
-Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
+Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
 
 `canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...`
 
@@ -103,7 +105,7 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 
 `canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`
 
-Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb effects show <effect>`
 
@@ -147,15 +149,15 @@ Lists an effect's presets, built-in and saved.
 
 `canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]`
 
-Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to.
+Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to, with a fingerprint of the preset's properties as saved, taken from the daemon's answer.
 
 `canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]`
 
-Replaces a user preset this run saved, optionally renaming it. The old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. A preset changed in another window is a conflict and is not overwritten. `--dry-run` runs the checks and saves nothing.
+Replaces a user preset this run saved, optionally renaming it. The old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. A preset changed since the run saved it is refused, and one changed in another window while the command runs is a conflict; neither is overwritten. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb effects preset delete <effect> <name> --run <run> [--dry-run]`
 
-Deletes a preset this run saved. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing.
+Deletes a preset this run saved. `--run` is the run that saved it. The delete is refused when the preset's properties have changed since the run saved them. `--dry-run` runs the checks and saves nothing.
 
 ## scenes
 
@@ -169,11 +171,11 @@ Sets a scene by name or id. Names ignore case. A name that matches nothing print
 
 `canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]`
 
-Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run. `--dry-run` runs the checks and saves nothing.
+Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run, with a fingerprint of the scene as the daemon saved it. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb scenes edit <scene> --from <file> --run <run> [--dry-run]`
 
-Replaces a scene's groups from the JSON file. `--run` is the run that made the scene. `--dry-run` runs the checks and saves nothing.
+Replaces a scene's groups from the JSON file. `--run` is the run that made the scene. An edit over a scene the person has changed since the run saved it is still saved — but the run record then marks the scene as changed by someone else, so a later `scenes delete --run` for it is refused for good, even after more saves by the run. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb scenes rename <scene> <new name> [--dry-run]`
 
@@ -200,7 +202,7 @@ The API accepts `ring` and `line` for `sequence`. `ring` joins the members end t
 
 `canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]`
 
-Deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. `--dry-run` runs the checks and saves nothing.
+Deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. Without `--force`, the delete is refused when the scene's content has changed since the run last saved it — a matching `rev` is not enough, because a scene deleted and recreated under the same name can sit at the same `rev` with different content. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb scenes order <scene>... [--dry-run]`
 
@@ -221,6 +223,8 @@ Sets one group's brightness, 0 to 100. The scene and the group are named by id o
 `canvas-rgb scenes group order <scene> <group>...`
 
 Puts a scene's groups in a new order. Name every group of the scene once, by id or name. The scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. With `--json`, the scene the daemon saved is printed unchanged.
+
+The `scenes group` commands take no `--run` and change the scene, so a scene a run made and later changed through `scenes group` no longer matches what the run saved: a later `scenes delete --run` for it is refused as changed since the run saved it. Delete the scene in the app instead, or use `scenes delete --force`, which deletes a scene even though it changed since the run made it.
 
 ## chains
 
@@ -262,11 +266,11 @@ Shows one stack and what each of its layers is doing: its id, rev, each layer's 
 
 `canvas-rgb stacks save <name> --from <file> [--run <run>]`
 
-Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first.
+Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. Saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev`; that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good.
 
 `canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`
 
-Deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. A stack that changed since the run last saved it is refused. The stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
+Deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. A stack whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a stack deleted and recreated under the same name can sit at the same `rev` with different content. The stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
 
 `canvas-rgb stacks preview start --from <file> [--group <group>]`
 
@@ -288,11 +292,11 @@ Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it
 
 `canvas-rgb patterns save <name> --from <file> [--run <run>]`
 
-Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first.
+Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev`; that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
 
 `canvas-rgb patterns delete <pattern> [--force] --run <run> [--dry-run]`
 
-Deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. A pattern that changed since the run last saved it is refused. The pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
+Deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. A pattern whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a pattern deleted and recreated under the same name can sit at the same `rev` with different content. The pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
 
 ## output
 
@@ -336,11 +340,11 @@ Shows one saved fan profile: every header it sets, with a curve's points written
 
 `canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]`
 
-Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev`. With no `--from`, the profile is a copy of the current one. `--run` records a profile that did not exist before, so that run can delete it.
+Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev`. With no `--from`, the profile is a copy of the current one. With `--run`, saving over a profile that run did not make is refused, and saving over a profile the run made but that has changed since the run saved it is refused unless the `--from` document carries the profile's current `rev`; either refusal changes nothing, and a run-made profile is copied into the run's folder before a save over it. A successful `--run` save records the profile the run saved, with a fingerprint of its content taken from the daemon's answer, so that run can delete it later.
 
 `canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`
 
-Deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing. The daemon refuses to delete the active profile or the last one.
+Deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. The delete is refused when the profile's content has changed since the run saved it. `--dry-run` runs the checks and saves nothing. The daemon refuses to delete the active profile or the last one.
 
 `canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`
 

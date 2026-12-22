@@ -27,9 +27,11 @@ this file says `canvas-rgb`.
 4. **A scene runs a limited number of HTML effects at a time.** The daemon says so in its own
    sentence (see step 6). Do not count HTML effects yourself and do not copy the number from this file: the
    daemon's sentence holds the current limit.
-5. **A delete touches only what the run made.** Every `delete` carries `--run`. The command line
-   refuses anything the run did not make, a scene that is playing, and an effect that a scene plays
-   or a stack uses (step 10).
+5. **A delete touches only what the run made, as the run left it.** Every `delete` carries `--run`.
+   The command line refuses anything the run did not make, anything whose content has changed since
+   the run saved it (even at the same `rev`), a scene that is playing, and an effect that a scene
+   plays or a stack uses (step 10). A refused change is the person's to keep: say the sentence, do
+   not use `--force`, and leave the thing.
 6. **Say TRUE, FALSE or UNKNOWN.** A check you ran and read is TRUE or FALSE. A check you did not
    run is UNKNOWN, with the command that would settle it. Never say "should work".
 7. **You are not the judge of taste.** You measure. How a scene looks on the person's lights is
@@ -82,8 +84,8 @@ these into presets": ask nothing.
 - Use effect ids from `effects list`.
 - A NEW effect: write and check it with the `canvas-rgb-effect` skill, then
   `canvas-rgb effects import my-effect.html --run <run>`. Never pass `--replace`: with
-  `--run` a replace is refused unless that same run imported the effect, and without
-  `--run` it is a plain overwrite, with no record and no copy.
+  `--run` a replace is refused unless that same run imported the effect and its source has not
+  changed since that import, and without `--run` it is a plain overwrite, with no record and no copy.
 - A stock or user HTML effect to tune: read its source into a new file, edit the copy, check it.
   ```
   canvas-rgb effects source html:ink-drop --out ink-drop-copy.html
@@ -224,7 +226,11 @@ Scenes go first because `effects delete` refuses an effect that a scene plays, a
 a stack uses as a layer or as a layer's mask, naming the scenes or the stacks (`refusals.md`).
 This skill makes no stacks, so a stack that names the run's effect is the person's: say the
 sentence and leave the effect. `effects delete` takes the effect's starting values, favourite and presets
-with it; `--keep-presets` keeps the presets. Each command refuses what the run did not make.
+with it; `--keep-presets` keeps the presets. Each command refuses what the run did not make, and
+what the run made but the person has changed since: a delete, a save over, or an effect whose
+source changed since import is refused with "changed since run {run} saved it" (`refusals.md`).
+Leave what is refused where it is; the person decides. `effects delete` also refuses an effect
+holding a preset the run did not save, or one changed since, naming those presets.
 
 One gap stays open, and the daemon does not close it: `effects delete` reads the scenes and the
 stacks, then sends the delete, and the daemon does not check again. A scene or a stack changed to
@@ -245,7 +251,9 @@ Say "use the editor" for these:
 - Build or edit a stack (layers of effects). `canvas-rgb stacks save` exists and takes a JSON file;
   this skill has no steps for it.
 - Edit, delete or reorder a scene this run did not make. (`scenes order` and `scenes group move`
-  exist and carry no run guard; this skill does not use them.)
+  exist and carry no run guard; this skill does not use them. `scenes group` has no `--run` and
+  changes the scene, so after it a `scenes delete --run` refuses the scene as changed; the person
+  deletes it in the app, or decides on `scenes delete --force`.)
 - Play a preset by name inside a group (copy its props, step 3).
 - Restore a deleted scene from its copy.
 - See the lights. You measure; the person looks.

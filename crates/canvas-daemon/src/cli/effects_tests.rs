@@ -1022,7 +1022,7 @@ fn preset_replace_copies_the_old_preset_first_then_puts_with_expected_and_update
     assert_eq!(copy["preset"], ink_detail()["user_presets"][0], "the whole old preset");
 
     let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(record_at(&home)).unwrap()).unwrap();
-    assert_eq!(record["presets"], serde_json::json!([{ "effect": "html:ink", "name": "Dusk" }]));
+    assert_eq!(record["presets"], serde_json::json!([{ "effect": "html:ink", "name": "Dusk", "fingerprint": "40054b6c4b2d9d09b1fed9cf78bff11f3bc6e3e26945ceb84c9b5bc8cb91a12d" }]));
     assert!(record.get("pending").is_none(), "the pending entry is gone: {record}");
 
     // The same replace with --json: one document with the run, the names and the new preset list.
@@ -1056,7 +1056,7 @@ fn preset_replace_keeps_the_name_without_rename_and_passes_a_conflict_through() 
         serde_json::from_str(api.writes()[0].2.as_deref().unwrap()).unwrap();
     assert_eq!(body["rename_to"], serde_json::Value::Null);
     let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(record_at(&home)).unwrap()).unwrap();
-    assert_eq!(record["presets"], serde_json::json!([{ "effect": "html:ink", "name": "Night" }]));
+    assert_eq!(record["presets"], serde_json::json!([{ "effect": "html:ink", "name": "Night", "fingerprint": "40054b6c4b2d9d09b1fed9cf78bff11f3bc6e3e26945ceb84c9b5bc8cb91a12d" }]));
 
     // The daemon's 409 reaches the person as a conflict, and the pending entry is cleared.
     home.write("agent-runs/agent-1.json", &record_with_preset_night());

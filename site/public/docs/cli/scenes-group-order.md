@@ -6,7 +6,7 @@
 canvas-rgb scenes group order <scene> <group>...
 ```
 
-Puts a scene's groups in a new order. Name every group of the scene once, by id or name. The scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. With `--json`, the scene the daemon saved is printed unchanged.
+Puts a scene's groups in a new order. Name every group of the scene once, by id or name. The scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. With `--json`, the scene the daemon saved is printed unchanged. The `scenes group` commands take no `--run` and change the scene, so a scene a run made and later changed through `scenes group` no longer matches what the run saved: a later `scenes delete --run` for it is refused as changed since the run saved it. Delete the scene in the app instead, or use `scenes delete --force`, which deletes a scene even though it changed since the run made it.
 
 ## Flags
 

@@ -1701,7 +1701,7 @@ fn scenes_create_sends_the_groups_and_writes_the_run_record() {
     assert_eq!(record["before"], run_scenes(), "the list at the run's first write: {record}");
     assert_eq!(
         record["scenes"],
-        serde_json::json!([{ "id": "night", "name": "Night", "rev": 1 }]),
+        serde_json::json!([{ "id": "night", "name": "Night", "rev": 1, "fingerprint": "e170fdb2b163cc16baa776a3e181827fdf384128b642f3a6aa1d619109513688" }]),
         "{record}"
     );
     assert!(record.get("pending").is_none(), "the pending create is cleared: {record}");
@@ -1724,7 +1724,7 @@ fn a_second_create_by_the_same_run_keeps_its_first_before() {
     assert_eq!(record["prior_active"], "movie", "the record keeps the scene the run started from");
     assert_eq!(
         record["scenes"],
-        serde_json::json!([{ "id": "night", "name": "Night", "rev": 1 }]),
+        serde_json::json!([{ "id": "night", "name": "Night", "rev": 1, "fingerprint": "e170fdb2b163cc16baa776a3e181827fdf384128b642f3a6aa1d619109513688" }]),
         "the scene is noted once, at its latest rev: {record}"
     );
 }
@@ -1850,8 +1850,79 @@ fn scenes_edit_sends_the_rev_it_read_and_updates_the_record() {
     let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(record_at(&home)).unwrap()).unwrap();
     assert_eq!(
         record["scenes"],
-        serde_json::json!([{ "id": "movie", "name": "Movie", "rev": 8 }]),
+        serde_json::json!([{ "id": "movie", "name": "Movie", "rev": 8, "fingerprint": "d27c02b9294e110c030ff1ad8aa682538d7faec9ca5ca5e36304d086038d974b" }]),
         "the record follows the scene's rev: {record}"
+    );
+}
+
+/// #856 case 3, for a scene: deleted and made again at the same rev with other groups. The rev
+/// matches what the run saved, so only the content tells the run's scene from the other one.
+#[test]
+fn a_scene_recreated_at_the_same_rev_with_other_groups_is_not_deleted() {
+    let _home = TempHome::new("scene-recreated");
+    let api = RunApi::answering(run_scenes(), a_saved_scene());
+    let create = CreateArgs { name: "Night".into(), from: None, copy_of: None, run: Some("agent-1".into()), dry_run: false };
+    scenes_create(&api, &create, false).unwrap();
+
+    let mut list = run_scenes();
+    let mut recreated = a_saved_scene();
+    recreated["groups"][0]["brightness"] = serde_json::json!(40);
+    list["scenes"].as_array_mut().expect("a list").push(recreated);
+    let api = RunApi::answering(list, serde_json::json!({ "deleted": true }));
+    let delete = DeleteArgs { scene: "night".into(), run: "agent-1".into(), force: false, dry_run: false };
+    let error = scenes_delete(&api, &delete, false).unwrap_err();
+    assert!(
+        error.to_string().contains("changed since run agent-1 saved it"),
+        "recreated at the same rev, the delete is refused: {error}"
+    );
+
+    // --force keeps its present meaning: it deletes the changed scene anyway.
+    let mut list = run_scenes();
+    let mut recreated = a_saved_scene();
+    recreated["groups"][0]["brightness"] = serde_json::json!(40);
+    list["scenes"].as_array_mut().expect("a list").push(recreated);
+    let api = RunApi::answering(list, serde_json::json!({ "deleted": true }));
+    let forced = DeleteArgs { force: true, ..delete };
+    assert_eq!(text_of(scenes_delete(&api, &forced, false).unwrap()), "deleted night\n");
+}
+
+/// #856 case 4, for a scene: the person edits the run's scene, the run edits it again (an edit
+/// always works), and from then on the run must never delete it, even though the scene is
+/// exactly what the run last saved at the rev it saved it.
+#[test]
+fn a_scene_the_person_edited_and_the_run_edited_is_not_deleted_by_the_run_again() {
+    let home = TempHome::new("scene-edit-over");
+    let api = RunApi::answering(run_scenes(), a_saved_scene());
+    let create = CreateArgs { name: "Night".into(), from: None, copy_of: None, run: Some("agent-1".into()), dry_run: false };
+    scenes_create(&api, &create, false).unwrap();
+
+    // The person edits Night in the app: rev 2, their own brightness.
+    let mut list = run_scenes();
+    let mut persons = a_saved_scene();
+    persons["rev"] = serde_json::json!(2);
+    persons["groups"][0]["brightness"] = serde_json::json!(30);
+    list["scenes"].as_array_mut().expect("a list").push(persons);
+    let mut saved = a_saved_scene();
+    saved["rev"] = serde_json::json!(3);
+    let api = RunApi::answering(list, saved);
+    let groups = home.write(
+        "groups.json",
+        r#"[{"name":"Fans","members":["fake:a#z0"],"plays":{"type":"off"}}]"#,
+    );
+    let edit = EditArgs { scene: "night".into(), from: groups, run: "agent-1".into(), dry_run: false };
+    scenes_edit(&api, &edit, false).unwrap();
+
+    // The scene as the run left it, at the rev it left it: still not the run's to delete.
+    let mut list = run_scenes();
+    let mut now = a_saved_scene();
+    now["rev"] = serde_json::json!(3);
+    list["scenes"].as_array_mut().expect("a list").push(now);
+    let api = RunApi::answering(list, serde_json::json!({ "deleted": true }));
+    let delete = DeleteArgs { scene: "night".into(), run: "agent-1".into(), force: false, dry_run: false };
+    let error = scenes_delete(&api, &delete, false).unwrap_err();
+    assert!(
+        error.to_string().contains("changed since run agent-1 saved it"),
+        "the person's edit is in the scene's history, so the delete is refused at the same rev: {error}"
     );
 }
 
@@ -3585,6 +3656,179 @@ fn an_effect_answer_without_a_readable_preset_list_is_refused_and_nothing_is_del
     assert_eq!(error.to_string(), "could not read the effect's presets; nothing changed");
 }
 
+/// #856 case 5: the person edits the preset the run saved; the run's delete is refused, dry
+/// run included. Changed back to what the run saved, it deletes again.
+#[test]
+fn a_preset_the_person_edited_since_the_run_saved_it_is_not_deleted() {
+    let _home = TempHome::new("fx-pdel-changed");
+    let saved = serde_json::json!({
+        "user_presets": [{ "name": "Night", "props": { "speed": { "type": "number", "value": 7.0 } } }]
+    });
+    let api = FxApi::new(run_scenes())
+        .route("GET", &ink_route(), ink_detail())
+        .route("POST", &ink_presets_route(), saved);
+    preset_save(&api, &save_args(&["speed=7"], Some("agent-1")), false).unwrap();
+
+    let mut edited = ink_detail();
+    edited["user_presets"][0]["props"]["speed"]["value"] = serde_json::json!(3.0);
+    let api = FxApi::new(run_scenes())
+        .route("GET", &ink_route(), edited)
+        .route("DELETE", &preset_route(INK, "Night"), serde_json::json!({ "user_presets": [] }));
+    for dry_run in [false, true] {
+        let error = preset_delete(&api, &preset_delete_args("Night", "agent-1", dry_run), false).unwrap_err();
+        assert!(
+            error.to_string().contains("changed since run agent-1 saved it"),
+            "dry_run={dry_run}: {error}"
+        );
+    }
+    assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
+
+    // The person puts the values back: what is there is what the run saved, so it deletes.
+    let api = FxApi::new(run_scenes())
+        .route("GET", &ink_route(), ink_detail())
+        .route("DELETE", &preset_route(INK, "Night"), serde_json::json!({ "user_presets": [] }));
+    preset_delete(&api, &preset_delete_args("Night", "agent-1", false), false).unwrap();
+    assert_eq!(api.writes().len(), 1, "the restored preset was deleted: {:?}", api.asked());
+}
+
+/// A preset the run saved and the person has since edited is not replaced over their edit either.
+#[test]
+fn a_preset_the_person_edited_since_the_run_saved_it_is_not_replaced_by_the_run() {
+    let _home = TempHome::new("fx-prep-changed");
+    let saved = serde_json::json!({
+        "user_presets": [{ "name": "Night", "props": { "speed": { "type": "number", "value": 7.0 } } }]
+    });
+    let api = FxApi::new(run_scenes())
+        .route("GET", &ink_route(), ink_detail())
+        .route("POST", &ink_presets_route(), saved);
+    preset_save(&api, &save_args(&["speed=7"], Some("agent-1")), false).unwrap();
+
+    let mut edited = ink_detail();
+    edited["user_presets"][0]["props"]["speed"]["value"] = serde_json::json!(2.0);
+    let api = FxApi::new(run_scenes())
+        .route("GET", &ink_route(), edited)
+        .route("PUT", &preset_route(INK, "Night"), serde_json::json!({ "user_presets": [] }));
+    let args = PresetReplaceArgs {
+        effect: INK.into(),
+        name: "Night".into(),
+        rename_to: None,
+        props: vec!["speed=9".into()],
+        run: "agent-1".into(),
+        dry_run: false,
+    };
+    let error = preset_replace(&api, &args, false).unwrap_err();
+    assert!(error.to_string().contains("changed since run agent-1 saved it"), "{error}");
+    assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
+}
+
+/// #856 case 6: the person's own preset sits on the effect the run imported. Deleting the
+/// effect would take it with no copy of theirs made, so the run is refused and the preset is
+/// named; `--keep-presets` is the way through, and the preset survives.
+#[test]
+fn an_effect_with_the_persons_presets_on_it_is_not_deleted_by_the_run() {
+    let home = TempHome::new("fx-edel-personpreset");
+    let file = home.write("ink.html", "<html>ink</html>");
+    let source = serde_json::json!({ "source": "<html>ink</html>", "file_name": "ink.html" });
+    let api = FxApi::new(run_scenes())
+        .route("GET", &ink_source_route(), source.clone())
+        .route(
+            "POST",
+            canvas_proto::api::routes::EFFECTS_IMPORT,
+            serde_json::json!({ "effect": { "id": "html:ink", "name": "Ink" }, "replaced": false }),
+        );
+    effects_import(&api, &import_args(&file, false, Some("agent-1")), false).unwrap();
+
+    let mut with_persons = ink_detail();
+    with_persons["user_presets"] =
+        serde_json::json!([{ "name": "Mine", "props": { "speed": { "type": "number", "value": 1.0 } } }]);
+    let api = FxApi::new(run_scenes())
+        .route("GET", &ink_source_route(), source)
+        .route("GET", &ink_route(), with_persons)
+        .route("DELETE", &ink_route(), serde_json::json!({ "ok": true, "id": "html:ink", "presets_removed": 1 }))
+        .route(
+            "DELETE",
+            &format!("{}?keep_presets=true", ink_route()),
+            serde_json::json!({ "ok": true, "id": "html:ink", "presets_removed": 0 }),
+        );
+    for dry_run in [false, true] {
+        let error = effects_delete(&api, &effect_delete_args("agent-1", false, dry_run), false).unwrap_err();
+        assert!(error.to_string().contains("\"Mine\""), "dry_run={dry_run}: the person's preset is named: {error}");
+        assert!(error.to_string().contains("nothing deleted"), "{error}");
+    }
+    assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
+
+    let text = text_of(effects_delete(&api, &effect_delete_args("agent-1", true, false), false).unwrap());
+    assert_eq!(text, "deleted html:ink\n", "keeping the presets, the delete goes ahead");
+}
+
+/// The effect's source is not what the run imported any more: someone changed the file, so the
+/// run's delete is refused.
+#[test]
+fn an_effect_whose_source_changed_since_the_import_is_not_deleted_by_the_run() {
+    let home = TempHome::new("fx-edel-source-changed");
+    let file = home.write("ink.html", "<html>ink</html>");
+    let api = FxApi::new(run_scenes())
+        .route(
+            "GET",
+            &ink_source_route(),
+            serde_json::json!({ "source": "<html>ink</html>", "file_name": "ink.html" }),
+        )
+        .route(
+            "POST",
+            canvas_proto::api::routes::EFFECTS_IMPORT,
+            serde_json::json!({ "effect": { "id": "html:ink", "name": "Ink" }, "replaced": false }),
+        );
+    effects_import(&api, &import_args(&file, false, Some("agent-1")), false).unwrap();
+
+    let api = FxApi::new(run_scenes())
+        .route(
+            "GET",
+            &ink_source_route(),
+            serde_json::json!({ "source": "<html>person</html>", "file_name": "ink.html" }),
+        )
+        .route("GET", &ink_route(), ink_detail())
+        .route("DELETE", &ink_route(), serde_json::json!({ "ok": true, "id": "html:ink", "presets_removed": 1 }));
+    let error = effects_delete(&api, &effect_delete_args("agent-1", false, false), false).unwrap_err();
+    assert!(error.to_string().contains("changed since run agent-1 saved it"), "{error}");
+    assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
+}
+
+/// An effect whose source the daemon cannot give is not known to be the run's any more: the delete
+/// and the replace stop, and the person's preset check is never skipped.
+#[test]
+fn an_effect_whose_source_cannot_be_read_is_left_alone() {
+    let home = TempHome::new("fx-source-unread");
+    let file = home.write("ink.html", "<html>ink</html>");
+    // The import itself never reads the source back, so a lost answer cannot weaken the record.
+    let api = FxApi::new(run_scenes()).route(
+        "POST",
+        canvas_proto::api::routes::EFFECTS_IMPORT,
+        serde_json::json!({ "effect": { "id": "html:ink", "name": "Ink" }, "replaced": false }),
+    );
+    effects_import(&api, &import_args(&file, false, Some("agent-1")), false).unwrap();
+
+    for source in [None, Some(serde_json::json!({ "file_name": "ink.html" }))] {
+        let mut api = FxApi::new(run_scenes())
+            .route("GET", canvas_proto::api::routes::EFFECTS, serde_json::json!({ "effects": [{ "id": "html:ink" }] }))
+            .route("GET", &ink_route(), ink_detail())
+            .route("DELETE", &ink_route(), serde_json::json!({ "ok": true, "id": "html:ink", "presets_removed": 1 }));
+        if let Some(answer) = source {
+            api = api.route("GET", &ink_source_route(), answer);
+        }
+        assert!(effects_delete(&api, &effect_delete_args("agent-1", false, false), false).is_err());
+        assert!(effects_import(&api, &import_args(&file, true, Some("agent-1")), false).is_err());
+        assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
+    }
+}
+
+/// `rev` is left out of a document's fingerprint, and a preset's props are not a document: an
+/// effect may have a property called `rev`.
+#[test]
+fn a_presets_property_called_rev_counts_as_content() {
+    let props = |rev: f64| serde_json::json!({ "rev": { "type": "number", "value": rev } });
+    assert_ne!(preset_fingerprint(&props(2.0)), preset_fingerprint(&props(5.0)));
+}
+
 #[test]
 fn an_import_with_a_run_is_pending_while_it_is_sent_and_the_effect_is_noted() {
     let home = TempHome::new("fx-import");
@@ -3606,7 +3850,8 @@ fn an_import_with_a_run_is_pending_while_it_is_sent_and_the_effect_is_noted() {
         "the record held the import as pending when the request went out"
     );
     let record = record_json(&home);
-    assert_eq!(record["effects"], serde_json::json!([{ "id": "html:ink" }]), "{record}");
+    let sent = crate::agent_run::fingerprint_text("<html>ink</html>");
+    assert_eq!(record["effects"], serde_json::json!([{ "id": "html:ink", "fingerprint": sent }]), "{record}");
     assert!(record.get("pending").is_none(), "{record}");
     assert_eq!(record["before"], run_scenes());
     assert!(seen.lock().unwrap().files.is_empty(), "a plain import copies nothing");
@@ -3712,7 +3957,8 @@ fn a_replace_of_a_name_the_library_does_not_have_is_a_plain_create() {
     effects_import(&api, &import_args(&file, true, Some("agent-1")), false).unwrap();
     assert_eq!(api.writes().len(), 1, "{:?}", api.asked());
     assert!(!run_folder(&home, "effects").exists(), "nothing existed, so nothing was copied");
-    assert_eq!(record_json(&home)["effects"], serde_json::json!([{ "id": "html:fresh" }]));
+    let sent = crate::agent_run::fingerprint_text("<html>fresh</html>");
+    assert_eq!(record_json(&home)["effects"], serde_json::json!([{ "id": "html:fresh", "fingerprint": sent }]));
 }
 
 #[test]

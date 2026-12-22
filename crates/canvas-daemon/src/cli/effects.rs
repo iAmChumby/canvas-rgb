@@ -386,6 +386,25 @@ pub(super) fn user_presets_of<'a>(detail: &'a serde_json::Value, after: &str) ->
         .ok_or_else(|| CliError::Other(format!("could not read the effect's presets; {after}")))
 }
 
+/// The effect's source as it is now, to compare with what the run imported. An effect whose
+/// source cannot be read is left alone: `tail` says what did not happen.
+fn source_to_compare(api: &dyn Api, id: &str, tail: &str) -> Result<String, CliError> {
+    let answer = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT_SOURCE, id), None)?;
+    let source = answer.get("source").and_then(|v| v.as_str()).map(str::to_string);
+    source.ok_or_else(|| CliError::Other(format!("could not read the source of {id}; {tail}")))
+}
+
+/// The fingerprint of the preset `name`'s props in a `user_presets` answer, when the answer
+/// carries that preset with props: what a save or a replace actually saved, never what was sent.
+pub(super) fn preset_fingerprint_from(answer: &serde_json::Value, name: &str) -> Option<String> {
+    answer
+        .get("user_presets")
+        .and_then(|v| v.as_array())
+        .and_then(|list| list.iter().find(|p| str_of(p, "name").eq_ignore_ascii_case(name)))
+        .and_then(|preset| preset.get("props"))
+        .map(preset_fingerprint)
+}
+
 /// The whole of an effect, copied into the run's folder before it is deleted or written over: its
 /// id, file name and source, and with `presets` also its user presets (a delete takes them too).
 /// The effect's source is read from the daemon; an answer with no source, or with no readable list
@@ -443,13 +462,20 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
                 .and_then(|v| v.as_array())
                 .is_some_and(|list| list.iter().any(|e| str_of(e, "id").eq_ignore_ascii_case(&id)));
             if exists {
-                let made = existing.as_ref().and_then(|r| r.made_effect(&id)).map(|m| m.id.clone());
-                let Some(made) = made else {
+                let made_entry = existing.as_ref().and_then(|r| r.made_effect(&id)).cloned();
+                let Some(made_entry) = made_entry else {
                     return Err(match &existing {
                         Some(record) => not_made_by(record, run, &id),
                         None => CliError::Other(format!("{id} was not made by run {run}; nothing changed")),
                     });
                 };
+                let made = made_entry.id.clone();
+                if made_entry.fingerprint.is_some() || made_entry.changed_by_other {
+                    let source = source_to_compare(api, &made, "nothing changed")?;
+                    if effect_source_changed(&made_entry, &source) {
+                        return Err(CliError::Other(changed_sentence(&made, run, "nothing changed")));
+                    }
+                }
                 // The copy goes first: a failed copy sends nothing.
                 copy_effect(api, run, &made, false)?;
             }
@@ -479,7 +505,9 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
                 "the daemon's answer named no effect, so {file_name} is not in the run record; check canvas-rgb effects list"
             )));
         };
-        record.note_effect(id);
+        // The fingerprint is over the text sent: the daemon writes it to the file as it is, and
+        // reading it back could miss an answer, or read what someone else wrote in between.
+        record.note_effect(id, Some(crate::agent_run::fingerprint_text(&html)));
         record.finish("import", &file_name);
         record.save().map_err(|e| {
             CliError::Other(format!("the effect {id} was imported, but its run record could not be written: {e}"))
@@ -1063,9 +1091,10 @@ pub fn effects_source(api: &dyn Api, args: &SourceArgs, json: bool) -> Result<Ou
 /// daemon-side refusal is the follow-up.
 pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Result<Output, CliError> {
     let mut record = crate::agent_run::load(&args.run)?;
-    let Some(made) = record.made_effect(&args.effect).map(|m| m.id.clone()) else {
+    let Some(made_entry) = record.made_effect(&args.effect).cloned() else {
         return Err(not_made_by(&record, &args.run, &args.effect));
     };
+    let made = made_entry.id.clone();
     let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
     let players: Vec<String> = scenes_of(&list)
         .iter()
@@ -1086,6 +1115,48 @@ pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Res
             if stackers.len() == 1 { "the stack" } else { "the stacks" },
             stackers.join(", ")
         )));
+    }
+    // #856: an effect the run imported may still not be the run's to delete. Its source is
+    // compared with what the run imported, and its user presets with what the run saved:
+    // a preset someone else saved, or changed since, is named and the delete refused unless
+    // `--keep-presets` leaves it behind. An older record, with no fingerprints to compare,
+    // checks neither, as before.
+    // A source that cannot be read stops the delete: nothing says it is still the run's.
+    let checked = made_entry.fingerprint.is_some()
+        || made_entry.changed_by_other
+        || record.presets.iter().any(|p| {
+            p.effect.eq_ignore_ascii_case(&made) && (p.fingerprint.is_some() || p.changed_by_other)
+        });
+    if checked {
+        let source = source_to_compare(api, &made, "nothing deleted")?;
+        if effect_source_changed(&made_entry, &source) {
+            return Err(CliError::Other(changed_sentence(&made, &args.run, "nothing deleted")));
+        }
+        if !args.keep_presets {
+            let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &made), None)?;
+            let held: Vec<String> = user_presets_of(&detail, "nothing deleted")?
+                .iter()
+                .filter(|preset| {
+                    let preset_name = str_of(preset, "name");
+                    match record.made_preset(&made, preset_name) {
+                        None => true,
+                        Some(made_preset) => {
+                            let props = preset.get("props").cloned().unwrap_or(serde_json::Value::Null);
+                            preset_changed(made_preset, &props)
+                        }
+                    }
+                })
+                .map(|preset| format!("\"{}\"", str_of(preset, "name")))
+                .collect();
+            if !held.is_empty() {
+                return Err(CliError::Other(format!(
+                    "{made} has the user presets {} that are not what run {} saved; nothing deleted. \
+                     Use --keep-presets to delete the effect and keep them.",
+                    held.join(", "),
+                    args.run
+                )));
+            }
+        }
     }
     if args.dry_run {
         return Ok(effect_deleted_output(&args.run, &made, None, true, json));
@@ -1165,8 +1236,16 @@ pub fn preset_replace(api: &dyn Api, args: &PresetReplaceArgs, json: bool) -> Re
         )));
     };
     let name = str_of(&found, "name").to_string();
-    if record.made_preset(&effect, &name).is_none() {
+    let Some(made_preset) = record.made_preset(&effect, &name).cloned() else {
         return Err(not_made_by(&record, &args.run, &format!("the preset \"{name}\" of {effect}")));
+    };
+    let found_props = found.get("props").cloned().unwrap_or(serde_json::Value::Null);
+    if preset_changed(&made_preset, &found_props) {
+        return Err(CliError::Other(changed_sentence(
+            &format!("the preset \"{name}\" of {effect}"),
+            &args.run,
+            "nothing changed",
+        )));
     }
     let properties = detail
         .get("schema")
@@ -1221,9 +1300,14 @@ pub fn preset_replace(api: &dyn Api, args: &PresetReplaceArgs, json: bool) -> Re
             .unwrap_or_else(|| to.clone()),
         None => name.clone(),
     };
+    let fingerprint = preset_fingerprint_from(&answer, &new_name);
     if new_name != name {
         record.forget_preset(&effect, &name);
-        record.note_preset(&effect, &new_name);
+        record.note_preset(&effect, &new_name, fingerprint);
+    } else if fingerprint.is_some() {
+        // The fingerprint follows every successful replace, or a later delete would compare
+        // against the props this replace just overwrote.
+        record.note_preset(&effect, &new_name, fingerprint);
     }
     record.finish("preset-replace", &what);
     record.save().map_err(|e| {
@@ -1377,7 +1461,8 @@ pub fn preset_save(api: &dyn Api, args: &PresetSaveArgs, json: bool) -> Result<O
         }
     };
     if let Some(mut record) = record {
-        record.note_preset(&effect, &name);
+        let fingerprint = preset_fingerprint_from(&answer, &name);
+        record.note_preset(&effect, &name, fingerprint);
         record.finish("preset-save", &what);
         record.save().map_err(|e| {
             CliError::Other(format!(
@@ -1419,8 +1504,16 @@ pub fn preset_delete(api: &dyn Api, args: &PresetDeleteArgs, json: bool) -> Resu
         )));
     };
     let name = str_of(&found, "name").to_string();
-    if record.made_preset(&effect, &name).is_none() {
+    let Some(made_preset) = record.made_preset(&effect, &name).cloned() else {
         return Err(not_made_by(&record, &args.run, &format!("the preset \"{name}\" of {effect}")));
+    };
+    let found_props = found.get("props").cloned().unwrap_or(serde_json::Value::Null);
+    if preset_changed(&made_preset, &found_props) {
+        return Err(CliError::Other(changed_sentence(
+            &format!("the preset \"{name}\" of {effect}"),
+            &args.run,
+            "nothing deleted",
+        )));
     }
     if !args.dry_run {
         let what = format!("{effect}/{name}");

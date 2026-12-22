@@ -511,8 +511,38 @@ pub fn fans_profile_save(api: &dyn Api, args: &FanProfileSaveArgs, json: bool) -
     }
 
     let mut record = None;
-    if let (Some(run), None) = (&args.run, &saved) {
-        let mut started = record_for_write(api, run, existing.clone())?;
+    if let Some(run) = &args.run {
+        let mut started = if let Some(current_profile) = &saved {
+            // A profile that is already there is the person's, unless this run made it.
+            let Some(existing_record) = existing.clone() else {
+                return Err(CliError::Other(format!(
+                    "the fan profile {name} was not made by run {run}; nothing changed"
+                )));
+            };
+            if !existing_record.made_fan_profile(name) {
+                return Err(not_made_by(&existing_record, run, &format!("the fan profile {name}")));
+            }
+            let mut started = existing_record;
+            if let Some(detail) = started.made_fan_profile_detail(name).cloned() {
+                if fan_profile_changed(&detail, current_profile) {
+                    // Saving over someone else's edit needs the rev just read in the file;
+                    // the detail is marked changed before the write goes out.
+                    if rev_of(&document) != rev_of(current_profile) || rev_of(current_profile).is_none() {
+                        return Err(CliError::Other(changed_sentence(
+                            &format!("the fan profile {name}"),
+                            run,
+                            "nothing changed",
+                        )));
+                    }
+                    started.mark_fan_profile_changed(name);
+                }
+            }
+            // The copy goes first: the profile is still there if the save fails.
+            crate::agent_run::save_fan_profile_copy(run, name, current_profile)?;
+            started
+        } else {
+            record_for_write(api, run, existing.clone())?
+        };
         begin_write(&mut started, "profile-save", name)?;
         record = Some(started);
     }
@@ -525,9 +555,10 @@ pub fn fans_profile_save(api: &dyn Api, args: &FanProfileSaveArgs, json: bool) -
             return Err(e);
         }
     };
-    let owned = record.is_some() || existing.is_some_and(|r| r.made_fan_profile(name));
+    let owned = record.is_some();
     if let Some(mut record) = record {
-        record.note_fan_profile(name);
+        let rev = answer.get("rev").and_then(|v| v.as_u64());
+        record.note_fan_profile(name, rev, Some(fingerprint_of(&answer)));
         record.finish("profile-save", name);
         record.save().map_err(|e| {
             CliError::Other(format!("the fan profile {name} was saved, but its run record could not be written: {e}"))
@@ -563,10 +594,19 @@ pub fn fans_profile_delete(api: &dyn Api, args: &FanProfileDeleteArgs, json: boo
     if !record.made_fan_profile(name) {
         return Err(not_made_by(&record, &args.run, &format!("the fan profile {name}")));
     }
+    let detail = record.made_fan_profile_detail(name).cloned();
+    let refused_changed = |current: &serde_json::Value| -> Option<CliError> {
+        detail.as_ref().filter(|detail| fan_profile_changed(detail, current)).map(|_| {
+            CliError::Other(changed_sentence(&format!("the fan profile {name}"), &args.run, "nothing deleted"))
+        })
+    };
     let mut note = "";
     if args.dry_run {
         // A profile that is not there is the daemon's own 404.
-        api.call("GET", &fan_profile_path(name), None)?;
+        let current = api.call("GET", &fan_profile_path(name), None)?;
+        if let Some(error) = refused_changed(&current) {
+            return Err(error);
+        }
         if str_of(&api.call("GET", routes::FAN_PROFILE, None)?, "name") == name {
             note = " (it is the active profile now, which the daemon refuses to delete)";
         }
@@ -574,6 +614,9 @@ pub fn fans_profile_delete(api: &dyn Api, args: &FanProfileDeleteArgs, json: boo
         // The copy goes first: the profile is still there if the delete fails. One that is
         // already gone has nothing to copy, and the delete says so.
         if let Some(profile) = read_fan_profile(api, name)? {
+            if let Some(error) = refused_changed(&profile) {
+                return Err(error);
+            }
             crate::agent_run::save_fan_profile_copy(&args.run, name, &profile)?;
         }
         begin_write(&mut record, "profile-delete", name)?;

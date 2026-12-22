@@ -6,7 +6,7 @@
 canvas-rgb effects preset delete <effect> <name> --run <run> [--dry-run]
 ```
 
-Deletes a preset this run saved. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing.
+Deletes a preset this run saved. `--run` is the run that saved it. The delete is refused when the preset's properties have changed since the run saved them. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
