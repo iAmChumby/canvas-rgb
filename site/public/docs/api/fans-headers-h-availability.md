@@ -49,8 +49,11 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `temps` | `array of JSON objects` | The temperature readings the service reports. |
 | `active_profile` | `string` | The profile in force. |
 | `profiles` | `array of strings` | The profiles the service knows. |
+| `profile_revs` | `JSON object` | Each saved profile's revision, by name, for the `expected_rev` of its next save. |
 | `floor_percent` | `number` | The lowest duty the service allows. |
 | `hot` | `array of JSON objects` | The hot line in force for each source kind. |
+| `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |

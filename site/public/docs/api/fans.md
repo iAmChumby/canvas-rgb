@@ -43,8 +43,11 @@ No field list is published for this body.
 | `temps` | `array of TempReading` | The temperature readings the fan service reports. |
 | `active_profile` | `string` | The fan profile in force. |
 | `profiles` | `array of string` | The names of the profiles the fan service knows. |
+| `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
 | `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 ## Route index
 

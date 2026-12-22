@@ -1,0 +1,127 @@
+//! The `canvas-rgb` CLI.
+//!
+//! Every command talks to the daemon's API with the token file, prints a readable table
+//! by default and JSON with `--json`, and exits non-zero with the API's error message
+//! when something fails. A refused connection prints "daemon not running".
+//!
+//! One module per area. A command is a variant of its area's enum and an arm of the area's
+//! `run_<area>`, which answers an [`Output`]; the binary prints it.
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use canvas_proto::peripheral::PeripheralAccess;
+use canvas_proto::traits::Effect;
+
+use crate::peer;
+
+mod check;
+mod client;
+mod config;
+mod devices;
+mod diag;
+mod effects;
+mod fans;
+mod lights;
+mod output;
+mod peripherals;
+mod props;
+mod runs;
+mod scenes;
+mod shared;
+mod status;
+mod update;
+#[cfg(test)]
+mod parity;
+#[cfg(test)]
+mod tests;
+
+pub use check::*;
+pub use client::*;
+pub use config::*;
+pub use devices::*;
+pub use diag::*;
+pub use effects::*;
+pub use fans::*;
+pub use lights::*;
+pub use output::*;
+pub use peripherals::*;
+pub use props::*;
+use runs::*;
+pub use scenes::*;
+pub use shared::*;
+pub use status::*;
+pub use update::*;
+
+/// The CLI's commands.
+#[derive(Debug, Parser)]
+#[command(name = "canvas-rgb", version, about = "canvas-rgb: lighting and fan control")]
+pub struct Cli {
+    /// Print the answer as JSON.
+    #[arg(long, global = true)]
+    pub json: bool,
+    /// The API's base URL. Defaults to `http://127.0.0.1:9430`.
+    #[arg(long, global = true, env = "CANVAS_RGB_API")]
+    pub api: Option<String>,
+    /// The command.
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// The command names are fixed in `canvas_proto::cli`.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Show the daemon's status.
+    Status,
+    /// List the devices OpenRGB found.
+    #[command(subcommand)]
+    Devices(DevicesCommand),
+    /// The lights: one per device zone, and one per part of a chain.
+    #[command(subcommand)]
+    Lights(LightsCommand),
+    /// The effect library.
+    #[command(subcommand)]
+    Effects(EffectsCommand),
+    /// The scenes.
+    #[command(subcommand)]
+    Scenes(ScenesCommand),
+    /// The lighting output.
+    #[command(subcommand)]
+    Output(OutputCommand),
+    /// The fans.
+    #[command(subcommand)]
+    Fans(FansCommand),
+    /// The peripherals: the mouse and the controller.
+    #[command(subcommand)]
+    Peripherals(PeripheralsCommand),
+    /// Diagnostics.
+    #[command(subcommand)]
+    Diag(DiagCommand),
+    /// The configuration.
+    #[command(subcommand)]
+    Config(ConfigCommand),
+    /// Install a signed build through the service, with no permission prompt.
+    Update(UpdateArgs),
+}
+
+/// What `--json` prints on stdout when `scenes create`, `scenes edit`, `scenes delete` or one of
+/// the effects commands of #377 (`effects import`, `check`, `source`, `delete` and `preset
+/// list|save|delete`) fails: one document, `{"saved": false, "run": <run or null>, "error":
+/// "<text>"}`, for every kind of failure. Any other command answers `None` and keeps its own
+/// output.
+pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_json::Value> {
+    let run = match command {
+        Command::Scenes(ScenesCommand::Create(args)) => args.run.as_deref(),
+        Command::Scenes(ScenesCommand::Edit(args)) => Some(args.run.as_str()),
+        Command::Scenes(ScenesCommand::Delete(args)) => Some(args.run.as_str()),
+        Command::Effects(EffectsCommand::Import(args)) => args.run.as_deref(),
+        Command::Effects(EffectsCommand::Delete(args)) => Some(args.run.as_str()),
+        Command::Effects(EffectsCommand::Check(_) | EffectsCommand::Source(_)) => None,
+        Command::Effects(EffectsCommand::Preset(PresetCommand::List(_))) => None,
+        Command::Effects(EffectsCommand::Preset(PresetCommand::Save(args))) => args.run.as_deref(),
+        Command::Effects(EffectsCommand::Preset(PresetCommand::Delete(args))) => Some(args.run.as_str()),
+        _ => return None,
+    };
+    Some(serde_json::json!({ "saved": false, "run": run, "error": error.to_string() }))
+}

@@ -907,7 +907,7 @@ test("no-daemon commands carry no API-listener exit code", () => {
   for (const [slug, handler] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"], ["diag-bundle", "diag_bundle"]]) {
     const at = bin.indexOf(`fn ${handler}(`);
     assert.notEqual(at, -1, `no handler ${handler} in bin/cli.rs`);
-    assert.doesNotMatch(bin.slice(at, bin.indexOf("\n}", at)), /\bclient\s*\(/, `${slug} builds a daemon client`);
+    assert.doesNotMatch(bin.slice(at, bin.indexOf("\n}", at)), /\b(api|LazyClient|Client)\b/, `${slug} builds a daemon client`);
     const codes = cliDoc.commands[slug].exitCodes.map((c) => c.code);
     assert.deepEqual(codes, ["0", "1"], `${slug} has the wrong exit codes: ${codes}`);
   }

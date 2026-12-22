@@ -2,7 +2,7 @@
 // No dependencies. Run `node site/scripts/gen-cli-reference.mjs` to write the file, or
 // `node site/scripts/gen-cli-reference.mjs --check` to fail if it is stale.
 //
-// A flag's meaning is its own `///` doc comment in crates/canvas-daemon/src/cli.rs, with its
+// A flag's meaning is its own `///` doc comment in crates/canvas-daemon/src/cli/, with its
 // clap default added. A flag with no doc comment must have a hand-written meaning in FLAG_MEANINGS,
 // keyed by command and flag. Nothing here scrapes a sentence from a command's description: that
 // made `--fps`, `--width`, `--height` and `--frames` share one sentence and left `--out` on
@@ -14,10 +14,19 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.resolve(here, "..");
 const repo = path.resolve(site, "..");
-const CLI_RS = path.join(repo, "crates", "canvas-daemon", "src", "cli.rs");
+const CLI_DIR = path.join(repo, "crates", "canvas-daemon", "src", "cli");
 const BIN_RS = path.join(repo, "crates", "canvas-daemon", "src", "bin", "cli.rs");
 const CLI_MD = path.join(site, "content", "docs", "cli.md");
 const OUT = path.join(site, "content", "docs", "cli-reference.json");
+
+/** The clap definitions: one module per area, read as one text. The tests define no command. */
+function readCliSource() {
+  return fs.readdirSync(CLI_DIR)
+    .filter((name) => name.endsWith(".rs") && !["tests.rs", "parity.rs"].includes(name))
+    .sort()
+    .map((name) => fs.readFileSync(path.join(CLI_DIR, name), "utf8"))
+    .join("\n");
+}
 
 /** The commands that never build a daemon client, read from bin/cli.rs's dispatch. Their errors
  * are all CliError::Other, which exits 1; they cannot reach the exit-2 transport errors. */
@@ -105,7 +114,9 @@ function matchBracket(src, start, open, close) {
 
 /** The `{ ... }` body after a declaration, or an empty string when it is not found. */
 function blockAfter(src, header) {
-  const at = src.indexOf(header);
+  // The whole name: `pub struct Cli` is not the start of `pub struct Client`.
+  let at = src.indexOf(header);
+  while (at !== -1 && /\w/.test(src[at + header.length] ?? "")) at = src.indexOf(header, at + 1);
   if (at === -1) return "";
   const brace = src.indexOf("{", at + header.length);
   if (brace === -1) return "";
@@ -245,7 +256,7 @@ function flagValues() {
 
 /** The published document. Pure: the same Rust sources in, the same object out. */
 export function generate() {
-  const cliRs = fs.readFileSync(CLI_RS, "utf8");
+  const cliRs = readCliSource();
   const binRs = fs.readFileSync(BIN_RS, "utf8");
   const values = flagValues();
   const globalFlags = flagsOf(blockAfter(cliRs, "pub struct Cli"), "global").map((flag) => ({
@@ -260,7 +271,7 @@ export function generate() {
     const start = binRs.indexOf(`fn ${fn}(`);
     if (start === -1) throw new Error(`no handler ${fn} in bin/cli.rs for ${slug}`);
     const body = binRs.slice(start, binRs.indexOf("\n}", start));
-    if (/\bclient\s*\(/.test(body)) throw new Error(`${slug} calls the daemon client but is marked no-daemon`);
+    if (/\b(api|LazyClient|Client)\b/.test(body)) throw new Error(`${slug} calls the daemon client but is marked no-daemon`);
   }
   const commands = {};
   const slugs = commandSlugs();
