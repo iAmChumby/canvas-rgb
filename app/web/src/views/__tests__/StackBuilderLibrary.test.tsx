@@ -3,8 +3,8 @@
 // reorders by the same session, and a pointer drag from the tray onto the stage lands on the zone
 // under the finger with Shift.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { plainEntry } from "@/test/historyGuard";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { getSnap, refreshAll } from "@/lib/store";
@@ -49,8 +49,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
   vi.restoreAllMocks();
   act(() => dismissNotifications());
   await new Promise((resolve) => setTimeout(resolve, 0));

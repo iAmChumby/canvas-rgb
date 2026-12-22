@@ -2,8 +2,10 @@
 // behind that can reach the next test: not the guard's state on the current entry, and not a Back
 // that is still on its way to a guard entry further back.
 
+import { render } from "@testing-library/react";
+import { createElement, useEffect } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { historySettled, plainEntry } from "@/test/historyGuard";
+import { cleanupHistory, historySettled, plainEntry } from "@/test/historyGuard";
 
 const GUARD = { canvasRgbStackGuard: true };
 
@@ -36,6 +38,30 @@ describe("plainEntry", () => {
     window.history.pushState(GUARD, "", "/effects/?stack=Sunset");
     expect(window.history.state).toEqual(GUARD);
     plainEntry();
+    expect(window.history.state).toEqual({});
+  });
+});
+
+describe("cleanupHistory", () => {
+  it("cancels a Back the unmount itself queues, so the next test keeps its own address (#826)", async () => {
+    // An editor whose guard goes up during the clean-up: its entry is pushed and taken back there.
+    function LateGuard() {
+      useEffect(
+        () => () => {
+          window.history.pushState(GUARD, "", window.location.href);
+          window.history.back();
+        },
+        [],
+      );
+      return null;
+    }
+    window.history.replaceState({}, "", "/effects/?stack=new");
+    render(createElement(LateGuard));
+    cleanupHistory();
+    // The next test names its page, as every builder test does.
+    window.history.replaceState({}, "", "/effects/?stack=Sunset");
+    await historySettled();
+    expect(window.location.search).toBe("?stack=Sunset");
     expect(window.history.state).toEqual({});
   });
 });

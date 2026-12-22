@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { plainEntry } from "@/test/historyGuard";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
@@ -47,8 +47,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
   vi.restoreAllMocks();
   // A message outlives the page it came from; the next test would find its words twice.
   act(() => dismissNotifications());

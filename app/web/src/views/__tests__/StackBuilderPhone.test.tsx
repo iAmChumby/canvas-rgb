@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { refreshAll, refreshStatus } from "@/lib/store";
-import { waitForStackGuard, plainEntry } from "@/test/historyGuard";
+import { waitForStackGuard, cleanupHistory } from "@/test/historyGuard";
 import { EffectsView } from "@/views/EffectsView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
@@ -59,9 +59,8 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  plainEntry();
   phoneWidth = true;
-  cleanup();
+  cleanupHistory();
 });
 
 type PreviewCall = { at: number; stack?: { layers: Array<{ id: string; props: Record<string, { value: unknown }> }> } };

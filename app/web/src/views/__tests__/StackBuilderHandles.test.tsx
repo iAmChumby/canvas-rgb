@@ -2,8 +2,8 @@
 // frame's centre with Shift snapping to 15°, the speed pill scrubbed and stepped, the inspector's
 // dial and slider mirroring both, and one gesture being one undo step.
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { plainEntry } from "@/test/historyGuard";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { refreshAll } from "@/lib/store";
@@ -47,8 +47,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
   vi.restoreAllMocks();
   act(() => dismissNotifications());
   await new Promise((resolve) => setTimeout(resolve, 0));
