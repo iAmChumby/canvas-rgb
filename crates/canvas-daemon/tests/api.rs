@@ -1080,6 +1080,14 @@ impl canvas_daemon::pipe_client::PipeLink for LogPipe {
 fn build_with_recording_pipe(
     status: canvas_proto::fans::FansStatus,
 ) -> (axum::Router, Arc<App>, TempHome, Arc<std::sync::Mutex<Vec<canvas_proto::pipe::PipeRequest>>>) {
+    build_with_recording_pipe_holding(status, canvas_proto::config::FansFile::default())
+}
+
+/// [`build_with_recording_pipe`], with the fan config the service holds.
+fn build_with_recording_pipe_holding(
+    status: canvas_proto::fans::FansStatus,
+    config: canvas_proto::config::FansFile,
+) -> (axum::Router, Arc<App>, TempHome, Arc<std::sync::Mutex<Vec<canvas_proto::pipe::PipeRequest>>>) {
     let home = TempHome::new();
     let store = canvas_daemon::storage::Store::at(&home.path);
     let engine = Arc::new(FakeEngine::default());
@@ -1096,7 +1104,7 @@ fn build_with_recording_pipe(
     app.pipe = Arc::new(LogPipe {
         sent: Arc::clone(&sent),
         status: Some(status.clone()),
-        config: canvas_proto::config::FansFile::default(),
+        config,
     });
     let app = Arc::new(app);
     (api::router(app.clone()), app, home, sent)
@@ -1196,36 +1204,63 @@ async fn issue130_put_fans_hot_out_of_range_is_422_and_sends_nothing() {
     assert!(sent.lock().unwrap().is_empty(), "nothing is sent for a refused value");
 }
 
+/// #835: the export carries the fan config the service holds, whole: every profile with its header
+/// modes, the boot colour, the floor and the person's hot limits (issue #130). It used to be built
+/// from the fan status, which lists the profiles by name only, so each one was exported empty.
 #[tokio::test]
-async fn issue130_export_keeps_the_user_hot_limits() {
+async fn the_export_carries_the_fan_config_the_service_holds() {
+    use canvas_proto::fans::{CurvePoint, FanMode, FanProfile, TempSource};
+    let profile = |name: &str, mode: FanMode| FanProfile {
+        rev: 3,
+        name: name.into(),
+        headers: [("cpu_fan".to_string(), mode)].into(),
+    };
+    let held = canvas_proto::config::FansFile {
+        floor_percent: 25,
+        active_profile: "Night".into(),
+        profiles: vec![
+            profile("Default", FanMode::Fixed { percent: 45 }),
+            profile("Night", FanMode::Curve {
+                source: TempSource::Cpu,
+                points: vec![CurvePoint { temp_c: 30.0, percent: 30 }, CurvePoint { temp_c: 70.0, percent: 80 }],
+            }),
+        ],
+        boot_color: Some(canvas_proto::color::Rgb8 { r: 1, g: 2, b: 3 }),
+        hot_limits: HotLimits { cpu_c: Some(70.0), gpu_c: None, board_c: Some(60.0) },
+        ..Default::default()
+    };
     let mut status = fans_with_hot();
-    let limits = HotLimits { cpu_c: Some(70.0), gpu_c: None, board_c: Some(60.0) };
-    status.hot = vec![
-        hot_limit_status(HotKind::Cpu, &limits, Some(89.0)),
-        hot_limit_status(HotKind::Gpu, &limits, Some(88.0)),
-        hot_limit_status(HotKind::Board, &limits, None),
-    ];
-    let (router, app, _home, sent) = build_with_recording_pipe(status);
-    *app.fans.write().await = Some({
-        let mut s = fans_with_hot();
-        s.hot = vec![
-            hot_limit_status(HotKind::Cpu, &limits, Some(89.0)),
-            hot_limit_status(HotKind::Gpu, &limits, Some(88.0)),
-            hot_limit_status(HotKind::Board, &limits, None),
-        ];
-        s
-    });
+    status.active_profile = "Night".into();
+    status.profiles = vec!["Default".into(), "Night".into()];
+    let (router, app, _home, _sent) = build_with_recording_pipe_holding(status.clone(), held.clone());
+    *app.fans.write().await = Some(status);
+
     let response = router
         .oneshot(request("GET", routes::CONFIG_EXPORT))
         .await
         .expect("the router answers");
+
     assert_eq!(response.status(), StatusCode::OK);
-    let body = json(response).await;
-    let fans = body.get("fans").expect("the bundle carries fans");
-    assert_eq!(fans.get("hot_limits").and_then(|v| v.get("cpu_c")).and_then(|v| v.as_f64()), Some(70.0));
-    assert_eq!(fans.get("hot_limits").and_then(|v| v.get("board_c")).and_then(|v| v.as_f64()), Some(60.0));
-    assert!(fans.get("hot_limits").and_then(|v| v.get("gpu_c")).and_then(|v| v.as_f64()).is_none());
-    let _ = sent;
+    let bundle: canvas_proto::config::ExportBundle =
+        serde_json::from_value(json(response).await).expect("the answer is a bundle");
+    assert_eq!(bundle.fans, held);
+}
+
+/// #835: with the service up and its fan config out of reach, the export refuses. A bundle whose
+/// fans are missing would look like a whole backup.
+#[tokio::test]
+async fn an_export_that_cannot_read_the_services_fan_config_is_refused() {
+    let (router, app, _home) = build_with_pipe(FakeReply::Down);
+    *app.fans.write().await = Some(fans_with_hot());
+
+    let response = router
+        .oneshot(request("GET", routes::CONFIG_EXPORT))
+        .await
+        .expect("the router answers");
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let message = json(response).await["message"].as_str().unwrap_or_default().to_string();
+    assert!(message.contains("nothing was exported"), "{message}");
 }
 
 #[tokio::test]

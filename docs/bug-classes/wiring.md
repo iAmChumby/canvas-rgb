@@ -100,3 +100,15 @@ anywhere.
   check, green after) and `the_owner_check_verifies_the_base_the_client_talks_to`
   (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
   check that gates a second value takes that value from its one producer, never a constant beside it.
+
+**A third mechanism, same cause: a document filled from a source that does not hold the values.**
+
+- [#835](https://github.com/iAmChumby/canvas-rgb/issues/835): the config export built the fan config from
+  the fan status, which lists the profiles by name only, and matched header ids against profile names. Every
+  profile was exported empty. The export now asks the service for the config it holds
+  (`base_fans_config` in `crates/canvas-daemon/src/api/fans.rs`), the read every whole-config write
+  already used, and refuses when the service cannot give it.
+  `the_export_carries_the_fan_config_the_service_holds` compares the whole document, so a field added
+  later is covered.
+- **Sibling search (#835):** nothing else in the daemon turns a status into a config file; the function that
+  did is gone.
