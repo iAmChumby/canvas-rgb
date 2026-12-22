@@ -85,9 +85,9 @@ Flashes the named lights white at full brightness, every other LED black. The fl
 
 Lists the built-in effects and the HTML effects in the effects folder.
 
-`canvas-rgb effects activate <name-or-id> [--<prop> <value>]... [--group <name>]...`
+`canvas-rgb effects activate <name-or-id> [--preset <name>] [--<prop> <value>]... [--group <name>]...`
 
-Activates an effect. Names ignore case. Properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. With no `--group`, every group of the active scene plays the effect.
+Activates an effect. Names ignore case. Properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. With no `--group`, every group of the active scene plays the effect. `--preset` starts from one of the effect's presets, by name, in place of its saved values; properties go on top of it.
 
 `canvas-rgb effects import <file> [--replace] [--run <run>]`
 

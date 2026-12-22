@@ -23,9 +23,9 @@ Every operation of the local API has a command.
   `effects thumbnail`, `diag readback`, `preview effect` and `preview lights`. Add `--json` for an
   answer a script can read. `audio test status` is the exception: it keeps a running audio test open.
   `preview group` and `stacks preview` take the preview away from an open editor window.
-  `devices list --rescan` is not a plain read: it re-reads the devices through OpenRGB and applies
-  the new list (status, zones and frame sinks), so a changed device set reconfigures the lights.
-  `peripherals show --fresh` reads the device now instead of answering with the values it holds.
+- Ask before `devices list --rescan`: OpenRGB reads every device again, and a changed list changes
+  what the lights get. `peripherals show --fresh` asks the device itself, so use it only when the
+  held values are in doubt.
 - Check an effect before you install it: `effects check`. It needs no daemon. `effects preview`
   renders one through the daemon and touches no light.
 - Create, save, import and delete scenes, effects, presets, stacks, patterns and fan profiles under

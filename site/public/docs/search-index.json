@@ -525,7 +525,7 @@
     "title": "Activate an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-activate",
-    "keywords": "activate an effect effects activates an effect. names ignore case. properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. with no `--group`, every group of the active scene plays the effect. /docs/cli/effects-activate"
+    "keywords": "activate an effect effects activates an effect. names ignore case. properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. with no `--group`, every group of the active scene plays the effect. `--preset` starts from one of the effect's presets, by name, in place of its saved values; properties go on top of it. /docs/cli/effects-activate"
   },
   {
     "title": "Import an effect",

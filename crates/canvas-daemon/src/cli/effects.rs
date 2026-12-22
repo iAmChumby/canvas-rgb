@@ -254,6 +254,10 @@ pub struct ActivateArgs {
     /// the properties.
     #[arg(long = "group", value_name = "NAME")]
     pub groups: Vec<String>,
+    /// Start from this preset of the effect, built-in or your own, by name. The properties go on
+    /// top of it. Works before and after the properties, like `--group`.
+    #[arg(long, value_name = "NAME")]
+    pub preset: Option<String>,
 }
 
 /// The groups named by `--group <name>` in the activate's trailing arguments, and the rest of
@@ -262,24 +266,29 @@ pub struct ActivateArgs {
 /// The properties are a trailing var arg (everything after the effect), so `--group` can come
 /// before or after them: the pairs are taken out of the list, whatever their place.
 pub fn split_groups(args: &[String]) -> (Vec<String>, Vec<String>) {
-    let mut groups = Vec::new();
+    split_flag(canvas_proto::cli::GROUP_FLAG, args)
+}
+
+/// The values of one `--<flag> <value>` in the activate's trailing arguments, and the rest of them.
+fn split_flag(flag: &str, args: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut found = Vec::new();
     let mut props = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        if arg == canvas_proto::cli::GROUP_FLAG {
-            if let Some(name) = rest.next() {
-                groups.push(name.clone());
+        if arg == flag {
+            if let Some(value) = rest.next() {
+                found.push(value.clone());
                 continue;
             }
         }
         // `--group=NAME` is the same flag.
-        if let Some(name) = arg.strip_prefix(&format!("{}=", canvas_proto::cli::GROUP_FLAG)) {
-            groups.push(name.to_string());
+        if let Some(value) = arg.strip_prefix(&format!("{flag}=")) {
+            found.push(value.to_string());
             continue;
         }
         props.push(arg.clone());
     }
-    (groups, props)
+    (found, props)
 }
 
 /// `canvas-rgb effects import <file> [--replace] [--run <run>]`
@@ -958,12 +967,10 @@ pub fn draft_set(api: &dyn Api, args: &DraftSetArgs, json: bool) -> Result<Outpu
     let body = serde_json::to_string(&request).map_err(|e| CliError::Other(e.to_string()))?;
     let status = api.call("PUT", canvas_proto::api::routes::EFFECT_DRAFT, Some(&body))?;
     if status.get("applied").and_then(|v| v.as_bool()) == Some(false) {
-        let reason = status
-            .get("note")
-            .and_then(|v| v.as_str())
-            .map(|note| format!("the daemon did not apply the draft: {note}"))
-            .unwrap_or_else(|| "the daemon did not apply the draft; nothing changed".to_string());
-        return Err(CliError::Other(reason));
+        // The answer's `note` is about how the last draft ended, so it is no reason for this one.
+        return Err(CliError::Other(
+            "the daemon did not apply the draft: another draft holds the lights; nothing changed".to_string(),
+        ));
     }
     Ok(if json {
         Output::Json(status)
@@ -1000,8 +1007,16 @@ pub fn draft_clear(api: &dyn Api, epoch: Option<&str>, json: bool) -> Result<Out
     let status = api.call("DELETE", &path, None)?;
     Ok(if json {
         Output::Json(status)
-    } else if epoch.is_some() && status.get("active").and_then(|v| v.as_bool()) == Some(true) {
-        Output::Text("the draft on the lights belongs to another page; nothing was cleared\n".to_string())
+    } else if epoch.is_some() && status.get("applied").and_then(|v| v.as_bool()) == Some(false) {
+        let another = status.get("active").and_then(|v| v.as_bool()) == Some(true);
+        Output::Text(
+            if another {
+                "the draft on the lights belongs to another page; nothing was cleared\n"
+            } else {
+                "no draft with that epoch is on the lights; nothing was cleared\n"
+            }
+            .to_string(),
+        )
     } else {
         match status.get("note").and_then(|v| v.as_str()) {
             Some(note) => Output::Text(format!("draft cleared; {note}\n")),
@@ -1478,6 +1493,10 @@ pub fn effects_activate(api: &dyn Api, args: &ActivateArgs, json: bool) -> Resul
     let (from_props, prop_args) = split_groups(&args.props);
     let mut groups = args.groups.clone();
     groups.extend(from_props);
+    // `--preset` is taken out the same way. A property an effect calls `preset` or `group` is set
+    // with `effects defaults --prop` or `scenes group props --prop`.
+    let (from_props, prop_args) = split_flag("--preset", &prop_args);
+    let preset = from_props.last().or(args.preset.as_ref());
 
     let raw = parse_activate_props(&prop_args)?;
     let mut props = serde_json::Map::new();
@@ -1500,6 +1519,9 @@ pub fn effects_activate(api: &dyn Api, args: &ActivateArgs, json: bool) -> Resul
     body.insert("props".into(), serde_json::Value::Object(props));
     if !groups.is_empty() {
         body.insert("groups".into(), serde_json::json!(groups));
+    }
+    if let Some(preset) = preset {
+        body.insert("preset".into(), serde_json::json!(preset));
     }
     let body = serde_json::Value::Object(body).to_string();
     let answer = api.call(

@@ -549,6 +549,14 @@ pub fn scenes_create(api: &dyn Api, args: &CreateArgs, json: bool) -> Result<Out
             str_of(&taken, "id")
         )));
     }
+    // Before the record is written: a scene that is not there leaves no create pending.
+    let copy_of = match &args.copy_of {
+        Some(scene) => {
+            let found = resolve_scene(&list, scene, json)?;
+            Some(str_of(&found, "id").to_string())
+        }
+        None => None,
+    };
     // Only a real create that the run named goes into the record.
     let mut record = None;
     if let (Some(run), false) = (&args.run, args.dry_run) {
@@ -559,13 +567,6 @@ pub fn scenes_create(api: &dyn Api, args: &CreateArgs, json: bool) -> Result<Out
             .map_err(|e| CliError::Other(format!("{e}; nothing was sent")))?;
         record = Some(started);
     }
-    let copy_of = match &args.copy_of {
-        Some(scene) => {
-            let found = resolve_scene(&list, scene, json)?;
-            Some(str_of(&found, "id").to_string())
-        }
-        None => None,
-    };
     let key = name.clone();
     let body = serde_json::to_string(&canvas_proto::api::SceneCreate {
         name,

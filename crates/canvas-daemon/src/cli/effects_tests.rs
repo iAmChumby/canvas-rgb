@@ -1191,7 +1191,7 @@ fn draft_set_puts_html_with_typed_props_and_says_how_long_and_how_to_end_it() {
     });
     let api = FakeApi::new().route("PUT", canvas_proto::api::routes::EFFECT_DRAFT, superseded);
     let error = draft_set(&api, &args, false).unwrap_err();
-    assert_eq!(error.to_string(), "the daemon did not apply the draft; nothing changed");
+    assert_eq!(error.to_string(), "the daemon did not apply the draft: another draft holds the lights; nothing changed");
     assert_eq!(error.exit_code(), 1);
 
     // A bad prop is refused before any request.

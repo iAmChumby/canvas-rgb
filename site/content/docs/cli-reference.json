@@ -333,6 +333,11 @@
           "flag": "--group",
           "meaning": "The groups of the active scene to play it on, by name. Repeatable. With no group, every group of the active scene plays it.",
           "value": "<name>"
+        },
+        {
+          "flag": "--preset",
+          "meaning": "Start from this preset of the effect, built-in or your own, by name. The properties go on top of it. Works before and after the properties, like `--group`.",
+          "value": "<name>"
         }
       ],
       "needsDaemon": true,

@@ -20,7 +20,7 @@ pub enum OutputCommand {
     },
     /// Set the output warmth: kelvin, or `off`.
     Warmth {
-        /// The warmth in kelvin (`WARMTH_MIN` to `WARMTH_OFF`), or `off`.
+        /// The warmth in kelvin (1800 to 6500), or `off`.
         warmth: String,
     },
 }

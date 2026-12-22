@@ -196,6 +196,49 @@ fn create_copy_of_sends_the_copied_scenes_id_and_refuses_both_sources() {
     assert!(api.asked().is_empty(), "nothing is sent: {:?}", api.asked());
 }
 
+/// A copy of a scene that is not there sends nothing, so the run's record holds no create that
+/// might have happened.
+#[test]
+fn a_copy_of_an_unknown_scene_leaves_no_pending_create() {
+    let _home = super::tests::TempHome::new("copy-unknown");
+    let api = FieldsApi::new();
+    let args = CreateArgs {
+        copy_of: Some("Nope".into()),
+        name: "Night".into(),
+        from: None,
+        run: Some("agent-1".into()),
+        dry_run: false,
+    };
+    assert!(scenes_create(&api, &args, false).is_err());
+    assert!(api.asked().iter().all(|(method, _, _)| method == "GET"));
+    assert!(crate::agent_run::read("agent-1").unwrap().is_none(), "no record was started");
+}
+
+/// `--preset` goes to the daemon by name, before or after the properties.
+#[test]
+fn activate_sends_a_preset_by_name() {
+    let run = |line: &[&str]| {
+        let key = |key: &str| serde_json::json!({ "key": key, "label": key, "kind": { "type": "number", "min": 0.0, "max": 100.0, "step": 1.0, "default": 1.0 } });
+        let properties = [key("speed")];
+        let api = FieldsApi::new()
+            .route("GET", "/api/v1/effects/rain", serde_json::json!({ "schema": { "properties": properties } }))
+            .route("POST", "/api/v1/effects/rain/activate", serde_json::json!({ "ok": true }));
+        let cli = Cli::try_parse_from([&["canvas-rgb", "effects", "activate"], line].concat()).unwrap();
+        let Command::Effects(EffectsCommand::Activate(args)) = cli.command else { panic!() };
+        effects_activate(&api, &args, false).unwrap();
+        body_of(&api.asked()[1])
+    };
+    for line in [
+        vec!["--preset", "Storm", "rain", "--speed", "5"],
+        vec!["rain", "--preset", "Storm", "--speed", "5"],
+        vec!["rain", "--speed", "5", "--preset=Storm"],
+    ] {
+        let body = run(&line);
+        assert_eq!((&body["preset"], &body["props"]["speed"]["value"]), (&"Storm".into(), &5.0.into()), "{line:?}");
+    }
+    assert!(run(&["rain"]).get("preset").is_none());
+}
+
 #[test]
 fn devices_list_rescan_asks_with_rescan_1() {
     let answer = serde_json::json!({ "devices": [] });
@@ -270,6 +313,14 @@ fn draft_clear_and_preview_stop_send_the_epoch_they_were_given() {
     );
     let said = text_of(draft_clear(&api, Some("0123456789abcdef"), false).unwrap());
     assert_eq!(said, "the draft on the lights belongs to another page; nothing was cleared\n");
+    // No draft at all: nothing was cleared either.
+    let api = FieldsApi::new().route(
+        "DELETE",
+        "/api/v1/effects/draft?epoch=0123456789abcdef",
+        serde_json::json!({ "active": false, "applied": false }),
+    );
+    let said = text_of(draft_clear(&api, Some("0123456789abcdef"), false).unwrap());
+    assert_eq!(said, "no draft with that epoch is on the lights; nothing was cleared\n");
 
     let api = FieldsApi::new().route(
         "DELETE",
@@ -284,14 +335,14 @@ fn draft_clear_and_preview_stop_send_the_epoch_they_were_given() {
 }
 
 #[test]
-fn a_superceded_draft_set_with_a_note_fails_with_that_note() {
+fn a_superseded_draft_set_never_gives_an_old_drafts_ending_as_its_reason() {
     let dir = std::env::temp_dir().join(format!("canvas-rgb-fields-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("tiny.html");
     std::fs::write(&file, "<html><body>hi</body></html>").unwrap();
     let superseded = serde_json::json!({
         "active": false, "props": {}, "lease_ms": 15000, "applied": false,
-        "note": "another page owns the lights",
+        "note": "the last draft ended: its lease ran out",
     });
     let api = FieldsApi::new().route("PUT", canvas_proto::api::routes::EFFECT_DRAFT, superseded);
     let args = DraftSetArgs {
@@ -301,7 +352,7 @@ fn a_superceded_draft_set_with_a_note_fails_with_that_note() {
         props: vec![],
     };
     let error = draft_set(&api, &args, false).unwrap_err();
-    assert_eq!(error.to_string(), "the daemon did not apply the draft: another page owns the lights");
+    assert_eq!(error.to_string(), "the daemon did not apply the draft: another draft holds the lights; nothing changed");
     assert_eq!(error.exit_code(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
