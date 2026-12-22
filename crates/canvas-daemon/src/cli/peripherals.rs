@@ -23,6 +23,23 @@ pub enum PeripheralsCommand {
         #[arg(long, value_enum)]
         writes: Option<Switch>,
     },
+    /// Write settings to one peripheral.
+    Set(PeripheralSetArgs),
+    /// Check the stage of a peripheral read that is running now.
+    Read {
+        /// The peripheral's id.
+        id: String,
+    },
+}
+
+/// `canvas-rgb peripherals set <id> --prop <key=value>...`
+#[derive(Debug, Args)]
+pub struct PeripheralSetArgs {
+    /// The peripheral's id.
+    pub id: String,
+    /// A setting to write, as `key=value`. Repeatable.
+    #[arg(long = "prop", value_name = "KEY=VALUE", required = true)]
+    pub props: Vec<String>,
 }
 
 /// `canvas-rgb peripherals list`: the peripherals the adapters see.
@@ -94,14 +111,70 @@ pub fn peripherals_access(
     })
 }
 
+/// `canvas-rgb peripherals set <id> --prop <key=value>...`.
+///
+/// Each value is typed from the schema in `GET /peripherals/{id}`, as `effects activate` does.
+/// Access and read-only refusals are left to the daemon.
+pub fn peripherals_set(
+    api: &dyn Api,
+    args: &PeripheralSetArgs,
+    json: bool,
+) -> Result<Output, CliError> {
+    let pairs = parse_prop_args(&args.props)?;
+    let detail = api.call("GET", &peripheral_path(&args.id), None)?;
+    let properties: Vec<serde_json::Value> = detail
+        .get("schema")
+        .and_then(|s| s.get("sections"))
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.get("properties").and_then(|v| v.as_array()))
+        .flatten()
+        .cloned()
+        .collect();
+    let mut props = canvas_proto::props::Props::new();
+    for (key, raw) in &pairs {
+        let Some(kind) = json_prop_kind(&properties, key)? else {
+            return Err(CliError::Other(format!(
+                "{key} is not a property of this peripheral"
+            )));
+        };
+        let value = parse_prop_value(&kind, raw)
+            .map_err(|e| CliError::Other(format!("--prop {key}: {e}")))?;
+        props.insert(key.clone(), value);
+    }
+    let body = serde_json::to_string(&props).map_err(|e| CliError::Other(e.to_string()))?;
+    let answer = api.call("PATCH", &peripheral_path(&args.id), Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text(peripherals_set_text(&args.id, &answer))
+    })
+}
+
+/// `canvas-rgb peripherals read <id>`: the stage of the read that is running now.
+pub fn peripherals_read(api: &dyn Api, id: &str, json: bool) -> Result<Output, CliError> {
+    let answer = api.call("GET", &read_path(id), None)?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text(peripherals_read_text(id, &answer))
+    })
+}
+
 /// The path of one peripheral.
 pub(super) fn peripheral_path(id: &str) -> String {
-    format!("{}/{}", canvas_proto::api::routes::PERIPHERALS, id)
+    format!("{}/{}", canvas_proto::api::routes::PERIPHERALS, path_segment(id))
 }
 
 /// The path of one peripheral's access.
 pub(super) fn access_path(id: &str) -> String {
     format!("{}/access", peripheral_path(id))
+}
+
+/// The path of one peripheral's read progress.
+pub(super) fn read_path(id: &str) -> String {
+    format!("{}/read", peripheral_path(id))
 }
 
 /// The text `peripherals list` prints.
@@ -204,6 +277,31 @@ pub fn peripherals_access_text(id: &str, answer: &serde_json::Value) -> String {
     )
 }
 
+/// The text `peripherals set <id>` prints.
+pub fn peripherals_set_text(id: &str, answer: &serde_json::Value) -> String {
+    let mut text = format!("{id}:\n");
+    if let Some(map) = answer.as_object() {
+        for (key, value) in map {
+            text.push_str(&format!("  {key:<24} {}\n", prop_value_text(value)));
+        }
+    }
+    text
+}
+
+/// The text `peripherals read <id>` prints.
+pub fn peripherals_read_text(id: &str, answer: &serde_json::Value) -> String {
+    let stage = str_of(answer, "stage");
+    if stage == "reading" {
+        let done = answer.get("done").and_then(|v| v.as_u64()).unwrap_or(0);
+        let total = answer.get("total").and_then(|v| v.as_u64()).unwrap_or(0);
+        if total > 0 {
+            return format!("{id}: {stage} ({done}/{total})\n");
+        }
+        return format!("{id}: {stage} ({done})\n");
+    }
+    format!("{id}: {stage}\n")
+}
+
 /// Runs one `canvas-rgb peripherals` command.
 pub fn run_peripherals(api: &dyn Api, command: &PeripheralsCommand, json: bool) -> Result<Output, CliError> {
     match command {
@@ -212,5 +310,7 @@ pub fn run_peripherals(api: &dyn Api, command: &PeripheralsCommand, json: bool) 
         PeripheralsCommand::Access { id, reads, writes } => {
             peripherals_access(api, id, reads.map(Switch::is_on), writes.map(Switch::is_on), json)
         }
+        PeripheralsCommand::Set(args) => peripherals_set(api, args, json),
+        PeripheralsCommand::Read { id } => peripherals_read(api, id, json),
     }
 }

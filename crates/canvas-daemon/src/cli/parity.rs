@@ -59,18 +59,6 @@ const GAPS: &[(&str, &str)] = &[
     ("GET", "PATTERN"),
     ("PUT", "PATTERN"),
     ("DELETE", "PATTERN"),
-    // Displays, peripherals and audio
-    ("GET", "DISPLAYS"),
-    ("PUT", "DISPLAY"),
-    ("DELETE", "DISPLAY"),
-    ("PUT", "DISPLAY_VALUE"),
-    ("PATCH", "PERIPHERAL"),
-    ("GET", "PERIPHERAL_READ"),
-    ("GET", "AUDIO_SOURCES"),
-    ("PUT", "AUDIO_SOURCE"),
-    ("PUT", "AUDIO_TEST"),
-    ("GET", "AUDIO_TEST"),
-    ("DELETE", "AUDIO_TEST"),
     // App and settings
     ("GET", "SETTINGS"),
     ("PUT", "SETTINGS"),
