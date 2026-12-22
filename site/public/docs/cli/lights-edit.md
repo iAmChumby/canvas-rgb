@@ -3,10 +3,10 @@
 ## Syntax
 
 ```sh
-canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]
+canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--kind <fan|strip|other>] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]
 ```
 
-Changes a light: its name, how its LEDs read the group's canvas, whether it runs backwards, or which LED is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. With no flag the command refuses and sends nothing.
+Changes a light: its name, what it is, how its LEDs read the group's canvas, whether it runs backwards, or which LED is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. `--kind` sets the arrangement that goes with it, a ring for a fan and a strip for the others, unless `--arrangement` is given too. With no flag the command refuses and sends nothing.
 
 ## Flags
 
@@ -14,7 +14,8 @@ Changes a light: its name, how its LEDs read the group's canvas, whether it runs
 | --- | --- | --- |
 | `--name` | `<n>` | The light's new name. |
 | `--clear-name` | `—` | Clear the light's name, back to the device and zone name. |
-| `--arrangement` | `<single\|strip\|ring\|grid>` | How the light's LEDs read the group's canvas. |
+| `--kind` | `<fan\|strip\|other>` | What the part is. A fan reads the canvas as a ring, the others as a strip. |
+| `--arrangement` | `<single\|strip\|ring\|grid>` | How the light's LEDs read the group's canvas. Wins over the shape `--kind` brings. |
 | `--reversed` | `<on\|off>` | Run the light backwards, or forwards again. |
 | `--first-led` | `<n>` | Which LED is first. 0 puts it back to the start of the run. |
 

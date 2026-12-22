@@ -221,8 +221,13 @@
           "value": "—"
         },
         {
+          "flag": "--kind",
+          "meaning": "What the part is. A fan reads the canvas as a ring, the others as a strip.",
+          "value": "<fan|strip|other>"
+        },
+        {
           "flag": "--arrangement",
-          "meaning": "How the light's LEDs read the group's canvas.",
+          "meaning": "How the light's LEDs read the group's canvas. Wins over the shape `--kind` brings.",
           "value": "<single|strip|ring|grid>"
         },
         {

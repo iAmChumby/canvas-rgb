@@ -47,7 +47,7 @@ pub struct FanSetArgs {
     #[arg(long, group = "how")]
     pub bios: bool,
     /// Hold the header at this percent.
-    #[arg(long, group = "how", value_name = "PERCENT")]
+    #[arg(long, group = "how", value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100))]
     pub fixed: Option<u8>,
     /// Follow a curve on this temperature: `cpu`, `gpu` or `board:<name>`.
     #[arg(long, group = "how", value_name = "SOURCE", value_parser = parse_temp_source)]

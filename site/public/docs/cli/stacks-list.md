@@ -6,7 +6,7 @@
 canvas-rgb stacks list
 ```
 
-Lists the saved stacks with their names, layer counts, HTML layer counts and ids. A layer whose effect is missing is named after its stack.
+Lists the saved stacks with their names, layer counts, HTML layer counts and ids. When a layer's effect is missing, the layer's id is listed after its stack, as `(missing <id>)`.
 
 ## Flags
 

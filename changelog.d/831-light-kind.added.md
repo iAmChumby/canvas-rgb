@@ -1,0 +1,1 @@
+- `canvas-rgb lights edit --kind fan|strip|other` says what a part of a chain is, as the Devices page does. (#831)

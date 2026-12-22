@@ -9,11 +9,6 @@ use std::collections::BTreeSet;
 
 const ROUTER: &str = include_str!("../api/mod.rs");
 
-/// The operations with no command yet, by area. A pull request that adds commands removes its own
-/// rows; the list only shrinks.
-const GAPS: &[(&str, &str)] = &[
-];
-
 /// The command that does each operation: the method, the route's name in
 /// `canvas_proto::api::routes` (or its path, when it has none) and the command's words.
 const COMMANDS: &[(&str, &str, &str)] = &[
@@ -178,18 +173,8 @@ fn every_operation_of_the_router_names_its_command() {
 }
 
 #[test]
-fn every_operation_has_its_command_or_is_a_known_gap() {
-    for (method, route) in GAPS {
-        assert!(
-            COMMANDS.iter().any(|(m, r, _)| m == method && r == route),
-            "{method} {route} is a gap for an operation COMMANDS does not have"
-        );
-    }
-    let missing: Vec<_> = COMMANDS
-        .iter()
-        .filter(|(method, route, _)| !GAPS.contains(&(*method, *route)))
-        .filter(|(_, _, words)| !command_exists(words))
-        .collect();
+fn every_command_in_the_list_exists() {
+    let missing: Vec<_> = COMMANDS.iter().filter(|(_, _, words)| !command_exists(words)).collect();
     assert!(missing.is_empty(), "the command line lacks these commands: {missing:?}");
 }
 

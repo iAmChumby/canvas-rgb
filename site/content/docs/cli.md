@@ -67,9 +67,9 @@ Clears one device's white balance, back to neutral.
 
 Lists every light with its id, LED count and whether it is connected.
 
-`canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]`
+`canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--kind <fan|strip|other>] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]`
 
-Changes a light: its name, how its LEDs read the group's canvas, whether it runs backwards, or which LED is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. With no flag the command refuses and sends nothing.
+Changes a light: its name, what it is, how its LEDs read the group's canvas, whether it runs backwards, or which LED is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. `--kind` sets the arrangement that goes with it, a ring for a fan and a strip for the others, unless `--arrangement` is given too. With no flag the command refuses and sends nothing.
 
 `canvas-rgb lights delete <id>`
 
@@ -245,11 +245,12 @@ Ends the setup and records that nothing is plugged into the header. The header g
 Ends the setup and puts the header's earlier length and the scene back.
 
 With `--json`, every `chains` command prints the API's answer unchanged.
+
 ## stacks
 
 `canvas-rgb stacks list`
 
-Lists the saved stacks with their names, layer counts, HTML layer counts and ids. A layer whose effect is missing is named after its stack.
+Lists the saved stacks with their names, layer counts, HTML layer counts and ids. When a layer's effect is missing, the layer's id is listed after its stack, as `(missing <id>)`.
 
 `canvas-rgb stacks show <stack>`
 

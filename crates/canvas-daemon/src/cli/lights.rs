@@ -27,6 +27,24 @@ impl From<ArrangementArg> for canvas_proto::scene::Arrangement {
     }
 }
 
+/// What a part is, as `--kind` spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum PartKindArg {
+    Fan,
+    Strip,
+    Other,
+}
+
+impl From<PartKindArg> for canvas_proto::scene::ChainPartKind {
+    fn from(kind: PartKindArg) -> Self {
+        match kind {
+            PartKindArg::Fan => Self::Fan,
+            PartKindArg::Strip => Self::Strip,
+            PartKindArg::Other => Self::Other,
+        }
+    }
+}
+
 /// The flags of `canvas-rgb lights edit <id> ...`.
 #[derive(Debug, Args)]
 pub struct LightEditArgs {
@@ -38,7 +56,10 @@ pub struct LightEditArgs {
     /// Clear the light's name, back to the device and zone name.
     #[arg(long)]
     pub clear_name: bool,
-    /// How the light's LEDs read the group's canvas.
+    /// What the part is. A fan reads the canvas as a ring, the others as a strip.
+    #[arg(long, value_enum)]
+    pub kind: Option<PartKindArg>,
+    /// How the light's LEDs read the group's canvas. Wins over the shape `--kind` brings.
     #[arg(long, value_enum)]
     pub arrangement: Option<ArrangementArg>,
     /// Run the light backwards, or forwards again.
@@ -54,7 +75,7 @@ pub struct LightEditArgs {
 pub enum LightsCommand {
     /// List every light with its LED count and whether it is connected.
     List,
-    /// Change a light: its name, arrangement, direction or first LED.
+    /// Change a light: its name, what it is, its arrangement, direction or first LED.
     Edit(LightEditArgs),
     /// Remove a light the daemon does not drive, and name the groups it empties.
     Delete {
@@ -102,14 +123,12 @@ pub fn lights_list_text(answer: &serde_json::Value) -> String {
     text
 }
 
-/// `canvas-rgb lights edit <id> [--name <n>|--clear-name] [--arrangement <a>] [--reversed
-/// on|off] [--first-led <n>]`.
+/// `canvas-rgb lights edit <id> [--name <n>|--clear-name] [--kind <k>] [--arrangement <a>]
+/// [--reversed on|off] [--first-led <n>]`.
 ///
-/// With no flag nothing would change, so the command refuses and sends nothing. There is no
-/// `--kind`: the daemon's patch handler never reads `LightPatch.kind`
-/// (`api/lights.rs`), so a kind flag here could only lie.
+/// With no flag nothing would change, so the command refuses and sends nothing.
 pub fn lights_edit(api: &dyn Api, args: &LightEditArgs, json: bool) -> Result<Output, CliError> {
-    let LightEditArgs { id, name, clear_name, arrangement, reversed, first_led } = args;
+    let LightEditArgs { id, name, clear_name, kind, arrangement, reversed, first_led } = args;
     if name.is_some() && *clear_name {
         return Err(CliError::Other(
             "give --name or --clear-name, not both".to_string(),
@@ -117,12 +136,13 @@ pub fn lights_edit(api: &dyn Api, args: &LightEditArgs, json: bool) -> Result<Ou
     }
     if name.is_none()
         && !clear_name
+        && kind.is_none()
         && arrangement.is_none()
         && reversed.is_none()
         && first_led.is_none()
     {
         return Err(CliError::Other(
-            "nothing to change: give --name, --clear-name, --arrangement, --reversed or --first-led"
+            "nothing to change: give --name, --clear-name, --kind, --arrangement, --reversed or --first-led"
                 .to_string(),
         ));
     }
@@ -134,7 +154,7 @@ pub fn lights_edit(api: &dyn Api, args: &LightEditArgs, json: bool) -> Result<Ou
         },
         arrangement: (*arrangement).map(Into::into),
         reversed: reversed.map(Switch::is_on),
-        kind: None,
+        kind: (*kind).map(Into::into),
         first_led: *first_led,
     };
     let body = serde_json::to_string(&patch).map_err(|e| CliError::Other(e.to_string()))?;

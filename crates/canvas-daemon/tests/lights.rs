@@ -1389,6 +1389,7 @@ async fn the_cli_devices_and_lights_commands_speak_the_routers_answers() {
             id: "l1".to_string(),
             name: Some("Desk strip".to_string()),
             clear_name: false,
+            kind: None,
             arrangement: None,
             reversed: None,
             first_led: None,
