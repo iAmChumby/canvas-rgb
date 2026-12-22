@@ -1,0 +1,102 @@
+# `cause:wiring`: a control built but never connected to the frame
+
+An effect declares a property, the editor draws a control for it, and no code reads it: the value
+is stored and never reaches the picture. The control looks alive and the setting does nothing.
+Every effect reads its own props in `init`, so nothing notices a declared control that nothing
+uses.
+
+- [#383](https://github.com/iAmChumby/canvas-rgb/issues/383): Rain's Trail Length resized a
+  `trail` buffer in `init` and `update` never read it; every streak came from a fixed 0.88 fade
+  (`crates/canvas-effects/src/rain.rs`). The control now sets how long a drop's light lingers:
+  the per-frame fade is derived from it (`per_frame_fade`), and the default (14) on the 1/30 s
+  frame gives exactly the old 0.88 at every Speed, so a saved scene or preset keeps its picture
+  at 30 frames a second (checked against a frame fingerprint recorded from the old code,
+  `the_default_trail_length_keeps_the_old_frames`). The unused buffer is gone.
+- **Class fix:** done (#383). One test over every built-in effect
+  (`crates/canvas-effects/src/lib.rs`, `every_numeric_or_choice_control_changes_the_frame`)
+  renders each effect at the two ends of every numeric, angle and choice control with the same
+  seed, keeps one fingerprint per frame, and fails naming the effect and the control when the
+  frames are identical. The capture effects get the crate's own input, and the screen changes
+  colour and the spectrum falls partway through so Smoothing, Decay and Peak Hold have something
+  to act on. It drives 31 controls over the 12 effects and found no other dead control; on the
+  pre-#383 code it fails only on Rain's Trail Length. The exception list (`KNOWN_DEAD`) is empty,
+  and the test fails on an entry that names no control. A colour control has no two ends and no
+  built-in has a bool control, so neither is driven; a control added later is covered without
+  editing the test.
+
+**A second mechanism, same cause: a log line wired to the target of the module it moved into.**
+
+A line that lived in the `canvas-rgbd` binary logs under the target `canvas_rgbd`, and a
+`RUST_LOG=canvas_rgbd=...` filter selects lines by that name. Move the same line into the
+`canvas_daemon` library and it is wired to `canvas_daemon::<module>` instead, which that filter
+does not select. Nothing errors: the line is still written, to a name the owner's filter never
+matches, so a narrowed log silently loses it.
+
+- [#87](https://github.com/iAmChumby/canvas-rgb/issues/87): the frame-write warning moved from the
+  binary into `crates/canvas-daemon/src/writer.rs` and became `canvas_daemon::writer`. The default
+  filter (`canvas_daemon=info,canvas_rgbd=info,warn`) still passed it, so only a narrowed
+  `RUST_LOG` lost it.
+- [#446](https://github.com/iAmChumby/canvas-rgb/issues/446): five more lines moved the same way,
+  three into `crates/canvas-daemon/src/device_sync.rs` (`78eeb8bb`) and two into
+  `crates/canvas-daemon/src/scenes.rs` (`9104caa8`). The issue counted one line in `scenes.rs`;
+  the history has two (`the active scene was restored` and the missing user effect file).
+- **Class fix:** done (#446). The target is one constant, `logging::LOG_TARGET`
+  (`crates/canvas-daemon/src/logging.rs`), which the default filter names and every moved line
+  passes as `target:`. One test over the crate,
+  `every_line_that_came_from_the_binary_keeps_the_daemon_target`, lists each line that moved with
+  the commit that moved it, finds its `tracing::` call in the source, and fails with `file:line`
+  when the call has no `target: LOG_TARGET`. The frame-write warning, which a test can drive, is
+  checked through `test_logs::captured` (`writer.rs`,
+  `the_frame_write_warning_keeps_the_daemon_target`: the line reads `WARN canvas_rgbd:`).
+  `the_daemon_log_target_is_spelled_once` fails when the string is written out in any file but
+  `logging.rs`.
+- **Sibling search (#446):** every log line in the `canvas_daemon` library was compared with the
+  binary's history (`git log -S` on `crates/canvas-daemon/src/main.rs`); the six above are the
+  complete set. Lines the library gained after the move, and the binaries' own lines, keep their
+  module target on purpose.
+- **How to check a new log line:** a line that lived in the `canvas-rgbd` binary sets
+  `target: crate::logging::LOG_TARGET`; `cargo test -p canvas-daemon` fails when a known moved
+  line logs without it.
+
+**A third mechanism, same cause: one rule written twice, so a mark and the lights disagree.**
+
+The editor shows a pattern's fit beside a group (`groupFit`/`lightFits` in
+`app/web/src/lib/patternFit.ts`), and the daemon shows its own in the group's list
+(`member_fits` in `crates/canvas-daemon/src/scenes.rs`). The second copy is wired to the
+editor's own reading of `GET /lights`, and a scene save or a scene edit carries the copy's
+answer onward, so a one-sided change makes the mark contradict the picture with no error
+anywhere.
+
+- [#504](https://github.com/iAmChumby/canvas-rgb/issues/504): the demo fitted each light on its
+  own where the daemon fitted the whole run, so it said "Fits" where the lights were Stretched;
+  the editor dropped a listed-but-unplugged light from the run and did not apply the 4096-LED
+  cap; and a `canvas-rgb scenes edit` rebuilt every group without its `sequence`, so a One ring
+  group came back as Each light.
+- **Class fix:** done (#504, #510, #516, and this). One function instead of a copy where the
+  rule can be shared: `canvas_core::arrangement::light_led_count` is what the engine plans,
+  what `member_fits` fits, and what `view` in `crates/canvas-daemon/src/api/lights.rs` answers
+  to the editor. Where a copy stays (the editor's `fitKind`/`runFit`, the demo's), it is pinned
+  by generated vectors: `app/web/src/lib/__tests__/patternFit.vectors.json` is printed by
+  `crates/canvas-daemon/examples/pattern_fit_vectors.rs` and written by
+  `tools/pattern-fit-vectors.ps1`, the editor's test runs its own rules over every row, and
+  `crates/canvas-daemon/tests/pattern_fit_vectors.rs` fails when the file is no longer what the
+  Rust rules make. A row carries the group's members with their stored slice, their zone and
+  the LED count the API answers, so the slice rule, the 4096 cap, a disconnected light and a
+  light with no LEDs each move a verdict.
+- **How to check a new fit rule:** write it once (in `light_led_count` or `fit_kind`), then add
+  a row per branch to the printer and run the script; a copy on the editor's side fails the
+  editor's test until it follows.
+
+**A fourth mechanism, same cause: a guard wired to a fixed value while the thing it guards is built from another.**
+
+- [#633](https://github.com/iAmChumby/canvas-rgb/issues/633): the tray built its API client from
+  `consts::api_base_url()`, which honours `CANVAS_RGB_TEST_API_PORT` in a debug build, while
+  `canvas_client::token::read_token` verified the listener on the fixed `consts::API_PORT`. A
+  debug run with the test port set checked 9430 and then sent the token to the test port's holder.
+  Fixed: `read_token_for_base(base)` is the only token read, it runs `peer::check_base` on the
+  base it is given, and the tray's client passes its own base. `get_api_config` builds the base
+  and reads the token from one value, and the tray's status poll checks the same `client.base()`.
+  Tests: `the_token_check_verifies_the_port_the_client_talks_to` (tray; red on the fixed-port
+  check, green after) and `the_owner_check_verifies_the_base_the_client_talks_to`
+  (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
+  check that gates a second value takes that value from its one producer, never a constant beside it.

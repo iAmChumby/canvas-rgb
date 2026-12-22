@@ -37,6 +37,6 @@ switch back to the scene they had when you are done.
 - Effects: read `docs/effects.md` before you write one. Never commit someone else's effect.
 - Keep paths in anything you publish (issues, pull requests, commit messages, docs) relative to
   the repository root.
-- A change people using the app can notice gets one plain line under `## [Unreleased]` in
-  `CHANGELOG.md`.
+- A change people using the app can notice gets one plain line in a new file under
+  `changelog.d/` (`changelog.d/README.md` has the format).
 - Do not change a version number or push a version tag. See `docs/releasing.md`.

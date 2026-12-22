@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Sets canvas-rgb's version everywhere it is written, or checks that every copy matches Cargo.toml.
-  The rules for choosing a version are in docs/releasing.md.
+  The rules for choosing a version are in docs/releasing.md. Setting a release version (X.Y.Z) also
+  folds the fragments in changelog.d/ into CHANGELOG.md (tools/changelog.ps1).
 .PARAMETER Version
   The new version, e.g. 0.1.1. Omit it with -Check.
 .PARAMETER Check
@@ -79,7 +80,15 @@ if ($Check) {
     return
 }
 
+# A release folds the changelog fragments into its section (#694). A dev version (X.Y.Z-dev.N) is
+# a build, not a release: it leaves them waiting. This comes before the version is written, so a
+# changelog that cannot be folded leaves the tree untouched.
+if ($Version -notmatch '-') {
+    & (Join-Path $PSScriptRoot 'changelog.ps1') -Release $Version
+    if ($LASTEXITCODE -ne 0) { throw 'tools/changelog.ps1 could not fold the changelog fragments (changelog.d/README.md)' }
+}
+
 # Keep each file's own encoding: no BOM, line endings untouched.
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 foreach ($f in $texts.Keys) { [IO.File]::WriteAllText((Join-Path $repo $f), $texts[$f], $utf8) }
-Write-Host "set $($spots.Count) copies in $($texts.Count) files to $Version. Next: docs/releasing.md step 3 (the dependency ledger), CHANGELOG.md, then step 5 (commit)."
+Write-Host "set $($spots.Count) copies in $($texts.Count) files to $Version. Next: docs/releasing.md step 3 (the dependency ledger)."

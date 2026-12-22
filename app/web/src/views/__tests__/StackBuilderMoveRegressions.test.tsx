@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CaretLeft } from "@phosphor-icons/react";
-import { plainEntry } from "@/test/historyGuard";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
@@ -45,8 +45,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
   phone = false;
   vi.restoreAllMocks();
   // A guard entry dropped with `history.back()` lands a turn later: let it land here.

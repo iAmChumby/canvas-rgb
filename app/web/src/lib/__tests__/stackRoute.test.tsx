@@ -1,8 +1,8 @@
 import { useInsertionEffect } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { STACK_GUARD, useStackParam } from "@/lib/stackRoute";
-import { plainEntry } from "@/test/historyGuard";
+import { cleanupHistory } from "@/test/historyGuard";
 
 // Build mode's URL: an entry the builder's guard made opens no builder, and the route reads that
 // once the page has committed, not while it renders (#484 fix pass).
@@ -27,8 +27,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
 });
 
 describe("useStackParam", () => {

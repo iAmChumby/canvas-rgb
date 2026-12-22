@@ -26,8 +26,8 @@ $allowPath = [System.IO.Path]::Combine($PSScriptRoot, 'doc-refs-allow.txt')
 
 # ---- what a doc may name ----
 
-# The docs in scope (#623): the root files that describe the project, every `docs/*.md` except
-# the two historical folders (which are directories, so they are never picked up here), and
+# The docs in scope (#623): the root files that describe the project, every `docs/*.md` and
+# `docs/bug-classes/*.md` (the historical folders are never picked up here), and
 # every markdown file under `.claude/skills/`. CLAUDE.md joins them only when it exists.
 function Get-InScopeDocs {
     param([string]$Root)
@@ -42,6 +42,13 @@ function Get-InScopeDocs {
     if (Test-Path -LiteralPath $docsDir -PathType Container) {
         foreach ($f in (Get-ChildItem -LiteralPath $docsDir -File -Filter '*.md' | Sort-Object Name)) {
             [void]$docs.Add([pscustomobject]@{ File = $f.FullName; Label = 'docs/' + $f.Name })
+        }
+    }
+    # The bug classes, one file each (#694).
+    $classDir = [System.IO.Path]::Combine($docsDir, 'bug-classes')
+    if (Test-Path -LiteralPath $classDir -PathType Container) {
+        foreach ($f in (Get-ChildItem -LiteralPath $classDir -File -Filter '*.md' | Sort-Object Name)) {
+            [void]$docs.Add([pscustomobject]@{ File = $f.FullName; Label = 'docs/bug-classes/' + $f.Name })
         }
     }
     $skillsDir = [System.IO.Path]::Combine($Root, '.claude', 'skills')

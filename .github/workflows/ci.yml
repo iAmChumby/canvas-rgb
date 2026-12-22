@@ -27,7 +27,7 @@ concurrency:
 #   rust-release the paint effects and the stock tiles meet their frame budget
 #   installer    the installer's own tests pass
 #   dependencies the dependency gate (unchanged)
-#   changelog    a new CHANGELOG.md line lands under ## [Unreleased] (unchanged)
+#   changelog    changelog.d/ is well formed and no released CHANGELOG.md section moved
 #   ci-ok        one status for the whole run
 #
 # The jobs run in parallel, so a run takes as long as its slowest job and not the sum of them.
@@ -549,6 +549,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: pwsh -NoProfile -File tools/check-changelog-unreleased.ps1 -BaseRef "origin/$env:BASE_REF"
+
+      # Each waiting line is its own file in changelog.d/, so two pull requests never conflict (#694).
+      - name: Changelog fragments are well formed
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/changelog.ps1 -Check
 
       # The check's own tests: throwaway git repos, so the check logic is covered.
       - name: Changelog check tests
