@@ -959,6 +959,261 @@
         }
       ]
     },
+    "stacks-list": {
+      "title": "List stacks",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "stacks-show": {
+      "title": "Show a stack",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "stacks-save": {
+      "title": "Save a stack",
+      "flags": [
+        {
+          "flag": "--from",
+          "meaning": "The stack document as JSON, in the API's shape: what `stacks show --json` prints.",
+          "value": "<file>"
+        },
+        {
+          "flag": "--run",
+          "meaning": "The run this save belongs to: its record is `agent-runs/<run>.json`. A run may replace only a stack it made, and the old stack is copied into the run's folder first.",
+          "value": "<run>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "stacks-delete": {
+      "title": "Delete a stack",
+      "flags": [
+        {
+          "flag": "--force",
+          "meaning": "Delete it even though it changed since the run last saved it, or a scene plays it: that group goes dark.",
+          "value": "—"
+        },
+        {
+          "flag": "--run",
+          "meaning": "The run that made the stack: its record is `agent-runs/<run>.json`.",
+          "value": "<run>"
+        },
+        {
+          "flag": "--dry-run",
+          "meaning": "Run every check and print what would happen; delete nothing.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "stacks-preview-start": {
+      "title": "Start a stack preview",
+      "flags": [
+        {
+          "flag": "--from",
+          "meaning": "The stack document as JSON, in the API's shape.",
+          "value": "<file>"
+        },
+        {
+          "flag": "--group",
+          "meaning": "The group of the active scene to show, by id. With no group, one temporary group of every light.",
+          "value": "<group>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "stacks-preview-stop": {
+      "title": "Stop a stack preview",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "patterns-list": {
+      "title": "List patterns",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "patterns-show": {
+      "title": "Show a pattern",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "patterns-save": {
+      "title": "Save a pattern",
+      "flags": [
+        {
+          "flag": "--from",
+          "meaning": "The pattern document as JSON, in the API's shape: what `patterns show --json` prints.",
+          "value": "<file>"
+        },
+        {
+          "flag": "--run",
+          "meaning": "The run this save belongs to: its record is `agent-runs/<run>.json`. A run may replace only a pattern it made, and the old pattern is copied into the run's folder first.",
+          "value": "<run>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "patterns-delete": {
+      "title": "Delete a pattern",
+      "flags": [
+        {
+          "flag": "--force",
+          "meaning": "Delete it even though it changed since the run last saved it, or a scene plays it: that group goes dark.",
+          "value": "—"
+        },
+        {
+          "flag": "--run",
+          "meaning": "The run that made the pattern: its record is `agent-runs/<run>.json`.",
+          "value": "<run>"
+        },
+        {
+          "flag": "--dry-run",
+          "meaning": "Run every check and print what would happen; delete nothing.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
     "output-status": {
       "title": "Show output state",
       "flags": [],

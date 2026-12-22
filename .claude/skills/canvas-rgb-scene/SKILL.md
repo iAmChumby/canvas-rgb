@@ -222,7 +222,7 @@ canvas-rgb effects delete html:harbour --run <run>
 
 Scenes go first because `effects delete` refuses an effect that a scene plays, and an effect that
 a stack uses as a layer or as a layer's mask, naming the scenes or the stacks (`refusals.md`).
-There is no stacks command here: a stack that names the run's effect is the person's, so say the
+This skill makes no stacks, so a stack that names the run's effect is the person's: say the
 sentence and leave the effect. `effects delete` takes the effect's presets with it unless you add
 `--keep-presets`. Each command refuses what the run did not make.
 
@@ -234,7 +234,7 @@ the run did not import.
 
 The record of the run is the file `agent-runs/<run>.json` in the app's user folder
 (`%APPDATA%\canvas-rgb`, or `CANVAS_RGB_HOME` when set; `crates/canvas-daemon/src/agent_run.rs`).
-Whole copies of every scene, preset and effect the run changed or deleted sit in the folder
+Whole copies of every scene, preset, effect, stack and pattern the run changed or deleted sit in the folder
 `agent-runs/<run>/`. There is no restore command; the copies are for a person to read. If the
 record is gone, say "I have no record of run {run}; I will not delete anything." and stop.
 
@@ -242,7 +242,8 @@ record is gone, say "I have no record of run {run}; I will not delete anything."
 
 Say "use the editor" for these:
 
-- Build or edit a stack (layers of effects). There is no stacks command.
+- Build or edit a stack (layers of effects). `canvas-rgb stacks save` exists and takes a JSON file;
+  this skill has no steps for it.
 - Edit, delete or reorder a scene this run did not make. (`scenes order` and `scenes group move`
   exist and carry no run guard; this skill does not use them.)
 - Play a preset by name inside a group (copy its props, step 3).

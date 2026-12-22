@@ -22,7 +22,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 ## JSON output
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 With `--json`, every `chains` command prints the API's answer unchanged.
 
@@ -81,6 +81,22 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...`](/docs/cli/chains-setup-commit)
 - [`canvas-rgb chains setup empty <device> <zone> --session <session>`](/docs/cli/chains-setup-empty)
 - [`canvas-rgb chains setup cancel <device> <zone> --session <session>`](/docs/cli/chains-setup-cancel)
+
+### stacks
+
+- [`canvas-rgb stacks list`](/docs/cli/stacks-list)
+- [`canvas-rgb stacks show <stack>`](/docs/cli/stacks-show)
+- [`canvas-rgb stacks save <name> --from <file> [--run <run>]`](/docs/cli/stacks-save)
+- [`canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`](/docs/cli/stacks-delete)
+- [`canvas-rgb stacks preview start --from <file> [--group <group>]`](/docs/cli/stacks-preview-start)
+- [`canvas-rgb stacks preview stop`](/docs/cli/stacks-preview-stop)
+
+### patterns
+
+- [`canvas-rgb patterns list`](/docs/cli/patterns-list)
+- [`canvas-rgb patterns show <pattern>`](/docs/cli/patterns-show)
+- [`canvas-rgb patterns save <name> --from <file> [--run <run>]`](/docs/cli/patterns-save)
+- [`canvas-rgb patterns delete <pattern> [--force] --run <run> [--dry-run]`](/docs/cli/patterns-delete)
 
 ### output
 

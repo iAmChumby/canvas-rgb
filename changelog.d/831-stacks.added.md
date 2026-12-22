@@ -1,0 +1,1 @@
+- The command line can list, show, save and delete stacks and patterns, and start and stop the stack preview. (#831)

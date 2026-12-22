@@ -29,11 +29,13 @@ mod effects;
 mod fans;
 mod lights;
 mod output;
+mod patterns;
 mod peripherals;
 mod props;
 mod runs;
 mod scenes;
 mod shared;
+mod stacks;
 mod status;
 mod update;
 #[cfg(test)]
@@ -45,6 +47,8 @@ mod parity;
 #[cfg(test)]
 mod scenes_tests;
 #[cfg(test)]
+mod stacks_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod devices_tests;
@@ -52,6 +56,11 @@ mod devices_tests;
 pub use audio::*;
 pub use chains::*;
 pub use app::*;
+/// One test at a time moves `CANVAS_RGB_HOME`: the variable is process-wide, so every test
+/// module that sets it holds this.
+#[cfg(test)]
+pub(crate) static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub use check::*;
 pub use client::*;
 pub use config::*;
@@ -62,11 +71,13 @@ pub use effects::*;
 pub use fans::*;
 pub use lights::*;
 pub use output::*;
+pub use patterns::*;
 pub use peripherals::*;
 pub use props::*;
 use runs::*;
 pub use scenes::*;
 pub use shared::*;
+pub use stacks::*;
 pub use status::*;
 pub use update::*;
 
@@ -105,6 +116,12 @@ pub enum Command {
     /// The chains: resizable headers, and setting one up.
     #[command(subcommand)]
     Chains(ChainsCommand),
+    /// The saved effect stacks.
+    #[command(subcommand)]
+    Stacks(StacksCommand),
+    /// The saved patterns.
+    #[command(subcommand)]
+    Patterns(PatternsCommand),
     /// The lighting output.
     #[command(subcommand)]
     Output(OutputCommand),

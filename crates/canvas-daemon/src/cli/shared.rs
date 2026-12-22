@@ -90,6 +90,28 @@ pub(super) fn path_segment(text: &str) -> String {
     out
 }
 
+/// The most a `--from` document file may hold: 1 MiB.
+pub(super) const DOCUMENT_FILE_MAX: u64 = 1024 * 1024;
+
+/// Reads a JSON document from `file`, for a `--from` flag. A file over [`DOCUMENT_FILE_MAX`] is
+/// refused without being read whole.
+pub(super) fn read_json_document(file: &str) -> Result<serde_json::Value, CliError> {
+    use std::io::Read as _;
+    let unreadable = |e: std::io::Error| CliError::Other(format!("could not read {file}: {e}"));
+    let mut text = String::new();
+    std::fs::File::open(file)
+        .map_err(unreadable)?
+        .take(DOCUMENT_FILE_MAX + 1)
+        .read_to_string(&mut text)
+        .map_err(unreadable)?;
+    if text.len() as u64 > DOCUMENT_FILE_MAX {
+        return Err(CliError::Other(format!(
+            "{file} is over 1 MiB, more than a document file may hold"
+        )));
+    }
+    serde_json::from_str(&text).map_err(|e| CliError::Other(format!("{file} is not JSON: {e}")))
+}
+
 /// Writes `bytes` to a file that does not exist yet.
 pub(super) fn write_new_file(path: &str, bytes: &[u8]) -> Result<(), CliError> {
     use std::io::Write as _;
