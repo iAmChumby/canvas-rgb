@@ -1297,6 +1297,11 @@ function lightsRoute(s: DemoState, method: string, seg: string[], body: unknown)
       const zone = device?.zones.find((z) => z.index === view.light.zone_index);
       view.label = name || (device && zone ? `${device.name} · ${zone.name}` : view.label);
     }
+    // A kind brings its shape, unless the patch names one too, as in the daemon (#845).
+    if (patch.kind) {
+      view.light.kind = patch.kind;
+      view.light.arrangement = patch.kind === "fan" ? "ring" : "strip";
+    }
     if (patch.arrangement) view.light.arrangement = patch.arrangement;
     if (typeof patch.reversed === "boolean") view.light.reversed = patch.reversed;
     // 0 resets to None, as the daemon's lights PATCH does, unless the light runs back: a
