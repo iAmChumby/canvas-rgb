@@ -19,9 +19,9 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | `-h`, `--help` | Print help. No daemon needed. |
 | `-V`, `--version` | Print the version. |
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
 
-With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
+With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
 ## Exit codes
 
@@ -105,6 +105,42 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 
 Deletes an effect this run imported. `--run` is the run that imported it. `--keep-presets` leaves its presets in the library. `--dry-run` runs the checks and saves nothing.
 
+`canvas-rgb effects show <effect>`
+
+Shows one effect: its id, name, description, whether it is a favourite, its values and its presets. `--json` prints the API's answer unchanged, which `effects edit --from` accepts.
+
+`canvas-rgb effects edit <effect> --from <file>`
+
+Replaces the effect's saved values, presets and favourite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
+
+`canvas-rgb effects defaults <effect> --prop <key=value>...`
+
+Sets the effect's starting values, merging the given `--prop` pairs over the saved ones. A group already playing the effect keeps its own values. At least one `--prop` is required.
+
+`canvas-rgb effects favorite <effect> on|off`
+
+Marks the effect as a favourite, or removes it.
+
+`canvas-rgb effects thumbnail <effect> --out <file>`
+
+Renders the effect's library tile and writes it to a new file: `.png` is a contact sheet of the tile's frames, `.gif` is the loop. Any other ending is refused before a request is made, and an existing file is never written over.
+
+`canvas-rgb effects preview <file.html> [--prop <key=value>]... [--out <file>]`
+
+Renders an HTML draft headless through the daemon and lists its schema name and id, source hash, warnings and runtime errors. `--prop` repeats to render with those values. `--out` writes the loop to a new `.png` contact sheet or `.gif`, like `effects thumbnail`.
+
+`canvas-rgb effects draft show`
+
+Shows the draft that is on the lights, if any, with its lease left and values.
+
+`canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...`
+
+Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties.
+
+`canvas-rgb effects draft clear`
+
+Ends the draft on the lights and puts the previous effect back.
+
 `canvas-rgb effects preset list <effect>`
 
 Lists an effect's presets, built-in and saved.
@@ -112,6 +148,10 @@ Lists an effect's presets, built-in and saved.
 `canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]`
 
 Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to.
+
+`canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]`
+
+Replaces a user preset this run saved, optionally renaming it. The old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. A preset changed in another window is a conflict and is not overwritten. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb effects preset delete <effect> <name> --run <run> [--dry-run]`
 

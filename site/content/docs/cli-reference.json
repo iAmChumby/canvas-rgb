@@ -461,6 +461,227 @@
         }
       ]
     },
+    "effects-show": {
+      "title": "Show an effect",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-edit": {
+      "title": "Replace an effect",
+      "flags": [
+        {
+          "flag": "--from",
+          "meaning": "A JSON file holding the whole effect document, as `effects show <effect> --json` prints it.",
+          "value": "<file>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-defaults": {
+      "title": "Set effect starting values",
+      "flags": [
+        {
+          "flag": "--prop",
+          "meaning": "A starting value for the property, as `key=value`. Repeatable; at least one is required.",
+          "value": "<key=value>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-favorite": {
+      "title": "Favorite an effect",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-thumbnail": {
+      "title": "Write an effect thumbnail",
+      "flags": [
+        {
+          "flag": "--out",
+          "meaning": "Write the tile to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop.",
+          "value": "<file>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-preview": {
+      "title": "Preview an effect draft",
+      "flags": [
+        {
+          "flag": "--prop",
+          "meaning": "A property to render with, as `key=value`. Repeatable.",
+          "value": "<key=value>"
+        },
+        {
+          "flag": "--out",
+          "meaning": "Write the preview to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop.",
+          "value": "<file>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-draft-show": {
+      "title": "Show the draft",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-draft-set": {
+      "title": "Set the draft",
+      "flags": [
+        {
+          "flag": "--html",
+          "meaning": "The HTML file to put on the lights.",
+          "value": "<file>"
+        },
+        {
+          "flag": "--stack",
+          "meaning": "A JSON file holding a whole stack to put on the lights.",
+          "value": "<file>"
+        },
+        {
+          "flag": "--pattern",
+          "meaning": "A JSON file holding a whole pattern to put on the lights.",
+          "value": "<file>"
+        },
+        {
+          "flag": "--prop",
+          "meaning": "A property to run the draft with, as `key=value`. Repeatable; not with `--pattern`.",
+          "value": "<key=value>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-draft-clear": {
+      "title": "Clear the draft",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
     "effects-preset-list": {
       "title": "List presets",
       "flags": [],
@@ -492,6 +713,46 @@
           "flag": "--run",
           "meaning": "The run this save belongs to: its record is `agent-runs/<run>.json`.",
           "value": "<run>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit."
+        }
+      ]
+    },
+    "effects-preset-replace": {
+      "title": "Replace a preset",
+      "flags": [
+        {
+          "flag": "--rename-to",
+          "meaning": "The preset's new name, or leave it out to keep the name.",
+          "value": "<name>"
+        },
+        {
+          "flag": "--prop",
+          "meaning": "A property of the preset, as `key=value`. Repeatable; the preset's values are replaced by these.",
+          "value": "<key=value>"
+        },
+        {
+          "flag": "--run",
+          "meaning": "The run that saved the preset: its record is `agent-runs/<run>.json`.",
+          "value": "<run>"
+        },
+        {
+          "flag": "--dry-run",
+          "meaning": "Run every check and print what would happen; replace nothing.",
+          "value": "—"
         }
       ],
       "needsDaemon": true,

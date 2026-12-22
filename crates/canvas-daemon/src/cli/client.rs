@@ -261,6 +261,26 @@ impl Client {
     /// a repeat cannot act twice, and the machine drops loopback connects under load (#328).
     /// Every other failure is reported at once.
     pub fn request(&self, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, CliError> {
+        let bytes = self.send(method, path, body)?;
+        let text = String::from_utf8(bytes)
+            .map_err(|e| CliError::Other(format!("the daemon's answer was not text: {e}")))?;
+        if text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&text).or(Ok(serde_json::Value::String(text)))
+    }
+
+    /// Sends a GET and returns the body's bytes, for a binary route such as a thumbnail. The
+    /// same trust, retry, limit and error handling as [`Client::request`].
+    pub fn bytes(&self, path: &str) -> Result<Vec<u8>, CliError> {
+        self.send("GET", path, None)
+    }
+
+    /// Sends a request with the retry and timeout rules shared by [`Client::request`] and
+    /// [`Client::bytes`]: a connect failure is tried again, up to [`CONNECT_ATTEMPTS`] times,
+    /// because nothing was sent and a repeat cannot act twice (#328). Every other failure is
+    /// reported at once.
+    fn send(&self, method: &str, path: &str, body: Option<&str>) -> Result<Vec<u8>, CliError> {
         let limit = self.agent.config().timeouts().global;
         let mut attempt = 1;
         loop {
@@ -283,10 +303,10 @@ impl Client {
         }
     }
 
-    /// One request, with no repeat: send it, read the whole body, and turn the answer into a
-    /// value. A transport failure comes back whole, so [`Client::request`] can tell a connect
+    /// One request, with no repeat: send it, read the whole body, and answer its bytes or the
+    /// API's error. A transport failure comes back whole, so [`Client::send`] can tell a connect
     /// failure (safe to repeat: nothing was sent) from a reply that never came.
-    fn attempt(&self, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, Attempt> {
+    fn attempt(&self, method: &str, path: &str, body: Option<&str>) -> Result<Vec<u8>, Attempt> {
         let url = format!("{}{}", self.base.trim_end_matches('/'), path);
         let auth = format!("Bearer {}", self.token);
 
@@ -343,20 +363,18 @@ impl Client {
         let status = response.status().as_u16();
         // A body that cannot be read is a failed request, never an empty answer: half an answer
         // is not an answer (#328).
-        let text = response.body_mut().read_to_string().map_err(Attempt::NoReply)?;
+        let body_bytes = response.body_mut().read_to_vec().map_err(Attempt::NoReply)?;
         if status >= 400 {
             // The API answers with `{ "error": ..., "message": ... }`; the body is kept whole.
+            let text = String::from_utf8_lossy(&body_bytes);
             let body = serde_json::from_str::<serde_json::Value>(&text).ok();
             let message = body
                 .as_ref()
                 .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_string))
-                .unwrap_or(text);
+                .unwrap_or_else(|| text.into_owned());
             return Err(Attempt::Answer(CliError::Api { status, message, body }));
         }
-        if text.trim().is_empty() {
-            return Ok(serde_json::Value::Null);
-        }
-        serde_json::from_str(&text).or(Ok(serde_json::Value::String(text)))
+        Ok(body_bytes)
     }
 }
 
@@ -367,11 +385,21 @@ impl Client {
 pub trait Api {
     /// Sends a request and returns the body.
     fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, CliError>;
+
+    /// Sends a GET and returns the body's bytes, for a binary route such as an effect
+    /// thumbnail. A fake that does not answer binary routes keeps compiling and refuses.
+    fn bytes(&self, _path: &str) -> Result<Vec<u8>, CliError> {
+        Err(CliError::Other("this API client cannot read a binary answer".to_string()))
+    }
 }
 
 impl Api for Client {
     fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, CliError> {
         self.request(method, path, body)
+    }
+
+    fn bytes(&self, path: &str) -> Result<Vec<u8>, CliError> {
+        Client::bytes(self, path)
     }
 }
 
@@ -406,6 +434,17 @@ impl Api for LazyClient<'_> {
         }
         match self.client.get() {
             Some(client) => client.request(method, path, body),
+            None => Err(CliError::Other("the client could not be built".to_string())),
+        }
+    }
+
+    fn bytes(&self, path: &str) -> Result<Vec<u8>, CliError> {
+        if self.client.get().is_none() {
+            let built = Client::new(self.base)?;
+            let _ = self.client.set(built);
+        }
+        match self.client.get() {
+            Some(client) => Client::bytes(client, path),
             None => Err(CliError::Other("the client could not be built".to_string())),
         }
     }

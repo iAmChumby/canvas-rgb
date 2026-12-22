@@ -18,6 +18,7 @@ mod chain_detach;
 mod console_window;
 mod devices;
 mod devices_rescan;
+mod effects_cli;
 mod effects_editor;
 mod effects_import;
 mod error_codes;

@@ -43,6 +43,8 @@ mod displays_tests;
 #[cfg(test)]
 mod app_tests;
 #[cfg(test)]
+mod effects_tests;
+#[cfg(test)]
 mod parity;
 #[cfg(test)]
 mod scenes_tests;
@@ -177,6 +179,7 @@ pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_jso
         Command::Effects(EffectsCommand::Check(_) | EffectsCommand::Source(_)) => None,
         Command::Effects(EffectsCommand::Preset(PresetCommand::List(_))) => None,
         Command::Effects(EffectsCommand::Preset(PresetCommand::Save(args))) => args.run.as_deref(),
+        Command::Effects(EffectsCommand::Preset(PresetCommand::Replace(args))) => Some(args.run.as_str()),
         Command::Effects(EffectsCommand::Preset(PresetCommand::Delete(args))) => Some(args.run.as_str()),
         _ => return None,
     };

@@ -7,6 +7,16 @@ use super::*;
 pub enum EffectsCommand {
     /// List the effects: the built-ins and the user HTML effects.
     List,
+    /// Show one effect: its id, name, favourite, values and presets.
+    Show(EffectShowArgs),
+    /// Replace an effect's saved values, presets and favourite as a whole from a file.
+    Edit(EffectEditArgs),
+    /// Set an effect's starting values.
+    Defaults(EffectDefaultsArgs),
+    /// Mark an effect as a favourite, or remove it.
+    Favorite(EffectFavoriteArgs),
+    /// Write an effect's library tile as a GIF or a contact sheet PNG.
+    Thumbnail(EffectThumbnailArgs),
     /// Activate an effect.
     Activate(ActivateArgs),
     /// Import a SignalRGB-format HTML effect into the effects folder.
@@ -17,9 +27,107 @@ pub enum EffectsCommand {
     Source(SourceArgs),
     /// Delete an effect this run imported (#377).
     Delete(EffectDeleteArgs),
+    /// Render an HTML draft headless, and write its loop to a new file.
+    Preview(EffectPreviewArgs),
+    /// Try a draft on the real lights, or clear it.
+    #[command(subcommand)]
+    Draft(DraftCommand),
     /// The presets of an effect (#377).
     #[command(subcommand)]
     Preset(PresetCommand),
+}
+
+/// `canvas-rgb effects draft ...`: a draft on the lights.
+#[derive(Debug, Subcommand)]
+pub enum DraftCommand {
+    /// Show the draft that is on the lights, if any.
+    Show,
+    /// Put a draft on the real lights for the lease (15 seconds). It plays on the person's
+    /// lights until `effects draft clear` ends it or the lease runs out.
+    Set(DraftSetArgs),
+    /// End the draft on the lights and put the previous effect back.
+    Clear,
+}
+
+/// `canvas-rgb effects draft set --html|--stack|--pattern <file> [--prop k=v]...`
+///
+/// Plays on the real lights for the lease (15 seconds), then the previous effect comes back.
+/// `effects draft clear` ends it at once.
+#[derive(Debug, Args)]
+pub struct DraftSetArgs {
+    /// The HTML file to put on the lights.
+    #[arg(long, value_name = "FILE")]
+    pub html: Option<String>,
+    /// A JSON file holding a whole stack to put on the lights.
+    #[arg(long, value_name = "FILE")]
+    pub stack: Option<String>,
+    /// A JSON file holding a whole pattern to put on the lights.
+    #[arg(long, value_name = "FILE")]
+    pub pattern: Option<String>,
+    /// A property to run the draft with, as `key=value`. Repeatable; not with `--pattern`.
+    #[arg(long = "prop", value_name = "KEY=VALUE")]
+    pub props: Vec<String>,
+}
+
+/// `canvas-rgb effects show <effect>`
+#[derive(Debug, Args)]
+pub struct EffectShowArgs {
+    /// The effect's id or name.
+    pub effect: String,
+}
+
+/// `canvas-rgb effects edit <effect> --from <file>`: replaces the saved values, presets and
+/// favourite as a whole.
+#[derive(Debug, Args)]
+pub struct EffectEditArgs {
+    /// The effect's id or name.
+    pub effect: String,
+    /// A JSON file holding the whole effect document, as `effects show <effect> --json` prints it.
+    #[arg(long, value_name = "FILE")]
+    pub from: String,
+}
+
+/// `canvas-rgb effects defaults <effect> --prop k=v...`
+#[derive(Debug, Args)]
+pub struct EffectDefaultsArgs {
+    /// The effect's id or name.
+    pub effect: String,
+    /// A starting value for the property, as `key=value`. Repeatable; at least one is required.
+    #[arg(long = "prop", value_name = "KEY=VALUE", required = true)]
+    pub props: Vec<String>,
+}
+
+/// `canvas-rgb effects favorite <effect> on|off`
+#[derive(Debug, Args)]
+pub struct EffectFavoriteArgs {
+    /// The effect's id or name.
+    pub effect: String,
+    /// `on` to mark it a favourite, `off` to remove it.
+    #[arg(value_enum)]
+    pub state: Switch,
+}
+
+/// `canvas-rgb effects thumbnail <effect> --out <file>`
+#[derive(Debug, Args)]
+pub struct EffectThumbnailArgs {
+    /// The effect's id or name.
+    pub effect: String,
+    /// Write the tile to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop.
+    #[arg(long, value_name = "FILE")]
+    pub out: String,
+}
+
+/// `canvas-rgb effects preview <file.html> [--prop k=v]... [--out <file>]`
+#[derive(Debug, Args)]
+pub struct EffectPreviewArgs {
+    /// The HTML file to preview.
+    pub file: String,
+    /// A property to render with, as `key=value`. Repeatable.
+    #[arg(long = "prop", value_name = "KEY=VALUE")]
+    pub props: Vec<String>,
+    /// Write the preview to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop.
+    #[arg(long, value_name = "FILE")]
+    pub out: Option<String>,
 }
 
 /// `canvas-rgb effects preset ...` (#377)
@@ -29,6 +137,8 @@ pub enum PresetCommand {
     List(PresetListArgs),
     /// Save a new preset of yours: a name and the properties.
     Save(PresetSaveArgs),
+    /// Replace a user preset this run saved, keeping a copy of the old one.
+    Replace(PresetReplaceArgs),
     /// Delete a preset this run saved.
     Delete(PresetDeleteArgs),
 }
@@ -53,6 +163,27 @@ pub struct PresetSaveArgs {
     /// The run this save belongs to: its record is `agent-runs/<run>.json`.
     #[arg(long, value_name = "RUN")]
     pub run: Option<String>,
+}
+
+/// `canvas-rgb effects preset replace <effect> <name> [--rename-to <n>] [--prop k=v]... --run <run> [--dry-run]`
+#[derive(Debug, Args)]
+pub struct PresetReplaceArgs {
+    /// The effect's id.
+    pub effect: String,
+    /// The preset's name.
+    pub name: String,
+    /// The preset's new name, or leave it out to keep the name.
+    #[arg(long, value_name = "NAME")]
+    pub rename_to: Option<String>,
+    /// A property of the preset, as `key=value`. Repeatable; the preset's values are replaced by these.
+    #[arg(long = "prop", value_name = "KEY=VALUE")]
+    pub props: Vec<String>,
+    /// The run that saved the preset: its record is `agent-runs/<run>.json`.
+    #[arg(long, value_name = "RUN")]
+    pub run: String,
+    /// Run every check and print what would happen; replace nothing.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 /// `canvas-rgb effects preset delete <effect> <name> --run <run> [--dry-run]` (#377)
@@ -350,6 +481,509 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
     })
 }
 
+/// The two pictures `--out` writes: a looping GIF, or a contact sheet PNG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PictureFormat {
+    Gif,
+    Png,
+}
+
+/// The format an `--out` file name asks for. Any other ending is refused before a request is made.
+fn picture_format(out: &str) -> Result<PictureFormat, CliError> {
+    let ext = std::path::Path::new(out)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("gif") => Ok(PictureFormat::Gif),
+        Some("png") => Ok(PictureFormat::Png),
+        _ => Err(CliError::Other(format!("{out} must end in .png or .gif"))),
+    }
+}
+
+/// Refuses an `--out` file that is already there, before a request is made. The write itself
+/// reserves the file again, so a file created while the request ran is never overwritten either.
+fn check_new_out(out: &str) -> Result<(), CliError> {
+    if std::path::Path::new(out).exists() {
+        return Err(CliError::Other(format!("{out} already exists; pick another file name")));
+    }
+    Ok(())
+}
+
+/// The width, height and frame count of a thumbnail body, refusing a malformed one.
+fn tile_dims(body: &[u8]) -> Result<(usize, usize, usize), String> {
+    if body.len() < 6 {
+        return Err("it is shorter than its 6-byte header".to_string());
+    }
+    let w = u16::from_le_bytes([body[0], body[1]]) as usize;
+    let h = u16::from_le_bytes([body[2], body[3]]) as usize;
+    let frames = u16::from_le_bytes([body[4], body[5]]) as usize;
+    if w == 0 || h == 0 || frames == 0 {
+        return Err("its header names an empty size or no frames".to_string());
+    }
+    let frame_bytes = w
+        .checked_mul(h)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or_else(|| "its size overflows".to_string())?;
+    let expected = frames
+        .checked_mul(frame_bytes)
+        .and_then(|n| n.checked_add(6))
+        .ok_or_else(|| "its size overflows".to_string())?;
+    if body.len() != expected {
+        return Err(format!(
+            "it holds {} bytes, not the {expected} its header names",
+            body.len()
+        ));
+    }
+    Ok((w, h, frames))
+}
+
+/// Writes a thumbnail body as a GIF or a contact sheet PNG into a brand-new file. An existing
+/// file is never written over; a file reserved here is removed if the encoder fails.
+fn write_picture(out: &str, format: PictureFormat, body: &[u8]) -> Result<(usize, usize, usize), CliError> {
+    let dims = tile_dims(body)
+        .map_err(|e| CliError::Other(format!("the daemon sent a thumbnail that is not in the tile format: {e}")))?;
+    write_new_file(out, &[])?;
+    let path = std::path::Path::new(out);
+    let written = match format {
+        PictureFormat::Gif => write_tile_gif(path, body),
+        PictureFormat::Png => write_tile_sheet(path, body),
+    };
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(path);
+        return Err(CliError::Other(e));
+    }
+    Ok(dims)
+}
+
+/// `--prop` pairs typed against an HTML draft's own schema. With no pairs the file is not
+/// parsed here: the daemon does that and its refusal names what is wrong with the file.
+fn html_props(html: &str, prop_args: &[String]) -> Result<canvas_proto::props::Props, CliError> {
+    let pairs = parse_prop_args(prop_args)?;
+    if pairs.is_empty() {
+        return Ok(canvas_proto::props::Props::new());
+    }
+    let effect = canvas_html::HtmlEffect::from_source("draft", html, &canvas_proto::props::Props::new())
+        .map_err(|e| CliError::Other(crate::user_effects::load_error_sentence(&e.to_string())))?;
+    let schema = effect.schema();
+    let props = typed_props(&pairs, |key| {
+        Ok(schema.properties.iter().find(|p| p.key == key).map(|p| p.kind.clone()))
+    })?;
+    Ok(props)
+}
+
+/// `--prop <layer>.<key>` pairs for a stack draft, typed against the schema of the effect on
+/// that layer. The layer's effect is read through the daemon, so a missing effect's refusal
+/// reaches the person whole.
+fn stack_props(
+    api: &dyn Api,
+    pairs: &[(String, String)],
+    stack: &serde_json::Value,
+) -> Result<canvas_proto::props::Props, CliError> {
+    if pairs.is_empty() {
+        return Ok(canvas_proto::props::Props::new());
+    }
+    let layers = stack
+        .get("layers")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut schemas: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+    for (key, _) in pairs {
+        let (layer_id, _) = key.split_once('.').ok_or_else(|| {
+            CliError::Other(format!(
+                "{key} is not a property of a layer in this stack; write it as <layer>.<key>"
+            ))
+        })?;
+        let layer = layers
+            .iter()
+            .find(|layer| str_of(layer, "id") == layer_id)
+            .ok_or_else(|| CliError::Other(format!("{key}: this stack has no layer {layer_id}")))?;
+        let effect = str_of(layer, "effect").to_string();
+        if let std::collections::btree_map::Entry::Vacant(entry) = schemas.entry(effect.clone()) {
+            let detail = api.call(
+                "GET",
+                &effect_route(canvas_proto::api::routes::EFFECT, &effect),
+                None,
+            )?;
+            let properties = detail
+                .get("schema")
+                .and_then(|schema| schema.get("properties"))
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            entry.insert(properties);
+        }
+    }
+    let props = typed_props(pairs, |key| {
+        let (layer_id, prop) = key.split_once('.').ok_or_else(|| {
+            format!("{key} is not a property of a layer in this stack; write it as <layer>.<key>")
+        })?;
+        let layer = layers
+            .iter()
+            .find(|layer| str_of(layer, "id") == layer_id)
+            .ok_or_else(|| format!("{key}: this stack has no layer {layer_id}"))?;
+        let effect = str_of(layer, "effect");
+        let properties = schemas.get(effect).expect("the layer's schema was read");
+        json_prop_kind(properties, prop)
+    })?;
+    Ok(props)
+}
+
+/// `canvas-rgb effects show <effect>`: the effect's id, name, favourite, values and presets.
+pub fn effects_show(api: &dyn Api, args: &EffectShowArgs, json: bool) -> Result<Output, CliError> {
+    let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &args.effect), None)?;
+    if json {
+        return Ok(Output::Json(detail));
+    }
+    let schema = detail.get("schema").cloned().unwrap_or(serde_json::Value::Null);
+    let id = effect_id_of(&detail, &args.effect);
+    let name = str_of(&schema, "name");
+    let favorite = detail.get("favorite").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut text = String::new();
+    text.push_str(&format!("id          {id}\n"));
+    text.push_str(&format!("name        {name}\n"));
+    if let Some(description) = schema.get("description").and_then(|v| v.as_str()).filter(|d| !d.is_empty()) {
+        text.push_str(&format!("description {description}\n"));
+    }
+    text.push_str(&format!("favorite    {}\n", if favorite { "yes" } else { "no" }));
+    let props = props_line(detail.get("props"));
+    text.push_str(&format!("props       {props}\n"));
+    for preset in schema.get("presets").and_then(|v| v.as_array()).into_iter().flatten() {
+        text.push_str(&format!("built-in    {}\n", str_of(preset, "name")));
+    }
+    for preset in detail.get("user_presets").and_then(|v| v.as_array()).into_iter().flatten() {
+        text.push_str(&format!("yours       {}\n", str_of(preset, "name")));
+    }
+    Ok(Output::Text(text))
+}
+
+/// A props object as `key=value` pairs, or `none`.
+fn props_line(props: Option<&serde_json::Value>) -> String {
+    let list: Vec<String> = props
+        .and_then(|v| v.as_object())
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| format!("{key}={}", prop_value_text(value)))
+        .collect();
+    if list.is_empty() {
+        "none".to_string()
+    } else {
+        list.join(" ")
+    }
+}
+
+/// `canvas-rgb effects edit <effect> --from <file>`: replaces the effect's saved values, presets
+/// and favourite as a whole with the document in the file.
+pub fn effects_edit(api: &dyn Api, args: &EffectEditArgs, json: bool) -> Result<Output, CliError> {
+    let document = read_json_document(&args.from)?;
+    let body = document.to_string();
+    let answer = api.call(
+        "PUT",
+        &effect_route(canvas_proto::api::routes::EFFECT, &args.effect),
+        Some(&body),
+    )?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        let id = answer.get("id").and_then(|v| v.as_str()).unwrap_or(&args.effect);
+        Output::Text(format!("saved {id}\n"))
+    })
+}
+
+/// `canvas-rgb effects defaults <effect> --prop k=v...`: sets the effect's starting values.
+pub fn effects_defaults(api: &dyn Api, args: &EffectDefaultsArgs, json: bool) -> Result<Output, CliError> {
+    if args.props.is_empty() {
+        return Err(CliError::Other("give at least one --prop key=value".to_string()));
+    }
+    let pairs = parse_prop_args(&args.props)?;
+    let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &args.effect), None)?;
+    let effect = effect_id_of(&detail, &args.effect);
+    let properties = detail
+        .get("schema")
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let props = typed_props(&pairs, |key| json_prop_kind(&properties, key))?;
+    let body = serde_json::to_string(&props).map_err(|e| CliError::Other(e.to_string()))?;
+    let answer = api.call(
+        "PATCH",
+        &effect_route(canvas_proto::api::routes::EFFECT_DEFAULTS, &effect),
+        Some(&body),
+    )?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        let id = answer.get("id").and_then(|v| v.as_str()).unwrap_or(&effect);
+        Output::Text(format!("set starting values of {id}\n"))
+    })
+}
+
+/// `canvas-rgb effects favorite <effect> on|off`.
+pub fn effects_favorite(api: &dyn Api, args: &EffectFavoriteArgs, json: bool) -> Result<Output, CliError> {
+    let favorite = args.state.is_on();
+    let body = serde_json::to_string(&canvas_proto::api::SetFavorite { favorite })
+        .map_err(|e| CliError::Other(e.to_string()))?;
+    let answer = api.call(
+        "PUT",
+        &effect_route(canvas_proto::api::routes::EFFECT_FAVORITE, &args.effect),
+        Some(&body),
+    )?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        let id = answer.get("id").and_then(|v| v.as_str()).unwrap_or(&args.effect);
+        if favorite {
+            Output::Text(format!("marked {id} as a favorite\n"))
+        } else {
+            Output::Text(format!("removed {id} from favorites\n"))
+        }
+    })
+}
+
+/// `canvas-rgb effects thumbnail <effect> --out <file>`: the library tile as a GIF loop or a
+/// contact sheet PNG, written to a new file.
+pub fn effects_thumbnail(api: &dyn Api, args: &EffectThumbnailArgs, json: bool) -> Result<Output, CliError> {
+    let format = picture_format(&args.out)?;
+    check_new_out(&args.out)?;
+    let body = api.bytes(&effect_route(canvas_proto::api::routes::EFFECT_THUMBNAIL, &args.effect))?;
+    let (width, height, frames) = write_picture(&args.out, format, &body)?;
+    let format_name = match format {
+        PictureFormat::Gif => "gif",
+        PictureFormat::Png => "png",
+    };
+    Ok(if json {
+        Output::Json(serde_json::json!({
+            "effect": args.effect,
+            "out": args.out,
+            "format": format_name,
+            "width": width,
+            "height": height,
+            "frames": frames,
+            "bytes": body.len(),
+        }))
+    } else {
+        let what = match format {
+            PictureFormat::Gif => "GIF",
+            PictureFormat::Png => "contact sheet PNG",
+        };
+        Output::Text(format!(
+            "wrote {frames} frames of {} to {} ({what})\n",
+            args.effect, args.out
+        ))
+    })
+}
+
+/// `canvas-rgb effects preview <file.html> [--prop k=v]... [--out <file>]`: renders a draft
+/// headless through the daemon, and writes its loop as a GIF or a contact sheet PNG.
+pub fn effects_preview(api: &dyn Api, args: &EffectPreviewArgs, json: bool) -> Result<Output, CliError> {
+    let format = match &args.out {
+        Some(out) => {
+            let format = picture_format(out)?;
+            check_new_out(out)?;
+            Some(format)
+        }
+        None => None,
+    };
+    let html = read_effect_source_file(&args.file).map_err(CliError::Other)?;
+    let props = html_props(&html, &args.props)?;
+    let request = canvas_proto::api::EffectPreviewRequest { html, props };
+    let body = serde_json::to_string(&request).map_err(|e| CliError::Other(e.to_string()))?;
+    let answer = api.call("POST", canvas_proto::api::routes::EFFECT_PREVIEW, Some(&body))?;
+    let Some(out) = &args.out else {
+        return Ok(if json {
+            Output::Json(answer)
+        } else {
+            Output::Text(preview_text(&answer, None, None))
+        });
+    };
+    let format = format.expect("checked when --out was given");
+    let encoded = answer.get("thumbnail").and_then(|v| v.as_str()).ok_or_else(|| {
+        CliError::Other("the daemon's preview carried no thumbnail; nothing was written".to_string())
+    })?;
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|e| {
+        CliError::Other(format!(
+            "the daemon's preview thumbnail could not be decoded: {e}; nothing was written"
+        ))
+    })?;
+    let dims = write_picture(out, format, &bytes)?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text(preview_text(&answer, Some(out), Some(dims)))
+    })
+}
+
+/// What `effects preview` prints: the draft's schema name and id, its source hash, the picture
+/// written when one was, and every warning and runtime error the daemon reported.
+fn preview_text(answer: &serde_json::Value, out: Option<&str>, dims: Option<(usize, usize, usize)>) -> String {
+    let schema = answer.get("schema").cloned().unwrap_or(serde_json::Value::Null);
+    let mut text = String::new();
+    text.push_str(&format!("id          {}\n", str_of(&schema, "id")));
+    text.push_str(&format!("name        {}\n", str_of(&schema, "name")));
+    text.push_str(&format!("hash        {}\n", str_of(answer, "source_hash")));
+    if let Some((w, h, frames)) = dims {
+        text.push_str(&format!("thumbnail   {w}x{h}, {frames} frames\n"));
+    }
+    if let Some(out) = out {
+        text.push_str(&format!("out         {out}\n"));
+    }
+    for warning in answer.get("warnings").and_then(|v| v.as_array()).into_iter().flatten() {
+        if let Some(warning) = warning.as_str() {
+            text.push_str(&format!("warning     {warning}\n"));
+        }
+    }
+    for error in answer.get("errors").and_then(|v| v.as_array()).into_iter().flatten() {
+        let message = str_of(error, "message");
+        match (
+            error.get("line").and_then(|v| v.as_u64()),
+            error.get("column").and_then(|v| v.as_u64()),
+        ) {
+            (Some(line), Some(column)) => text.push_str(&format!("error       {line}:{column} {message}\n")),
+            (Some(line), None) => text.push_str(&format!("error       line {line} {message}\n")),
+            _ => text.push_str(&format!("error       {message}\n")),
+        }
+    }
+    text
+}
+
+/// `canvas-rgb effects draft show`.
+pub fn draft_show(api: &dyn Api, json: bool) -> Result<Output, CliError> {
+    let status = api.call("GET", canvas_proto::api::routes::EFFECT_DRAFT, None)?;
+    Ok(if json {
+        Output::Json(status)
+    } else {
+        Output::Text(draft_status_text(&status))
+    })
+}
+
+/// Milliseconds as seconds: `15 s` for a whole number, `14.5 s` otherwise.
+fn seconds_text(ms: u64) -> String {
+    if ms.is_multiple_of(1000) {
+        format!("{} s", ms / 1000)
+    } else {
+        format!("{:.1} s", ms as f64 / 1000.0)
+    }
+}
+
+/// The draft's status as plain text.
+fn draft_status_text(status: &serde_json::Value) -> String {
+    let active = status.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !active {
+        return match status.get("note").and_then(|v| v.as_str()) {
+            Some(note) => format!("no draft on the lights: {note}\n"),
+            None => "no draft on the lights\n".to_string(),
+        };
+    }
+    let id = str_of(status, "id");
+    let remaining = status.get("lease_remaining_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+    let lease = status.get("lease_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+    let mut text = format!("id          {id}\n");
+    text.push_str(&format!(
+        "lease       {} left of {}\n",
+        seconds_text(remaining),
+        seconds_text(lease)
+    ));
+    text.push_str(&format!("props       {}\n", props_line(status.get("props"))));
+    if let Some(note) = status.get("note").and_then(|v| v.as_str()) {
+        text.push_str(&format!("note        {note}\n"));
+    }
+    text
+}
+
+/// `canvas-rgb effects draft set --html|--stack|--pattern <file> [--prop k=v]...`. Plays on the
+/// real lights for the lease (`DRAFT_LEASE`); the reply says how long and how to end it.
+pub fn draft_set(api: &dyn Api, args: &DraftSetArgs, json: bool) -> Result<Output, CliError> {
+    let chosen = usize::from(args.html.is_some())
+        + usize::from(args.stack.is_some())
+        + usize::from(args.pattern.is_some());
+    if chosen == 0 {
+        return Err(CliError::Other("give one of --html, --stack or --pattern".to_string()));
+    }
+    if chosen > 1 {
+        return Err(CliError::Other(
+            "give one of --html, --stack or --pattern, not more than one".to_string(),
+        ));
+    }
+    let pairs = parse_prop_args(&args.props)?;
+    let request = if let Some(file) = &args.html {
+        let html = read_effect_source_file(file).map_err(CliError::Other)?;
+        let props = html_props(&html, &args.props)?;
+        canvas_proto::api::DraftRequest { html, stack: None, pattern: None, epoch: None, seq: None, props }
+    } else if let Some(file) = &args.stack {
+        let document = read_json_document(file)?;
+        let stack: canvas_proto::stack::Stack = serde_json::from_value(document.clone())
+            .map_err(|e| CliError::Other(format!("{file} is not a stack: {e}")))?;
+        let props = stack_props(api, &pairs, &document)?;
+        canvas_proto::api::DraftRequest {
+            html: String::new(),
+            stack: Some(stack),
+            pattern: None,
+            epoch: Some(new_epoch()),
+            seq: Some(1),
+            props,
+        }
+    } else if let Some(file) = &args.pattern {
+        if !args.props.is_empty() {
+            return Err(CliError::Other(
+                "a pattern has no properties; do not give --prop with --pattern".to_string(),
+            ));
+        }
+        let document = read_json_document(file)?;
+        let pattern: canvas_proto::pattern::Pattern = serde_json::from_value(document)
+            .map_err(|e| CliError::Other(format!("{file} is not a pattern: {e}")))?;
+        canvas_proto::api::DraftRequest {
+            html: String::new(),
+            stack: None,
+            pattern: Some(pattern),
+            epoch: Some(new_epoch()),
+            seq: Some(1),
+            props: canvas_proto::props::Props::new(),
+        }
+    } else {
+        unreachable!("exactly one draft source was chosen");
+    };
+    let body = serde_json::to_string(&request).map_err(|e| CliError::Other(e.to_string()))?;
+    let status = api.call("PUT", canvas_proto::api::routes::EFFECT_DRAFT, Some(&body))?;
+    Ok(if json {
+        Output::Json(status)
+    } else {
+        let applied = status.get("applied").and_then(|v| v.as_bool()).unwrap_or(true);
+        if !applied {
+            return Ok(Output::Text("the daemon did not apply the draft; nothing changed\n".to_string()));
+        }
+        let active = status.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !active {
+            return Ok(Output::Text(draft_status_text(&status)));
+        }
+        let id = str_of(&status, "id");
+        let lease = status.get("lease_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+        let lease_text = if lease.is_multiple_of(1000) {
+            format!("{}", lease / 1000)
+        } else {
+            format!("{:.1}", lease as f64 / 1000.0)
+        };
+        return Ok(Output::Text(format!(
+            "draft {id} on the lights for up to {lease_text} s; canvas-rgb effects draft clear ends it\n"
+        )));
+    })
+}
+
+/// `canvas-rgb effects draft clear`: ends the draft and puts the previous effect back.
+pub fn draft_clear(api: &dyn Api, json: bool) -> Result<Output, CliError> {
+    let status = api.call("DELETE", canvas_proto::api::routes::EFFECT_DRAFT, None)?;
+    Ok(if json {
+        Output::Json(status)
+    } else {
+        match status.get("note").and_then(|v| v.as_str()) {
+            Some(note) => Output::Text(format!("draft cleared; {note}\n")),
+            None => Output::Text("draft cleared\n".to_string()),
+        }
+    })
+}
+
 /// `canvas-rgb effects source <effect> [--out <file>]`: an `html:` effect's source, stock ones
 /// included. Printed as it is, or written to a new file (an existing file is never written over).
 pub fn effects_source(api: &dyn Api, args: &SourceArgs, json: bool) -> Result<Output, CliError> {
@@ -464,6 +1098,152 @@ pub(super) fn effect_deleted_output(
         n => format!(" ({n} presets removed)"),
     };
     Output::Text(format!("{said} {id}{tail}\n"))
+}
+
+/// `canvas-rgb effects preset replace <effect> <name> [--rename-to <n>] [--prop k=v]... --run <run> [--dry-run]`.
+///
+/// Only a preset the run saved may be replaced. The `expected` values are the preset it just
+/// read, so a change made in another window is the daemon's `409` and nothing is lost. The old
+/// preset is copied whole into the run's folder, and the replace is saved to the record as
+/// pending, before the PUT is sent. A dry run runs the checks, sends no PUT, copies nothing and
+/// writes nothing.
+pub fn preset_replace(api: &dyn Api, args: &PresetReplaceArgs, json: bool) -> Result<Output, CliError> {
+    let mut record = crate::agent_run::load(&args.run)?;
+    let pairs = parse_prop_args(&args.props)?;
+    let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &args.effect), None)?;
+    let effect = effect_id_of(&detail, &args.effect);
+    let wanted = args.name.trim();
+    let found = detail
+        .get("user_presets")
+        .and_then(|v| v.as_array())
+        .and_then(|list| list.iter().find(|p| str_of(p, "name").eq_ignore_ascii_case(wanted)))
+        .cloned();
+    let Some(found) = found else {
+        return Err(CliError::Other(format!(
+            "{effect} has no preset of yours named \"{wanted}\"; nothing changed"
+        )));
+    };
+    let name = str_of(&found, "name").to_string();
+    if record.made_preset(&effect, &name).is_none() {
+        return Err(not_made_by(&record, &args.run, &format!("the preset \"{name}\" of {effect}")));
+    }
+    let properties = detail
+        .get("schema")
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let props = typed_props(&pairs, |key| json_prop_kind(&properties, key))?;
+    let expected: canvas_proto::props::Props =
+        serde_json::from_value(found.get("props").cloned().unwrap_or(serde_json::Value::Null))
+            .map_err(|e| CliError::Other(format!("could not read the preset's values; nothing changed: {e}")))?;
+    let rename_trimmed = args.rename_to.as_deref().map(str::trim).map(str::to_string);
+    let renamed = rename_trimmed.is_some();
+    let preview_name = rename_trimmed.clone().unwrap_or_else(|| name.clone());
+    let what = format!("{effect}/{name}");
+    if args.dry_run {
+        return Ok(preset_replaced_output(
+            PresetReplaced {
+                run: &args.run,
+                effect: &effect,
+                old_name: &name,
+                new_name: &preview_name,
+                renamed,
+                answer: None,
+                dry_run: true,
+            },
+            json,
+        ));
+    }
+    // The copy goes first: the old preset is still there if the replace fails.
+    crate::agent_run::save_preset_copy(&args.run, &effect, &found)?;
+    begin_write(&mut record, "preset-replace", &what)?;
+    let request = canvas_proto::api::PresetReplace {
+        rename_to: args.rename_to.clone(),
+        props,
+        expected,
+    };
+    let body = serde_json::to_string(&request).map_err(|e| CliError::Other(e.to_string()))?;
+    let answer = match api.call("PUT", &preset_route(&effect, &name), Some(&body)) {
+        Ok(answer) => answer,
+        Err(e) => {
+            settle_pending(&mut record, "preset-replace", &what, &e);
+            return Err(e);
+        }
+    };
+    let new_name = match &rename_trimmed {
+        Some(to) => answer
+            .get("user_presets")
+            .and_then(|v| v.as_array())
+            .and_then(|list| list.iter().find(|p| str_of(p, "name").eq_ignore_ascii_case(to)))
+            .map(|p| str_of(p, "name").to_string())
+            .unwrap_or_else(|| to.clone()),
+        None => name.clone(),
+    };
+    if new_name != name {
+        record.forget_preset(&effect, &name);
+        record.note_preset(&effect, &new_name);
+    }
+    record.finish("preset-replace", &what);
+    record.save().map_err(|e| {
+        CliError::Other(format!(
+            "the preset \"{name}\" of {effect} was replaced, but its run record could not be written: {e}"
+        ))
+    })?;
+    Ok(preset_replaced_output(
+        PresetReplaced {
+            run: &args.run,
+            effect: &effect,
+            old_name: &name,
+            new_name: &new_name,
+            renamed,
+            answer: Some(&answer),
+            dry_run: false,
+        },
+        json,
+    ))
+}
+
+/// What a `preset replace` did, for [`preset_replaced_output`].
+struct PresetReplaced<'a> {
+    run: &'a str,
+    effect: &'a str,
+    old_name: &'a str,
+    new_name: &'a str,
+    renamed: bool,
+    answer: Option<&'a serde_json::Value>,
+    dry_run: bool,
+}
+
+/// What `effects preset replace` prints.
+fn preset_replaced_output(done: PresetReplaced<'_>, json: bool) -> Output {
+    if json {
+        return Output::Json(serde_json::json!({
+            "saved": !done.dry_run,
+            "run": done.run,
+            "effect": done.effect,
+            "preset": done.old_name,
+            "renamed_to": if done.renamed {
+                serde_json::Value::String(done.new_name.to_string())
+            } else {
+                serde_json::Value::Null
+            },
+            "user_presets": done
+                .answer
+                .and_then(|a| a.get("user_presets").cloned())
+                .unwrap_or(serde_json::Value::Null),
+        }));
+    }
+    let said = if done.dry_run { "would replace" } else { "replaced" };
+    let rename_tail = if done.renamed {
+        format!(" as \"{}\"", done.new_name)
+    } else {
+        String::new()
+    };
+    Output::Text(format!(
+        "{said} preset \"{}\" of {}{rename_tail}\n",
+        done.old_name, done.effect
+    ))
 }
 
 /// `canvas-rgb effects preset list <effect>`: the built-in presets and the user's own.
@@ -660,7 +1440,7 @@ pub fn effects_activate(api: &dyn Api, args: &ActivateArgs, json: bool) -> Resul
     // before it reaches the daemon.
     let detail = api.call(
         "GET",
-        &format!("{}/{}", canvas_proto::api::routes::EFFECTS, args.effect),
+        &format!("{}/{}", canvas_proto::api::routes::EFFECTS, path_segment(&args.effect)),
         None,
     )?;
     let schema = detail.get("schema").cloned().unwrap_or(serde_json::Value::Null);
@@ -698,7 +1478,7 @@ pub fn effects_activate(api: &dyn Api, args: &ActivateArgs, json: bool) -> Resul
     let body = serde_json::Value::Object(body).to_string();
     let answer = api.call(
         "POST",
-        &format!("{}/{}/activate", canvas_proto::api::routes::EFFECTS, args.effect),
+        &format!("{}/{}/activate", canvas_proto::api::routes::EFFECTS, path_segment(&args.effect)),
         Some(&body),
     )?;
     Ok(if json {
@@ -712,12 +1492,22 @@ pub fn effects_activate(api: &dyn Api, args: &ActivateArgs, json: bool) -> Resul
 pub fn run_effects(api: &dyn Api, command: &EffectsCommand, json: bool) -> Result<Output, CliError> {
     match command {
         EffectsCommand::List => effects_list(api, json),
+        EffectsCommand::Show(args) => effects_show(api, args, json),
+        EffectsCommand::Edit(args) => effects_edit(api, args, json),
+        EffectsCommand::Defaults(args) => effects_defaults(api, args, json),
+        EffectsCommand::Favorite(args) => effects_favorite(api, args, json),
+        EffectsCommand::Thumbnail(args) => effects_thumbnail(api, args, json),
         EffectsCommand::Activate(args) => effects_activate(api, args, json),
         EffectsCommand::Import(args) => effects_import(api, args, json),
         EffectsCommand::Source(args) => effects_source(api, args, json),
         EffectsCommand::Delete(args) => effects_delete(api, args, json),
+        EffectsCommand::Preview(args) => effects_preview(api, args, json),
+        EffectsCommand::Draft(DraftCommand::Show) => draft_show(api, json),
+        EffectsCommand::Draft(DraftCommand::Set(args)) => draft_set(api, args, json),
+        EffectsCommand::Draft(DraftCommand::Clear) => draft_clear(api, json),
         EffectsCommand::Preset(PresetCommand::List(args)) => preset_list(api, args, json),
         EffectsCommand::Preset(PresetCommand::Save(args)) => preset_save(api, args, json),
+        EffectsCommand::Preset(PresetCommand::Replace(args)) => preset_replace(api, args, json),
         EffectsCommand::Preset(PresetCommand::Delete(args)) => preset_delete(api, args, json),
         // The binary runs the check itself: it needs no daemon and prints as it goes.
         EffectsCommand::Check(_) => Err(CliError::Other("effects check runs without the daemon".to_string())),
