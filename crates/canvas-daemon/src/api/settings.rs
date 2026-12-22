@@ -91,6 +91,13 @@ pub async fn put_settings(
         crate::api::output::apply_power(&app, settings.power)?;
     }
 
+    // The boot colour is the service's to paint before anyone signs in (#847): a changed
+    // setting is synced to it on its own task, so a slow or absent service never holds up
+    // this answer. The setting is saved either way and retried on the next connection.
+    if settings.boot_color != stored.boot_color {
+        crate::api::fans::spawn_boot_color_sync(&app);
+    }
+
     Ok(Json(settings))
 }
 
@@ -479,6 +486,11 @@ pub async fn config_import(
         // the active scene is what plays now.
         crate::scenes::apply_active_ungated(&app, false).await;
     }
+
+    // The imported settings carry a boot colour of their own (#847): sync it to the service
+    // on its own task, as a settings save does. The store is swapped by now, so the sync
+    // reads the imported setting, not the bundle's fans copy.
+    crate::api::fans::spawn_boot_color_sync(&app);
 
     tracing::info!("the config was imported");
     Ok(Json(serde_json::json!({ "ok": true })))

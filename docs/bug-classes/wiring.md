@@ -161,3 +161,41 @@ anywhere.
   `Settings.boot_color` is saved and never sent to the service that uses it:
   [#847](https://github.com/iAmChumby/canvas-rgb/issues/847).
 - **The rule:** a new patch handler takes its request apart by name, with no `..`.
+
+**An eighth mechanism, same cause: one choice stored in two places, written to only one.**
+
+The daemon's `Settings.boot_color` and the service's `FansFile.boot_color` are two stores of one
+choice. The editor writes the daemon's; the service paints from its own before anyone signs in.
+Nothing carried the value across: the save answered 200 and the settings page showed the colour,
+while the lights at boot stayed black. A `SetBootColor` request existed for this but only tests
+sent it, and it cannot express "none", so Clear had no path at all.
+
+- [#847](https://github.com/iAmChumby/canvas-rgb/issues/847): one sync function
+  (`sync_boot_color` in `crates/canvas-daemon/src/api/fans.rs`) reconciles the two stores. Under
+  the `fans_last` lock it reads the config the service holds (`base_fans_config`, as every
+  whole-config write does) and, only when the boot colour differs, sends the whole config back
+  with just that field changed — clearing included — then updates the daemon's copy as the other
+  whole-config writes do. It runs on its own task after a settings save that changed
+  `boot_color`, after a config import, and after every answered `Hello`
+  (`crates/canvas-daemon/src/pipe_client.rs`, `apply_hello`), so a service that was down catches
+  up on the next connection. It is best effort by construction: a down, slow or refusing service
+  never fails or slows the save that triggered it, the setting stays saved in the daemon, and the
+  store's lock is never held across a pipe exchange. No other field changes, and a concurrent fan
+  write cannot be lost: the sync holds the same lock the other whole-config writes hold.
+  Regression tests on the fake fan service (`issue847_*` in
+  `crates/canvas-daemon/tests/api.rs`): set, change and clear; an unchanged colour sends nothing;
+  a colour saved while the service is down, or already saved at start, reaches it on the next
+  connection; an imported setting wins over the bundle's fans copy; a slow service does not delay
+  the settings answer; a fan write inside the sync's window survives it.
+- **Sibling search (#847):** every field of `Settings`
+  (`crates/canvas-proto/src/config.rs`) was checked for a second store another process reads.
+  `fps`, `brightness`, `warmth` and `power` are applied to the engine in `put_settings`;
+  `black_on_lock` is read by the daemon's own lock watcher (`crates/canvas-daemon/src/power.rs`);
+  `on_quit` is read from the store at quit (`crates/canvas-daemon/src/main.rs`); `rev` is the
+  daemon's own counter. `boot_color` was the only field with a counterpart in the service's
+  config, and the only one nothing wrote to it. The service-native fields (`floor_percent`,
+  profiles, hot limits) are already written whole-config from the service's own base (#295).
+- **How to check a new setting:** if another process holds a copy of the value, the save is only
+  half the wiring. Name the writer of the second store, call it from the save, the import and
+  the (re)connection, and prove it with a fake that holds its own copy: set it, change it, clear
+  it, and take the fake down during the save.

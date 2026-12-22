@@ -341,6 +341,68 @@ pub(crate) async fn base_fans_config(app: &Arc<App>) -> Result<FansFile, ApiFail
     Ok(config)
 }
 
+/// Keeps the service's boot colour equal to the saved setting (issue #847).
+///
+/// The service paints the boot colour before anyone signs in, from its own
+/// `FansFile.boot_color`; the setting the editor edits is the daemon's `Settings.boot_color`,
+/// and nothing carried it across (#847). This is the one place the two are reconciled: under
+/// the `fans_last` lock it reads the config the service holds ([`base_fans_config`]), and only
+/// when the boot colour differs does it send the whole config back with just that field
+/// changed, then updates the daemon's copy as the other whole-config writes do. The whole
+/// config goes even to clear the colour: `PipeRequest::SetBootColor` cannot say "none".
+///
+/// Best effort by construction: a service that is down, slow or refuses leaves the setting
+/// saved in the daemon (nothing here can lose it) and the next connection retries, because
+/// [`crate::pipe_client::apply_hello`] spawns this after every answered `Hello`. The store's
+/// lock is never held across a pipe exchange or while waiting for `fans_last`, so the setting can
+/// change while a push is on its way: it is read again after each push, until the two agree. The
+/// last save wins, whichever of two syncs runs last.
+pub(crate) async fn sync_boot_color(app: &Arc<App>) {
+    loop {
+        let want = app.store.read().await.config.settings.boot_color;
+        if let Err(e) = push_boot_color(app, want).await {
+            tracing::warn!(message = %e.message, "the boot colour was not synced; it is retried on the next service connection");
+            return;
+        }
+        if app.store.read().await.config.settings.boot_color == want {
+            return;
+        }
+    }
+}
+
+/// Puts `want` in the service's config, when it holds another boot colour.
+async fn push_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Result<(), ApiFailure> {
+    let (home, fans_last_blocked) = home_and_fans_copy(app).await;
+    let mut guard = app.fans_last.write().await;
+    let mut next = base_fans_config(app).await?;
+    if next.boot_color == want {
+        return Ok(());
+    }
+    next.boot_color = want;
+    let response = send_under_fans_lock(
+        app,
+        &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() },
+    )
+    .await?;
+    expect_ok(response)?;
+    crate::logging::warn_if_err(
+        "could not save the daemon's copy of the fans file",
+        crate::storage::save_fans_last(&home, &next, fans_last_blocked),
+    );
+    *guard = Some(next);
+    tracing::info!(boot_color = ?want, "the boot colour reached the fan service");
+    Ok(())
+}
+
+/// Runs [`sync_boot_color`] on its own task, so a caller that must answer at once (a settings
+/// save, a config import) or must not wait (a service connection) does not.
+pub(crate) fn spawn_boot_color_sync(app: &Arc<App>) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        sync_boot_color(&app).await;
+    });
+}
+
 /// Sends one request to the service while the caller holds the `fans_last` lock, and gives up
 /// after `App::fans_pipe_limit` with 503 (issue #225). Every pipe exchange is bounded on its own
 /// (issue #628); this tighter bound releases the lock sooner, so a hung service blocks config

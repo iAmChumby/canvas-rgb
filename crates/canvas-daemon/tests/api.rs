@@ -4722,7 +4722,8 @@ enum ConfigAnswer {
 struct ModelService {
     config: std::sync::Mutex<canvas_proto::config::FansFile>,
     sent: Arc<std::sync::Mutex<Vec<canvas_proto::pipe::PipeRequest>>>,
-    answer: ConfigAnswer,
+    /// Behind a mutex so a test can take the service down and bring it back (issue #847).
+    answer: std::sync::Mutex<ConfigAnswer>,
     /// The push's landing: `entered` fires when a whole config arrives and `release` holds it until
     /// the test lets it go, so a push can be held in flight while another route tries its own write
     /// (the window a header-mode or profile PATCH must not slip into).
@@ -4735,10 +4736,15 @@ impl ModelService {
         Self {
             config: std::sync::Mutex::new(config),
             sent: Arc::new(std::sync::Mutex::new(Vec::new())),
-            answer,
+            answer: std::sync::Mutex::new(answer),
             entered: std::sync::Mutex::new(None),
             release: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Takes the fake service down or brings it back, as a service restart would.
+    fn set_answer(&self, answer: ConfigAnswer) {
+        *self.answer.lock().unwrap() = answer;
     }
 
     /// Holds the next whole-config push: the returned receiver fires when it arrives, and the
@@ -4762,7 +4768,9 @@ impl canvas_daemon::pipe_client::PipeLink for ModelService {
         self.sent.lock().unwrap().push(request.clone());
         match request {
             PipeRequest::GetFanConfig => {
-                match self.answer {
+                // Copied out first: the `Hang` arm awaits, and a held guard is not `Send`.
+                let answer = *self.answer.lock().unwrap();
+                match answer {
                     ConfigAnswer::Refuse => {
                         return Ok(PipeResponse::Error {
                             code: canvas_proto::api::error_codes::SERVICE_UNAVAILABLE.into(),
@@ -4910,6 +4918,294 @@ fn count_since(
 
 fn pushes_since(service: &ModelService, from: usize) -> usize {
     count_since(service, from, |r| matches!(r, canvas_proto::pipe::PipeRequest::PutFanConfig { .. }))
+}
+
+// ---- Issue #847: the boot colour setting reaches the fan service ----
+
+fn boot_colour(r: u8, g: u8, b: u8) -> canvas_proto::Rgb8 {
+    canvas_proto::Rgb8::new(r, g, b)
+}
+
+/// Saves the settings with `boot_color` set to `color`, as the editor's Settings page does.
+async fn put_boot_color(
+    router: &axum::Router,
+    app: &Arc<App>,
+    color: Option<canvas_proto::Rgb8>,
+) -> axum::response::Response {
+    let mut settings = app.store.read().await.config.settings.clone();
+    settings.boot_color = color;
+    let body = serde_json::to_string(&settings).unwrap();
+    router
+        .clone()
+        .oneshot(request_with_body("PUT", routes::SETTINGS, &body))
+        .await
+        .expect("the router answers")
+}
+
+#[tokio::test]
+async fn issue847_a_boot_color_setting_reaches_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let before = service.config.lock().unwrap().clone();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service; it was sent: {:?}",
+        service.sent.lock().unwrap()
+    );
+    let mut want = before;
+    want.boot_color = Some(boot_colour(0x1b, 0x2c, 0x3d));
+    assert_eq!(
+        *service.config.lock().unwrap(),
+        want,
+        "the sync changed something besides the boot colour"
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_changed_and_cleared_boot_color_reach_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x10, 0x20, 0x30))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x10, 0x20, 0x30))).await,
+        "the first boot colour never reached the fan service"
+    );
+
+    let response = put_boot_color(&router, &app, Some(boot_colour(0xaa, 0xbb, 0xcc))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0xaa, 0xbb, 0xcc))).await,
+        "the changed boot colour never reached the fan service"
+    );
+
+    // Clearing goes through the whole config too: `SetBootColor` cannot say "none".
+    let response = put_boot_color(&router, &app, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color.is_none()).await,
+        "the cleared boot colour never reached the fan service"
+    );
+    assert_eq!(
+        count_since(&service, 0, |r| matches!(r, canvas_proto::pipe::PipeRequest::SetBootColor { .. })),
+        0,
+        "the sync used SetBootColor, which cannot clear"
+    );
+    assert_eq!(cpu_fan_mode(&service), Some(curve_mode()), "the syncs reset cpu_fan");
+}
+
+#[tokio::test]
+async fn issue847_an_unchanged_boot_color_setting_sends_nothing_to_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service"
+    );
+
+    let from = service.sent.lock().unwrap().len();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        pushes_since(&service, from),
+        0,
+        "an unchanged boot colour sent a whole config: {:?}",
+        service.sent.lock().unwrap()[from..].to_vec()
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_connection_with_the_same_boot_color_sends_nothing_to_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service"
+    );
+
+    // A reconnect with the colours already equal asks for the config and sends nothing back.
+    let from = service.sent.lock().unwrap().len();
+    canvas_daemon::pipe_client::apply_hello(
+        &app,
+        canvas_proto::api::SafeStartMode::Normal,
+        canvas_proto::api::LastExit::Unknown,
+        None,
+    )
+    .await;
+    assert!(
+        wait_until(|| count_since(&service, from, |r| matches!(r, canvas_proto::pipe::PipeRequest::GetFanConfig)) >= 1).await,
+        "the connection sync never asked for the service config"
+    );
+    assert_eq!(pushes_since(&service, from), 0, "an equal boot colour sent a whole config");
+}
+
+#[tokio::test]
+async fn issue847_a_boot_color_saved_while_the_fan_service_is_down_reaches_it_on_the_next_connection() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Refuse);
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK, "the save answers even with the service down");
+    assert_eq!(
+        app.store.read().await.config.settings.boot_color,
+        Some(boot_colour(0x1b, 0x2c, 0x3d)),
+        "the setting itself is saved"
+    );
+    // The save's sync ran and was refused; nothing reached the service.
+    assert!(
+        wait_until(|| count_since(&service, 0, |r| matches!(r, canvas_proto::pipe::PipeRequest::GetFanConfig)) >= 1).await,
+        "the save never tried to sync"
+    );
+    assert_eq!(service.config.lock().unwrap().boot_color, None);
+
+    // The service is back and the daemon reconnects (an answered Hello): the colour goes now.
+    service.set_answer(ConfigAnswer::Config);
+    canvas_daemon::pipe_client::apply_hello(
+        &app,
+        canvas_proto::api::SafeStartMode::Normal,
+        canvas_proto::api::LastExit::Unknown,
+        None,
+    )
+    .await;
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service on the next connection"
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_boot_color_saved_before_start_reaches_the_fan_service_on_the_first_connection() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    // The colour is already in the daemon's saved settings, as a restart finds it, and the
+    // service has none. Nothing has been sent yet.
+    app.store.write().await.config.settings.boot_color = Some(boot_colour(0x1b, 0x2c, 0x3d));
+    assert_eq!(pushes_since(&service, 0), 0);
+    let _ = router;
+
+    canvas_daemon::pipe_client::apply_hello(
+        &app,
+        canvas_proto::api::SafeStartMode::Normal,
+        canvas_proto::api::LastExit::Unknown,
+        None,
+    )
+    .await;
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the saved boot colour never reached the fan service on the first connection"
+    );
+}
+
+#[tokio::test]
+async fn issue847_an_imported_boot_color_setting_reaches_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let mut bundle: serde_json::Value = serde_json::from_str(&exported_bundle(&router).await).unwrap();
+    // The imported setting wins over the bundle's fans copy: they disagree on purpose.
+    bundle["settings"]["boot_color"] = serde_json::json!("#aabbcc");
+    bundle["fans"]["boot_color"] = serde_json::json!("#112233");
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle.to_string()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        app.store.read().await.config.settings.boot_color,
+        Some(boot_colour(0xaa, 0xbb, 0xcc)),
+        "the import saved the bundle's setting"
+    );
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0xaa, 0xbb, 0xcc))).await,
+        "the imported boot colour never reached the fan service: {:?}",
+        service.config.lock().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_slow_fan_service_does_not_delay_the_settings_answer() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    // The service holds the boot-colour push in flight, as a slow service would.
+    let (entered, release) = service.gate();
+    let put = tokio::spawn({
+        let router = router.clone();
+        let app = app.clone();
+        async move {
+            let mut settings = app.store.read().await.config.settings.clone();
+            settings.boot_color = Some(boot_colour(0x1b, 0x2c, 0x3d));
+            let body = serde_json::to_string(&settings).unwrap();
+            router
+                .oneshot(request_with_body("PUT", routes::SETTINGS, &body))
+                .await
+                .expect("the router answers")
+        }
+    });
+    entered.await.expect("the boot colour push reached the held service");
+    // The settings answer is already there: it did not wait for the held push. (A hang
+    // guard, not a judgement on speed: the gate is held by construction, no clock is read.)
+    let mut put = put;
+    let response = tokio::time::timeout(std::time::Duration::from_secs(10), &mut put)
+        .await
+        .expect("the settings answer waited for the slow service")
+        .expect("the settings task joins");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    release.send(()).expect("the push is waiting");
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the held boot colour never landed"
+    );
+}
+
+/// Two saves in quick succession: the first one's push is still on its way when the setting
+/// changes. The service has to end on the last colour, whichever sync runs last.
+#[tokio::test]
+async fn issue847_a_boot_color_changed_while_the_first_push_is_in_flight_wins() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let (entered, release) = service.gate();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0xff, 0, 0))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    entered.await.expect("the first push is on its way");
+    // Changed in the store alone, so no second sync hides what this one does.
+    app.store.write().await.config.settings.boot_color = Some(boot_colour(0, 0, 0xff));
+    release.send(()).expect("the first push lands");
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0, 0, 0xff))).await,
+        "the service kept the older colour: {:?}",
+        service.config.lock().unwrap().boot_color
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_fan_write_during_the_boot_color_sync_is_not_lost() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    // The sync's push is held at the service, inside its read-modify-send window.
+    let (entered, release) = service.gate();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    entered.await.expect("the boot colour push reached the service");
+
+    // A hot-limit PUT in that window waits for the sync (the `fans_last` lock), so neither
+    // write puts the other back.
+    let before = service.sent.lock().unwrap().len();
+    let hot = tokio::spawn({
+        let router = router.clone();
+        async move { router.oneshot(request_with_body("PUT", routes::FAN_HOT, HOT_BODY)).await.expect("the router answers") }
+    });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        count_since(&service, before, |r| matches!(r, canvas_proto::pipe::PipeRequest::GetFanConfig)),
+        0,
+        "the hot-limit PUT read its base inside the sync's window"
+    );
+
+    release.send(()).expect("the push is waiting");
+    assert_eq!(hot.await.expect("the hot-limit task joins").status(), StatusCode::OK);
+    let held = service.config.lock().unwrap().clone();
+    assert_eq!(held.boot_color, Some(boot_colour(0x1b, 0x2c, 0x3d)), "the boot colour landed: {held:?}");
+    assert_eq!(held.hot_limits.cpu_c, Some(70.0), "and the hot limit survived it: {held:?}");
+    assert_eq!(cpu_fan_mode(&service), Some(curve_mode()), "cpu_fan kept its curve");
 }
 
 #[tokio::test]

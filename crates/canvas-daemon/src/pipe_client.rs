@@ -206,6 +206,10 @@ pub async fn apply_hello(
     } else {
         app.latch_start_from(mode, last_exit, record);
     }
+    // A (re)connection answered a Hello: the service may have missed the boot colour while
+    // it was down, so sync it now, on its own task — the connection and its heartbeats do
+    // not wait for the pipe exchange (#847).
+    crate::api::fans::spawn_boot_color_sync(app);
 }
 
 /// Sends one request through the app's [`PipeLink`], bounded by [`limit_for`] (issue #628).
