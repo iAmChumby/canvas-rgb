@@ -101,7 +101,7 @@ anywhere.
   (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
   check that gates a second value takes that value from its one producer, never a constant beside it.
 
-**A third mechanism, same cause: a document filled from a source that does not hold the values.**
+**A fifth mechanism, same cause: a document filled from a source that does not hold the values.**
 
 - [#835](https://github.com/iAmChumby/canvas-rgb/issues/835): the config export built the fan config from
   the fan status, which lists the profiles by name only, and matched header ids against profile names. Every
@@ -112,3 +112,34 @@ anywhere.
   later is covered.
 - **Sibling search (#835):** nothing else in the daemon turns a status into a config file; the function that
   did is gone.
+
+**A sixth mechanism, same cause: a sink stored and never submitted to.**
+
+- [#837](https://github.com/iAmChumby/canvas-rgb/issues/837): `set_preview` stored its sink in the
+  engine state and nothing ever submitted to it (`crates/canvas-core/src/engine.rs`). The old render
+  loop submitted to it; the switch to scenes (#310) removed that code, and no code path replaced it.
+  `GET /preview` opened and sent no picture, with or without `?stack=1`, so the stack builder's live
+  preview and the Effects page's live picture of a playing effect stayed blank, while the group
+  preview (`/preview/group`, #378) worked through its own sink. A probe on the real engine counted
+  0 main-preview pictures against 13 group pictures over 60 rendered frames.
+- **Fix:** the main preview is a second tap of the same kind as the group preview, resolved under
+  the lock before a frame's effects leave their slots: the first group in scene order that plays
+  something (an effect or a stack; not an Off group, not a failed one). The stack preview's engine
+  has one group, so it gets the stack. Both taps share the one rendering and the one rate cap in
+  `SceneRunner` (`tap_picture`, `tap_due`), each keeps its own rate state and its own delivery
+  guard, and a group that drew black (its effect panicked this frame) gets no main picture. Tests
+  on the real engine (`crates/canvas-core/src/tests.rs`, `the_main_preview_*`): the sink gets
+  pictures (red on the unfixed code: 0 pictures in 20 s), the first playing group's picture, an
+  Off or panicked first group skipped, both previews at once on the same and on different groups,
+  and a scene switch; plus the stack preview's engine in `crates/canvas-daemon/src/preview.rs`.
+- **Sibling search (#837):** every other `set_*` sink or source on the engine, and what reads
+  what it stores. `set_fps`, `set_power`, `set_brightness`, `set_warmth` and `set_white_balance`
+  are read every frame by the loop and the frame parameters; `add_sink`/`remove_sink` and
+  `write_solid` submit device frames; `set_input_source` reaches `read_captures`; `set_scene`
+  replaces the running scene; `set_group_effect` installs into its slot; `set_group_props` lands
+  in `pending_props` and is applied by `init` in the group's next frame; `set_group_brightness`
+  is the factor the LEDs and the picture get; `set_light_preview` gates the light frame;
+  `set_group_preview` resolves to the group tap. `set_preview` was the only one whose stored
+  value nothing read.
+- **How to check a new sink:** drive the real engine with it set and count what it receives; a
+  sink that is stored, logged and counted in stats can still be wired to nothing.

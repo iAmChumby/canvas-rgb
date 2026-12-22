@@ -345,7 +345,7 @@ mod scene {
     use canvas_proto::consts::PREVIEW_MAX_FPS;
     use canvas_proto::pattern::{BuiltOn, FitKind, Frame as PatternFrame, Motion, Pattern};
     use canvas_proto::scene::{zone_light_id, Arrangement, GroupMode, Light, SCENE_FADE_MS};
-    use canvas_proto::traits::{Engine, EngineGroup, LightFrame, LightPreviewSink};
+    use canvas_proto::traits::{Engine, EngineGroup, LightFrame, LightPreviewSink, PreviewSink};
 
     const RED: Rgb8 = Rgb8::new(255, 0, 0);
     const BLUE: Rgb8 = Rgb8::new(0, 0, 255);
@@ -372,6 +372,34 @@ mod scene {
     impl LightPreviewSink for RecordingLights {
         fn submit(&self, frame: LightFrame) {
             self.frames.lock().unwrap_or_else(|e| e.into_inner()).push(frame);
+        }
+    }
+
+    /// A recording main-preview sink (#837): every picture it is handed, oldest first.
+    #[derive(Default)]
+    struct RecordingPreview {
+        frames: Mutex<Vec<(u32, u32, Vec<u8>)>>,
+    }
+
+    impl RecordingPreview {
+        fn new() -> Arc<Self> {
+            Arc::new(Self::default())
+        }
+        fn count(&self) -> usize {
+            self.frames.lock().unwrap_or_else(|e| e.into_inner()).len()
+        }
+        fn last(&self) -> Option<(u32, u32, Vec<u8>)> {
+            self.frames.lock().unwrap_or_else(|e| e.into_inner()).last().cloned()
+        }
+        /// The first pixel of the last picture.
+        fn first_pixel(&self) -> Option<Rgb8> {
+            self.last().map(|(_, _, rgb)| Rgb8::new(rgb[0], rgb[1], rgb[2]))
+        }
+    }
+
+    impl PreviewSink for RecordingPreview {
+        fn submit(&self, width: u32, height: u32, rgb: Vec<u8>) {
+            self.frames.lock().unwrap_or_else(|e| e.into_inner()).push((width, height, rgb));
         }
     }
 
@@ -895,6 +923,199 @@ mod scene {
         for frame in &sink.all_frames()[before..] {
             assert!(all(frame, RED) || all(frame, BLUE), "no blended frame on a cut: {frame:?}");
         }
+        engine.shutdown();
+    }
+
+    /// #837: the main preview sink (`set_preview`, what `GET /preview` and `?stack=1` read)
+    /// receives the playing group's picture. Before the fix the sink was stored and nothing
+    /// submitted to it, so this waited forever on a real engine.
+    #[test]
+    fn the_main_preview_sink_gets_the_first_playing_groups_picture() {
+        let engine = spawn(settings(60));
+        let preview = RecordingPreview::new();
+        engine.set_preview(Some(preview.clone()));
+        engine.set_scene(
+            vec![light_of("d1")],
+            vec![strip_device("d1", 12)],
+            vec![group("a", &["d1#z0"], solid([1.0, 0.0, 0.0]))],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || preview.first_pixel() == Some(RED)),
+            "the main preview sink got {} pictures, last {:?}",
+            preview.count(),
+            preview.last().map(|(w, h, rgb)| (w, h, rgb.len()))
+        );
+        let (width, height, rgb) = preview.last().expect("a picture");
+        assert_eq!((width, height), (80, 50), "the group tap's canvas size");
+        assert_eq!(rgb.len(), 80 * 50 * 3, "width*height*3 RGB bytes");
+        engine.shutdown();
+    }
+
+    /// #837: with two playing groups the main preview is the first one's picture, every time.
+    #[test]
+    fn the_main_preview_shows_the_first_playing_group() {
+        let engine = spawn(settings(60));
+        let preview = RecordingPreview::new();
+        engine.set_preview(Some(preview.clone()));
+        engine.set_scene(
+            lights_d1_d2(),
+            vec![strip_device("d1", 12), strip_device("d2", 12)],
+            vec![
+                group("a", &["d1#z0"], solid([1.0, 0.0, 0.0])),
+                group("b", &["d2#z0"], solid([0.0, 0.0, 1.0])),
+            ],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || preview.count() >= 3),
+            "the main preview got {} pictures",
+            preview.count()
+        );
+        let frames = preview.frames.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(
+            frames.iter().all(|(_, _, rgb)| rgb[0..3] == [255, 0, 0]),
+            "every picture is the first group's red, none the second group's blue"
+        );
+        engine.shutdown();
+    }
+
+    /// #837: an Off first group plays nothing, so the main preview is the next group's.
+    #[test]
+    fn the_main_preview_skips_an_off_first_group() {
+        let engine = spawn(settings(60));
+        let preview = RecordingPreview::new();
+        engine.set_preview(Some(preview.clone()));
+        engine.set_scene(
+            lights_d1_d2(),
+            vec![strip_device("d1", 12), strip_device("d2", 12)],
+            vec![group("a", &["d1#z0"], None), group("b", &["d2#z0"], solid([0.0, 0.0, 1.0]))],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || preview.first_pixel() == Some(BLUE)),
+            "the main preview got {} pictures, last {:?}",
+            preview.count(),
+            preview.first_pixel()
+        );
+        engine.shutdown();
+    }
+
+    /// #837: a group whose effect panicked plays nothing: no picture of it while it is out,
+    /// and the main preview moves on to the next playing group.
+    #[test]
+    fn the_main_preview_skips_a_group_whose_effect_panicked() {
+        let engine = spawn(settings(60));
+        let preview = RecordingPreview::new();
+        engine.set_preview(Some(preview.clone()));
+        let updates = Arc::new(AtomicU32::new(0));
+        engine.set_scene(
+            lights_d1_d2(),
+            vec![strip_device("d1", 12), strip_device("d2", 12)],
+            vec![
+                group("a", &["d1#z0"], Some(Box::new(PanicUpdateEffect { updates: updates.clone() }))),
+                group("b", &["d2#z0"], solid([0.0, 0.0, 1.0])),
+            ],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || preview.count() >= 2 && preview.first_pixel() == Some(BLUE)),
+            "the main preview got {} pictures, last {:?}",
+            preview.count(),
+            preview.first_pixel()
+        );
+        let frames = preview.frames.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(
+            frames.iter().all(|(_, _, rgb)| rgb[0..3] == [0, 0, 255]),
+            "no picture of the panicked group (not even its black) was sent: {frames:?}",
+            frames = frames.iter().map(|(_, _, rgb)| rgb[0..3].to_vec()).collect::<Vec<_>>()
+        );
+        engine.shutdown();
+    }
+
+    /// #837: the main preview and a group preview run at the same time, each with its own
+    /// group, and each sink gets its own group's pictures.
+    #[test]
+    fn the_main_and_group_previews_run_at_the_same_time_on_different_groups() {
+        let engine = spawn(settings(60));
+        let main = RecordingPreview::new();
+        let groups = RecordingPreview::new();
+        engine.set_preview(Some(main.clone()));
+        engine.set_group_preview(Some("b".into()), Some(groups.clone()));
+        engine.set_scene(
+            lights_d1_d2(),
+            vec![strip_device("d1", 12), strip_device("d2", 12)],
+            vec![
+                group("a", &["d1#z0"], solid([1.0, 0.0, 0.0])),
+                group("b", &["d2#z0"], solid([0.0, 0.0, 1.0])),
+            ],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || {
+                main.first_pixel() == Some(RED) && groups.first_pixel() == Some(BLUE)
+            }),
+            "main: {} pictures {:?}; group: {} pictures {:?}",
+            main.count(),
+            main.first_pixel(),
+            groups.count(),
+            groups.first_pixel()
+        );
+        engine.shutdown();
+    }
+
+    /// #837: both previews may watch the same group at once; each sink gets its own pictures.
+    #[test]
+    fn the_main_and_group_previews_run_at_the_same_time_on_the_same_group() {
+        let engine = spawn(settings(60));
+        let main = RecordingPreview::new();
+        let groups = RecordingPreview::new();
+        engine.set_preview(Some(main.clone()));
+        engine.set_group_preview(Some("a".into()), Some(groups.clone()));
+        engine.set_scene(
+            vec![light_of("d1")],
+            vec![strip_device("d1", 12)],
+            vec![group("a", &["d1#z0"], solid([1.0, 0.0, 0.0]))],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || {
+                main.first_pixel() == Some(RED) && groups.first_pixel() == Some(RED)
+            }),
+            "main: {} pictures {:?}; group: {} pictures {:?}",
+            main.count(),
+            main.first_pixel(),
+            groups.count(),
+            groups.first_pixel()
+        );
+        engine.shutdown();
+    }
+
+    /// #837: after a scene switch the main preview shows the new scene's first playing group.
+    #[test]
+    fn the_main_preview_follows_a_scene_switch() {
+        let engine = spawn(settings(60));
+        let preview = RecordingPreview::new();
+        engine.set_preview(Some(preview.clone()));
+        let devices = vec![strip_device("d1", 12)];
+        engine.set_scene(
+            vec![light_of("d1")],
+            devices.clone(),
+            vec![group("a", &["d1#z0"], solid([1.0, 0.0, 0.0]))],
+            false,
+        );
+        assert!(wait_until(FIRST_FRAME_WAIT, || preview.first_pixel() == Some(RED)));
+        engine.set_scene(
+            vec![light_of("d1")],
+            devices,
+            vec![group("a", &["d1#z0"], solid([0.0, 0.0, 1.0]))],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || preview.first_pixel() == Some(BLUE)),
+            "the main preview still shows the old scene: {:?}",
+            preview.first_pixel()
+        );
         engine.shutdown();
     }
 

@@ -569,6 +569,10 @@ pub(crate) struct FrameParams {
     /// frame's scene (#378). `None` while no group is selected, and the frame then does nothing
     /// extra: no copy, no allocation.
     pub group_preview: Option<GroupTap>,
+    /// The main preview's selection (#837): the place of the first group that plays something,
+    /// resolved under the lock the same way, with which `set_preview` call chose it. `None`
+    /// while no main preview sink is set, and the frame then does nothing extra.
+    pub preview: Option<GroupTap>,
 }
 
 /// The selected group of the group preview, as one frame sees it.
@@ -598,6 +602,8 @@ pub(crate) struct FrameOutput {
     pub light_frame: Option<LightFrame>,
     /// The selected group's picture, at most [`LIGHT_PREVIEW_MAX_FPS`] a second.
     pub group_frame: Option<GroupFrame>,
+    /// The main preview's picture (#837): the first playing group's, at most the same rate.
+    pub preview_frame: Option<GroupFrame>,
     /// How many effect panics this frame caught.
     pub panics: u64,
 }
@@ -617,8 +623,11 @@ pub(crate) struct SceneRunner {
     /// (a new selection gets its first picture at once).
     last_group_frame_at: Option<Instant>,
     last_group_serial: Option<u64>,
-    /// How many group pictures have been built, ever. The only place one is built bumps it, so a
-    /// test reads "nothing is copied while no group is selected" off this number.
+    /// The main preview's rate limit (#837), kept exactly as the group preview's is.
+    last_preview_frame_at: Option<Instant>,
+    last_preview_serial: Option<u64>,
+    /// How many tap pictures have been built, ever (either preview). The only place one is built
+    /// bumps it, so a test reads "nothing is copied while no preview is asked for" off this number.
     group_frames_built: u64,
     /// The frame's groups, on their way to the state. The buffer is reused every frame.
     works: Vec<GroupWork>,
@@ -635,6 +644,24 @@ impl Default for SceneRunner {
     }
 }
 
+/// Whether a preview tap may build its next picture at `now`: at most
+/// [`LIGHT_PREVIEW_MAX_FPS`] a second, and a new selection (a new serial: a takeover, another
+/// group, a reconnected socket) gets its first picture at once. The caller stamps the time it
+/// built at, so a tap that builds nothing (a pattern, an absent group) is asked again next frame.
+fn tap_due(
+    last_at: &mut Option<Instant>,
+    last_serial: &mut Option<u64>,
+    serial: u64,
+    now: Instant,
+) -> bool {
+    if *last_serial != Some(serial) {
+        *last_serial = Some(serial);
+        *last_at = None;
+    }
+    let interval = Duration::from_nanos(1_000_000_000 / u64::from(LIGHT_PREVIEW_MAX_FPS));
+    !last_at.is_some_and(|at| now.duration_since(at) < interval)
+}
+
 impl SceneRunner {
     pub fn new() -> Self {
         Self {
@@ -647,6 +674,8 @@ impl SceneRunner {
             last_light_preview_at: None,
             last_group_frame_at: None,
             last_group_serial: None,
+            last_preview_frame_at: None,
+            last_preview_serial: None,
             group_frames_built: 0,
             works: Vec::new(),
             done: Vec::new(),
@@ -714,9 +743,10 @@ impl SceneRunner {
         self.merge_devices();
         let light_frame = self.light_frame(params);
         let group_frame = self.group_frame(params, generation);
+        let preview_frame = self.preview_frame(params, generation);
         self.apply_global_stages(params);
         self.apply_fade(params.dt);
-        FrameOutput { light_frame, group_frame, panics }
+        FrameOutput { light_frame, group_frame, preview_frame, panics }
     }
 
     /// Records a frame that was sent to a device's sink, whatever mode sent it.
@@ -902,16 +932,48 @@ impl SceneRunner {
     /// show.
     fn group_frame(&mut self, params: &FrameParams, generation: u64) -> Option<GroupFrame> {
         let tap = params.group_preview?;
-        if self.last_group_serial != Some(tap.serial) {
-            // A new selection (a takeover, or another group) gets its first picture at once.
-            self.last_group_serial = Some(tap.serial);
-            self.last_group_frame_at = None;
-        }
-        let interval = Duration::from_nanos(1_000_000_000 / u64::from(LIGHT_PREVIEW_MAX_FPS));
-        if self.last_group_frame_at.is_some_and(|at| params.now.duration_since(at) < interval) {
+        if !tap_due(
+            &mut self.last_group_frame_at,
+            &mut self.last_group_serial,
+            tap.serial,
+            params.now,
+        ) {
             return None;
         }
+        let picture = Self::tap_picture(self.groups.get(tap.index)?, generation, tap.serial)?;
+        self.last_group_frame_at = Some(params.now);
+        self.group_frames_built += 1;
+        Some(picture)
+    }
+
+    /// The main preview (#837): the picture of the first group that plays something, at the
+    /// same rate as the group preview and built by the same code. The engine resolves the tap
+    /// over groups with an effect that has not failed, so an Off or failed group is never
+    /// chosen; a group that drew black here panicked this frame, and gets no picture rather
+    /// than the black the group preview sends for the group it watches.
+    fn preview_frame(&mut self, params: &FrameParams, generation: u64) -> Option<GroupFrame> {
+        let tap = params.preview?;
         let group = self.groups.get(tap.index)?;
+        if group.drawn == Drawn::Black {
+            return None;
+        }
+        if !tap_due(
+            &mut self.last_preview_frame_at,
+            &mut self.last_preview_serial,
+            tap.serial,
+            params.now,
+        ) {
+            return None;
+        }
+        let picture = Self::tap_picture(group, generation, tap.serial)?;
+        self.last_preview_frame_at = Some(params.now);
+        self.group_frames_built += 1;
+        Some(picture)
+    }
+
+    /// One group's canvas times its brightness, in the preview wire format: the one rendering
+    /// both preview taps share. A pattern group has no picture (its canvas is never drawn).
+    fn tap_picture(group: &RunGroup, generation: u64, serial: u64) -> Option<GroupFrame> {
         let rgb = match group.drawn {
             Drawn::Pattern => return None,
             Drawn::Black => vec![0; group.canvas.pixels.len() * 3],
@@ -925,11 +987,9 @@ impl SceneRunner {
                 rgb
             }
         };
-        self.last_group_frame_at = Some(params.now);
-        self.group_frames_built += 1;
         Some(GroupFrame {
             generation,
-            serial: tap.serial,
+            serial,
             width: group.canvas.width,
             height: group.canvas.height,
             rgb,
@@ -1354,6 +1414,7 @@ mod tests {
             input_source: None,
             want_light_preview: false,
             group_preview: None,
+            preview: None,
         }
     }
 
@@ -4267,6 +4328,7 @@ mod group_preview_tests {
             input_source: None,
             want_light_preview: false,
             group_preview,
+            preview: None,
         }
     }
 
