@@ -5,7 +5,7 @@
   %LOCALAPPDATA%\agent-build-lock\slots.txt says 2). Light checks never wait for them: they have two
   lanes of their own.
 
-  Light: cargo check, fmt and metadata; the editor's typecheck and lint; tsc and eslint; and vitest on
+  Light: cargo fmt and metadata; the editor's typecheck and lint; tsc and eslint; and vitest on
   named test files. Everything else is heavy, so a command this script does not know waits its turn.
 
 .EXAMPLE
@@ -36,14 +36,14 @@ if ($env:CARGO_BUILD_JOBS) {
     exit 2
 }
 
-# Is this a light check? An allow-list: anything unknown is heavy. Never let a command in that links a
-# binary or runs a whole suite.
+# Is this a light check? An allow-list: anything unknown is heavy. Never let a command in that compiles
+# (cargo check does: build scripts and proc macros) or runs a whole suite.
 function Test-LightCommand([string[]]$c) {
     $exe = [System.IO.Path]::GetFileNameWithoutExtension($c[0])
     $rest = @($c | Select-Object -Skip 1)
     if ($exe -eq 'cargo') {
         $sub = @($rest | Where-Object { $_ -notmatch '^[-+]' })
-        return ($sub.Count -gt 0 -and $sub[0] -cin 'check', 'fmt', 'metadata')
+        return ($sub.Count -gt 0 -and $sub[0] -cin 'fmt', 'metadata')
     }
     if ($exe -notin 'npm', 'npx') { return $false }
     # Drop the options that may stand before the command: --prefix takes a value.
