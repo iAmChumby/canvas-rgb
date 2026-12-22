@@ -262,6 +262,14 @@ fn draft_clear_and_preview_stop_send_the_epoch_they_were_given() {
     );
     assert_eq!(text_of(draft_clear(&api, Some("0123456789abcdef"), false).unwrap()), "draft cleared\n");
     assert_eq!(api.asked()[0].1, "/api/v1/effects/draft?epoch=0123456789abcdef");
+    // Another page's draft: it is still on the lights, and the answer says so.
+    let api = FieldsApi::new().route(
+        "DELETE",
+        "/api/v1/effects/draft?epoch=0123456789abcdef",
+        serde_json::json!({ "active": true, "applied": false }),
+    );
+    let said = text_of(draft_clear(&api, Some("0123456789abcdef"), false).unwrap());
+    assert_eq!(said, "the draft on the lights belongs to another page; nothing was cleared\n");
 
     let api = FieldsApi::new().route(
         "DELETE",

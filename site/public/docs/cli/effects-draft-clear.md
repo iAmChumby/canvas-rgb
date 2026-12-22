@@ -6,7 +6,7 @@
 canvas-rgb effects draft clear [--epoch <epoch>]
 ```
 
-Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running.
+Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so.
 
 ## Flags
 

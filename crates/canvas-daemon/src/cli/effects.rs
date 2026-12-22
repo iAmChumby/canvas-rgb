@@ -1000,6 +1000,8 @@ pub fn draft_clear(api: &dyn Api, epoch: Option<&str>, json: bool) -> Result<Out
     let status = api.call("DELETE", &path, None)?;
     Ok(if json {
         Output::Json(status)
+    } else if epoch.is_some() && status.get("active").and_then(|v| v.as_bool()) == Some(true) {
+        Output::Text("the draft on the lights belongs to another page; nothing was cleared\n".to_string())
     } else {
         match status.get("note").and_then(|v| v.as_str()) {
             Some(note) => Output::Text(format!("draft cleared; {note}\n")),

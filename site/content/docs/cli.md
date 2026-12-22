@@ -27,7 +27,7 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 
 - 0: The command succeeded.
 - 1: The API refused the request, or a local check failed, such as a file that cannot be read or parsed.
-- 2: The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. Exit code 2 is also what a wrong argument gives: clap prints the usage error and exits 2 without asking the daemon.
+- 2: The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. A wrong argument also exits with 2: the command prints how it is used and never asks the daemon.
 
 ## status
 
@@ -139,7 +139,7 @@ Puts a draft on the real lights for the lease (15 seconds); `effects draft clear
 
 `canvas-rgb effects draft clear [--epoch <epoch>]`
 
-Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running.
+Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so.
 
 `canvas-rgb effects preset list <effect>`
 

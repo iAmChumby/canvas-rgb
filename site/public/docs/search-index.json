@@ -603,7 +603,7 @@
     "title": "Clear the draft",
     "hint": "effects",
     "href": "/docs/cli/effects-draft-clear",
-    "keywords": "clear the draft effects ends the draft on the lights and puts the previous effect back. with `--epoch`, only the draft with that epoch ends; another page's draft keeps running. /docs/cli/effects-draft-clear"
+    "keywords": "clear the draft effects ends the draft on the lights and puts the previous effect back. with `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so. /docs/cli/effects-draft-clear"
   },
   {
     "title": "List presets",
