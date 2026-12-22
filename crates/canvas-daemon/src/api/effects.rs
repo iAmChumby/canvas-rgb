@@ -1144,6 +1144,12 @@ pub async fn delete_effect(
     // a clash.
     let path = crate::user_effects::existing_file(&app.effects_dir, &file_name)
         .ok_or_else(|| ApiFailure::not_found(format!("no user effect with the id {id}")))?;
+    // From here the id is the file's own: `html:Ink` finds `ink.html`, and everything saved for it
+    // is keyed `html:ink`.
+    let id = match path.file_stem() {
+        Some(stem) => format!("{}{}", crate::user_effects::USER_EFFECT_PREFIX, stem.to_string_lossy()),
+        None => id,
+    };
     // A file removal can stall on a slow disk, so it runs on a blocking thread.
     let removed_path = path.clone();
     tokio::task::spawn_blocking(move || std::fs::remove_file(&removed_path))

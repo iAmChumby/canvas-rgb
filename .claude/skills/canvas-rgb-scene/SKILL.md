@@ -223,8 +223,8 @@ canvas-rgb effects delete html:harbour --run <run>
 Scenes go first because `effects delete` refuses an effect that a scene plays, and an effect that
 a stack uses as a layer or as a layer's mask, naming the scenes or the stacks (`refusals.md`).
 This skill makes no stacks, so a stack that names the run's effect is the person's: say the
-sentence and leave the effect. `effects delete` takes the effect's presets with it unless you add
-`--keep-presets`. Each command refuses what the run did not make.
+sentence and leave the effect. `effects delete` takes the effect's starting values, favourite and presets
+with it; `--keep-presets` keeps the presets. Each command refuses what the run did not make.
 
 One gap stays open, and the daemon does not close it: `effects delete` reads the scenes and the
 stacks, then sends the delete, and the daemon does not check again. A scene or a stack changed to

@@ -6,7 +6,7 @@
 canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]
 ```
 
-Deletes an effect this run imported. `--run` is the run that imported it. `--keep-presets` leaves its presets in the library. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
