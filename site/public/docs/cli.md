@@ -24,6 +24,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
+With `--json`, every `chains` command prints the API's answer unchanged.
 
 ## Command groups
 
@@ -68,6 +69,18 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 - [`canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]`](/docs/cli/scenes-delete)
 - [`canvas-rgb scenes order <scene>... [--dry-run]`](/docs/cli/scenes-order)
 - [`canvas-rgb scenes group move <group> --from <scene> --to <scene> [--copy] [--dry-run]`](/docs/cli/scenes-group-move)
+- [`canvas-rgb scenes group props <scene> <group> --prop <key=value>...`](/docs/cli/scenes-group-props)
+- [`canvas-rgb scenes group brightness <scene> <group> <0-100>`](/docs/cli/scenes-group-brightness)
+- [`canvas-rgb scenes group order <scene> <group>...`](/docs/cli/scenes-group-order)
+
+### chains
+
+- [`canvas-rgb chains list`](/docs/cli/chains-list)
+- [`canvas-rgb chains setup start <device> <zone>`](/docs/cli/chains-setup-start)
+- [`canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...`](/docs/cli/chains-setup-light)
+- [`canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...`](/docs/cli/chains-setup-commit)
+- [`canvas-rgb chains setup empty <device> <zone> --session <session>`](/docs/cli/chains-setup-empty)
+- [`canvas-rgb chains setup cancel <device> <zone> --session <session>`](/docs/cli/chains-setup-cancel)
 
 ### output
 

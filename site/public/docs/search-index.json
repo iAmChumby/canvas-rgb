@@ -612,6 +612,60 @@
     "keywords": "move a group scenes moves one group to another scene in one save. `--copy` leaves the group in the source scene. both scene flags are required. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-group-move"
   },
   {
+    "title": "Set group properties",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-group-props",
+    "keywords": "set group properties scenes sets properties on one group of a scene. the scene and the group are named by id or by name; a name that matches several groups is refused and the matches are listed. `--prop` repeats, at least one is required, and each property is given once. with `--json`, the scene the daemon saved is printed unchanged. /docs/cli/scenes-group-props"
+  },
+  {
+    "title": "Set group brightness",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-group-brightness",
+    "keywords": "set group brightness scenes sets one group's brightness, 0 to 100. the scene and the group are named by id or by name. with `--json`, the scene the daemon saved is printed unchanged. /docs/cli/scenes-group-brightness"
+  },
+  {
+    "title": "Order scene groups",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-group-order",
+    "keywords": "order scene groups scenes puts a scene's groups in a new order. name every group of the scene once, by id or name. the scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. with `--json`, the scene the daemon saved is printed unchanged. /docs/cli/scenes-group-order"
+  },
+  {
+    "title": "List chains",
+    "hint": "chains",
+    "href": "/docs/cli/chains-list",
+    "keywords": "list chains chains lists the chains: the resizable headers, with their state, length and parts. with `--json`, the api's answer is printed unchanged. /docs/cli/chains-list"
+  },
+  {
+    "title": "Start a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-start",
+    "keywords": "start a chain setup chains starts a setup on one header: the header is raised to its maximum length and the lights are held while the parts are walked. the answer carries the session the other setup commands need. `commit`, `cancel` or `empty` ends the setup. a setup also cancels itself 6 seconds after it starts or after the last `light`, so send `light` again to keep it open. /docs/cli/chains-setup-start"
+  },
+  {
+    "title": "Light a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-light",
+    "keywords": "light a chain setup chains shows coloured runs on the header while its setup is open, and keeps the session alive. each `--run` is `start:count:#rrggbb` by led index inside the zone; `--run` repeats and at least one is required. /docs/cli/chains-setup-light"
+  },
+  {
+    "title": "Commit a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-commit",
+    "keywords": "commit a chain setup chains saves the parts in chain order, resizes the header to their total length and ends the setup. each `--part` is `name:leds:kind`, or `name:leds:copies:kind` when the header shows this run more than once; the kind is `fan`, `strip` or `other`, and a part name holds no `:`. at least one part is required. /docs/cli/chains-setup-commit"
+  },
+  {
+    "title": "Mark a chain empty",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-empty",
+    "keywords": "mark a chain empty chains ends the setup and records that nothing is plugged into the header. the header goes back to its earlier length and is driven black. /docs/cli/chains-setup-empty"
+  },
+  {
+    "title": "Cancel a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-cancel",
+    "keywords": "cancel a chain setup chains ends the setup and puts the header's earlier length and the scene back. with `--json`, every `chains` command prints the api's answer unchanged. /docs/cli/chains-setup-cancel"
+  },
+  {
     "title": "Pause the lighting",
     "hint": "output",
     "href": "/docs/cli/output-pause",

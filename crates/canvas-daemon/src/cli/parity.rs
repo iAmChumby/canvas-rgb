@@ -30,15 +30,6 @@ const GAPS: &[(&str, &str)] = &[
     ("GET", "EFFECT_DRAFT"),
     ("PUT", "EFFECT_DRAFT"),
     ("DELETE", "EFFECT_DRAFT"),
-    // Scene groups and chains
-    ("PATCH", "GROUP_PROPS"),
-    ("PUT", "GROUP_BRIGHTNESS"),
-    ("GET", "CHAINS"),
-    ("POST", "CHAIN_SETUP"),
-    ("DELETE", "CHAIN_SETUP"),
-    ("POST", "CHAIN_SETUP_LIGHT"),
-    ("POST", "CHAIN_SETUP_COMMIT"),
-    ("POST", "CHAIN_SETUP_EMPTY"),
     // Stacks and patterns
     ("GET", "STACKS"),
     ("GET", "STACK"),
