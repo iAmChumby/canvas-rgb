@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+# Each test file is not its own binary: see the [[test]] list below.
+autotests = false
 
 [[bin]]
 name = "canvas-rgbd"
@@ -91,3 +93,117 @@ windows-core = "0.62"
 tower = { version = "0.5", features = ["util"] }
 # The tests drive time themselves (`start_paused`): a route's bound is tested without a wall clock.
 tokio = { workspace = true, features = ["test-util"] }
+
+# The integration tests are one binary, `it` (tests/it.rs names its modules): a daemon edit then
+# links the daemon into a few test binaries and not into one per file. A file that changes state
+# the whole process shares has its own binary, so it cannot disturb the tests that run beside it.
+# tests/it.rs checks both: every file under tests/ is in exactly one of the two lists, and no
+# module of `it` touches that state.
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+# moves `CANVAS_RGB_HOME` and the temp folder every other test puts its home in
+[[test]]
+name = "api_fuzz"
+path = "tests/api_fuzz.rs"
+
+# holds the process-wide write gate
+[[test]]
+name = "blocking_saves"
+path = "tests/blocking_saves.rs"
+
+# reads the global log capture
+[[test]]
+name = "chains"
+path = "tests/chains.rs"
+
+# starts a copy of its own executable, by test name
+[[test]]
+name = "cli_import"
+path = "tests/cli_import.rs"
+
+# moves `CANVAS_RGB_HOME`
+[[test]]
+name = "diag_bundle_blocking"
+path = "tests/diag_bundle_blocking.rs"
+
+# moves `CANVAS_RGB_HOME`, holds the bundle gate
+[[test]]
+name = "diag_bundle_route"
+path = "tests/diag_bundle_route.rs"
+
+# installs the panic hook
+[[test]]
+name = "effect_apply"
+path = "tests/effect_apply.rs"
+
+# moves `CANVAS_RGB_HOME`
+[[test]]
+name = "error_scrubbing"
+path = "tests/error_scrubbing.rs"
+
+# has its own allocator
+[[test]]
+name = "fuzz_pipe"
+path = "tests/fuzz_pipe.rs"
+
+# starts its own executable, by test name
+[[test]]
+name = "panic_log"
+path = "tests/panic_log.rs"
+
+# a resume resets every live OpenRGB adapter
+[[test]]
+name = "power_resume"
+path = "tests/power_resume.rs"
+
+# a resume resets every live OpenRGB adapter
+[[test]]
+name = "power_resume_panic"
+path = "tests/power_resume_panic.rs"
+
+# moves `CANVAS_RGB_HOME`, holds the bundle gate
+[[test]]
+name = "request_bounds"
+path = "tests/request_bounds.rs"
+
+# a resume resets every live OpenRGB adapter
+[[test]]
+name = "resume_guard"
+path = "tests/resume_guard.rs"
+
+# a resume; the global log capture
+[[test]]
+name = "safe_start"
+path = "tests/safe_start.rs"
+
+# sets the first run's counts, and the first run has one running flag
+[[test]]
+name = "scenes"
+path = "tests/scenes.rs"
+
+# has its own allocator
+[[test]]
+name = "stack_frame_alloc"
+path = "tests/stack_frame_alloc.rs"
+
+# CI runs it by name in release
+[[test]]
+name = "tile_quality"
+path = "tests/tile_quality.rs"
+
+# asserts how long a route took on the real clock
+[[test]]
+name = "engine_calls"
+path = "tests/engine_calls.rs"
+
+# measures the daemon's exit on the real clock
+[[test]]
+name = "quit"
+path = "tests/quit.rs"
+
+# parks a save, and the process has one save lock (`storage::SET_WRITER`)
+[[test]]
+name = "store_guarantees"
+path = "tests/store_guarantees.rs"

@@ -8,7 +8,7 @@
 //! No sleep decides a verdict here: every wait polls a condition against a deadline, and the
 //! timing scan (`canvas-svc/tests/timing_class.rs`) reads the loops as waits, not as bounds.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -3,7 +3,7 @@
 //! Every test runs against a temporary effects folder, so nothing is written to the
 //! owner's real one.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

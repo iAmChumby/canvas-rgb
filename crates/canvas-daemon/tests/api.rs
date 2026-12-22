@@ -3,7 +3,7 @@
 //! These tests never touch the real hardware and never call the real engine, effects or
 //! adapters: the daemon's state is built from the fakes in `common`.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

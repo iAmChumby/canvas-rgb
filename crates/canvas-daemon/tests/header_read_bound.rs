@@ -14,7 +14,7 @@
 //! before the bound fails the test (`crates/canvas-svc/tests/timing_class.rs` has no reason to
 //! allow-list any line).
 
-mod common;
+use crate::common;
 
 use canvas_daemon::api;
 use canvas_daemon::api::serve::{serve, HEADER_READ_TIMEOUT};

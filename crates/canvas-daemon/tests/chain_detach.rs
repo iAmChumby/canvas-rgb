@@ -11,7 +11,7 @@
 //! walked. The daemon's supervisor is not running: nothing else may ask OpenRGB while the test
 //! watches. No hardware is touched.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

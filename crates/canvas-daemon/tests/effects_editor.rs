@@ -4,7 +4,7 @@
 //! Every test runs against the in-test fake engine and adapter and a temporary data folder, so
 //! no device, no saved file and nothing in the owner's own folder is touched.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -30,7 +30,7 @@
 //! Set CANVAS_RGB_API_REFERENCE to point the test at another copy of the reference. That is how
 //! the guard was shown to fail on a published body made invalid before it was restored.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

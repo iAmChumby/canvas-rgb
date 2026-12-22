@@ -4,7 +4,7 @@
 //! the API's port, and the compositor is driven by hand with an injected clock and fake effects,
 //! so a 250 ms hold is checked without waiting.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -1919,7 +1919,7 @@ async fn the_export_carries_the_stacks_and_a_bundle_without_them_imports() {
 // ================================================================ test 14
 
 /// The compositor's frame cost, measured rather than asserted (D95.6 test 14). Run it by hand:
-/// `cargo test -p canvas-daemon --test stacks -- --ignored --nocapture`.
+/// `cargo test -p canvas-daemon --test it stacks:: -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn frame_cost_by_layer_count_and_scale() {

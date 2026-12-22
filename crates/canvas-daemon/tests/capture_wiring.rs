@@ -4,7 +4,7 @@
 //! Audio Spectrum and Screen Ambience drew black. These tests run on the fakes: no
 //! device, no capture thread, and no port.
 
-mod common;
+use crate::common;
 
 use canvas_daemon::state::App;
 use canvas_proto::device::{DeviceId, DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};

@@ -1,6 +1,6 @@
 //! Issue #580: hardware notes on the fakes. No real device, service or config folder is touched.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
