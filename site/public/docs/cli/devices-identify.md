@@ -6,7 +6,7 @@
 canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]
 ```
 
-Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness, with every other LED black, so the owner can find it. One LED by default. `--stop` ends identifying and puts the normal scene back. Giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent.
+Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness, with every other LED black, so the owner can find it. One LED by default. It ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it lit. `--stop` ends it at once. Giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent.
 
 ## Flags
 

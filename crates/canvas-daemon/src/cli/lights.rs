@@ -61,7 +61,7 @@ pub enum LightsCommand {
         /// The light's id.
         id: String,
     },
-    /// Flash the named lights white, every other LED black, until stopped.
+    /// Flash the named lights white, every other LED black, for about 4 seconds.
     Flash {
         /// The lights' ids, one or more.
         ids: Vec<String>,

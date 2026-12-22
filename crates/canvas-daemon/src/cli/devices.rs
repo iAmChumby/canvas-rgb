@@ -7,7 +7,7 @@ use super::*;
 pub enum DevicesCommand {
     /// List the devices with their zones and LED counts.
     List,
-    /// Light one LED (or a few) so the owner can find the device: everything else goes black.
+    /// Light one LED (or a few) for about 4 seconds, everything else black, to find the device.
     Identify {
         /// The device's id.
         id: String,

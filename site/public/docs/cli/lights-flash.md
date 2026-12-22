@@ -6,7 +6,7 @@
 canvas-rgb lights flash [<id>...] [--stop]
 ```
 
-Flashes the named lights white at full brightness, every other LED black, until stopped. `--stop` ends the flash and puts the normal scene back. With no id and no `--stop` the command refuses and sends nothing.
+Flashes the named lights white at full brightness, every other LED black. The flash ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it going. `--stop` ends it at once. With no id and no `--stop` the command refuses and sends nothing.
 
 ## Flags
 

@@ -43,7 +43,7 @@ Lists the devices OpenRGB found, with their zones and LED counts.
 
 `canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]`
 
-Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness, with every other LED black, so the owner can find it. One LED by default. `--stop` ends identifying and puts the normal scene back. Giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent.
+Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness, with every other LED black, so the owner can find it. One LED by default. It ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it lit. `--stop` ends it at once. Giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent.
 
 `canvas-rgb devices zone <id> <zone> --leds <n>`
 
@@ -77,7 +77,7 @@ Removes a light the daemon does not drive, and prints every group the delete lef
 
 `canvas-rgb lights flash [<id>...] [--stop]`
 
-Flashes the named lights white at full brightness, every other LED black, until stopped. `--stop` ends the flash and puts the normal scene back. With no id and no `--stop` the command refuses and sends nothing.
+Flashes the named lights white at full brightness, every other LED black. The flash ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it going. `--stop` ends it at once. With no id and no `--stop` the command refuses and sends nothing.
 
 ## effects
 
