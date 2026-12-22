@@ -12,7 +12,7 @@ Deletes an effect this run imported. `--run` is the run that imported it. Its st
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect, as its starting values and its favourite mark always do. |
+| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favourite mark set since the import. |
 | `--run` | `<run>` | The run that imported the effect: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run every check and print what would happen; delete nothing. |
 

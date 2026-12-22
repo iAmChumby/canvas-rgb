@@ -12,7 +12,7 @@ Imports a SignalRGB-format HTML effect. The file name is checked and the file is
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--replace` | `—` | Overwrite an effect of the same name. With `--run`, a run may replace only an effect that same run imported: any other is refused, and the effect's whole content is copied into the run's folder before the import is sent. Without `--run` this is the plain overwrite a person at the keyboard uses, with no record and no copy. |
+| `--replace` | `—` | Overwrite an effect of the same name. With `--run`, a run may replace only an effect that same run imported and nobody changed since, and never a file `effects list` does not show: any other is refused, and the effect's whole content is copied into the run's folder before the import is sent. Without `--run` this is the plain overwrite a person at the keyboard uses, with no record and no copy. |
 | `--run` | `<run>` | The run this import belongs to: its record is `agent-runs/<run>.json`. |
 
 ## Exit codes

@@ -85,7 +85,7 @@ these into presets": ask nothing.
 - A NEW effect: write and check it with the `canvas-rgb-effect` skill, then
   `canvas-rgb effects import my-effect.html --run <run>`. Never pass `--replace`: with
   `--run` a replace is refused unless that same run imported the effect and its source has not
-  changed since that import, and without `--run` it is a plain overwrite, with no record and no copy.
+  changed since that import, a file `effects list` does not show is never replaced, and without `--run` it is a plain overwrite, with no record and no copy.
 - A stock or user HTML effect to tune: read its source into a new file, edit the copy, check it.
   ```
   canvas-rgb effects source html:ink-drop --out ink-drop-copy.html

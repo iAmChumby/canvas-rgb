@@ -226,8 +226,9 @@ pub struct SourceArgs {
 pub struct EffectDeleteArgs {
     /// The effect's id.
     pub effect: String,
-    /// Keep the effect's presets in the library. Without it they go with the effect, as its
-    /// starting values and its favourite mark always do.
+    /// Keep the effect's presets in the library. Without it they go with the effect.
+    /// A delete is refused while the effect has starting values or a favourite mark set since the
+    /// import.
     #[arg(long)]
     pub keep_presets: bool,
     /// The run that imported the effect: its record is `agent-runs/<run>.json`.
@@ -297,7 +298,8 @@ pub struct ImportArgs {
     /// The HTML file to import.
     pub file: String,
     /// Overwrite an effect of the same name. With `--run`, a run may replace only an effect that
-    /// same run imported: any other is refused, and the effect's whole content is copied into the
+    /// same run imported and nobody changed since, and never a file `effects list` does not show:
+    /// any other is refused, and the effect's whole content is copied into the
     /// run's folder before the import is sent. Without `--run` this is the plain overwrite a
     /// person at the keyboard uses, with no record and no copy.
     #[arg(long)]
@@ -508,7 +510,7 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
             }
             if args.replace && !replace && matches!(&e, CliError::Api { status: 409, .. }) {
                 return Err(CliError::Other(format!(
-                    "{file_name} is in the effects folder but not among the effects the daemon lists, so nothing says run {} made it; nothing changed",
+                    "{file_name} is in the effects folder but not among the effects the daemon lists, so it cannot be compared with what run {} imported; nothing changed",
                     args.run.as_deref().unwrap_or_default()
                 )));
             }
@@ -1292,6 +1294,14 @@ pub fn preset_replace(api: &dyn Api, args: &PresetReplaceArgs, json: bool) -> Re
     // The daemon's own rules for the new name, so a dry run refuses what the write would.
     if let Some(new_name) = &rename_trimmed {
         crate::api::effects::clean_preset_name(new_name).map_err(|e| CliError::Other(format!("{}; nothing changed", e.message)))?;
+        let taken = |list: Option<&serde_json::Value>| {
+            list.and_then(|v| v.as_array()).is_some_and(|presets| {
+                presets.iter().map(|p| str_of(p, "name")).any(|n| n.eq_ignore_ascii_case(new_name) && n != name)
+            })
+        };
+        if taken(detail.pointer("/schema/presets")) || taken(detail.get("user_presets")) {
+            return Err(CliError::Other(format!("{new_name} is already a preset of this effect; nothing changed")));
+        }
     }
     let preview_name = rename_trimmed.clone().unwrap_or_else(|| name.clone());
     let what = format!("{effect}/{name}");

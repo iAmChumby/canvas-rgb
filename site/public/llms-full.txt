@@ -8133,7 +8133,7 @@ Imports a SignalRGB-format HTML effect. The file name is checked and the file is
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--replace` | `—` | Overwrite an effect of the same name. With `--run`, a run may replace only an effect that same run imported: any other is refused, and the effect's whole content is copied into the run's folder before the import is sent. Without `--run` this is the plain overwrite a person at the keyboard uses, with no record and no copy. |
+| `--replace` | `—` | Overwrite an effect of the same name. With `--run`, a run may replace only an effect that same run imported and nobody changed since, and never a file `effects list` does not show: any other is refused, and the effect's whole content is copied into the run's folder before the import is sent. Without `--run` this is the plain overwrite a person at the keyboard uses, with no record and no copy. |
 | `--run` | `<run>` | The run this import belongs to: its record is `agent-runs/<run>.json`. |
 
 ## Exit codes
@@ -8246,7 +8246,7 @@ Deletes an effect this run imported. `--run` is the run that imported it. Its st
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect, as its starting values and its favourite mark always do. |
+| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favourite mark set since the import. |
 | `--run` | `<run>` | The run that imported the effect: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run every check and print what would happen; delete nothing. |
 
@@ -9460,7 +9460,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-save.md
 canvas-rgb stacks save <name> --from <file> [--run <run>]
 ```
 
-Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. Saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev`; that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good.
+Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. Saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev` (and, for a stack deleted and made again, that `rev` has passed the one the run saved); that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good.
 
 ## Flags
 
@@ -9682,7 +9682,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/patterns-save.md
 canvas-rgb patterns save <name> --from <file> [--run <run>]
 ```
 
-Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev`; that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
+Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev` (and, for a pattern deleted and made again, that `rev` has passed the one the run saved); that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
 
 ## Flags
 
@@ -10079,7 +10079,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-save.md
 canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]
 ```
 
-Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev`. With no `--from`, the profile is a copy of the current one. With `--run`, saving over a profile that run did not make is refused, and saving over a profile the run made but that has changed since the run saved it is refused unless the `--from` document carries the profile's current `rev`; either refusal changes nothing, and a run-made profile is copied into the run's folder before a save over it. A successful `--run` save records the profile the run saved, with a fingerprint of its content taken from the daemon's answer, so that run can delete it later.
+Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev`. With no `--from`, the profile is a copy of the current one. With `--run`, saving over a profile that run did not make is refused, and saving over a profile the run made but that has changed since the run saved it is refused unless the `--from` document carries the profile's current `rev` (and, for a profile deleted and made again, that `rev` has passed the one the run saved); either refusal changes nothing, and a run-made profile is copied into the run's folder before a save over it. A successful `--run` save records the profile the run saved, with a fingerprint of its content taken from the daemon's answer, so that run can delete it later.
 
 ## Flags
 

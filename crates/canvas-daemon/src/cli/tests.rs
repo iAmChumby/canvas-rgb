@@ -3975,7 +3975,7 @@ fn a_replace_never_overwrites_a_file_the_library_does_not_list() {
         .refuse("POST", canvas_proto::api::routes::EFFECTS_IMPORT, 409, "wip.html is already installed");
     let error = effects_import(&api, &import_args(&file, true, Some("agent-1")), false).unwrap_err();
     assert!(
-        error.to_string().contains("nothing says run agent-1 made it; nothing changed"),
+        error.to_string().contains("cannot be compared with what run agent-1 imported; nothing changed"),
         "the refusal says why: {error}"
     );
     let writes = api.writes();
@@ -4050,7 +4050,7 @@ fn a_dry_run_of_a_preset_rename_checks_the_new_name() {
     let home = TempHome::new("fx-prep-name");
     home.write("agent-runs/agent-1.json", &record_with_ink_and_night());
     let api = FxApi::new(run_scenes()).route("GET", &ink_route(), ink_detail());
-    for (name, why) in [("n".repeat(60), "at most 40 characters"), ("  ".to_string(), "needs a name")] {
+    for (name, why) in [("n".repeat(60), "at most 40 characters"), ("  ".to_string(), "needs a name"), ("calm".to_string(), "already a preset")] {
         let args = PresetReplaceArgs {
             effect: INK.into(),
             name: "Night".into(),
