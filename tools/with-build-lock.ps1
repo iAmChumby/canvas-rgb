@@ -90,7 +90,12 @@ function Write-LockLog([string]$event, [string]$detail) {
     try {
         if (-not (Test-Path $lockDir)) { New-Item -ItemType Directory -Force $lockDir | Out-Null }
         $line = "{0:o}`t{1}`tpid={2}`t{3}`t{4}`t{5}" -f (Get-Date), $event, $PID, $detail, (Get-Location).Path, ($Command -join ' ')
-        Add-Content -Path (Join-Path $lockDir 'lock.log') -Value $line -Encoding utf8
+        # Two lanes can write at the same moment: wait for the other one, for a second at most. The log
+        # never costs a build its result or prints an error of its own.
+        for ($try = 0; $try -lt 40; $try++) {
+            try { Add-Content -Path (Join-Path $lockDir 'lock.log') -Value $line -Encoding utf8 -ErrorAction Stop; break }
+            catch { Start-Sleep -Milliseconds 25 }
+        }
     } catch { }
 }
 function Wait-AnySlot([int]$ms) {
