@@ -310,14 +310,6 @@ jobs:
     # A ceiling, not a target: the job takes about six minutes with a warm cache. A test that
     # hangs would otherwise hold the runner for the six hours GitHub allows.
     timeout-minutes: 30
-    env:
-      # Line tables only, not full debug info, in the test build. Most of the test build is
-      # compiling and linking the workspace's own crates (the cache holds only the dependencies),
-      # and full debug info makes every object and every PDB the linker writes several times
-      # larger. A panic's backtrace still names the file and line. The variable is part of the
-      # rust-cache key, so the cache under the old key is not reused with the new setting.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
