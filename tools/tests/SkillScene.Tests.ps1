@@ -419,7 +419,7 @@ try {
         'the fake OpenRGB server reports connected: true on all five devices (crates/canvas-adapters/examples/fake_openrgb.rs:25); settler: a fake device built with connected: false, then lights list --json shows it and row 6 is FALSE naming it'
 
     Skip-Case 'a stale expected_rev on edit (409)' `
-        'scenes edit sends the rev it read a moment earlier, so a 409 needs a writer inside that window, which no fake-daemon command can place deterministically; the daemon covers it at crates/canvas-daemon/tests/scenes.rs:537 and the CLI at crates/canvas-daemon/src/cli.rs:5400; settler: a debug-only daemon hook that bumps a scene rev between the CLI GET and PUT'
+        'scenes edit sends the rev it read a moment earlier, so a 409 needs a writer inside that window, which no fake-daemon command can place deterministically; the daemon covers it at crates/canvas-daemon/tests/scenes.rs:537 and the CLI at crates/canvas-daemon/src/cli/tests.rs:1963; settler: a debug-only daemon hook that bumps a scene rev between the CLI GET and PUT'
 
     Test-Case 'the rig is left with the before list and no scenes from the run' {
         $list = Get-ScenesList

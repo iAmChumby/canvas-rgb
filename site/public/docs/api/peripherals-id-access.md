@@ -8,7 +8,7 @@ Area: Displays and peripherals.
 
 **PUT /api/v1/peripherals/{id}/access**
 
-Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.
+Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -67,7 +67,7 @@ const data = await response.json();
 
 **PUT**
 
-Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.
+Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.
 
 ```json
 {

@@ -18,7 +18,7 @@ An effect is one HTML file. The runtime reads the head for the name and properti
 
 ## Start from a task
 
-The getting-started page covers the token and the guards. The reference lists all 68 routes with their request and answer shapes, checked against the route definitions. The CLI page lists the commands and flags. The effects page shows how to write and check a file.
+The getting-started page covers the token and the guards. The reference lists every route with its request and answer shapes, checked against the route definitions. The CLI page lists the commands and flags. The effects page shows how to write and check a file.
 
 ## Before the first request
 
@@ -130,7 +130,7 @@ The daemon's own failures use one JSON shape:
 { "error": "validation", "message": "the fan value is below the floor", "line": 3, "column": 12 }
 ```
 
-`error` is one of `unauthorized`, `forbidden_origin`, `bad_host`, `not_found`, `validation`, `service_unavailable`, `conflict`, `gone` or `internal`. A `gone` answer is HTTP 410 and means an audio test lease is unknown or expired. `line` and `column` appear only when a script runtime gave a position. A `service_unavailable` answer can carry `Retry-After` in seconds. The `error` field gives the reason; the HTTP code gives the class.
+`error` is one of `unauthorized`, `forbidden_origin`, `bad_host`, `not_found`, `validation`, `service_unavailable`, `request_timeout`, `daemon_busy`, `conflict`, `gone` or `internal`. A `gone` answer is HTTP 410 and means an audio test lease is unknown or expired. `line` and `column` appear only when a script runtime gave a position. A `service_unavailable` or `daemon_busy` answer can carry `Retry-After` in seconds. Every request runs under a time bound (#636): a handler that has not answered within it is given up on and the answer is 503 `request_timeout`; when the daemon is already serving its limit of requests at once, the next is answered at once with 503 `daemon_busy`, so a client is never queued without bound — the status health route is outside that cap and always answers, though it keeps the time bound. The request head has its own bound, 10 seconds: a client that connects and does not finish its request head in that time, or sends nothing at all, has its connection closed, and an idle connection is closed at the same bound, so the next request opens a new one. The slow jobs by design (the diagnostics bundle, the config import, an effect import, the effect thumbnails and the update install) keep the time their work needs and are exempt from the bound. The `error` field gives the reason; the HTTP code gives the class.
 
 Some failures never reach that code. A route that parses its body as a JSON object answers 415 when `Content-Type: application/json` is missing or wrong, 400 when the JSON is malformed, and 422 when it does not fit the request shape. Those answers are plain text with no `error` field. An oversized body on such a route gets a plain-text 413.
 
@@ -283,6 +283,8 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | --- | --- | --- | --- |
 | GET | `/api/v1/config/export` | none | ExportBundle |
 | POST | `/api/v1/config/import` | ExportBundle | JSON object |
+| POST | `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE | `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST | `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST | `/api/v1/onboarding/complete` | none | JSON object |
 | GET | `/api/v1/settings` | none | Settings |
@@ -293,6 +295,8 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
+| GET | `/api/v1/diag/bundle` | none | DiagBundle |
+| POST | `/api/v1/diag/bundle` | none | DiagBundle |
 | POST | `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET | `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -683,6 +687,8 @@ No field list is published for this body.
 | `conflicts` | `array of Conflict` | The conflicts that need attention: SignalRGB is running and will fight canvas-rgb for the devices. The list is empty when SignalRGB is not running. |
 | `show_zone_panel` | `boolean` | True shows the editor's dismissible panel for sizing the ARGB headers. |
 | `onboarding_complete` | `boolean` | False until the person finishes the first-run onboarding. While it is false the tray opens the window by itself onto the onboarding. |
+| `safe_start` | `SafeStart or null` | Safe start. `null` (and a daemon from before it, which sends none) reads as not active Optional. |
+| `faults` | `array of Fault` | Hardware notes, dismissed ones included. Empty from an older daemon. |
 
 ## Route index
 
@@ -2894,6 +2900,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. |
@@ -2906,6 +2913,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. Optional. |
@@ -2916,10 +2924,15 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. |
 | `playback` | `Playback` | How the frames play. Leave it out to loop. Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 
@@ -3162,6 +3175,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `layers` | `array of StackLayer` | The layers of the stack, bottom first: the first layer is painted first. Optional. |
 
 **Answer body**: `Stack`.
@@ -3169,7 +3183,12 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `layers` | `array of StackLayer` | The layers of the stack, bottom first: the first layer is painted first. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 
@@ -3420,8 +3439,11 @@ No field list is published for this body.
 | `temps` | `array of TempReading` | The temperature readings the fan service reports. |
 | `active_profile` | `string` | The fan profile in force. |
 | `profiles` | `array of string` | The names of the profiles the fan service knows. |
+| `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
 | `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 ## Route index
 
@@ -3586,8 +3608,11 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `temps` | `array of JSON objects` | The temperature readings the service reports. |
 | `active_profile` | `string` | The profile in force. |
 | `profiles` | `array of strings` | The profiles the service knows. |
+| `profile_revs` | `JSON object` | Each saved profile's revision, by name, for the `expected_rev` of its next save. |
 | `floor_percent` | `number` | The lowest duty the service allows. |
 | `hot` | `array of JSON objects` | The hot line in force for each source kind. |
+| `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -3673,8 +3698,11 @@ const data = await response.json();
 | `temps` | `array of TempReading` | The temperature readings the fan service reports. |
 | `active_profile` | `string` | The fan profile in force. |
 | `profiles` | `array of string` | The names of the profiles the fan service knows. |
+| `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
 | `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 ## Route index
 
@@ -3875,6 +3903,7 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
 
 **Answer body**: `FanProfile`.
@@ -3882,7 +3911,12 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 
@@ -6082,7 +6116,7 @@ Area: Displays and peripherals.
 
 **PUT /api/v1/peripherals/{id}/access**
 
-Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.
+Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -6141,7 +6175,7 @@ const data = await response.json();
 
 **PUT**
 
-Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.
+Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.
 
 ```json
 {
@@ -6286,6 +6320,8 @@ No field list is published for this body.
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6369,6 +6405,8 @@ The fields the daemon sends: the bundle was imported.
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6562,6 +6600,118 @@ Validates and imports a configuration bundle. The bundle replaces every saved se
 }
 ```
 
+## Dismiss fault
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/faults-key-dismiss.md
+
+# Dismiss fault
+
+Method and path: POST / DELETE /api/v1/faults/{key}/dismiss.
+
+Area: Settings and update.
+
+## Request
+
+**POST /api/v1/faults/{key}/dismiss**
+
+Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/faults/<key>/dismiss"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/faults/<key>/dismiss", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+**DELETE /api/v1/faults/{key}/dismiss**
+
+Shows a hidden hardware note again while its condition is still active.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/faults/<key>/dismiss"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/faults/<key>/dismiss", {
+  method: "DELETE",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+## Types
+
+**POST**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `JSON object`.
+
+The fields the daemon sends: the hardware note was hidden.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `ok` | `boolean` | True when the note was hidden. |
+
+**DELETE**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `JSON object`.
+
+The fields the daemon sends: the hardware note was shown again.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `ok` | `boolean` | True when the note was shown again. |
+
+| Path | Type | What it holds |
+| --- | --- | --- |
+| `key` | `string` | The dismissal key of the note to hide, read from the status response. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/config/export` | none | ExportBundle |
+| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
+| POST `/api/v1/onboarding/complete` | none | JSON object |
+| GET `/api/v1/settings` | none | Settings |
+| PUT `/api/v1/settings` | Settings | Settings |
+| POST `/api/v1/update/install` | InstallUpdateRequest | InstallUpdateResponse |
+
+## Example
+
+**POST**
+
+Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.
+
+This route takes no request body.
+
+**DELETE**
+
+Shows a hidden hardware note again while its condition is still active.
+
+This route takes no request body.
+
 ## Dismiss zone panel
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/api/first-run-dismiss-zone-panel.md
@@ -6615,6 +6765,8 @@ The fields the daemon sends: the panel was dismissed.
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6682,6 +6834,8 @@ The fields the daemon sends: the flag was saved.
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6767,6 +6921,7 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **PUT**
 
@@ -6781,6 +6936,7 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. Optional. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **Answer body**: `Settings`.
 
@@ -6793,6 +6949,11 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 ## Route index
 
@@ -6800,6 +6961,8 @@ No field list is published for this body.
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6886,6 +7049,8 @@ const data = await response.json();
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6904,6 +7069,111 @@ Installs a signed update package.
   "signature": "untrusted comment: minisign signature\nRWQf6X8s1m4n3p2q1r0s7t6u5v4w3x2y1z0a9b8c7d6e5f4g3h2j1k0l9m8n7p6q5r4s3t2u1"
 }
 ```
+
+## Diagnostics bundle
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/diag-bundle.md
+
+# Diagnostics bundle
+
+Method and path: GET / POST /api/v1/diag/bundle.
+
+Area: Diagnostics.
+
+## Request
+
+**GET /api/v1/diag/bundle**
+
+Lists the files and sizes a diagnostics zip would hold, before anything is written. Every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. Nothing is saved by this request.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X GET -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/diag/bundle"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/diag/bundle", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+**POST /api/v1/diag/bundle**
+
+Writes the diagnostics zip to the app's one diagnostics folder and answers with its path, the file list, how many names and device ids were replaced and why the service logs were included or not. A destination cannot be chosen in the body: an existing zip is never overwritten. The API token is never in the zip, and the machine-wide log folder is only read: never written, deleted or adopted.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/diag/bundle"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/diag/bundle", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+## Types
+
+**GET**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `DiagBundle`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `path` | `string or null` | Where the zip was written. `null` for the `GET` preview Optional. |
+| `files` | `array of DiagFile` | The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything. |
+| `replaced` | `number` | How many names, paths and device ids the scrub replaced. 0 for the `GET` preview |
+| `service_logs` | `string or null` | Why the service logs are not included, when they are not (a refused folder, a reparse point, a read error). `null` when they are included Optional. |
+
+**POST**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `DiagBundle`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `path` | `string or null` | Where the zip was written. `null` for the `GET` preview Optional. |
+| `files` | `array of DiagFile` | The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything. |
+| `replaced` | `number` | How many names, paths and device ids the scrub replaced. 0 for the `GET` preview |
+| `service_logs` | `string or null` | Why the service logs are not included, when they are not (a refused folder, a reparse point, a read error). `null` when they are included Optional. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
+| GET `/api/v1/diag/readback` | none | ReadbackResponse |
+
+## Example
+
+**GET**
+
+Lists the files and sizes a diagnostics zip would hold, before anything is written. Every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. Nothing is saved by this request.
+
+This route takes no request body.
+
+**POST**
+
+Writes the diagnostics zip to the app's one diagnostics folder and answers with its path, the file list, how many names and device ids were replaced and why the service logs were included or not. A destination cannot be chosen in the body: an existing zip is never overwritten. The API token is never in the zip, and the machine-wide log folder is only read: never written, deleted or adopted.
+
+This route takes no request body.
 
 ## Fail sensor
 
@@ -6965,6 +7235,8 @@ The fields the daemon sends: the temperature source that was told to fail and wh
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7030,6 +7302,8 @@ No field list is published for this body.
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7040,6 +7314,74 @@ No field list is published for this body.
 Reads the colours the hardware reports back from the devices.
 
 This route takes no request body.
+
+## Safe start
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/safe-start.md
+
+# Safe start
+
+Method and path: PUT /api/v1/safe-start.
+
+Area: Other.
+
+## Request
+
+**PUT /api/v1/safe-start**
+
+Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"mode":"normal"}' "http://127.0.0.1:9430/api/v1/safe-start"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/safe-start", {
+  method: "PUT",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({"mode":"normal"}),
+});
+const data = await response.json();
+```
+
+## Types
+
+**PUT**
+
+**Request body**: `SafeStartPut`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `mode` | `SafeStartMode` | The mode to restart in: normal or safe. |
+
+**Answer body**: `SafeStartAnswer`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `mode` | `SafeStartMode` | The mode that was asked for |
+| `restarting` | `boolean` | True when the daemon is about to restart in that mode; false when it was already in force |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| PUT `/api/v1/safe-start` | SafeStartPut | SafeStartAnswer |
+
+## Example
+
+**PUT**
+
+Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing.
+
+```json
+{
+  "mode": "normal"
+}
+```
 
 ## CLI reference
 

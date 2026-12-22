@@ -1,0 +1,109 @@
+//! Helpers more than one area uses.
+
+use super::*;
+
+/// `on` or `off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Switch {
+    /// On.
+    On,
+    /// Off.
+    Off,
+}
+
+impl Switch {
+    /// True for `on`.
+    pub fn is_on(self) -> bool {
+        matches!(self, Switch::On)
+    }
+}
+
+pub(super) fn str_of<'a>(value: &'a serde_json::Value, key: &str) -> &'a str {
+    value.get(key).and_then(|v| v.as_str()).unwrap_or("?")
+}
+
+/// True when an answer says, in so many words, that the daemon did not save.
+pub(super) fn says_not_saved(answer: &serde_json::Value) -> bool {
+    answer.get("saved").and_then(|v| v.as_bool()) == Some(false)
+}
+
+/// The parts of a version `major.minor.patch`, with a leading `v` and any `-pre` or `+build`
+/// tail dropped. Anything else cannot be compared and answers `None`.
+pub(super) fn version_parts(text: &str) -> Option<(u64, u64, u64)> {
+    let core = text.trim().trim_start_matches('v');
+    let core = core.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+/// Asks the daemon its version (the `version` of the status the `status` command prints) and
+/// refuses when it is older than `own`, this command line's version, or cannot be read. A
+/// daemon older than the command ignores `groups` and `dry_run` and WRITES, and a check after
+/// the answer is too late, so this runs before any write is sent.
+pub(super) fn check_daemon_version(api: &dyn Api, own: &str) -> Result<(), CliError> {
+    let status = api.call("GET", canvas_proto::api::routes::STATUS, None)?;
+    let reported = status.get("version").and_then(|v| v.as_str());
+    let tail = "restart canvas-rgb, then try again; nothing was changed.";
+    let Some(reported) = reported else {
+        return Err(CliError::Other(format!(
+            "the running canvas-rgb reported no version, and this command line is version {own}: {tail}"
+        )));
+    };
+    let (Some(daemon), Some(ours)) = (version_parts(reported), version_parts(own)) else {
+        return Err(CliError::Other(format!(
+            "the running canvas-rgb reported version \"{reported}\", which cannot be read, and this command line is version {own}: {tail}"
+        )));
+    };
+    if daemon < ours {
+        return Err(CliError::Other(format!(
+            "the running canvas-rgb is version {reported}, older than this command line's {own}: {tail}"
+        )));
+    }
+    Ok(())
+}
+
+// Effects and presets (#377).
+//
+// None of these commands needs [`check_daemon_version`]: the version gate exists for a request
+// whose body carries a field an older daemon would ignore and then write without. Every request
+// here is one the daemon has served since 0.10 (a preset POST and DELETE, an effect DELETE and its
+// `keep_presets` query, an import and its `replace`, the source route), and an older daemon that
+// lacks a route answers 404, loudly, with nothing written.
+
+/// `text` as one path segment: everything but `A-Z a-z 0-9 - . _ ~` is percent-encoded, so an
+/// effect id like `html:my effect` or a preset name with a `/` in it cannot change the route.
+pub(super) fn path_segment(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Writes `bytes` to a file that does not exist yet.
+pub(super) fn write_new_file(path: &str, bytes: &[u8]) -> Result<(), CliError> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                CliError::Other(format!("{path} already exists; pick another file name"))
+            } else {
+                CliError::Other(format!("could not create {path}: {e}"))
+            }
+        })?;
+    file.write_all(bytes)
+        .map_err(|e| CliError::Other(format!("could not write {path}: {e}")))
+}

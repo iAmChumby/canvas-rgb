@@ -55,6 +55,7 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
 
 **Answer body**: `FanProfile`.
@@ -62,7 +63,12 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 

@@ -66,16 +66,19 @@ Markdown twin at the same URL with `.md` appended.
 - [Display value](https://iamchumby.github.io/canvas-rgb/docs/api/displays-id-value.md): Sets the number shown on a display whose value comes from this API. A display whose saved source is not the API answers 422.
 - [Peripherals](https://iamchumby.github.io/canvas-rgb/docs/api/peripherals.md): Lists the peripherals the adapters see.
 - [Peripheral](https://iamchumby.github.io/canvas-rgb/docs/api/peripherals-id.md): Reports one peripheral's schema and last-read values; ?fresh=true reads the device now.
-- [Peripheral access](https://iamchumby.github.io/canvas-rgb/docs/api/peripherals-id-access.md): Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.
+- [Peripheral access](https://iamchumby.github.io/canvas-rgb/docs/api/peripherals-id-access.md): Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.
 - [Peripheral read](https://iamchumby.github.io/canvas-rgb/docs/api/peripherals-id-read.md): Reports the progress of the read running on one peripheral.
 - [Config export](https://iamchumby.github.io/canvas-rgb/docs/api/config-export.md): Exports the configuration as one JSON bundle.
 - [Config import](https://iamchumby.github.io/canvas-rgb/docs/api/config-import.md): Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.
+- [Dismiss fault](https://iamchumby.github.io/canvas-rgb/docs/api/faults-key-dismiss.md): Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.
 - [Dismiss zone panel](https://iamchumby.github.io/canvas-rgb/docs/api/first-run-dismiss-zone-panel.md): Dismisses the first-run prompt to size the ARGB headers.
 - [Complete onboarding](https://iamchumby.github.io/canvas-rgb/docs/api/onboarding-complete.md): Records that first-run onboarding has finished.
 - [Settings](https://iamchumby.github.io/canvas-rgb/docs/api/settings.md): Returns the current settings.
 - [Install update](https://iamchumby.github.io/canvas-rgb/docs/api/update-install.md): Installs a signed update package.
+- [Diagnostics bundle](https://iamchumby.github.io/canvas-rgb/docs/api/diag-bundle.md): Lists the files and sizes a diagnostics zip would hold, before anything is written. Every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. Nothing is saved by this request.
 - [Fail sensor](https://iamchumby.github.io/canvas-rgb/docs/api/diag-fail-sensor.md): Makes a temperature source report a failure, for a safety test. The source is `cpu`, `gpu` or `board:<name>`; any other value answers 422.
 - [Readback](https://iamchumby.github.io/canvas-rgb/docs/api/diag-readback.md): Reads the colours the hardware reports back from the devices.
+- [Safe start](https://iamchumby.github.io/canvas-rgb/docs/api/safe-start.md): Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing.
 - [CLI reference](https://iamchumby.github.io/canvas-rgb/docs/cli.md): Every canvas-rgb command and flag, taken from the CLI's own definitions.
 - [Read daemon status](https://iamchumby.github.io/canvas-rgb/docs/cli/status.md): Prints the daemon's status: version, power, brightness, frame rate and the scene playing. With `--json`, the answer is the raw status object.
 - [List devices](https://iamchumby.github.io/canvas-rgb/docs/cli/devices-list.md): Lists the devices OpenRGB found, with their zones and LED counts.
@@ -114,7 +117,7 @@ Markdown twin at the same URL with `.md` appended.
 
 ## Machine-readable data
 
-- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 68 routes, their methods, bodies, answers, parameters and tested examples.
+- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 71 routes, their methods, bodies, answers, parameters and tested examples.
 - [Search index](https://iamchumby.github.io/canvas-rgb/docs/search-index.json): titles and URLs for the docs search.
 
 ## Full text

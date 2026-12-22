@@ -55,6 +55,8 @@ No field list is published for this body.
 | `conflicts` | `array of Conflict` | The conflicts that need attention: SignalRGB is running and will fight canvas-rgb for the devices. The list is empty when SignalRGB is not running. |
 | `show_zone_panel` | `boolean` | True shows the editor's dismissible panel for sizing the ARGB headers. |
 | `onboarding_complete` | `boolean` | False until the person finishes the first-run onboarding. While it is false the tray opens the window by itself onto the onboarding. |
+| `safe_start` | `SafeStart or null` | Safe start. `null` (and a daemon from before it, which sends none) reads as not active Optional. |
+| `faults` | `array of Fault` | Hardware notes, dismissed ones included. Empty from an older daemon. |
 
 ## Route index
 

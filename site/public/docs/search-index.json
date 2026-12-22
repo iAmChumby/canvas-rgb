@@ -369,7 +369,7 @@
     "title": "Peripheral access",
     "hint": "Displays and peripherals",
     "href": "/docs/api/peripherals-id-access",
-    "keywords": "peripheral access displays and peripherals turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. /docs/api/peripherals-id-access"
+    "keywords": "peripheral access displays and peripherals turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. a new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry. /docs/api/peripherals-id-access"
   },
   {
     "title": "Peripheral read",
@@ -388,6 +388,12 @@
     "hint": "Settings and update",
     "href": "/docs/api/config-import",
     "keywords": "config import settings and update validates and imports a configuration bundle. the bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first. /docs/api/config-import"
+  },
+  {
+    "title": "Dismiss fault",
+    "hint": "Settings and update",
+    "href": "/docs/api/faults-key-dismiss",
+    "keywords": "dismiss fault settings and update hides one hardware note on every viewer. the note comes back when its cause clears and then returns. /docs/api/faults-key-dismiss"
   },
   {
     "title": "Dismiss zone panel",
@@ -414,6 +420,12 @@
     "keywords": "install update settings and update installs a signed update package. /docs/api/update-install"
   },
   {
+    "title": "Diagnostics bundle",
+    "hint": "Diagnostics",
+    "href": "/docs/api/diag-bundle",
+    "keywords": "diagnostics bundle diagnostics lists the files and sizes a diagnostics zip would hold, before anything is written. every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. nothing is saved by this request. /docs/api/diag-bundle"
+  },
+  {
     "title": "Fail sensor",
     "hint": "Diagnostics",
     "href": "/docs/api/diag-fail-sensor",
@@ -424,6 +436,12 @@
     "hint": "Diagnostics",
     "href": "/docs/api/diag-readback",
     "keywords": "readback diagnostics reads the colours the hardware reports back from the devices. /docs/api/diag-readback"
+  },
+  {
+    "title": "Safe start",
+    "hint": "Other",
+    "href": "/docs/api/safe-start",
+    "keywords": "safe start other enters or leaves safe start. the daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing. /docs/api/safe-start"
   },
   {
     "title": "CLI reference",

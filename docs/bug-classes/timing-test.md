@@ -206,7 +206,7 @@ line. Three mechanisms, and one bug the timing only exposed.
   itself and publishes its port through a file, so no port is ever picked and given up; every child is
   bounded (a CLI run at 150 s, above the CLI's own 120 s request limit, the fake's start at 90 s, and the
   fake ends itself after 600 s); and the test runs the command once and reads its verdict, so it never
-  decides on how long a run took. The CLI (`crates/canvas-daemon/src/cli.rs`) bounds every request (5 s to
+  decides on how long a run took. The CLI (`crates/canvas-daemon/src/cli/`) bounds every request (5 s to
   connect, 120 s in all, `bounded_agent`), says three different things about three different failures
   (nothing answered / did not answer within the limit / the transport's own text), treats a body it cannot
   read as a failed command instead of an empty answer, and tries a connect that failed up to 3 times, since
@@ -215,7 +215,7 @@ line. Three mechanisms, and one bug the timing only exposed.
   fresh port when the daemon ends before its API answers. Safe as they stand, and why: the tests that need a
   port to stay *closed* (`app/src-tauri/src/api.rs`, `app/src-tauri/src/update/tests.rs`) only have to keep
   one free for a connect, and nothing is asked to bind it later; the ones that keep their listener bound for
-  the whole check (`crates/canvas-daemon/src/cli.rs`, both `peer.rs` copies, `tests/exit_lines.rs`,
+  the whole check (`crates/canvas-daemon/src/cli/`, both `peer.rs` copies, `tests/exit_lines.rs`,
   `tests/quit.rs`'s `free_port` for OpenRGB) hold the socket while they read it.
 - [#242](https://github.com/iAmChumby/canvas-rgb/issues/242): one full `cargo test -p canvas-rgb-tray`
   run failed four update tests and hung on the service-report test. Four shapes, all in the tray's
@@ -356,7 +356,7 @@ line. Three mechanisms, and one bug the timing only exposed.
     now uses a 30 s cap, waits on the fake's packet-140 count and the adapter's ACK count, and pauses the
     clock only after that I/O is done (a clock paused from the start runs to the cap while the runtime
     waits on the socket); the fake can hold the ACK back (`delay_the_rescan_ack`) so the 700 ms stall is
-    in the test. `cli.rs` `serve_once` stopped accepting at a 2 s wall deadline; it now accepts until a
+    in the test. `cli/tests.rs` `serve_once` stopped accepting at a 2 s wall deadline; it now accepts until a
     stop flag the test sets after the request returns, and the silent daemon reads until the client drops
     instead of sleeping 2 s.
 - **Sibling search:** the allow-list entries marked "open" are the siblings: `timer.rs` upper bounds

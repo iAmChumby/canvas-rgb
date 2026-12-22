@@ -32,7 +32,7 @@ schema.tauri.app
 # Local daemon API clients (loopback only)
 ureq::Agent::config_builder = app/src-tauri/src/api.rs
 ureq::Agent::config_builder = app/src-tauri/src/update/mod.rs
-ureq::Agent::config_builder = crates/canvas-daemon/src/cli.rs
+ureq::Agent::config_builder = crates/canvas-daemon/src/cli/client.rs
 # Tauri updater: feed and signed installer. reqwest only sets its redirect policy.
 tauri_plugin_updater = app/src-tauri/src/main.rs
 tauri_plugin_updater = app/src-tauri/src/update/mod.rs

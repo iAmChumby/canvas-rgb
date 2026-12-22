@@ -78,6 +78,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. |
@@ -90,6 +91,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. Optional. |
@@ -100,10 +102,15 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. |
 | `playback` | `Playback` | How the frames play. Leave it out to loop. Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 

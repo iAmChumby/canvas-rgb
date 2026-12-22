@@ -47,6 +47,8 @@ The fields the daemon sends: the panel was dismissed.
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |

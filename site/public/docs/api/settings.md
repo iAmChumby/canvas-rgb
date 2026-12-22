@@ -65,6 +65,7 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **PUT**
 
@@ -79,6 +80,7 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. Optional. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **Answer body**: `Settings`.
 
@@ -91,6 +93,11 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 ## Route index
 
@@ -98,6 +105,8 @@ No field list is published for this body.
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
 | POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
