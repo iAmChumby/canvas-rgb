@@ -30,17 +30,6 @@ const GAPS: &[(&str, &str)] = &[
     ("GET", "EFFECT_DRAFT"),
     ("PUT", "EFFECT_DRAFT"),
     ("DELETE", "EFFECT_DRAFT"),
-    // Stacks and patterns
-    ("GET", "STACKS"),
-    ("GET", "STACK"),
-    ("PUT", "STACK"),
-    ("DELETE", "STACK"),
-    ("PUT", "STACK_PREVIEW"),
-    ("DELETE", "STACK_PREVIEW"),
-    ("GET", "PATTERNS"),
-    ("GET", "PATTERN"),
-    ("PUT", "PATTERN"),
-    ("DELETE", "PATTERN"),
     // Live previews
     ("GET", "PREVIEW"),
     ("GET", "PREVIEW_LIGHTS"),

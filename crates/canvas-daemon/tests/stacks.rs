@@ -7015,3 +7015,137 @@ async fn a_stack_loaded_from_disk_keeps_its_rev() {
     assert_eq!(loaded.rev, 7, "a load carries the saved rev, never resets it");
     assert_eq!(loaded, saved);
 }
+
+// ---------------------------------------------------------------- the CLI on the real routes
+
+/// An API that replays answers the daemon's own routes gave, and records what the CLI asked.
+struct ReplayApi {
+    answers: std::collections::BTreeMap<String, serde_json::Value>,
+    calls: Mutex<Vec<(String, String, Option<String>)>>,
+}
+
+impl ReplayApi {
+    fn new() -> Self {
+        Self { answers: std::collections::BTreeMap::new(), calls: Mutex::new(Vec::new()) }
+    }
+
+    fn answers(mut self, method: &str, path: &str, value: serde_json::Value) -> Self {
+        self.answers.insert(format!("{method} {path}"), value);
+        self
+    }
+
+    fn calls(&self) -> Vec<(String, String, Option<String>)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl canvas_daemon::cli::Api for ReplayApi {
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<serde_json::Value, canvas_daemon::cli::CliError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), path.to_string(), body.map(str::to_string)));
+        self.answers
+            .get(&format!("{method} {path}"))
+            .cloned()
+            .ok_or_else(|| {
+                canvas_daemon::cli::CliError::Other(format!("the test has no answer for {method} {path}"))
+            })
+    }
+}
+
+/// The path the CLI asks for: it percent-encodes every byte but an unreserved one, so the `:` of
+/// `stack:` is `%3A` where an HTTP client may leave it plain. Axum decodes either to the same id.
+fn cli_stack_path(id: &str) -> String {
+    let mut out = String::from("/api/v1/stacks/");
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The CLI's stacks commands against the daemon's real routes: the list and the detail it prints,
+/// and a save that reads the rev the route has and writes it back as `expected_rev`.
+#[tokio::test]
+async fn the_cli_saves_shows_and_lists_a_stack_through_the_real_routes() {
+    let harness = build("cli-stacks");
+    let mut stack = stack("stack:CLI stack", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+
+    let list = json(harness.router.clone().oneshot(request("GET", routes::STACKS)).await.unwrap()).await;
+    let detail = json(
+        harness
+            .router
+            .clone()
+            .oneshot(request("GET", &stack_path(&stack.id)))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(detail["stack"]["rev"], 1, "{detail}");
+
+    // A file made from the show answer, with one layer changed: its rev is the one to expect.
+    let mut document = detail["stack"].clone();
+    document["layers"][0]["opacity"] = serde_json::json!(40);
+    let file = harness.home.path.join("cli-stack.json");
+    std::fs::write(&file, document.to_string()).unwrap();
+    stack.layers[0].opacity = 40;
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+    let saved = json(
+        harness
+            .router
+            .clone()
+            .oneshot(request("GET", &stack_path(&stack.id)))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(saved["stack"]["rev"], 2, "{saved}");
+
+    let api = ReplayApi::new()
+        .answers("GET", routes::STACKS, list)
+        .answers("GET", &cli_stack_path(&stack.id), detail)
+        .answers("PUT", &format!("{}?expected_rev=1", cli_stack_path(&stack.id)), saved["stack"].clone());
+
+    let canvas_daemon::cli::Output::Text(text) = canvas_daemon::cli::stacks_list(&api, false).unwrap()
+    else {
+        panic!("the list is text")
+    };
+    assert!(text.contains("CLI stack"), "{text}");
+    let canvas_daemon::cli::Output::Text(text) = canvas_daemon::cli::stacks_show(
+        &api,
+        &canvas_daemon::cli::StackShowArgs { stack: stack.id.clone() },
+        false,
+    )
+    .unwrap() else {
+        panic!("the detail is text")
+    };
+    assert!(text.contains("rev 1"), "{text}");
+    let canvas_daemon::cli::Output::Text(text) = canvas_daemon::cli::stacks_save(
+        &api,
+        &canvas_daemon::cli::StackSaveArgs {
+            name: stack.id.clone(),
+            from: file.to_string_lossy().into_owned(),
+            run: None,
+        },
+        false,
+    )
+    .unwrap() else {
+        panic!("the save is text")
+    };
+    assert_eq!(text, "saved stack \"CLI stack\" at rev 2\n");
+
+    let calls = api.calls();
+    let puts: Vec<_> = calls.iter().filter(|call| call.0 == "PUT").collect();
+    assert_eq!(puts.len(), 1, "{calls:?}");
+    assert_eq!(puts[0].1, format!("{}?expected_rev=1", cli_stack_path(&stack.id)));
+}

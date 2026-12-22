@@ -42,6 +42,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Effects(command) => cli::run_effects(&api, command, json)?,
         Command::Scenes(command) => cli::run_scenes(&api, command, json)?,
         Command::Chains(command) => cli::run_chains(&api, command, json)?,
+        Command::Stacks(command) => cli::run_stacks(&api, command, json)?,
+        Command::Patterns(command) => cli::run_patterns(&api, command, json)?,
         Command::Output(command) => cli::run_output(&api, command, json)?,
         Command::Fans(command) => cli::run_fans(&api, command, json)?,
         Command::Displays(command) => cli::run_displays(&api, command, json)?,

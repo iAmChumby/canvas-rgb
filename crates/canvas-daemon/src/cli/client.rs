@@ -62,6 +62,22 @@ pub(super) fn api_error_text(status: u16, message: &str, body: &Option<serde_jso
         let ids: Vec<&str> = order.iter().filter_map(|v| v.as_str()).collect();
         text.push_str(&format!(" (the order is now: {})", ids.join(", ")));
     }
+    // A stale save of a whole document (a stack, a pattern): the body is a `StaleWrite`, whose
+    // `current` is the document as it is now, or null when it was removed.
+    if body.get("error").and_then(|v| v.as_str()) == Some(canvas_proto::api::error_codes::STALE) {
+        match body.get("current") {
+            None | Some(serde_json::Value::Null) => {
+                text.push_str(" (it was removed in another window)");
+            }
+            Some(current) => {
+                let id = current.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+                match current.get("rev").and_then(|v| v.as_u64()) {
+                    Some(rev) => text.push_str(&format!(" ({id} is at rev {rev} now)")),
+                    None => text.push_str(&format!(" ({id} changed in another window)")),
+                }
+            }
+        }
+    }
     text
 }
 

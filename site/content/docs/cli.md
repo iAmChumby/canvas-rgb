@@ -19,7 +19,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | `-h`, `--help` | Print help. No daemon needed. |
 | `-V`, `--version` | Print the version. |
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
 
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
@@ -205,6 +205,49 @@ Ends the setup and records that nothing is plugged into the header. The header g
 Ends the setup and puts the header's earlier length and the scene back.
 
 With `--json`, every `chains` command prints the API's answer unchanged.
+## stacks
+
+`canvas-rgb stacks list`
+
+Lists the saved stacks with their names, layer counts, HTML layer counts and ids. A layer whose effect is missing is named after its stack.
+
+`canvas-rgb stacks show <stack>`
+
+Shows one stack and what each of its layers is doing: its id, rev, each layer's effect, area, blend and opacity, and its status. `<stack>` is the id (`stack:<name>`) or the name.
+
+`canvas-rgb stacks save <name> --from <file> [--run <run>]`
+
+Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first.
+
+`canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`
+
+Deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. A stack that changed since the run last saved it is refused. The stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
+
+`canvas-rgb stacks preview start --from <file> [--group <group>]`
+
+Shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. Each start makes a new session epoch and sends sequence 1. The preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts.
+
+`canvas-rgb stacks preview stop`
+
+Stops the preview. It sends no epoch, so it drops whatever preview is running, and says whether there was one.
+
+## patterns
+
+`canvas-rgb patterns list`
+
+Lists the saved patterns with their names, LED counts, frame counts and ids.
+
+`canvas-rgb patterns show <pattern>`
+
+Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
+
+`canvas-rgb patterns save <name> --from <file> [--run <run>]`
+
+Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first.
+
+`canvas-rgb patterns delete <pattern> [--force] --run <run> [--dry-run]`
+
+Deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. A pattern that changed since the run last saved it is refused. The pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
 
 ## output
 

@@ -666,6 +666,66 @@
     "keywords": "cancel a chain setup chains ends the setup and puts the header's earlier length and the scene back. with `--json`, every `chains` command prints the api's answer unchanged. /docs/cli/chains-setup-cancel"
   },
   {
+    "title": "List stacks",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-list",
+    "keywords": "list stacks stacks lists the saved stacks with their names, layer counts, html layer counts and ids. a layer whose effect is missing is named after its stack. /docs/cli/stacks-list"
+  },
+  {
+    "title": "Show a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-show",
+    "keywords": "show a stack stacks shows one stack and what each of its layers is doing: its id, rev, each layer's effect, area, blend and opacity, and its status. `<stack>` is the id (`stack:<name>`) or the name. /docs/cli/stacks-show"
+  },
+  {
+    "title": "Save a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-save",
+    "keywords": "save a stack stacks saves a stack from a json file in the api's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. a new name is created and an existing one replaced. the command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. with `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. /docs/cli/stacks-save"
+  },
+  {
+    "title": "Delete a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-delete",
+    "keywords": "delete a stack stacks deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. a stack that changed since the run last saved it is refused. the stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing. /docs/cli/stacks-delete"
+  },
+  {
+    "title": "Start a stack preview",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-preview-start",
+    "keywords": "start a stack preview stacks shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. each start makes a new session epoch and sends sequence 1. the preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts. /docs/cli/stacks-preview-start"
+  },
+  {
+    "title": "Stop a stack preview",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-preview-stop",
+    "keywords": "stop a stack preview stacks stops the preview. it sends no epoch, so it drops whatever preview is running, and says whether there was one. /docs/cli/stacks-preview-stop"
+  },
+  {
+    "title": "List patterns",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-list",
+    "keywords": "list patterns patterns lists the saved patterns with their names, led counts, frame counts and ids. /docs/cli/patterns-list"
+  },
+  {
+    "title": "Show a pattern",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-show",
+    "keywords": "show a pattern patterns shows one pattern: its id, rev, the leds it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name. /docs/cli/patterns-show"
+  },
+  {
+    "title": "Save a pattern",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-save",
+    "keywords": "save a pattern patterns saves a pattern from a json file in the api's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. a new name is created and an existing one replaced. the command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. with `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. /docs/cli/patterns-save"
+  },
+  {
+    "title": "Delete a pattern",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-delete",
+    "keywords": "delete a pattern patterns deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. a pattern that changed since the run last saved it is refused. the pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing. /docs/cli/patterns-delete"
+  },
+  {
     "title": "Show output state",
     "hint": "output",
     "href": "/docs/cli/output-status",

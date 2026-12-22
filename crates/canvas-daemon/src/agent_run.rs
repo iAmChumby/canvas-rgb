@@ -109,17 +109,31 @@ pub struct MadeEffect {
     pub id: String,
 }
 
+/// One stack or pattern the run made, and the `rev` it was at when the run last wrote it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MadeNamed {
+    /// `stack` or `pattern`.
+    pub kind: String,
+    /// `stack:<name>` or `pattern:<name>`.
+    pub id: String,
+    /// The id without its prefix, as the daemon has it.
+    pub name: String,
+    /// The `rev` the run's last write saved at.
+    pub rev: u64,
+}
+
 /// A write that was about to be sent, or was sent and not yet noted: saved to the record before
 /// the request goes out and removed once the record has its own update, so a crash in between
 /// leaves a visible trace.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pending {
     /// `create`, `edit` or `delete` for a scene; `preset-save`, `preset-delete`, `import` or
-    /// `effect-delete` for the effects and presets.
+    /// `effect-delete` for the effects and presets; `stack-save`, `stack-delete`,
+    /// `pattern-save` or `pattern-delete` for a stack or a pattern.
     pub op: String,
     /// What the write is about: the new scene's name for a `create`, the scene's id for an
     /// `edit` or a `delete`, `<effect>/<name>` for a preset, the file name for an `import`, the
-    /// effect's id for an `effect-delete`.
+    /// effect's id for an `effect-delete`, the stack's or pattern's id for its own writes.
     pub scene: String,
 }
 
@@ -157,6 +171,9 @@ pub struct RunRecord {
     /// The user effects the run imported.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<MadeEffect>,
+    /// The stacks and patterns the run made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<MadeNamed>,
     /// Writes sent, or about to be sent, that the record has not caught up with. An entry that
     /// stays is a write whose outcome this CLI never saw.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -173,6 +190,7 @@ impl RunRecord {
             scenes: Vec::new(),
             presets: Vec::new(),
             effects: Vec::new(),
+            named: Vec::new(),
             pending: Vec::new(),
         }
     }
@@ -249,6 +267,26 @@ impl RunRecord {
     /// Drops an effect the run just deleted.
     pub fn forget_effect(&mut self, id: &str) {
         self.effects.retain(|e| !e.id.eq_ignore_ascii_case(id));
+    }
+
+    /// The stack or pattern of this `kind` (`stack` or `pattern`) and id, if the run made it.
+    pub fn made_named(&self, kind: &str, id: &str) -> Option<&MadeNamed> {
+        self.named.iter().find(|made| made.kind == kind && made.id == id)
+    }
+
+    /// Notes a stack or pattern the run just made or saved: its `kind`, its id, its name and the
+    /// `rev` it is at now.
+    pub fn note_named(&mut self, kind: &str, id: &str, name: &str, rev: u64) {
+        let made = MadeNamed { kind: kind.to_string(), id: id.to_string(), name: name.to_string(), rev };
+        match self.named.iter().position(|old| old.kind == kind && old.id == id) {
+            Some(at) => self.named[at] = made,
+            None => self.named.push(made),
+        }
+    }
+
+    /// Drops a stack or pattern the run just deleted: it is not one the run made any more.
+    pub fn forget_named(&mut self, kind: &str, id: &str) {
+        self.named.retain(|made| !(made.kind == kind && made.id == id));
     }
 
     /// Writes the record where [`read`] looks for it.
@@ -386,6 +424,32 @@ pub fn save_effect_copy(run: &str, doc: &serde_json::Value) -> Result<PathBuf, S
     let path = effect_copy_path(run, id, &content);
     crate::storage::write_json(&path, doc)
         .map_err(|e| format!("could not save the effect to {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// The copy of one stack or pattern taken before a run changes or deletes it:
+/// `<home>/agent-runs/<run>/<kind>s/<hash>.<id>.json`. The hash covers the kind, the id and the
+/// whole document, so a document saved again with other content is a new file.
+pub fn named_copy_path(run: &str, kind: &str, id: &str, content: &str) -> PathBuf {
+    let hash = fnv1a(&format!("{kind}\0{id}\0{content}"));
+    run_dir(run)
+        .join(format!("{kind}s"))
+        .join(format!("{hash:016x}.{}.json", safe_stem(id)))
+}
+
+/// Writes the whole stack or pattern, as the daemon answered it, to its copy in the run's
+/// folder; the path is returned. Nothing is sent to the daemon until this has returned `Ok`.
+pub fn save_named_copy(
+    run: &str,
+    kind: &str,
+    id: &str,
+    doc: &serde_json::Value,
+) -> Result<PathBuf, String> {
+    check_run_id(run)?;
+    let content = serde_json::to_string(doc).map_err(|e| e.to_string())?;
+    let path = named_copy_path(run, kind, id, &content);
+    crate::storage::write_json(&path, doc)
+        .map_err(|e| format!("could not save the {kind} to {}: {e}", path.display()))?;
     Ok(path)
 }
 
