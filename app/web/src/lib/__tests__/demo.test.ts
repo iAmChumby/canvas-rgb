@@ -398,6 +398,19 @@ describe("the demo's lights PATCH keeps the first LED as the daemon does (#468)"
     await demo.demoRequest("PATCH", `/api/v1/lights/${encodeURIComponent(id)}`, { reversed: false, first_led: 0 });
     expect((await firstLight(demo)).first_led ?? null).toBeNull();
   });
+
+  it("saves a part's kind with its shape, and a named arrangement wins (#845)", async () => {
+    const demo = await freshDemo();
+    const path = `/api/v1/lights/${encodeURIComponent((await firstLight(demo)).id)}`;
+    for (const [body, kind, arrangement] of [
+      [{ kind: "fan" }, "fan", "ring"],
+      [{ kind: "strip" }, "strip", "strip"],
+      [{ kind: "other", arrangement: "ring" }, "other", "ring"],
+    ] as const) {
+      await demo.demoRequest("PATCH", path, body);
+      expect(await firstLight(demo)).toMatchObject({ kind, arrangement });
+    }
+  });
 });
 
 // #507: the demo backend used to keep its own floor copy, so it accepted a GPU Fixed duty the

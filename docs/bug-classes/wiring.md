@@ -143,3 +143,21 @@ anywhere.
   value nothing read.
 - **How to check a new sink:** drive the real engine with it set and count what it receives; a
   sink that is stored, logged and counted in stats can still be wired to nothing.
+
+**A seventh mechanism, same cause: a request field parsed and never read.**
+
+- [#845](https://github.com/iAmChumby/canvas-rgb/issues/845): `PATCH /lights/{id}` parsed `kind` and
+  `patch_light` (`crates/canvas-daemon/src/api/lights.rs`) never read it. The Devices page's Fan, Strip
+  and Other sent it, got a 200 with the light unchanged, and the choice sprang back. The editor's own
+  test checked what was sent; no test checked what the daemon did with it.
+- **Fix:** the kind is saved and sets the arrangement, unless the patch names one.
+  `a_kind_is_saved_with_its_shape_and_a_named_arrangement_wins` goes through the real router. The
+  handler takes the patch apart field by field (`let LightPatch { .. all fields .. } = patch;`), so a
+  field that is added and not used is a compiler warning, and CI refuses warnings.
+- **Sibling search (#845):** every field of every request body and query was looked up in the handler
+  that takes it. `kind` was the only one parsed and never read. The editor's demo backend
+  (`app/web/src/lib/demo.ts`) ignored it too, and now does what the daemon does. A `?device=` query for
+  the readback was written and never wired to its route; nothing sent it, so it is gone.
+  `Settings.boot_color` is saved and never sent to the service that uses it:
+  [#847](https://github.com/iAmChumby/canvas-rgb/issues/847).
+- **The rule:** a new patch handler takes its request apart by name, with no `..`.

@@ -75,7 +75,9 @@ fn label(light: &Light, device: Option<&DeviceInfo>, zone: Option<&ZoneInfo>) ->
 /// `PATCH /api/v1/lights/{id}`.
 ///
 /// `name` left out is unchanged, `name: null` clears it, a string renames the light (trimmed; an
-/// empty or over-long one is a 422). `arrangement` and `reversed` are set when given. `first_led`
+/// empty or over-long one is a 422). `arrangement` and `reversed` are set when given.
+/// `kind` is set when given and brings its arrangement with it (a fan is a ring, the others a
+/// strip), unless the patch names an arrangement too. `first_led`
 /// is set when given: `0` clears it (LED 0 starts the run, as before #468) unless the light runs
 /// back, where a stored 0 keeps LED 0 first and a missing one means the old flip; a value at or past
 /// the light's current LED count is a 422. The change is saved before it is answered, so a refused
@@ -91,10 +93,15 @@ pub async fn patch_light(
     let bytes = crate::api::limited_body(body, PATCH_BODY_LIMIT)?;
     let patch: LightPatch = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a light patch: {e}")))?;
+    // Taken apart field by field: a field added to the patch and used nowhere here is a compiler
+    // warning, which clippy refuses (#845).
+    let LightPatch { name, arrangement, reversed, kind, first_led } = patch;
+    // A kind brings its own shape, unless the patch names one too.
+    let arrangement = arrangement.or(kind.map(|kind| kind.arrangement()));
 
     let devices = app.devices.read().await.clone();
     // A rename changes nothing the engine plays; an arrangement, a direction or a first LED does.
-    let replan = patch.arrangement.is_some() || patch.reversed.is_some() || patch.first_led.is_some();
+    let replan = arrangement.is_some() || reversed.is_some() || first_led.is_some();
     // The light is found, validated and changed inside the writer-serialised section, on a copy of
     // the store that is published only after lights.json is written. A delete of another light
     // cannot shift an index under the patch, and a refused save changes nothing.
@@ -110,8 +117,8 @@ pub async fn patch_light(
             // A first LED of 0 clears it, unless the light runs back: a reversed light with no first
             // LED plays the old full flip (position 0 on its last LED), so LED 0 as the first LED of a
             // reversed run has to be stored (#468).
-            let reversed_after = patch.reversed.unwrap_or(store.lights.lights[index].reversed);
-            let first_led = match patch.first_led {
+            let reversed_after = reversed.unwrap_or(store.lights.lights[index].reversed);
+            let first_led = match first_led {
                 None => None,
                 Some(0) if !reversed_after => Some(None),
                 Some(first) => {
@@ -126,7 +133,7 @@ pub async fn patch_light(
                     Some(Some(first))
                 }
             };
-            let name = match patch.name {
+            let name = match name {
                 None => None,
                 Some(None) => Some(None),
                 Some(Some(raw)) => {
@@ -149,10 +156,13 @@ pub async fn patch_light(
             if let Some(name) = name {
                 changed.name = name;
             }
-            if let Some(arrangement) = patch.arrangement {
+            if let Some(arrangement) = arrangement {
                 changed.arrangement = arrangement;
             }
-            if let Some(reversed) = patch.reversed {
+            if let Some(kind) = kind {
+                changed.kind = Some(kind);
+            }
+            if let Some(reversed) = reversed {
                 changed.reversed = reversed;
             }
             if let Some(first_led) = first_led {

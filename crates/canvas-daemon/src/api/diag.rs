@@ -5,7 +5,6 @@ use axum::Json;
 use canvas_proto::api::{DiagBundle, ReadbackDevice, ReadbackResponse};
 use canvas_proto::fans::TempSource;
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::ThreadId;
 
@@ -251,19 +250,4 @@ pub async fn fail_sensor(
 
     tracing::info!(?source, failed = request.failed, "the sensor failure was toggled");
     Ok(Json(serde_json::json!({ "ok": true, "source": source, "failed": request.failed })))
-}
-
-/// The query the readback accepts (`?device=` to pick one).
-#[derive(Debug, Deserialize)]
-pub struct ReadbackQuery {
-    pub device: Option<String>,
-}
-
-/// A helper for the CLI: the query string for the readback.
-pub fn readback_query(device: Option<&str>) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    if let Some(device) = device {
-        map.insert("device".to_string(), device.to_string());
-    }
-    map
 }

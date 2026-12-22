@@ -16,7 +16,7 @@ use canvas_proto::api::{routes, ApiError, LightDeleted, LightsResponse, LightVie
 use canvas_proto::device::{DeviceId, DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
 use canvas_proto::layout::LedSlice;
 use canvas_proto::scene::{
-    Arrangement, Light, LightsFile, GROUP_NAME_MAX, LIGHTS_SCHEMA,
+    Arrangement, ChainPartKind, Light, LightsFile, GROUP_NAME_MAX, LIGHTS_SCHEMA,
 };
 use common::{FakeAdapter, FakeEngine};
 use std::sync::Arc;
@@ -980,6 +980,37 @@ async fn an_unknown_arrangement_is_refused_in_the_api_error_shape() {
         Arrangement::Strip,
         "nothing was saved"
     );
+}
+
+/// The Devices page sends `{"kind": ...}` when the person says what a chain part is. The kind was
+/// parsed and dropped, so the choice sprang back (#845).
+#[tokio::test]
+async fn a_kind_is_saved_with_its_shape_and_a_named_arrangement_wins() {
+    let devices = vec![device("fake:mb", "MSI B850", vec![zone(0, "JARGB 1", 12)])];
+    let mut part = light("fake:mb#z0", "fake:mb", 0, None, None);
+    part.kind = Some(ChainPartKind::Strip);
+    let (router, app, home) = build(lights_file(vec![part]), devices).await;
+
+    for (body, kind, arrangement) in [
+        (r#"{"kind":"fan"}"#, ChainPartKind::Fan, Arrangement::Ring),
+        (r#"{"kind":"strip"}"#, ChainPartKind::Strip, Arrangement::Strip),
+        (r#"{"kind":"other","arrangement":"ring"}"#, ChainPartKind::Other, Arrangement::Ring),
+        // An arrangement alone leaves the kind as it was.
+        (r#"{"arrangement":"strip"}"#, ChainPartKind::Other, Arrangement::Strip),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request_with_body("PATCH", &light_path("fake:mb#z0"), body))
+            .await
+            .expect("the router answers");
+        assert_eq!(response.status(), StatusCode::OK, "{body}");
+        let stored = app.store.read().await.lights.lights[0].clone();
+        assert_eq!((stored.kind, stored.arrangement), (Some(kind), arrangement), "{body}");
+        let saved: LightsFile =
+            serde_json::from_str(&std::fs::read_to_string(home.path.join("lights.json")).unwrap())
+                .expect("lights.json is a lights file");
+        assert_eq!(saved.lights[0], stored, "{body}: the file agrees");
+    }
 }
 
 /// A patch that changes nothing leaves the file on disk alone.
