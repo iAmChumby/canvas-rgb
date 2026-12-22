@@ -382,15 +382,22 @@ fn every_ureq_client_turns_the_proxy_off_or_is_the_update_feeds() {
         let text = fs::read_to_string(&path).unwrap();
         let lines = shipped_lines(&text, "rs");
         for (at, (number, line)) in lines.iter().enumerate() {
-            if ["ureq::get(", "ureq::agent(", "ureq::post(", "Agent::new_with_defaults"].iter().any(|t| line.contains(t)) {
-                bad.push(format!("{name}:{number} has no config, so it uses the environment's proxy"));
+            // The free functions and the other ways to an agent, whatever the method is called.
+            let code = line.split("//").next().unwrap_or_default();
+            let free_call = code.split("ureq::").skip(1).any(|rest| {
+                let name = rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or_default();
+                name.starts_with(|c: char| c.is_ascii_lowercase()) && rest[name.len()..].starts_with('(')
+            });
+            let other_agent = ["new_with_defaults", "new_with_config", "ureq::Config", "ureq::config::", "use ureq::"];
+            if free_call || other_agent.iter().any(|t| code.contains(t)) {
+                bad.push(format!("{name}:{number} must build its agent with ureq::Agent::config_builder, where this check can see the proxy"));
             }
             if !line.contains("Agent::config_builder") {
                 continue;
             }
             clients += 1;
             let built = lines[at..].iter().take_while(|(_, l)| !l.contains(".build()"));
-            if name != ASKS_GITHUB && !built.clone().any(|(_, l)| l.contains(".proxy(None)")) {
+            if name != ASKS_GITHUB && !built.clone().any(|(_, l)| l.trim() == ".proxy(None)") {
                 bad.push(format!("{name}:{number} needs .proxy(None)"));
             }
         }
