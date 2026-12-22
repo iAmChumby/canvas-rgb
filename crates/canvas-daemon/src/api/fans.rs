@@ -403,6 +403,98 @@ pub(crate) fn spawn_boot_color_sync(app: &Arc<App>) {
     });
 }
 
+/// Puts the config the service holds in the daemon's copy, `fans.last.toml` (#862). A config import
+/// calls this before its snapshot, which carries that file: header modes never reach the copy on
+/// their own, so without this the snapshot could not bring back the fans the import replaces.
+pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> {
+    let (home, fans_last_blocked) = home_and_fans_copy(app).await;
+    let mut guard = app.fans_last.write().await;
+    let held = base_fans_config(app).await?;
+    crate::storage::save_fans_last(&home, &held, fans_last_blocked)
+        .map_err(|e| ApiFailure::internal(format!("the fans in use could not be backed up: {e}")))?;
+    *guard = Some(held);
+    Ok(())
+}
+
+/// Puts an imported bundle's profiles, active profile and hot limits in the service (#862).
+///
+/// The service keeps its own floor, and the profiles are checked against that one: a bundle names
+/// a floor of its own, and taking it would let a file lower the machine's. The boot colour stays
+/// too, because the imported setting carries it ([`sync_boot_color`]). Each profile's `rev` goes
+/// past the one it replaces, so a Fans page that read the old profile is refused on its next save.
+///
+/// The daemon's copy ends as what the service holds, whichever way this goes.
+pub(crate) async fn restore_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFailure> {
+    let (home, fans_last_blocked) = home_and_fans_copy(app).await;
+    let mut guard = app.fans_last.write().await;
+    let base = base_fans_config(app).await?;
+    let mut next = FansFile {
+        active_profile: bundle.active_profile.clone(),
+        profiles: bundle.profiles.clone(),
+        hot_limits: bundle.hot_limits,
+        ..base.clone()
+    };
+    for profile in &mut next.profiles {
+        let now = base.profiles.iter().find(|p| p.name == profile.name).map(|p| p.rev);
+        profile.rev = crate::storage::bumped_rev(now, profile.rev);
+    }
+
+    let sent = push_checked(app, &next).await;
+    // A push that timed out may still have landed, so a failure asks the service what it holds.
+    let (held, result) = match sent {
+        Ok(()) => (next, Ok(())),
+        Err(e) => match base_fans_config(app).await {
+            Ok(held) if held == next => (held, Ok(())),
+            Ok(held) => (held, Err(e)),
+            Err(_) => (base, Err(e)),
+        },
+    };
+    crate::logging::warn_if_err(
+        "could not save the daemon's copy of the fans file",
+        crate::storage::save_fans_last(&home, &held, fans_last_blocked),
+    );
+    *guard = Some(held.clone());
+    if result.is_ok() {
+        refresh_fan_status(app, |status| {
+            status.active_profile = held.active_profile.clone();
+            status.profiles = held.profiles.iter().map(|p| p.name.clone()).collect();
+            status.profile_revs = held.profiles.iter().map(|p| (p.name.clone(), p.rev)).collect();
+        })
+        .await;
+    }
+    result
+}
+
+/// Reads the daemon's copy again after an import that did not reach the service (#862): the import
+/// writes the file, and an export made while the service is down reads the copy in memory first.
+pub(crate) async fn reload_fans_copy(app: &Arc<App>) {
+    let (home, _) = home_and_fans_copy(app).await;
+    let mut guard = app.fans_last.write().await;
+    match crate::storage::load_fans_last(&home) {
+        Ok(copy) => *guard = copy,
+        Err(e) => tracing::warn!(error = %e, "the daemon's copy of the fans file could not be read back"),
+    }
+}
+
+/// Checks an imported config, then sends it. The caller holds the `fans_last` lock.
+async fn push_checked(app: &Arc<App>, next: &FansFile) -> Result<(), ApiFailure> {
+    let mut names = std::collections::BTreeSet::new();
+    for profile in &next.profiles {
+        validate_profile(profile, next.floor_percent).map_err(|e| ApiFailure::validation(e.to_string()))?;
+        if !names.insert(profile.name.as_str()) {
+            return Err(ApiFailure::validation(format!("the file has two fan profiles named {:?}", profile.name)));
+        }
+    }
+    if !names.contains(next.active_profile.as_str()) {
+        return Err(ApiFailure::validation(format!(
+            "the file's active fan profile, {:?}, is not one of its profiles",
+            next.active_profile
+        )));
+    }
+    let request = canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() };
+    expect_ok(send_under_fans_lock(app, &request).await?)
+}
+
 /// Sends one request to the service while the caller holds the `fans_last` lock, and gives up
 /// after `App::fans_pipe_limit` with 503 (issue #225). Every pipe exchange is bounded on its own
 /// (issue #628); this tighter bound releases the lock sooner, so a hung service blocks config

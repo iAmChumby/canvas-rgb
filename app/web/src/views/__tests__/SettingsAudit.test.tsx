@@ -127,7 +127,7 @@ describe("SettingsView (B20)", () => {
   });
 
   it("says an import replaced everything in the bundle", async () => {
-    vi.spyOn(api, "configImport").mockImplementation(async () => undefined as never);
+    vi.spyOn(api, "configImport").mockResolvedValue({ ok: true, fans: { restored: true } });
     patchSnap({ settings: { ...INITIAL_SETTINGS } });
     const { container } = render(<SettingsView />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
@@ -135,6 +135,19 @@ describe("SettingsView (B20)", () => {
     fireEvent.change(input, { target: { files: [file] } });
     const note = await screen.findByText("Imported bundle.json. Everything in it replaced what was here.");
     expect(note.closest('[role="status"]')).toBeTruthy();
+  });
+
+  it("says when an import left the fans as they were, and why (#862)", async () => {
+    const fans = { restored: false, reason: "the fan service is not reachable" };
+    vi.spyOn(api, "configImport").mockResolvedValue({ ok: true, fans });
+    patchSnap({ settings: { ...INITIAL_SETTINGS } });
+    const { container } = render(<SettingsView />);
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["{}"], "bundle.json", { type: "application/json" });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(
+      await screen.findByText("Imported bundle.json. Your fans stayed as they were: the fan service is not reachable."),
+    ).toBeTruthy();
   });
 
   it("puts a frame-rate save error in the Rendering card, beside the control", async () => {

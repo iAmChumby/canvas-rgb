@@ -8,7 +8,7 @@ Area: Settings and update.
 
 **POST /api/v1/config/import**
 
-Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles are checked and are not sent to the fan service, which keeps its own.
+Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles, active profile and hot limits replace the fan service's own, which keeps its floor. The fans stay as they were when the service is down or refuses the profiles, and when the bundle holds no fan settings, as every export made before 0.23.0 does; the rest of the import stands and `fans` in the answer says why.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -49,20 +49,19 @@ const data = await response.json();
 | `scenes` | `ScenesFile` | The saved scenes. They are absent in older bundles, as the lights are. Optional. |
 | `patterns` | `array of Pattern` | The saved patterns. They are absent in older bundles. Optional. |
 
-**Answer body**: `JSON object`.
-
-The fields the daemon sends: the bundle was imported.
+**Answer body**: `ConfigImported`.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `ok` | `boolean` | True when the bundle was imported. |
+| `fans` | `ImportedFans` | What became of the bundle's fan profiles. |
 
 ## Route index
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
-| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
 | POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
@@ -75,7 +74,7 @@ The fields the daemon sends: the bundle was imported.
 
 **POST**
 
-Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles are checked and are not sent to the fan service, which keeps its own.
+Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles, active profile and hot limits replace the fan service's own, which keeps its floor. The fans stay as they were when the service is down or refuses the profiles, and when the bundle holds no fan settings, as every export made before 0.23.0 does; the rest of the import stands and `fans` in the answer says why.
 
 ```json
 {

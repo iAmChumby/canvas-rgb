@@ -1147,6 +1147,27 @@ pub struct FanProfileName {
     pub name: String,
 }
 
+/// `POST /api/v1/config/import`: the bundle's files were written, and what became of its fans.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConfigImported {
+    pub ok: bool,
+    pub fans: ImportedFans,
+}
+
+/// What a config import did with the bundle's fan profiles. The fan service holds the fans, and it
+/// can be down or refuse them, so the rest of the import stands either way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImportedFans {
+    /// `true` when the fan service holds the bundle's profiles, active profile and hot limits.
+    pub restored: bool,
+    /// Why they were not restored, as a sentence without its full stop. Absent when they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+}
+
 /// `GET /fans` when the service is down returns 503; otherwise this.
 pub type FansResponse = FansStatus;
 

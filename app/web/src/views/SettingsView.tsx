@@ -175,10 +175,14 @@ export function SettingsView() {
     setErr(null);
     setNote(null);
     try {
-      await importConfigFile(file);
+      const { fans } = await importConfigFile(file);
       // The bundle carries every saved document (#733): the note says so, without
-      // pretending to list what an import replaces.
-      setNote(`Imported ${file.name}. Everything in it replaced what was here.`);
+      // pretending to list what an import replaces. The fans are the one part that can stay (#862).
+      setNote(
+        fans.restored
+          ? `Imported ${file.name}. Everything in it replaced what was here.`
+          : `Imported ${file.name}. Your fans stayed as they were: ${fans.reason ?? "the fan service gave no reason"}.`,
+      );
       await refreshAll();
     } catch (e) {
       setErr(caught(e));
