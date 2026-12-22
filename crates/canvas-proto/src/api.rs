@@ -50,8 +50,9 @@ pub mod routes {
     /// `POST` with [`super::ImportEffect`], answers [`super::ImportEffectResponse`]. The daemon
     /// parses the file before it writes it; a file that does not parse is refused with the
     /// parser's message and nothing is written. `DELETE` on [`EFFECT`] removes a user effect's
-    /// file (built-ins refuse) and answers [`super::DeleteEffectResponse`]. Its presets go with
-    /// it unless the query says `?keep_presets=true` ([`super::DeleteEffectQuery`]).
+    /// file (built-ins refuse) and answers [`super::DeleteEffectResponse`]. Its starting values and
+    /// its favourite go with it, and so do its presets unless the query says
+    /// `?keep_presets=true` ([`super::DeleteEffectQuery`]).
     pub const EFFECTS_IMPORT: &str = "/api/v1/effects/import";
     /// `POST` with [`super::PresetCreate`]: saves a user preset for the effect. Answers
     /// [`super::PresetsResponse`]. 409 when the name equals, ignoring ASCII case, a built-in or
