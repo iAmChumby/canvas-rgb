@@ -18,7 +18,8 @@ concurrency:
 #
 #   changes      which areas a pull request touches (dorny/paths-filter)
 #   versions     every copy of the version matches Cargo.toml
-#   editor       the editor builds, the phone nav measures right
+#   editor       the editor builds
+#   editor-layout the page bar, the phone nav and the rail measure right in a real browser, in three shards
 #   editor-tests the editor's tests pass, in three shards side by side
 #   clippy       clippy is clean, in a job of its own beside the tests
 #   rust         the tests of every crate but the daemon pass, and the skill docs lint
@@ -72,6 +73,7 @@ jobs:
               # The editor's device-id scrub is tested against the Rust one (#576).
               - 'crates/canvas-diag/**'
               - 'tools/nav-check.mjs'
+              - 'tools/rail-check.mjs'
               - 'tools/bar-check.mjs'
               - 'tools/tests/bar-check.test.mjs'
               - 'tools/poison-compare/js/**'
@@ -182,12 +184,10 @@ jobs:
         run: pwsh -NoProfile -File tools/set-version.ps1 -Check
 
   editor:
-    # The editor's build and the phone's bottom nav. The editor's own tests are editor-tests.
+    # The editor's build. Its own tests are editor-tests, its layout checks editor-layout.
     needs: changes
     if: needs.changes.outputs.all == 'true' || needs.changes.outputs.editor == 'true'
-    # The app is Windows-only, and the nav check measures a real browser's layout: it has always
-    # run on the Windows runner, and moving it would change the browser the measurement is taken
-    # in.
+    # The app is Windows-only, and so is the release build of this export.
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -221,29 +221,65 @@ jobs:
         working-directory: app/web
         run: npm run build # the step above installed app/web; build runs typecheck, lint and next build
 
-      # The phone's bottom nav, measured in a real browser: jsdom has no layout, so it cannot see a
-      # label pushed off the edge (#42). Playwright comes from tools/poison-compare/js; the runner's
-      # own Chrome stands in for a downloaded Chromium.
-      - name: Install Playwright for the nav check
+      # The layout checks measure this build on runners of their own (editor-layout).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: editor-out
+          path: app/web/out
+          retention-days: 1
+          if-no-files-found: error
+          include-hidden-files: true
+
+  editor-layout:
+    # The editor's layout, measured in a real browser: jsdom has no layout, so it cannot see a label
+    # pushed off the edge (#42). Drawing the pages keeps a runner's four cores busy, so the bar check is
+    # split over three runners, and the shard with the smallest share runs the two short checks too.
+    needs: [changes, editor]
+    if: needs.changes.outputs.all == 'true' || needs.changes.outputs.editor == 'true'
+    # Windows, as the editor job: another platform would change the browser the layout is measured in.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22 # the same as the editor job
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: editor-out
+          path: app/web/out
+
+      # Playwright comes from tools/poison-compare/js; the runner's own Chrome stands in for a
+      # downloaded Chromium.
+      - name: Install Playwright
         working-directory: tools/poison-compare/js
         timeout-minutes: 5
         run: npm ci
 
+      # The page bar, the status strip and the rail (#586): nothing in them may draw a title, a
+      # primary action, a value or a sentence short. The shard count comes from the matrix, so the
+      # shards always add up to the whole check.
+      - name: Check the bar (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
+        timeout-minutes: 10
+        run: node tools/bar-check.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
       - name: Check the phone nav
+        if: (success() || failure()) && matrix.shard == strategy.job-total
         timeout-minutes: 5
         run: node tools/nav-check.mjs
 
       # The rail never scrolls sideways (#467, #478): its tooltips and labels are measured against
-      # the rail box at every size, in the same real browser.
+      # the rail box at every size.
       - name: Check the rail
+        if: (success() || failure()) && matrix.shard == strategy.job-total
         timeout-minutes: 5
         run: node tools/rail-check.mjs
-
-      # The page bar, the status strip and the rail are measured in the same real browser (#586):
-      # nothing in them may draw a title, a primary action, a value or a sentence short.
-      - name: Check the bar
-        timeout-minutes: 10
-        run: node tools/bar-check.mjs
 
   editor-tests:
     # The editor's own tests (vitest, jsdom), split into three shards that run side by side: one
@@ -523,7 +559,7 @@ jobs:
   # when a job it needs failed or was cancelled. A job that was skipped is not a failure: a
   # pull request that touches one area skips the jobs for the others, and that is a green run.
   ci-ok:
-    needs: [changes, versions, editor, editor-tests, clippy, rust, rust-daemon, rust-release, installer, dependencies, changelog]
+    needs: [changes, versions, editor, editor-layout, editor-tests, clippy, rust, rust-daemon, rust-release, installer, dependencies, changelog]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -15,6 +15,7 @@
 // Usage (after `npm --prefix app/web run build`):
 //   node tools/bar-check.mjs                  exit 1 on any failure
 //   node tools/bar-check.mjs --workers <n>    walk n size and theme pairs at once (default 4)
+//   node tools/bar-check.mjs --shard <i>/<n>  walk only the i-th of n shares of those pairs (CI)
 //   node tools/bar-check.mjs --shots <dir>    also save a screenshot of every measured state
 //   node tools/bar-check.mjs --mutate-<name>  plant a regression; the check must fail (fix pass 1)
 // Output: .build/bar-check/widths.json.
@@ -93,6 +94,14 @@ export const STATES = [
   { name: "command-palette", url: "/fans/", state: "palette" },
   { name: "status-popover", url: "/fans/", state: "popover" },
 ];
+/** The size and theme pairs to walk: all of them, or the i-th of n shares for `--shard i/n`. */
+export function walks(sizes, shard = null) {
+  const all = sizes.flatMap((size) => ["dark", "light"].map((scheme) => ({ size, scheme })));
+  if (shard === null) return all;
+  const [, i, n] = (/^([1-9]\d*)\/([1-9]\d*)$/.exec(shard) ?? []).map(Number);
+  if (!n || i > n) throw new Error(`--shard takes i/n with 1 <= i <= n, not ${shard}`);
+  return all.filter((_, at) => at % n === i - 1);
+}
 CHECK_SIZES = onlySizes ? SIZES.filter((s) => onlySizes.split(",").includes(`${s.w}x${s.h}`)) : SIZES;
 CHECK_STATES = only ? STATES.filter((s) => s.name === only || s.state === only) : STATES;
 const MIME = {
@@ -758,7 +767,8 @@ async function main() {
   };
   try {
     // Each size and scheme is a browser context of its own, so they are walked side by side.
-    const queue = CHECK_SIZES.flatMap((size) => ["dark", "light"].map((scheme) => ({ size, scheme })));
+    const queue = walks(CHECK_SIZES, flag("--shard"));
+    if (queue.length === 0) throw new Error("nothing to check: --sizes and --shard leave no size and theme pair");
     // A loading state is measured twice: while it loads, and after.
     const planned = queue.length * CHECK_STATES.reduce((n, s) => n + (s.state === "loading" ? 2 : 1), 0);
     const walk = async ({ size, scheme }) => {
