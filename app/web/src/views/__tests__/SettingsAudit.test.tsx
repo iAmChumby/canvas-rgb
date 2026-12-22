@@ -133,7 +133,7 @@ describe("SettingsView (B20)", () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["{}"], "bundle.json", { type: "application/json" });
     fireEvent.change(input, { target: { files: [file] } });
-    const note = await screen.findByText("Imported bundle.json. Everything in it replaced what was here.");
+    const note = await screen.findByText("Imported bundle.json. Everything in it replaced what was here, your fan profiles too.");
     expect(note.closest('[role="status"]')).toBeTruthy();
   });
 

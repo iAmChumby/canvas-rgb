@@ -2147,19 +2147,18 @@ pub fn import_bundle_with_saved(
     let previous_fans = load_fans_last(home)
         .map_err(|e| ImportError::Blocked(format!("{FANS_LAST_FILE} could not be read ({e})")))?;
     // A bundle with no fan settings in it leaves the daemon's copy as it is (#862).
-    let mut fans = match &previous_fans {
-        Some(previous) if !carries_fan_settings(&bundle.fans) => previous.clone(),
-        _ => bundle.fans.clone(),
+    let fans = match previous_fans {
+        Some(previous) if !carries_fan_settings(&bundle.fans) => previous,
+        previous => {
+            let mut fans = bundle.fans.clone();
+            fans.schema_version = canvas_proto::config::FANS_SCHEMA;
+            for profile in &mut fans.profiles {
+                let saved = previous.iter().flat_map(|f| &f.profiles).find(|p| p.name == profile.name);
+                profile.rev = bumped_rev(saved.map(|p| p.rev), profile.rev);
+            }
+            fans
+        }
     };
-    fans.schema_version = canvas_proto::config::FANS_SCHEMA;
-    for profile in &mut fans.profiles {
-        let now = previous_fans
-            .iter()
-            .flat_map(|f| &f.profiles)
-            .find(|p| p.name == profile.name)
-            .map(|p| p.rev);
-        profile.rev = bumped_rev(now, profile.rev);
-    }
 
     // Replaces displays.json like the other files. A bundle from before displays has no list and
     // reads as an empty one, so it clears the saved display configs, as it clears the rest.

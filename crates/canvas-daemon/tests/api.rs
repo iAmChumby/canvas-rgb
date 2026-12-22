@@ -4781,6 +4781,8 @@ struct ModelService {
     release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     /// The service refuses every whole-config push with this sentence (another board's headers).
     refuse_push: std::sync::Mutex<Option<String>>,
+    /// The service takes every whole-config push and its answer is lost.
+    lose_push_answer: std::sync::Mutex<bool>,
 }
 
 impl ModelService {
@@ -4792,6 +4794,7 @@ impl ModelService {
             entered: std::sync::Mutex::new(None),
             release: std::sync::Mutex::new(None),
             refuse_push: std::sync::Mutex::new(None),
+            lose_push_answer: std::sync::Mutex::new(false),
         }
     }
 
@@ -4869,6 +4872,10 @@ impl canvas_daemon::pipe_client::PipeLink for ModelService {
                     return Ok(PipeResponse::Error { code, message });
                 }
                 *self.config.lock().unwrap() = next.clone();
+                if *self.lose_push_answer.lock().unwrap() {
+                    let code = canvas_proto::api::error_codes::SERVICE_UNAVAILABLE.into();
+                    return Ok(PipeResponse::Error { code, message: "no answer".into() });
+                }
                 Ok(PipeResponse::Ok)
             }
             _ => Ok(PipeResponse::Ok),
@@ -5307,6 +5314,20 @@ async fn issue862_a_refused_fan_restore_keeps_the_rest_of_the_import() {
     assert_eq!(answer["fans"], expected);
     assert_eq!(app.store.read().await.config.settings.brightness, 42, "the rest was imported");
     assert_eq!(fans_copy(&home), before, "the daemon's copy is what the service still holds");
+}
+
+/// The service took the push and gave no answer in time. It is asked again, and what it holds
+/// decides what the import says.
+#[tokio::test]
+async fn issue862_a_push_that_landed_without_an_answer_counts_as_restored() {
+    let (router, _app, home, service) = build_with_model_service(ConfigAnswer::Config);
+    let bundle = bundle_with_other_fans(&router).await;
+    *service.lose_push_answer.lock().unwrap() = true;
+    let answer = import_answer(&router, &bundle).await;
+    assert_eq!(answer["fans"], serde_json::json!({ "restored": true }));
+    let held = service.config.lock().unwrap().clone();
+    assert_eq!(held.active_profile, "quiet");
+    assert_eq!(fans_copy(&home), held);
 }
 
 /// With no way to read the fans in use there is no copy to go back to, so nothing is sent.

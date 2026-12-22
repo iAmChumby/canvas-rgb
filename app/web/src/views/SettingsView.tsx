@@ -180,7 +180,7 @@ export function SettingsView() {
       // pretending to list what an import replaces. The fans are the one part that can stay (#862).
       setNote(
         fans.restored
-          ? { tone: "ok", text: `Imported ${file.name}. Everything in it replaced what was here.` }
+          ? { tone: "ok", text: `Imported ${file.name}. Everything in it replaced what was here, your fan profiles too.` }
           : {
               tone: "warn",
               text: `Imported ${file.name}. Your fans stayed as they were: ${fans.reason ?? "the fan service gave no reason"}.`,

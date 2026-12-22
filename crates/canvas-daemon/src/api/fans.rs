@@ -410,10 +410,19 @@ pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> 
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
     let held = base_fans_config(app).await?;
-    crate::storage::save_fans_last(&home, &held, fans_last_blocked)
+    write_fans_copy(&home, &held, fans_last_blocked)
+        .await
         .map_err(|e| ApiFailure::internal(format!("the fans in use could not be backed up: {e}")))?;
     *guard = Some(held);
     Ok(())
+}
+
+/// Writes `fans.last.toml` on the blocking pool: the write syncs to disk (#241).
+async fn write_fans_copy(home: &std::path::Path, fans: &FansFile, blocked: bool) -> std::io::Result<()> {
+    let (home, fans) = (home.to_path_buf(), fans.clone());
+    tokio::task::spawn_blocking(move || crate::storage::save_fans_last(&home, &fans, blocked))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
 /// Puts an imported bundle's profiles, active profile and hot limits in the service (#862).
@@ -427,7 +436,20 @@ pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> 
 pub(crate) async fn restore_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFailure> {
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
-    let base = base_fans_config(app).await?;
+    let base = match base_fans_config(app).await {
+        Ok(base) => base,
+        Err(e) => {
+            // The import wrote the bundle's fans to the file, and the service still has its own:
+            // the copy `keep_service_fans` took goes back.
+            if let Some(kept) = guard.as_ref() {
+                crate::logging::warn_if_err(
+                    "could not save the daemon's copy of the fans file",
+                    write_fans_copy(&home, kept, fans_last_blocked).await,
+                );
+            }
+            return Err(e);
+        }
+    };
     let mut next = FansFile {
         active_profile: bundle.active_profile.clone(),
         profiles: bundle.profiles.clone(),
@@ -440,18 +462,29 @@ pub(crate) async fn restore_fans(app: &Arc<App>, bundle: &FansFile) -> Result<()
     }
 
     let sent = push_checked(app, &next).await;
-    // A push that timed out may still have landed, so a failure asks the service what it holds.
+    // A push with no answer may still have landed, so a failure asks the service what it holds. A
+    // service that did answer is believed: one that could not save the config also runs it until it
+    // restarts, and that is no restore.
     let (held, result) = match sent {
         Ok(()) => (next, Ok(())),
-        Err(e) => match base_fans_config(app).await {
-            Ok(held) if held == next => (held, Ok(())),
-            Ok(held) => (held, Err(e)),
-            Err(_) => (base, Err(e)),
-        },
+        Err(e) => {
+            let no_answer = e.status == axum::http::StatusCode::SERVICE_UNAVAILABLE;
+            match base_fans_config(app).await {
+                Ok(held) if no_answer && held == next => (held, Ok(())),
+                Ok(held) => (held, Err(e)),
+                Err(_) if no_answer => (
+                    base,
+                    Err(ApiFailure::service_unavailable(
+                        "the fan service stopped answering, so it may have either set of profiles; check the Fans page",
+                    )),
+                ),
+                Err(_) => (base, Err(e)),
+            }
+        }
     };
     crate::logging::warn_if_err(
         "could not save the daemon's copy of the fans file",
-        crate::storage::save_fans_last(&home, &held, fans_last_blocked),
+        write_fans_copy(&home, &held, fans_last_blocked).await,
     );
     *guard = Some(held.clone());
     if result.is_ok() {
@@ -470,9 +503,10 @@ pub(crate) async fn restore_fans(app: &Arc<App>, bundle: &FansFile) -> Result<()
 pub(crate) async fn reload_fans_copy(app: &Arc<App>) {
     let (home, _) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
-    match crate::storage::load_fans_last(&home) {
-        Ok(copy) => *guard = copy,
-        Err(e) => tracing::warn!(error = %e, "the daemon's copy of the fans file could not be read back"),
+    match tokio::task::spawn_blocking(move || crate::storage::load_fans_last(&home)).await {
+        Ok(Ok(copy)) => *guard = copy,
+        Ok(Err(e)) => tracing::warn!(error = %e, "the daemon's copy of the fans file could not be read back"),
+        Err(e) => tracing::warn!(error = %e, "the daemon's copy of the fans file was not read back"),
     }
 }
 
