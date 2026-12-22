@@ -92,6 +92,16 @@ try {
         Assert-True ($log -match 'acquired.*lane=light.*cargo --version fmt') $log
         Assert-True ($log -match 'released.*lane=heavy.*cmd /c exit 7') $log
     }
+    Test-Case 'a log another lane is writing never fails or dirties a command' {
+        $log = [System.IO.Path]::Combine($work, 'agent-build-lock', 'lock.log')
+        $busy = [System.IO.File]::Open($log, 'Open', 'ReadWrite', 'None')
+        try {
+            $p = Start-Locked 'busylog' 'cmd /c exit 5'
+            Assert-True ($p.WaitForExit(60000)) 'the command ended with the log held'
+        } finally { $busy.Dispose() }
+        Assert-Equal $p.ExitCode 5 'the exit code of the command'
+        Assert-Equal "$(Get-Content -LiteralPath (Join-Path $work 'busylog.err') -Raw)".Trim() '' 'nothing on stderr'
+    }
 } finally {
     $env:BUILD_LOCK_NAME = $oldName
     $env:LOCALAPPDATA = $oldLocal
