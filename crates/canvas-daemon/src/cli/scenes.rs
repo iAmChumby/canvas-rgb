@@ -138,6 +138,7 @@ pub struct GroupBrightnessArgs {
     /// The group, by id or name.
     pub group: String,
     /// The brightness, 0 to 100.
+    #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
     pub brightness: u8,
 }
 

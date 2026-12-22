@@ -36,7 +36,8 @@ const REFUSAL_MAX_BYTES: usize = 64 * 1024;
 /// `canvas-rgb preview ...`
 #[derive(Debug, Subcommand)]
 pub enum PreviewCommand {
-    /// Save pictures of the first group that plays something, or of the stack preview, as PNGs.
+    /// Save pictures of the first group that plays something, or of the stack preview, as PNGs. A
+    /// pattern has no picture.
     Effect(PreviewEffectArgs),
     /// Print the colour of every LED.
     Lights(PreviewLightsArgs),

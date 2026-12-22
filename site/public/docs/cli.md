@@ -44,7 +44,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 ### lights
 
 - [`canvas-rgb lights list`](/docs/cli/lights-list)
-- [`canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]`](/docs/cli/lights-edit)
+- [`canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--kind <fan|strip|other>] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]`](/docs/cli/lights-edit)
 - [`canvas-rgb lights delete <id>`](/docs/cli/lights-delete)
 - [`canvas-rgb lights flash [<id>...] [--stop]`](/docs/cli/lights-flash)
 

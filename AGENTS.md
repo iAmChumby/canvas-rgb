@@ -17,20 +17,35 @@ Two skills live in `.claude/skills/`. Use them by name.
 for each one. The skills quote the ones they use. In a checkout, build and run it with
 `cargo run -p canvas-daemon --bin canvas-rgb-cli --`.
 
-- Read freely: `status`, `devices list`, `lights list`, `scenes list`, `effects list`,
-  `effects preset list`, `effects source`. Add `--json` for the raw answer.
-- Check an effect before you install it: `effects check`. It needs no daemon.
-- Write only with a run id: pass the same `--run <run>` on every command that creates,
-  edits or deletes. Run `--dry-run` first where a command has it. A delete touches only what
-  that run made, and an effect that a scene plays or a stack uses is refused too.
+Every operation of the local API has a command.
+
+- Read freely: every `list`, `show` and `status`, `about`, `fans profile-show`, `effects source`,
+  `effects thumbnail`, `diag readback`, `preview effect` and `preview lights`. Add `--json` for the
+  raw answer. `preview group` takes the group preview away from an open editor window.
+- Check an effect before you install it: `effects check`. It needs no daemon. `effects preview`
+  renders one through the daemon and touches no light.
+- Create, edit and delete scenes, effects, presets, stacks, patterns and fan profiles only with a
+  run id: pass the same `--run <run>` on every command that takes one. Run `--dry-run` first where
+  a command has it. A delete touches only what that run made, and an effect that a scene plays or a
+  stack uses is refused too.
+- These change the person's app at once, take no run id and have no undo. Run one only when the
+  person asked for that change, and read the old value first so that you can put it back:
+  `settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`,
+  `scenes group`, `scenes order`, `effects defaults`, `effects edit`, `effects favorite`,
+  `chains setup`, `displays set`, `displays delete`, `peripherals set`, `audio set`,
+  `config import`, `faults`, `setup`.
+- Fans cool the PC. `fans set`, `fans profile`, `fans hot` and `fans availability` need the
+  person's yes for that exact change.
+- `quit`, `safe-start` and `update` stop or restart the app. Never run them unless asked.
 - Never read the API token file and never call the local API yourself. The command line checks
   that the port belongs to the canvas-rgb daemon before it sends the token.
 
 ## The person's lights
 
 Never switch the person's lights without their yes in the conversation. A scene you build is
-saved and not playing. Do not run `scenes set` or `effects activate` unless they ask you to, and
-switch back to the scene they had when you are done.
+saved and not playing. These show on the lights at once: `scenes set`, `effects activate`,
+`effects draft set`, `output`, `lights flash`, `devices identify` and `chains setup`. Do not run them
+unless they ask you to, and put back what they had when you are done.
 
 ## Other rules
 

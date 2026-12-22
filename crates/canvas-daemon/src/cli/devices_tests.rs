@@ -133,8 +133,7 @@ fn the_new_commands_parse() {
         Command::Lights(LightsCommand::Flash { stop: true, .. })
     ));
 
-    // There is no `--kind`: the patch handler never reads `LightPatch.kind`.
-    assert!(Cli::try_parse_from(["canvas-rgb", "lights", "edit", "l1", "--kind", "fan"]).is_err());
+    assert!(Cli::try_parse_from(["canvas-rgb", "lights", "edit", "l1", "--kind", "ring"]).is_err());
 }
 
 #[test]
@@ -267,9 +266,25 @@ fn edit(
         id: "l1".to_string(),
         name: name.map(str::to_string),
         clear_name,
+        kind: None,
         arrangement,
         reversed,
         first_led,
+    }
+}
+
+/// The kind goes out alone: the daemon sets the shape that goes with it (#845).
+#[test]
+fn lights_edit_sends_the_kind() {
+    for (word, sent) in [("fan", "fan"), ("strip", "strip"), ("other", "other")] {
+        let cli = Cli::try_parse_from(["canvas-rgb", "lights", "edit", "l1", "--kind", word]).unwrap();
+        let Command::Lights(LightsCommand::Edit(args)) = &cli.command else { panic!("lights edit") };
+        let api = DevicesRecordingApi::new(a_light_view());
+        lights_edit(&api, args, false).unwrap();
+        let calls = api.calls();
+        assert_eq!(calls.len(), 1);
+        let body: serde_json::Value = serde_json::from_str(calls[0].2.as_deref().unwrap()).unwrap();
+        assert_eq!(body, serde_json::json!({ "kind": sent }));
     }
 }
 

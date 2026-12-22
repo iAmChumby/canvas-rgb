@@ -501,7 +501,7 @@
     "title": "Edit a light",
     "hint": "lights",
     "href": "/docs/cli/lights-edit",
-    "keywords": "edit a light lights changes a light: its name, how its leds read the group's canvas, whether it runs backwards, or which led is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. with no flag the command refuses and sends nothing. /docs/cli/lights-edit"
+    "keywords": "edit a light lights changes a light: its name, what it is, how its leds read the group's canvas, whether it runs backwards, or which led is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. `--kind` sets the arrangement that goes with it, a ring for a fan and a strip for the others, unless `--arrangement` is given too. with no flag the command refuses and sends nothing. /docs/cli/lights-edit"
   },
   {
     "title": "Delete a light",
@@ -729,7 +729,7 @@
     "title": "List stacks",
     "hint": "stacks",
     "href": "/docs/cli/stacks-list",
-    "keywords": "list stacks stacks lists the saved stacks with their names, layer counts, html layer counts and ids. a layer whose effect is missing is named after its stack. /docs/cli/stacks-list"
+    "keywords": "list stacks stacks lists the saved stacks with their names, layer counts, html layer counts and ids. when a layer's effect is missing, the layer's id is listed after its stack, as `(missing <id>)`. /docs/cli/stacks-list"
   },
   {
     "title": "Show a stack",
