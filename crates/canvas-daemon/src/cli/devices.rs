@@ -6,7 +6,13 @@ use super::*;
 #[derive(Debug, Subcommand)]
 pub enum DevicesCommand {
     /// List the devices with their zones and LED counts.
-    List,
+    List {
+        /// Ask OpenRGB to read the devices again, wait for the new list to apply (status, zones
+        /// and frame sinks, as on every refresh) and answer with it. The scene keeps playing and
+        /// frames do not wait on it; a changed device set gives the lights new sinks.
+        #[arg(long)]
+        rescan: bool,
+    },
     /// Light one LED (or a few) for about 4 seconds, everything else black, to find the device.
     Identify {
         /// The device's id.
@@ -65,9 +71,14 @@ pub enum WhiteBalanceCommand {
     },
 }
 
-/// `canvas-rgb devices list`.
-pub fn devices_list(api: &dyn Api, json: bool) -> Result<Output, CliError> {
-    let answer = api.call("GET", canvas_proto::api::routes::DEVICES, None)?;
+/// `canvas-rgb devices list [--rescan]`.
+pub fn devices_list(api: &dyn Api, rescan: bool, json: bool) -> Result<Output, CliError> {
+    let path = if rescan {
+        format!("{}?rescan=1", canvas_proto::api::routes::DEVICES)
+    } else {
+        canvas_proto::api::routes::DEVICES.to_string()
+    };
+    let answer = api.call("GET", &path, None)?;
     if json {
         return Ok(Output::Json(answer));
     }
@@ -253,7 +264,7 @@ fn white_balance_line(id: &str, balance: &serde_json::Value) -> String {
 /// Runs one `canvas-rgb devices` command.
 pub fn run_devices(api: &dyn Api, command: &DevicesCommand, json: bool) -> Result<Output, CliError> {
     match command {
-        DevicesCommand::List => devices_list(api, json),
+        DevicesCommand::List { rescan } => devices_list(api, *rescan, json),
         DevicesCommand::Identify { id, zone, led, count, stop } => {
             devices_identify(api, id, *zone, *led, *count, *stop, json)
         }

@@ -1,0 +1,1 @@
+- The command line can rename and copy a scene, rescan the devices, read a peripheral fresh, set the brightness and warmth of the lights, and end only your own draft or stack preview. (#831)

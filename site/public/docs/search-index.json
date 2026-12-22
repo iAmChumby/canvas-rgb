@@ -459,7 +459,7 @@
     "title": "List devices",
     "hint": "devices",
     "href": "/docs/cli/devices-list",
-    "keywords": "list devices devices lists the devices openrgb found, with their zones and led counts. /docs/cli/devices-list"
+    "keywords": "list devices devices lists the devices openrgb found, with their zones and led counts. `--rescan` asks openrgb to read the devices again, waits for the new list to apply (status, zones and frame sinks, as on every refresh) and answers with it; the scene keeps playing and frames do not wait on it, but a changed device set gives the lights new sinks. a failed rescan answers with the failure and leaves the held list alone. /docs/cli/devices-list"
   },
   {
     "title": "Identify a device",
@@ -525,7 +525,7 @@
     "title": "Activate an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-activate",
-    "keywords": "activate an effect effects activates an effect. names ignore case. properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. with no `--group`, every group of the active scene plays the effect. /docs/cli/effects-activate"
+    "keywords": "activate an effect effects activates an effect. names ignore case. properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. with no `--group`, every group of the active scene plays the effect. `--preset` starts from one of the effect's presets, by name, in place of its saved values; properties go on top of it. /docs/cli/effects-activate"
   },
   {
     "title": "Import an effect",
@@ -597,13 +597,13 @@
     "title": "Set the draft",
     "hint": "effects",
     "href": "/docs/cli/effects-draft-set",
-    "keywords": "set the draft effects puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. give exactly one of `--html` (an html file), `--stack` (a json stack document) or `--pattern` (a json pattern document). `--prop` repeats for an html draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties. /docs/cli/effects-draft-set"
+    "keywords": "set the draft effects puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. give exactly one of `--html` (an html file), `--stack` (a json stack document) or `--pattern` (a json pattern document). `--prop` repeats for an html draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties. a stack or pattern draft's answer carries its epoch, and the text prints it: `effects draft clear --epoch <epoch>` ends only that draft. when the daemon answers that the draft was not applied (another page owns the lights), the command prints the reason and exits 1. /docs/cli/effects-draft-set"
   },
   {
     "title": "Clear the draft",
     "hint": "effects",
     "href": "/docs/cli/effects-draft-clear",
-    "keywords": "clear the draft effects ends the draft on the lights and puts the previous effect back. /docs/cli/effects-draft-clear"
+    "keywords": "clear the draft effects ends the draft on the lights and puts the previous effect back. with `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so. /docs/cli/effects-draft-clear"
   },
   {
     "title": "List presets",
@@ -645,13 +645,19 @@
     "title": "Create a scene",
     "hint": "scenes",
     "href": "/docs/cli/scenes-create",
-    "keywords": "create a scene scenes creates a scene. `--from` reads a json file of groups. `--run` records the run. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-create"
+    "keywords": "create a scene scenes creates a scene. `--from` reads a json file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-create"
   },
   {
     "title": "Edit a scene",
     "hint": "scenes",
     "href": "/docs/cli/scenes-edit",
     "keywords": "edit a scene scenes replaces a scene's groups from the json file. `--run` is the run that made the scene. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-edit"
+  },
+  {
+    "title": "Rename a scene",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-rename",
+    "keywords": "rename a scene scenes renames a scene, keeping its groups. the scene is named by id or name, and may be a scene a person made: rename takes no `--run`. the scene as read goes back through the save with the rev it was read at, so a scene another window changed is a conflict and nothing is overwritten. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-rename"
   },
   {
     "title": "Delete a scene",
@@ -753,13 +759,13 @@
     "title": "Start a stack preview",
     "hint": "stacks",
     "href": "/docs/cli/stacks-preview-start",
-    "keywords": "start a stack preview stacks shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. each start makes a new session epoch and sends sequence 1. the preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts. /docs/cli/stacks-preview-start"
+    "keywords": "start a stack preview stacks shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. each start makes a new session epoch and sends sequence 1; the answer carries the epoch. the preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts. when the daemon answers that the preview was not applied (another page owns it), the command prints the reason and exits 1. /docs/cli/stacks-preview-start"
   },
   {
     "title": "Stop a stack preview",
     "hint": "stacks",
     "href": "/docs/cli/stacks-preview-stop",
-    "keywords": "stop a stack preview stacks stops the preview. it sends no epoch, so it drops whatever preview is running, and says whether there was one. /docs/cli/stacks-preview-stop"
+    "keywords": "stop a stack preview stacks stops the preview, and says whether there was one. with `--epoch`, only the preview with that epoch stops; another page's preview keeps running. with no epoch it drops whatever preview is running. /docs/cli/stacks-preview-stop"
   },
   {
     "title": "List patterns",
@@ -802,6 +808,18 @@
     "hint": "output",
     "href": "/docs/cli/output-resume",
     "keywords": "resume the lighting output resumes the lighting. /docs/cli/output-resume"
+  },
+  {
+    "title": "Set output brightness",
+    "hint": "output",
+    "href": "/docs/cli/output-brightness",
+    "keywords": "set output brightness output sets the output brightness, from 0 to 100, and saves it. /docs/cli/output-brightness"
+  },
+  {
+    "title": "Set output warmth",
+    "hint": "output",
+    "href": "/docs/cli/output-warmth",
+    "keywords": "set output warmth output sets the output warmth in kelvin (1800 to 6500), or `off`. `output brightness` and `output warmth` patch one field of the output and save it into settings, bumping its rev; `settings set brightness=...` instead writes the whole settings document back under the rev it read. /docs/cli/output-warmth"
   },
   {
     "title": "Read fan status",
@@ -885,7 +903,7 @@
     "title": "Show a peripheral",
     "hint": "peripherals",
     "href": "/docs/cli/peripherals-show",
-    "keywords": "show a peripheral peripherals shows one peripheral: what it has, what it holds and what the daemon may do with it. /docs/cli/peripherals-show"
+    "keywords": "show a peripheral peripherals shows one peripheral: what it has, what it holds and what the daemon may do with it. with `--fresh` the daemon reads the device now for its values, instead of answering with the values it holds; a failed fresh read answers with empty values and the problem. /docs/cli/peripherals-show"
   },
   {
     "title": "Set peripheral access",

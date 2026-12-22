@@ -431,7 +431,7 @@ fn the_new_effects_commands_parse_and_their_help_says_what_changes_the_lights() 
         other => panic!("{other:?}"),
     }
     let cli = Cli::try_parse_from(["canvas-rgb", "effects", "draft", "clear"]).unwrap();
-    assert!(matches!(cli.command, Command::Effects(EffectsCommand::Draft(DraftCommand::Clear))));
+    assert!(matches!(cli.command, Command::Effects(EffectsCommand::Draft(DraftCommand::Clear(_)))));
 
     let root = Cli::command();
     let effects = root.find_subcommand("effects").expect("effects");
@@ -1184,14 +1184,15 @@ fn draft_set_puts_html_with_typed_props_and_says_how_long_and_how_to_end_it() {
     let body: serde_json::Value = serde_json::from_str(api.writes()[0].2.as_deref().unwrap()).unwrap();
     assert_eq!(body["props"], serde_json::json!({}));
 
-    // A superseded PUT (applied: false, still a 200) says nothing changed.
+    // A superseded PUT (applied: false, still a 200) is an error: nothing changed.
     let superseded = serde_json::json!({
         "active": true, "id": "draft:other", "props": {}, "lease_remaining_ms": 15000,
         "heartbeat_ms": 5000, "lease_ms": 15000, "applied": false,
     });
     let api = FakeApi::new().route("PUT", canvas_proto::api::routes::EFFECT_DRAFT, superseded);
-    let text = text_of(draft_set(&api, &args, false).unwrap());
-    assert_eq!(text, "the daemon did not apply the draft; nothing changed\n");
+    let error = draft_set(&api, &args, false).unwrap_err();
+    assert_eq!(error.to_string(), "the daemon did not apply the draft: another draft holds the lights; nothing changed");
+    assert_eq!(error.exit_code(), 1);
 
     // A bad prop is refused before any request.
     let api = FakeApi::new();
@@ -1343,19 +1344,19 @@ fn draft_set_parses_a_stack_or_pattern_with_a_generated_epoch_and_seq() {
 fn draft_clear_deletes_the_draft_and_prints_any_note() {
     let answer = draft_status(false, None, 0, 15000, None);
     let api = FakeApi::new().route("DELETE", canvas_proto::api::routes::EFFECT_DRAFT, answer.clone());
-    let text = text_of(draft_clear(&api, false).unwrap());
+    let text = text_of(draft_clear(&api, None, false).unwrap());
     assert_eq!(text, "draft cleared\n");
     let asked = api.asked();
     assert_eq!(asked, vec![("DELETE".into(), canvas_proto::api::routes::EFFECT_DRAFT.into(), None)]);
-    assert_eq!(json_of(draft_clear(&api, true).unwrap()), answer);
+    assert_eq!(json_of(draft_clear(&api, None, true).unwrap()), answer);
 
     let with_note = draft_status(false, None, 0, 15000, Some("the lights are black"));
     let api = FakeApi::new().route("DELETE", canvas_proto::api::routes::EFFECT_DRAFT, with_note);
-    let text = text_of(draft_clear(&api, false).unwrap());
+    let text = text_of(draft_clear(&api, None, false).unwrap());
     assert_eq!(text, "draft cleared; the lights are black\n");
 
     let api = FakeApi::new().refuse("DELETE", canvas_proto::api::routes::EFFECT_DRAFT, 503, "busy");
-    let error = draft_clear(&api, false).unwrap_err();
+    let error = draft_clear(&api, None, false).unwrap_err();
     assert_eq!(error.to_string(), "the API returned 503: busy");
 }
 

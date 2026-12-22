@@ -16,6 +16,8 @@ pub enum ScenesCommand {
     Create(CreateArgs),
     /// Replace a scene's groups from a file (#377).
     Edit(EditArgs),
+    /// Rename a scene, keeping its groups. Takes no `--run`: it may rename a scene a person made.
+    Rename(RenameArgs),
     /// Delete a scene this run made (#377).
     Delete(DeleteArgs),
     /// Put the scenes in a new order: name every scene once (#371).
@@ -34,6 +36,9 @@ pub struct CreateArgs {
     /// `"ring"`, `"line"` or `"each"` when the group runs its effect as one.
     #[arg(long, value_name = "FILE")]
     pub from: Option<String>,
+    /// Copy the groups of the scene named (by id or name) instead of giving `--from`.
+    #[arg(long = "copy-of", value_name = "SCENE")]
+    pub copy_of: Option<String>,
     /// The run this create belongs to: its record is `agent-runs/<run>.json`.
     #[arg(long, value_name = "RUN")]
     pub run: Option<String>,
@@ -54,6 +59,18 @@ pub struct EditArgs {
     /// The run that made the scene: its record is `agent-runs/<run>.json`.
     #[arg(long, value_name = "RUN")]
     pub run: String,
+    /// Run every check and print what would happen; save nothing.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+/// `canvas-rgb scenes rename <scene> <new name> [--dry-run]`
+#[derive(Debug, Args)]
+pub struct RenameArgs {
+    /// The scene, by id or name.
+    pub scene: String,
+    /// The scene's new name.
+    pub new_name: String,
     /// Run every check and print what would happen; save nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -509,12 +526,15 @@ pub fn scenes_create(api: &dyn Api, args: &CreateArgs, json: bool) -> Result<Out
         Some(run) => crate::agent_run::read(run)?,
         None => None,
     };
+    if args.from.is_some() && args.copy_of.is_some() {
+        return Err(CliError::Other("give --from or --copy-of, not both".to_string()));
+    }
     // The file is read before anything is asked of the daemon.
     let groups = match &args.from {
         Some(file) => Some(read_groups(file)?),
         None => None,
     };
-    if args.from.is_some() || args.dry_run {
+    if args.from.is_some() || args.copy_of.is_some() || args.dry_run {
         check_daemon_version(api, env!("CARGO_PKG_VERSION"))?;
     }
     let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
@@ -529,6 +549,14 @@ pub fn scenes_create(api: &dyn Api, args: &CreateArgs, json: bool) -> Result<Out
             str_of(&taken, "id")
         )));
     }
+    // Before the record is written: a scene that is not there leaves no create pending.
+    let copy_of = match &args.copy_of {
+        Some(scene) => {
+            let found = resolve_scene(&list, scene, json)?;
+            Some(str_of(&found, "id").to_string())
+        }
+        None => None,
+    };
     // Only a real create that the run named goes into the record.
     let mut record = None;
     if let (Some(run), false) = (&args.run, args.dry_run) {
@@ -542,7 +570,7 @@ pub fn scenes_create(api: &dyn Api, args: &CreateArgs, json: bool) -> Result<Out
     let key = name.clone();
     let body = serde_json::to_string(&canvas_proto::api::SceneCreate {
         name,
-        copy_of: None,
+        copy_of,
         groups: groups.map(|held| held.into_iter().map(|file| file.group).collect()),
         dry_run: args.dry_run,
     })
@@ -646,6 +674,41 @@ pub fn scenes_edit(api: &dyn Api, args: &EditArgs, json: bool) -> Result<Output,
         })?;
     }
     scene_output(false, saved, Some(args.run.as_str()), &scene, json)
+}
+
+/// `canvas-rgb scenes rename <scene> <new name> [--dry-run]`: the scene as read, with its name
+/// changed, saved back under the `rev` that was read. No `--run`: unlike `scenes edit`, a rename
+/// may name a scene a person made, because the person may ask for exactly that.
+pub fn scenes_rename(api: &dyn Api, args: &RenameArgs, json: bool) -> Result<Output, CliError> {
+    let new_name = args.new_name.trim().to_string();
+    if new_name.is_empty() {
+        return Err(CliError::Other("the new name is empty".to_string()));
+    }
+    if args.dry_run {
+        check_daemon_version(api, env!("CARGO_PKG_VERSION"))?;
+    }
+    let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
+    let found = resolve_scene(&list, &args.scene, json)?;
+    let id = str_of(&found, "id").to_string();
+    let old_name = str_of(&found, "name").to_string();
+    let mut scene: canvas_proto::scene::Scene = serde_json::from_value(found.clone())
+        .map_err(|e| CliError::Other(format!("the daemon's answer was not a scene: {e}")))?;
+    scene.name = new_name.clone();
+    let body = serde_json::to_string(&canvas_proto::api::ScenePut {
+        scene,
+        expected_rev: found.get("rev").and_then(|v| v.as_u64()).unwrap_or_default(),
+        dry_run: args.dry_run,
+    })
+    .map_err(|e| CliError::Other(e.to_string()))?;
+    let path = canvas_proto::api::routes::SCENE.replace("{id}", &path_segment(&id));
+    let answer = api.call("PUT", &path, Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else if args.dry_run {
+        Output::Text(format!("would rename {old_name} to {new_name}\n"))
+    } else {
+        Output::Text(format!("renamed {old_name} to {new_name}\n"))
+    })
 }
 
 /// `canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]` (#377).
@@ -926,6 +989,7 @@ pub fn run_scenes(api: &dyn Api, command: &ScenesCommand, json: bool) -> Result<
         ScenesCommand::Order(args) => scenes_order(api, &args.scenes, args.dry_run, json),
         ScenesCommand::Create(args) => scenes_create(api, args, json),
         ScenesCommand::Edit(args) => scenes_edit(api, args, json),
+        ScenesCommand::Rename(args) => scenes_rename(api, args, json),
         ScenesCommand::Delete(args) => scenes_delete(api, args, json),
         ScenesCommand::Group(ScenesGroupCommand::Move(args)) => scenes_group_move(api, args, json),
         ScenesCommand::Group(ScenesGroupCommand::Props(args)) => scenes_group_props(api, args, json),

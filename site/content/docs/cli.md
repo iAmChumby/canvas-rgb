@@ -27,7 +27,7 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 
 - 0: The command succeeded.
 - 1: The API refused the request, or a local check failed, such as a file that cannot be read or parsed.
-- 2: The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon.
+- 2: The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. A wrong argument also exits with 2: the command prints how it is used and never asks the daemon.
 
 ## status
 
@@ -37,9 +37,9 @@ Prints the daemon's status: version, power, brightness, frame rate and the scene
 
 ## devices
 
-`canvas-rgb devices list`
+`canvas-rgb devices list [--rescan]`
 
-Lists the devices OpenRGB found, with their zones and LED counts.
+Lists the devices OpenRGB found, with their zones and LED counts. `--rescan` asks OpenRGB to read the devices again, waits for the new list to apply (status, zones and frame sinks, as on every refresh) and answers with it; the scene keeps playing and frames do not wait on it, but a changed device set gives the lights new sinks. A failed rescan answers with the failure and leaves the held list alone.
 
 `canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]`
 
@@ -85,9 +85,9 @@ Flashes the named lights white at full brightness, every other LED black. The fl
 
 Lists the built-in effects and the HTML effects in the effects folder.
 
-`canvas-rgb effects activate <name-or-id> [--<prop> <value>]... [--group <name>]...`
+`canvas-rgb effects activate <name-or-id> [--preset <name>] [--<prop> <value>]... [--group <name>]...`
 
-Activates an effect. Names ignore case. Properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. With no `--group`, every group of the active scene plays the effect.
+Activates an effect. Names ignore case. Properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. With no `--group`, every group of the active scene plays the effect. `--preset` starts from one of the effect's presets, by name, in place of its saved values; properties go on top of it.
 
 `canvas-rgb effects import <file> [--replace] [--run <run>]`
 
@@ -135,11 +135,11 @@ Shows the draft that is on the lights, if any, with its lease left and values.
 
 `canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...`
 
-Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties.
+Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties. A stack or pattern draft's answer carries its epoch, and the text prints it: `effects draft clear --epoch <epoch>` ends only that draft. When the daemon answers that the draft was not applied (another page owns the lights), the command prints the reason and exits 1.
 
-`canvas-rgb effects draft clear`
+`canvas-rgb effects draft clear [--epoch <epoch>]`
 
-Ends the draft on the lights and puts the previous effect back.
+Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so.
 
 `canvas-rgb effects preset list <effect>`
 
@@ -167,13 +167,17 @@ Lists the scenes, with the active one marked.
 
 Sets a scene by name or id. Names ignore case. A name that matches nothing prints the list and fails. A name that matches several scenes is refused and the matches are listed.
 
-`canvas-rgb scenes create <name> [--from <file>] [--run <run>] [--dry-run]`
+`canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]`
 
-Creates a scene. `--from` reads a JSON file of groups. `--run` records the run. `--dry-run` runs the checks and saves nothing.
+Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb scenes edit <scene> --from <file> --run <run> [--dry-run]`
 
 Replaces a scene's groups from the JSON file. `--run` is the run that made the scene. `--dry-run` runs the checks and saves nothing.
+
+`canvas-rgb scenes rename <scene> <new name> [--dry-run]`
+
+Renames a scene, keeping its groups. The scene is named by id or name, and may be a scene a person made: rename takes no `--run`. The scene as read goes back through the save with the rev it was read at, so a scene another window changed is a conflict and nothing is overwritten. `--dry-run` runs the checks and saves nothing.
 
 ### The `--from` groups file
 
@@ -266,11 +270,11 @@ Deletes a stack this run made. `--run` is required, and only a stack that run's 
 
 `canvas-rgb stacks preview start --from <file> [--group <group>]`
 
-Shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. Each start makes a new session epoch and sends sequence 1. The preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts.
+Shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. Each start makes a new session epoch and sends sequence 1; the answer carries the epoch. The preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts. When the daemon answers that the preview was not applied (another page owns it), the command prints the reason and exits 1.
 
-`canvas-rgb stacks preview stop`
+`canvas-rgb stacks preview stop [--epoch <epoch>]`
 
-Stops the preview. It sends no epoch, so it drops whatever preview is running, and says whether there was one.
+Stops the preview, and says whether there was one. With `--epoch`, only the preview with that epoch stops; another page's preview keeps running. With no epoch it drops whatever preview is running.
 
 ## patterns
 
@@ -303,6 +307,14 @@ Pauses the lighting: black once, then the render loop stops.
 `canvas-rgb output resume`
 
 Resumes the lighting.
+
+`canvas-rgb output brightness <0-100>`
+
+Sets the output brightness, from 0 to 100, and saves it.
+
+`canvas-rgb output warmth <kelvin|off>`
+
+Sets the output warmth in kelvin (1800 to 6500), or `off`. `output brightness` and `output warmth` patch one field of the output and save it into Settings, bumping its rev; `settings set brightness=...` instead writes the whole Settings document back under the rev it read.
 
 ## fans
 
@@ -362,9 +374,9 @@ Sets the number shown on a display using the `api` source, or clears it with `--
 
 Lists the peripherals the adapters see. An adapter is the part of canvas-rgb that talks to one kind of hardware.
 
-`canvas-rgb peripherals show <id>`
+`canvas-rgb peripherals show <id> [--fresh]`
 
-Shows one peripheral: what it has, what it holds and what the daemon may do with it.
+Shows one peripheral: what it has, what it holds and what the daemon may do with it. With `--fresh` the daemon reads the device now for its values, instead of answering with the values it holds; a failed fresh read answers with empty values and the problem.
 
 `canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`
 

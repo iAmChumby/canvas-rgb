@@ -6,7 +6,7 @@
 canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...
 ```
 
-Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties.
+Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties. A stack or pattern draft's answer carries its epoch, and the text prints it: `effects draft clear --epoch <epoch>` ends only that draft. When the daemon answers that the draft was not applied (another page owns the lights), the command prints the reason and exits 1.
 
 ## Flags
 
@@ -23,7 +23,7 @@ Puts a draft on the real lights for the lease (15 seconds); `effects draft clear
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 

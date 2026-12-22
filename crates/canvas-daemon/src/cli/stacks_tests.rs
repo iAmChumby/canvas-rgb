@@ -287,7 +287,7 @@ fn every_stacks_and_patterns_command_parses() {
     let cli = Cli::try_parse_from(["canvas-rgb", "stacks", "preview", "stop"]).unwrap();
     assert!(matches!(
         cli.command,
-        Command::Stacks(StacksCommand::Preview(StacksPreviewCommand::Stop))
+        Command::Stacks(StacksCommand::Preview(StacksPreviewCommand::Stop(_)))
     ));
 
     let cli = Cli::try_parse_from(["canvas-rgb", "patterns", "list"]).unwrap();
@@ -775,11 +775,12 @@ fn a_preview_start_that_was_superseded_says_which_page_owns_it() {
         }),
     );
     let args = StackPreviewStartArgs { from: file, group: None };
-    let text = text_of(stacks_preview_start(&api, &args, false).unwrap());
+    let error = stacks_preview_start(&api, &args, false).unwrap_err();
     assert_eq!(
-        text,
-        "another page owns the preview (epoch ffffffffffffffff, seq 7); nothing changed\n"
+        error.to_string(),
+        "another page owns the preview (epoch ffffffffffffffff, seq 7); nothing changed"
     );
+    assert_eq!(error.exit_code(), 1);
 }
 
 #[test]
@@ -793,7 +794,7 @@ fn a_preview_stop_sends_no_epoch_and_says_what_it_did() {
         ),
     ] {
         let api = Fake::new().answers("DELETE", canvas_proto::api::routes::STACK_PREVIEW, answer);
-        assert_eq!(text_of(stacks_preview_stop(&api, false).unwrap()), want);
+        assert_eq!(text_of(stacks_preview_stop(&api, None, false).unwrap()), want);
         let calls = api.calls();
         assert_eq!(
             (calls[0].0.as_str(), calls[0].1.as_str()),

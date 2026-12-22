@@ -3,14 +3,16 @@
 ## Syntax
 
 ```sh
-canvas-rgb effects draft clear
+canvas-rgb effects draft clear [--epoch <epoch>]
 ```
 
-Ends the draft on the lights and puts the previous effect back.
+Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so.
 
 ## Flags
 
-No command-specific flags. Global flags still apply.
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--epoch` | `<epoch>` | End only the draft with this epoch (the one `effects draft set --json` reports), leaving another page's draft running. |
 
 ## Exit codes
 
@@ -18,7 +20,7 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 

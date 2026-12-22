@@ -269,7 +269,7 @@ async fn the_effects_commands_work_against_the_real_router() {
     let text = text_of(cli::draft_show(&api, false).expect("draft show answers"));
     assert!(text.contains("id          draft:"), "{text}");
     assert!(text.contains("props       speed=8"), "{text}");
-    let output = cli::draft_clear(&api, false).expect("draft clear answers");
+    let output = cli::draft_clear(&api, None, false).expect("draft clear answers");
     assert_eq!(text_of(output), "draft cleared\n");
     let text = text_of(cli::draft_show(&api, false).expect("draft show answers"));
     assert_eq!(text, "no draft on the lights\n");
