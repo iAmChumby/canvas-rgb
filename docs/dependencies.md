@@ -120,13 +120,13 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | axum | rust, prod | 0.8.9 | MIT | approved (baseline 2026-11-05) |
 | base64 | rust, prod | 0.23.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | bytes | rust, prod | 1.12.2 | MIT | approved (baseline 2026-11-05) |
-| canvas-adapters | rust, prod | 0.22.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-client | rust, prod | 0.22.0 | Apache-2.0 | approved (2026-11-06) |
-| canvas-core | rust, prod | 0.22.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-diag | rust, prod | 0.22.0 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
-| canvas-effects | rust, prod | 0.22.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-html | rust, prod | 0.22.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-proto | rust, prod | 0.22.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-adapters | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-client | rust, prod | 0.23.0 | Apache-2.0 | approved (2026-11-06) |
+| canvas-core | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-diag | rust, prod | 0.23.0 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
+| canvas-effects | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-html | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-proto | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
 | clap | rust, prod | 4.6.10 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | futures-util | rust, prod | 0.3.34 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | gif | rust, prod | 0.14.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |

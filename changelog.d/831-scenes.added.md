@@ -1,1 +1,0 @@
-- Added CLI commands to change one group's properties or brightness and to order a scene's groups (`scenes group props|brightness|order`), and to list and set up chains (`chains list`, `chains setup start|light|commit|empty|cancel`). (#831)

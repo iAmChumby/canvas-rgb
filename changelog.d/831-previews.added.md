@@ -1,1 +1,0 @@
-- `canvas-rgb preview` reads the live previews from the command line: the colour of every LED, and pictures of the scene or of one group saved as PNGs. The editor's own live picture keeps running beside it. (#831)

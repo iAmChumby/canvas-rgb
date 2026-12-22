@@ -1,2 +1,0 @@
-- The command line can now set fan headers and curves, show, save and delete fan profiles, set the temperature limits and hide a header. (#831)
-- A fan change shows at once: two temperature limits set one after the other are both kept. (#831)
