@@ -8757,6 +8757,7 @@ Saves the parts in chain order, resizes the header to their total length and end
 | Flag | VALUE | What it does |
 | --- | --- | --- |
 | `--session` | `<session>` | The setup session `chains setup start` answered with. |
+| `--part` | `<name:leds[:copies` | One part, `name:leds:kind` or `name:leds:copies:kind`, in chain order; repeat it. The kind is `fan`, `strip` or `other`, and the name holds no `:`. |
 
 ## Exit codes
 

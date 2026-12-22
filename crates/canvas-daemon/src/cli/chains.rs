@@ -15,8 +15,8 @@ pub enum ChainsCommand {
 /// `canvas-rgb chains setup ...`
 #[derive(Debug, Subcommand)]
 pub enum ChainSetupCommand {
-    /// Start a setup on one header: it raises the header and holds the lights. `commit` or
-    /// `cancel` ends it, and it cancels itself 6 seconds after the last `light`.
+    /// Start a setup on one header: it raises the header and holds the lights. `commit`, `cancel`
+    /// or `empty` ends it, and it cancels itself 6 seconds after the start or the last `light`.
     Start(SetupStartArgs),
     /// End a setup and put the header's earlier length back. `empty` ends one too.
     Cancel(SetupCancelArgs),

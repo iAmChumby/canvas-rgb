@@ -886,6 +886,11 @@
           "flag": "--session",
           "meaning": "The setup session `chains setup start` answered with.",
           "value": "<session>"
+        },
+        {
+          "flag": "--part",
+          "meaning": "One part, `name:leds:kind` or `name:leds:copies:kind`, in chain order; repeat it. The kind is `fan`, `strip` or `other`, and the name holds no `:`.",
+          "value": "<name:leds[:copies"
         }
       ],
       "needsDaemon": true,
