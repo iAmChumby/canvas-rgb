@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use canvas_proto::api::OutputState;
 use canvas_proto::config::{ConfigFile, ExportBundle, Settings};
-use canvas_proto::fans::{FanProfile, FansStatus, HotKind, HotLimits};
+use canvas_proto::fans::HotKind;
 use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
 
@@ -219,30 +219,16 @@ pub async fn complete_onboarding(State(app): State<Arc<App>>) -> ApiResult<Json<
 
 /// `GET /api/v1/config/export`.
 ///
-/// The fans come from the service when it is up, and from the last config the daemon
-/// pushed when it is down.
+/// The fans are the config the service holds when it is up (#835): the fan status lists the profiles
+/// by name only. A service that is up and cannot give its config refuses the export, because a
+/// bundle without the fans would look like a whole backup. A service that has not been seen since the
+/// daemon started is not asked: the fans are then the last config the daemon pushed.
 pub async fn config_export(State(app): State<Arc<App>>) -> ApiResult<Json<ExportBundle>> {
     let service_is_up = app.fans.read().await.is_some();
     let fans = if service_is_up {
-        // The service is up: ask it for the whole fan config.
-        match crate::pipe_client::send(
-            &app,
-            &canvas_proto::pipe::PipeRequest::FanStatus,
-        )
-        .await
-        {
-            Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) => {
-                fans_file_from_status(&status)
-            }
-            Ok(other) => {
-                tracing::debug!(response = ?other, "the service answered the fan status differently");
-                last_fans(&app).await
-            }
-            Err(e) => {
-                tracing::debug!(error = %e, "could not ask the service for the fan config");
-                last_fans(&app).await
-            }
-        }
+        crate::api::fans::base_fans_config(&app).await.map_err(|_| {
+            ApiFailure::service_unavailable("the service's fan config could not be read, so nothing was exported")
+        })?
     } else {
         last_fans(&app).await
     };
@@ -284,39 +270,6 @@ async fn last_fans(app: &Arc<App>) -> canvas_proto::config::FansFile {
                 })
         })
         .unwrap_or_default()
-}
-
-/// Turns a fan status into the config file shape.
-fn fans_file_from_status(status: &FansStatus) -> canvas_proto::config::FansFile {
-    // Issue #130: the user's hot limits travel with the export. A row the user set
-    // carries its value; an automatic row carries nothing.
-    let mut hot_limits = HotLimits::default();
-    for row in &status.hot {
-        let value = row.user_set.then_some(row.limit_c);
-        match row.kind {
-            HotKind::Cpu => hot_limits.cpu_c = value,
-            HotKind::Gpu => hot_limits.gpu_c = value,
-            HotKind::Board => hot_limits.board_c = value,
-        }
-    }
-    let mut fans = canvas_proto::config::FansFile {
-        schema_version: canvas_proto::config::FANS_SCHEMA,
-        floor_percent: status.floor_percent,
-        active_profile: status.active_profile.clone(),
-        profiles: Vec::new(),
-        boot_color: None,
-        hot_limits,
-    };
-    for name in &status.profiles {
-        let headers = status
-            .headers
-            .iter()
-            .filter(|h| &h.id == name)
-            .map(|h| (h.id.clone(), h.mode.clone()))
-            .collect();
-        fans.profiles.push(FanProfile { rev: 0, name: name.clone(), headers });
-    }
-    fans
 }
 
 /// A seam in the config import, for the tests.

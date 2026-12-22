@@ -276,7 +276,7 @@ pub(crate) fn service_failure(code: &str, message: String) -> ApiFailure {
 /// nothing is sent: a default config pushed over the service's own would put every header back on
 /// BIOS. The answer's own `floor_percent` is the service's floor, and both push routes keep it: the
 /// daemon's cached status floor can be older, and taking it would lower a floor the service raised.
-async fn base_fans_config(app: &Arc<App>) -> Result<FansFile, ApiFailure> {
+pub(crate) async fn base_fans_config(app: &Arc<App>) -> Result<FansFile, ApiFailure> {
     let answer = tokio::time::timeout(
         app.fans_pipe_limit,
         crate::pipe_client::send(app, &canvas_proto::pipe::PipeRequest::GetFanConfig),

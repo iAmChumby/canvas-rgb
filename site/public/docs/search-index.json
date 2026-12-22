@@ -387,7 +387,7 @@
     "title": "Config import",
     "hint": "Settings and update",
     "href": "/docs/api/config-import",
-    "keywords": "config import settings and update validates and imports a configuration bundle. the bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first. /docs/api/config-import"
+    "keywords": "config import settings and update validates and imports a configuration bundle. the bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. its fan profiles are checked and are not sent to the fan service, which keeps its own. /docs/api/config-import"
   },
   {
     "title": "Dismiss fault",
@@ -753,7 +753,7 @@
     "title": "Import the config",
     "hint": "config",
     "href": "/docs/cli/config-import",
-    "keywords": "import the config config imports a file that `config export` wrote. it replaces every saved setting, scene, light, fan, display, stack and pattern with the one the file carries. export the current configuration first to keep a copy. /docs/cli/config-import"
+    "keywords": "import the config config imports a file that `config export` wrote. it replaces every saved setting, scene, light, display, stack and pattern with the one the file carries. the fans keep the profiles the fan service has: the file's fan profiles are checked and are not sent to it. export the current configuration first to keep a copy. /docs/cli/config-import"
   },
   {
     "title": "Install an update",

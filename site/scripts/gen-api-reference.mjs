@@ -123,7 +123,7 @@ const DESCRIPTIONS = {
   "SETTINGS:PUT": "Replaces the settings.",
   "UPDATE_INSTALL:POST": "Installs a signed update package.",
   "CONFIG_EXPORT:GET": "Exports the configuration as one JSON bundle.",
-  "CONFIG_IMPORT:POST": "Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.",
+  "CONFIG_IMPORT:POST": "Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles are checked and are not sent to the fan service, which keeps its own.",
   "ONBOARDING_COMPLETE:POST": "Records that first-run onboarding has finished.",
   "DISMISS_ZONE_PANEL:POST": "Dismisses the first-run prompt to size the ARGB headers.",
   "FAULT_DISMISS:POST": "Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.",

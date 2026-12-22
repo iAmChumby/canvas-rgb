@@ -8,7 +8,7 @@ Area: Settings and update.
 
 **POST /api/v1/config/import**
 
-Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.
+Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles are checked and are not sent to the fan service, which keeps its own.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -75,7 +75,7 @@ The fields the daemon sends: the bundle was imported.
 
 **POST**
 
-Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.
+Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles are checked and are not sent to the fan service, which keeps its own.
 
 ```json
 {
