@@ -177,7 +177,13 @@ pub async fn patch_light(
             if *saved {
                 store
                     .save_lights()
-                    .map_err(|e| ApiFailure::service_unavailable(format!("the light was not changed: {e}")))
+                    .map_err(|e| {
+                        ApiFailure::service_unavailable(format!(
+                            "Couldn't change the light. lights.json could not be written. {}",
+                            crate::api::WRITE_NEXT_STEP
+                        ))
+                        .logged(e)
+                    })
             } else {
                 Ok(())
             }
@@ -252,9 +258,10 @@ pub async fn delete_light(
     .await
     .map_err(|e| ApiFailure::service_unavailable(format!("the light was not removed: {e}")))?;
     if let Err(e) = snapshot {
-        return Err(ApiFailure::service_unavailable(format!(
-            "the light was not removed: a snapshot could not be taken: {e}"
-        )));
+        return Err(ApiFailure::service_unavailable(crate::api::unwritten(
+            "back up your files, so the light was not removed",
+        ))
+        .logged(e));
     }
     let target = id.clone();
     let (removed, emptied) = crate::store_io::store_save_rolled(
@@ -304,7 +311,7 @@ pub async fn delete_light(
         |(before_lights, before_scenes), store, e, _| {
             store.lights = before_lights;
             store.scenes = before_scenes;
-            ApiFailure::service_unavailable(format!("the light was not removed: {e}"))
+            ApiFailure::service_unavailable(crate::api::unwritten("remove the light")).logged(e)
         },
     )
     .await?;

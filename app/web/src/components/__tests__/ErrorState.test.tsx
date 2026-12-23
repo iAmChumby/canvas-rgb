@@ -85,8 +85,8 @@ describe("what a view stores (#576, F8/F9)", () => {
   });
 
   it("words a preset failure as the strip did", () => {
-    expect(messageOf(presetFailure(new Error("could not save the effects: access is denied"), "save"))).toBe(
-      "Not saved: Access is denied",
+    expect(messageOf(presetFailure(new Error("Couldn't save the preset. The file could not be written. Close any program that has canvas-rgb's files open, then try again. If it keeps failing, restart canvas-rgb."), "save"))).toBe(
+      "Not saved: The file could not be written. Close any program that has canvas-rgb's files open, then try again. If it keeps failing, restart canvas-rgb.",
     );
     const clash = new ApiFailure(409, "conflict", "that name is taken");
     expect(presetFailure(clash, "save")).toBe(clash);

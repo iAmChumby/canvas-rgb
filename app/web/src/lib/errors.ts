@@ -188,8 +188,8 @@ const NOT_DONE: Record<Doing, string> = {
  */
 export function presetFailure(e: unknown, doing: Doing): Failure {
   if (e instanceof ApiFailure && (e.status === 409 || e.status === 422)) return e;
-  // "could not save the effects: access is denied" -> "Access is denied": the verb is said once, up front.
-  const bare = messageOf(e).replace(/^could not [a-z ]+: /i, "");
+  // "Couldn't save the preset. The file ..." -> "The file ...": the verb is said once, up front.
+  const bare = messageOf(e).replace(/^couldn't [a-z ']+\. /i, "");
   return inContext(`${NOT_DONE[doing]}:`, bare.charAt(0).toUpperCase() + bare.slice(1));
 }
 

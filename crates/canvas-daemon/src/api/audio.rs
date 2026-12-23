@@ -47,7 +47,7 @@ pub async fn put_source(
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the audio source")).logged(e))
         },
     )
     .await?;

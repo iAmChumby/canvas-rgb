@@ -426,6 +426,18 @@ fn restore_file(path: &Path, before: &Option<Vec<u8>>) -> std::io::Result<()> {
 struct LeftAlone {
     path: PathBuf,
     reason: String,
+    /// The file could not be read to check, so it may still hold the set's new bytes.
+    may_hold_new: bool,
+}
+
+/// A set write that failed and left files holding the new bytes. It rides inside the
+/// [`std::io::Error`] of [`write_set`]; its text names everything for the log, and `files` lets a
+/// route say which settings changed.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct HalfWritten {
+    pub files: Vec<String>,
+    message: String,
 }
 
 /// The error of phase two: the rename that failed, every file left alone because another save
@@ -457,10 +469,18 @@ fn rename_error(
     } else {
         format!("{}; every other file of the set is as it was", details.join("; "))
     };
-    std::io::Error::new(
-        cause.kind(),
-        format!("could not move {} into place: {cause}; {tail}", file_name(failed)),
-    )
+    let message = format!("could not move {} into place: {cause}; {tail}", file_name(failed));
+    let files: Vec<String> = not_put_back
+        .iter()
+        .map(|(path, _)| path)
+        .chain(left_alone.iter().filter(|left| left.may_hold_new).map(|left| &left.path))
+        .map(|path| file_name(path))
+        .collect();
+    if files.is_empty() {
+        std::io::Error::new(cause.kind(), message)
+    } else {
+        std::io::Error::new(cause.kind(), HalfWritten { files, message })
+    }
 }
 
 /// Writes a set of files so that a reported error leaves every file as it was.
@@ -537,6 +557,7 @@ fn write_set_with(
                     Ok(Some(current)) if &current != new_bytes => left_alone.push(LeftAlone {
                         path: file.clone(),
                         reason: "changed by another save".to_string(),
+                        may_hold_new: false,
                     }),
                     Ok(Some(_)) => {
                         if let Err(error) = restore_file(file, before) {
@@ -548,16 +569,19 @@ fn write_set_with(
                     Ok(None) => left_alone.push(LeftAlone {
                         path: file.clone(),
                         reason: "was removed before it could be put back".to_string(),
+                        may_hold_new: false,
                     }),
                     Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                         left_alone.push(LeftAlone {
                             path: file.clone(),
                             reason: "changed by another save".to_string(),
+                            may_hold_new: false,
                         })
                     }
                     Err(error) => left_alone.push(LeftAlone {
                         path: file.clone(),
                         reason: format!("could not be read to check ({error})"),
+                        may_hold_new: true,
                     }),
                 }
             }
@@ -2006,6 +2030,20 @@ fn prepared_scenes(
     (lights, scenes, changes)
 }
 
+/// The refusal for a file the import could not read. The OS error goes to the log; another program
+/// is named only for the two codes that mean one holds the file (#801).
+fn unreadable_for_import(name: &str, error: std::io::Error) -> ImportError {
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+    const HELD: [i32; 2] = [32, 33];
+    tracing::warn!(file = name, %error, "the import could not read a file");
+    let next = if error.raw_os_error().is_some_and(|code| HELD.contains(&code)) {
+        "Close any program that has it open, then import again"
+    } else {
+        "Restart canvas-rgb, then import again. If it keeps failing, report the problem"
+    };
+    ImportError::Blocked(format!("{name} could not be read. {next}"))
+}
+
 /// Refuses an import while a file it would write exists but cannot be read.
 ///
 /// That is exactly the state [`Store::load_from`] holds as blocked (`lights_blocked`,
@@ -2015,7 +2053,7 @@ fn prepared_scenes(
 fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
     for name in IMPORT_FILES {
         match paths::read_checked(&home.join(name)) {
-            Err(e) => return Err(ImportError::Blocked(format!("{name} could not be read ({e})"))),
+            Err(e) => return Err(unreadable_for_import(name, e)),
             // A file that is there but does not parse is one the load could not move aside
             // (`Loaded::Unreadable`): the store holds it as blocked, so the import must not write
             // over it either.
@@ -2098,13 +2136,19 @@ pub fn import_bundle_with_saved(
     validate_bundle_rated(bundle, devices, rated_cpu_max_c, rated_gpu_max_c)?;
     // The snapshot is required: without a complete copy of what is there now, an import that goes
     // wrong could not be recovered, so it refuses before writing anything (G10, #632).
-    snapshot_for_import(home).map_err(|e| ImportError::Snapshot(e.to_string()))?;
+    snapshot_for_import(home).map_err(|e| {
+        tracing::warn!(error = %e, "the pre-import snapshot could not be written");
+        // The answer names the file, and leaves its path and the OS error to the log (#801).
+        let text = e.to_string();
+        let file = IMPORT_FILES.iter().find(|name| text.contains(*name));
+        ImportError::Snapshot(file.map_or("your current files", |name| *name).to_string())
+    })?;
 
     // A bundle carries the settings and nothing else of `config.toml`, so everything else stays this
     // machine's: the audio source, whose endpoint ids are its own (#166), the white balance of its
     // LEDs (#50), its ports, and what its owner already finished or dismissed (#864).
     let current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
-        .map_err(|e| ImportError::Blocked(format!("config.toml could not be read ({e})")))?
+        .map_err(|e| unreadable_for_import(CONFIG_FILE, e.into()))?
         .unwrap_or_default();
 
     // The import is a save over the settings that are already there, so their `rev` goes up by one
@@ -2156,7 +2200,7 @@ pub fn import_bundle_with_saved(
     // The fan profiles are saved over the ones the daemon already had, so each one's `rev` goes up
     // (#473): a Fans page that read the old profile is refused on its next save.
     let previous_fans = load_fans_last(home)
-        .map_err(|e| ImportError::Blocked(format!("{FANS_LAST_FILE} could not be read ({e})")))?;
+        .map_err(|e| unreadable_for_import(FANS_LAST_FILE, e.into()))?;
     // A bundle with no fan settings in it leaves the daemon's copy as it is (#862).
     let fans = match previous_fans {
         Some(previous) if !carries_fan_settings(&bundle.fans) => previous,
@@ -2294,6 +2338,18 @@ mod tests {
         .expect_err("the fill failed");
         assert_eq!(error.to_string(), "disk full");
         assert!(!tmp.exists(), "the part-written file stayed");
+    }
+
+    #[test]
+    fn only_a_held_file_is_blamed_on_another_program() {
+        for code in [32, 33] {
+            let text = unreadable_for_import("config.toml", std::io::Error::from_raw_os_error(code)).to_string();
+            assert!(text.contains("Close any program that has it open"), "{code}: {text}");
+        }
+        for error in [std::io::Error::from_raw_os_error(5), std::io::Error::other("over the cap")] {
+            let text = unreadable_for_import("config.toml", error).to_string();
+            assert!(!text.contains("program") && text.contains("Restart canvas-rgb"), "{text}");
+        }
     }
 
     #[test]
