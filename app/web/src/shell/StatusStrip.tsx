@@ -451,7 +451,10 @@ function FailedKey({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // An open list took this Escape to close itself: the line stays.
-      if (event.key === "Escape" && !event.defaultPrevented) onClose();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // With the focus on the line's own key, closing drops it: hand it back as the key does.
+      if (box.current?.contains(document.activeElement)) onCloseKey();
+      else onClose();
     };
     const onPress = (event: PointerEvent) => {
       if (event.target instanceof Node && !box.current?.contains(event.target)) onClose();
@@ -462,7 +465,7 @@ function FailedKey({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onPress);
     };
-  }, [onClose]);
+  }, [onClose, onCloseKey]);
   return (
     <div className={styles.failed} ref={box}>
       <ErrorState compact error={error} context={context} next="Press the key again." />

@@ -8603,7 +8603,8 @@ button.chip:active:not(:disabled) {
 
 /* Build mode keeps `Stack · N layers` beside the title at every desktop size: it is the one
    line that says what is open. The strip's own rule gives the context up below 1100 for the
-   pages whose actions need the room; this page's actions are two keys. */
+   pages whose actions need the room. This page has four keys (Undo, Redo, Revert, Save), so
+   from 900 to 1279 px the line goes to the body. */
 .rd-stack-main,
 .rd-stack-side {
   min-width: 0;
@@ -9314,7 +9315,8 @@ button.chip:active:not(:disabled) {
 .layer-keys {
   display: flex;
   align-items: center;
-  gap: var(--s1);
+  /* Four gaps: at a 721 px window anything wider cuts the eye key off the row. */
+  gap: 2px;
   margin-left: auto;
 }
 
@@ -9473,18 +9475,18 @@ button.chip:active:not(:disabled) {
 
 /* The row's mask control: "Add mask" on a layer that draws whole, and a remove key on one that
    is masked. The text key gives way to its icon on a narrow row. */
-.layer-row > .btn {
+.layer-keys > .btn {
   white-space: nowrap;
 }
 
 @media (max-width: 1100px) {
   /* The row is narrow, but the key keeps a short visible verb beside its glyph: "Mask", not
      an unlabelled half-circle (CT-113, #743). */
-  .rd-layers .layer-row > .btn .rd-btn-text {
+  .rd-layers .layer-keys > .btn .rd-btn-text {
     font-size: 0;
   }
 
-  .rd-layers .layer-row > .btn .rd-btn-text::after {
+  .rd-layers .layer-keys > .btn .rd-btn-text::after {
     content: attr(data-short);
     font-size: var(--t14);
   }
@@ -10211,13 +10213,20 @@ button.chip:active:not(:disabled) {
   border-color: var(--a2);
 }
 
-.rd-stack-strip-save[data-dirty="true"]::after {
+/* The dot's room is held while there is nothing to save: the first edit must not widen Save,
+   which pushed Undo, Redo and Save along the bar (#797). */
+.rd-stack-strip-save::after {
   content: "";
   flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--warn);
+  visibility: hidden;
+}
+
+.rd-stack-strip-save[data-dirty="true"]::after {
+  visibility: visible;
 }
 
 .rd-unsaved {
@@ -10735,14 +10744,16 @@ button.chip:active:not(:disabled) {
 /* The tray column scrolls at every height (#755 follow-up): the wrapping grid can make
    the column taller than a tall window's page box (768x1024: the narrow column wraps to
    seven rows), and what falls past the box must be reachable by the column's own scroll,
-   never clipped. The stage keeps its natural height in the scrolling column; the short
-   window rule above still gives it 320 px when the window itself is short. */
+   never clipped. The stage is 320 px high in the scrolling column, at every window height. */
 .rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main {
   overflow-y: auto;
 }
 
 .rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main .rd-stack-stage {
   flex: 0 0 auto;
+  /* In a scrolling column the picture's box has no height to take (it is a size container), so
+     without one of its own the preview was 0 px high on a tall window. */
+  height: 320px;
 }
 
 .rd-stacks .rd-stack-body[data-library="tray"] .rd-layers > .layer-list {

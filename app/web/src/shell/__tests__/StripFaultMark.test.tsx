@@ -306,15 +306,23 @@ describe("the refused Pause line (#798 follow-up)", () => {
     expect(screen.getByText(LINE)).toBeTruthy();
   });
 
-  it("gives the focus back to the Pause key when its close key closes it", async () => {
+  it.each([
+    ["a press of its close key", (close: HTMLElement) => fireEvent.click(close)],
+    ["Escape on its close key", (close: HTMLElement) => fireEvent.keyDown(close, { key: "Escape" })],
+  ])("gives the focus back to the Pause key after %s", async (_how, leave) => {
     vi.mocked(api.patchOutput).mockRejectedValueOnce(new Error("the daemon is busy"));
     patchSnap({ status: status() });
-    openStrip();
+    // With the status popover shut: open, it takes Escape itself.
+    openStrip().rerender(
+      <StripSlotsProvider>
+        <StatusStrip detailsOpen={false} onDetailsOpen={() => undefined} />
+      </StripSlotsProvider>,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Pause lights" }));
     await screen.findByText(LINE);
     const close = screen.getByRole("button", { name: "Dismiss" });
     close.focus();
-    fireEvent.click(close);
+    leave(close);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause lights" }));
   });
 });
