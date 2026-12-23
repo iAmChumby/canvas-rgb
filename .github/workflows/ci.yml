@@ -27,7 +27,8 @@ concurrency:
 #   rust-release the paint effects and the stock tiles meet their frame budget
 #   installer    the installer's own tests pass
 #   dependencies the dependency gate (unchanged)
-#   changelog    changelog.d/ is well formed and no released CHANGELOG.md section moved
+#   changelog    changelog.d/ is well formed, no released CHANGELOG.md section moved, and no
+#                changed file has damaged line endings or encoding
 #   ci-ok        one status for the whole run
 #
 # The jobs run in parallel, so a run takes as long as its slowest job and not the sum of them.
@@ -527,6 +528,10 @@ jobs:
       - name: Install-page hash checks
         run: node --test site/tests/install-hash.test.mjs
 
+      # The tests of the byte-churn check the changelog job runs (#695).
+      - name: Line-ending check tests
+        run: node --test tools/tests/check-line-endings.test.mjs
+
   changelog:
     # PRs only: a new CHANGELOG.md line must land under ## [Unreleased] (#149).
     if: github.event_name == 'pull_request'
@@ -559,6 +564,13 @@ jobs:
       - name: Changelog check tests
         shell: pwsh
         run: pwsh -NoProfile -File tools/tests/run-all.ps1
+
+      # Line endings, UTF-8 and double encoding in the committed files this pull request changes (#695).
+      - name: No damaged line endings or encoding
+        shell: pwsh
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node tools/check-line-endings.mjs --base "origin/$env:BASE_REF"
 
   # One status for the whole run: the job every pull request's checks are read from. It fails
   # when a job it needs failed or was cancelled. A job that was skipped is not a failure: a
