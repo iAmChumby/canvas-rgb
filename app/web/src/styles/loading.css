@@ -33,7 +33,7 @@
   border-color: transparent;
   color: var(--on-accent);
   background-color: var(--a1);
-  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--a1) 55%, black);
+  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--a1) 55%, var(--shade));
 }
 
 .btn.btn-ghost[aria-busy="true"],

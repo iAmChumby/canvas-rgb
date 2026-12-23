@@ -399,7 +399,7 @@ select,
   top: 0;
   width: 3px;
   height: var(--mh, 0px);
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--live);
   /* Rail.tsx measures 6 px left of the link for the old gutter; the rows now start at the
      edge (#754), so the mark sits on the edge itself. */
@@ -1359,7 +1359,7 @@ a.btn {
 }
 
 .btn.btn-primary:active:not(:disabled) {
-  border-color: color-mix(in srgb, var(--a1) 60%, black);
+  border-color: color-mix(in srgb, var(--a1) 60%, var(--shade));
 }
 
 /* A disabled button is a plain button that cannot be pressed. It never keeps the accent
@@ -1387,7 +1387,7 @@ a.btn {
 }
 
 .btn-primary:not(:disabled):hover {
-  background: color-mix(in srgb, var(--a1) 90%, black);
+  background: color-mix(in srgb, var(--a1) 90%, var(--shade));
   border-color: transparent;
 }
 
@@ -2273,7 +2273,7 @@ button.chip:active:not(:disabled) {
   height: 26px;
   padding: 5px 0;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--hue-ramp);
   background-origin: content-box;
   background-clip: content-box;
@@ -2291,7 +2291,7 @@ button.chip:active:not(:disabled) {
   height: 20px;
   margin: -10px 0 0 -5px;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background-color: var(--raised);
   box-shadow: 0 1px 0 var(--skirt);
   pointer-events: none;
@@ -2628,79 +2628,8 @@ button.chip:active:not(:disabled) {
   font-size: var(--t14);
 }
 
-.zrect {
-  position: absolute;
-  box-sizing: border-box;
-  border: 1px solid var(--zc);
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--zc) 9%, transparent);
-  cursor: grab;
-  transform-origin: 50% 50%;
-}
-
-.zrect:hover {
-  background: color-mix(in srgb, var(--zc) 18%, transparent);
-}
-
-.zrect[data-hidden="true"] {
-  border-style: dashed;
-  opacity: 0.55;
-}
-
 /* The selection is styled by the desk canvas' own module (views/desk.module.css): the stage
    sets aria-pressed, and a rule here would fight it. */
-
-.zrect:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
-}
-
-.zlabel {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 4px);
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--scrim);
-  color: var(--ink);
-  font-family: var(--fm);
-  font-size: var(--t14);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.zhandle {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--panel);
-  border-radius: 3px;
-  background: var(--ink);
-}
-
-.zhandle-se {
-  right: -7px;
-  bottom: -7px;
-  cursor: nwse-resize;
-}
-
-.zhandle-rot {
-  left: calc(50% - 6px);
-  top: -28px;
-  border-radius: 50%;
-  background: var(--live);
-  cursor: crosshair;
-}
-
-.zrot-stem {
-  position: absolute;
-  left: 50%;
-  top: -18px;
-  width: 1px;
-  height: 14px;
-  background: var(--live);
-  pointer-events: none;
-}
 
 /* ---------- layout page ---------- */
 
@@ -3561,7 +3490,7 @@ button.chip:active:not(:disabled) {
   display: inline-block;
   margin-right: var(--s1);
   padding: 0 var(--s1);
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   color: var(--warn);
   font-size: var(--t12);
@@ -3691,7 +3620,7 @@ button.chip:active:not(:disabled) {
   width: 100%;
   padding: var(--s1);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--down);
   text-align: left;
@@ -4047,7 +3976,7 @@ button.chip:active:not(:disabled) {
 .eff-choose-thumb {
   width: 64px;
   flex: none;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   overflow: hidden;
 }
 
@@ -6828,7 +6757,7 @@ button.chip:active:not(:disabled) {
   width: 14px;
   height: 14px;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--c);
 }
 
@@ -7053,13 +6982,13 @@ button.chip:active:not(:disabled) {
 .pad-travel-label {
   fill: var(--mute);
   font-family: var(--fm);
-  font-size: 14px;
+  font-size: var(--t14);
 }
 
 .pad-travel-value {
   fill: var(--dim);
   font-family: var(--fm);
-  font-size: 14px;
+  font-size: var(--t14);
 }
 
 /* The two sticks, in numbers: where each one stands. */
@@ -7214,7 +7143,7 @@ button.chip:active:not(:disabled) {
 .pad-print {
   fill: var(--dim);
   font-family: var(--fm);
-  font-size: 14px;
+  font-size: var(--t14);
   /* The weight is here, not in a rule of its own further down: a second rule would take the
      size with it, and the plan's legends would fall back under the floor again. */
   font-weight: 600;
@@ -7238,7 +7167,7 @@ button.chip:active:not(:disabled) {
  */
 @media (max-width: 560px) {
   .pad-travel-value {
-    font-size: 18px;
+    font-size: var(--t18);
   }
 
   .pad-travel-label {
@@ -7246,7 +7175,7 @@ button.chip:active:not(:disabled) {
   }
 
   .pad-print {
-    font-size: 16px;
+    font-size: var(--t16);
   }
 }
 
@@ -7398,11 +7327,6 @@ button.chip:active:not(:disabled) {
   left: auto;
   right: 0;
   transform: none;
-}
-
-.zlabel[data-edge="right"] {
-  left: auto;
-  right: 0;
 }
 
 /* a wide table scrolls inside its own panel; the page itself never scrolls sideways */
@@ -7834,7 +7758,7 @@ button.chip:active:not(:disabled) {
 }
 
 .rail-strip-cell {
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--line);
 }
 
@@ -8476,7 +8400,7 @@ button.chip:active:not(:disabled) {
   /* Two rings, as the knob below: an inner 1px of ink and an outer 1px of the panel colour, so
      one of the two reads against any colour the effect paints behind it. */
   border: 1px solid color-mix(in srgb, var(--ink) 60%, transparent);
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   box-shadow: 0 0 0 1px var(--panel);
   pointer-events: none;
 }
@@ -8506,7 +8430,7 @@ button.chip:active:not(:disabled) {
   position: absolute;
   box-sizing: border-box;
   border: 1px dashed color-mix(in srgb, var(--ink) 45%, transparent);
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }
 
 /* The name sits on a chip of the panel colour so it reads on any picture; the stage leaves it
@@ -8521,7 +8445,7 @@ button.chip:active:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-2xs);
   background: color-mix(in srgb, var(--panel) 85%, transparent);
   color: var(--ink);
   font: 500 var(--t14) / 1.2 var(--fm);
@@ -8534,7 +8458,7 @@ button.chip:active:not(:disabled) {
   /* Over the other frames: a picked whole-canvas layer shares its edge with the rest. */
   z-index: 1;
   border: 1.5px solid var(--a1);
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--a1) 12%, transparent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--sunk) 55%, transparent);
   pointer-events: none;
@@ -8613,7 +8537,7 @@ button.chip:active:not(:disabled) {
   content: "";
   position: absolute;
   box-sizing: border-box;
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--a1);
   border: 2px solid var(--knob-ring);
   box-shadow: 0 0 0 2px var(--knob-edge);
@@ -8705,7 +8629,7 @@ button.chip:active:not(:disabled) {
   pointer-events: none;
   white-space: nowrap;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-2xs);
   background: var(--a1);
   color: var(--on-accent);
   font: 500 var(--t14) / 1.3 var(--fm);
@@ -8946,7 +8870,7 @@ button.chip:active:not(:disabled) {
   display: inline-flex;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: none;
   cursor: default;
 }
@@ -8961,7 +8885,7 @@ button.chip:active:not(:disabled) {
 .layer-row .rd-mask-chip .thumb {
   width: 28px;
   height: 18px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }
 
 .rd-mask-chip .rd-mask-chip-x {
@@ -10534,7 +10458,7 @@ button.chip:active:not(:disabled) {
 .rd-drag-ghost-tag {
   padding: 1px 5px;
   border: 1px solid var(--line-2);
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   color: var(--handle-pill-label);
   font: var(--t14) / 1 var(--fm);
 }
@@ -10593,7 +10517,7 @@ button.chip:active:not(:disabled) {
   left: 0;
   top: -1px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--handle-arm);
   box-shadow: 0 0 0 1px var(--handle-halo);
 }

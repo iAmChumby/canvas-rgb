@@ -947,9 +947,15 @@ async function hoverEveryTip(page) {
   const tips = await page.evaluate(TIPS);
   const hits = [];
   let hovered = 0;
+  const covered = [];
   for (const tip of tips) {
+    const over = await coveredBy(page.locator(".tip").nth(tip.index));
+    if (over) {
+      covered.push(`"${tip.text}": covered by ${over}`);
+      continue;
+    }
     try {
-      await page.locator(".tip").nth(tip.index).hover({ timeout: 10000 });
+      await page.locator(".tip").nth(tip.index).hover({ timeout: HOVER_MS });
     } catch (e) {
       hits.push(`"${tip.text}": could not hover it (${String(e.message).split("\n")[0]})`);
       continue;
@@ -976,12 +982,26 @@ async function hoverEveryTip(page) {
     for (const h of m.hits) hits.push(describe(h));
   }
   const skipped = await page.evaluate(() => document.querySelectorAll(".tip").length);
-  const marked = await hoverEveryMark(page, hits);
-  return { tips: tips.length + marked.tips, skipped: skipped - tips.length, hovered: hovered + marked.hovered, hits };
+  const marked = await hoverEveryMark(page, hits, covered);
+  return { tips: tips.length + marked.tips, skipped: skipped - tips.length, hovered: hovered + marked.hovered, hits, covered };
 }
 
+const HOVER_MS = 2000;
+
+/** What lies over a control's middle (an open sheet, a picker), or null when the pointer can reach it. */
+const coveredBy = (control) =>
+  control.evaluate((el) => {
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    // An ancestor at that point is no cover: the control itself takes no pointer, and the hover says so.
+    if (!top || el.contains(top) || top.contains(el)) return null;
+    const cls = String(top.getAttribute("class") ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".");
+    return `${top.tagName.toLowerCase()}${cls ? `.${cls}` : ""}`;
+  });
+
 /** The same for `data-tip` (AppTooltip.tsx): one bubble, fixed to the window, so only the window can cut it. */
-async function hoverEveryMark(page, hits) {
+async function hoverEveryMark(page, hits, covered) {
   let tips = 0;
   let hovered = 0;
   const marks = page.locator("[data-tip]:visible");
@@ -990,18 +1010,15 @@ async function hoverEveryMark(page, hits) {
     const words = (await mark.getAttribute("data-tip")).slice(0, 40);
     // Words for cut text only: whole text rightly shows nothing.
     const onlyCut = (await mark.getAttribute("data-tip-cut")) !== null;
-    // A mark under an open sheet or scrolled behind a sticky bar has no pointer to test.
-    const reachable = await mark.evaluate((el) => {
-      el.scrollIntoView({ block: "nearest", inline: "nearest" });
-      const r = el.getBoundingClientRect();
-      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      return top !== null && (el.contains(top) || top.contains(el));
-    });
-    if (!reachable) continue;
+    const over = await coveredBy(mark);
+    if (over) {
+      covered.push(`"${words}": covered by ${over}`);
+      continue;
+    }
     tips++;
     await page.mouse.move(0, 0);
     try {
-      await mark.hover({ timeout: 10000 });
+      await mark.hover({ timeout: HOVER_MS });
     } catch (e) {
       hits.push(`"${words}": could not hover it (${String(e.message).split("\n")[0]})`);
       continue;
@@ -1087,6 +1104,7 @@ async function main() {
   let unknownTotal = 0;
   let tipTotal = 0;
   let hoverTotal = 0;
+  let coveredTotal = 0;
   try {
     for (const [w, h] of SIZES) {
       for (const scheme of SCHEMES) {
@@ -1134,8 +1152,10 @@ async function main() {
               const h = await hoverEveryTip(page);
               tipTotal += h.tips;
               hoverTotal += h.hovered;
-              detail = `${h.tips} tips, ${h.hovered} hovered, ${h.skipped} not drawn`;
+              coveredTotal += h.covered.length;
+              detail = `${h.tips} tips, ${h.hovered} hovered, ${h.skipped} not drawn, ${h.covered.length} covered and not measured`;
               for (const b of h.hits) bad.push(b);
+              for (const c of h.covered) console.log(`     ${label}: ${c} (not measured)`);
               if (h.tips === 0) bad.push("nothing was measured: the view draws no tooltip");
             } else {
               const run = await page.evaluate(RUN, { slack: SLACK_PX, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, modes: rowModes, TALL_PANES: [...new Set(TALL.map((t) => t.pane))], CUE_PX });
@@ -1205,7 +1225,10 @@ async function main() {
     server.close();
   }
   console.log(`\n${checks} view checks, ${failures.length} hits, ${unknownTotal} unknown (not measured, so not a pass)`);
-  if (hoverTips) console.log(`${tipTotal} tooltips hovered (${hoverTotal} showed their bubble) over ${checks} rows`);
+  if (hoverTips) console.log(
+    `${tipTotal} tooltips hovered (${hoverTotal} showed their bubble) over ${checks} rows; ` +
+      `${coveredTotal} more under an open sheet or picker: covered, not measured`,
+  );
   if (mutate) {
     console.log("mutation, rows that reported the planted overflow:");
     for (const mode of mutateModes) console.log(`  ${mode.padEnd(13)} ${caught[mode]} of ${caught[mode] + missed[mode]} rows, missed in ${missed[mode]}`);

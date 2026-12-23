@@ -407,7 +407,7 @@ export function FanCurveEditor({
         {pctGrid.map((p) => (
           <g key={`p${p}`}>
             <line x1={MARGIN.left} x2={width - MARGIN.right} y1={yOf(p)} y2={yOf(p)} stroke="var(--line)" />
-            <text x={MARGIN.left - 8} y={yOf(p) + 5} textAnchor="end" fill="var(--mute)" fontSize={14} fontFamily="var(--fm)">
+            <text x={MARGIN.left - 8} y={yOf(p) + 5} textAnchor="end" fill="var(--mute)" style={{ fontSize: "var(--t14)" }} fontFamily="var(--fm)">
               {p}%
             </text>
           </g>
@@ -415,12 +415,12 @@ export function FanCurveEditor({
         {grid.map((t) => (
           <g key={`t${t}`}>
             <line x1={xOf(t)} x2={xOf(t)} y1={MARGIN.top} y2={MARGIN.top + plotH} stroke="var(--line)" />
-            <text x={xOf(t)} y={MARGIN.top + plotH + 20} textAnchor="middle" fill="var(--mute)" fontSize={14} fontFamily="var(--fm)">
+            <text x={xOf(t)} y={MARGIN.top + plotH + 20} textAnchor="middle" fill="var(--mute)" style={{ fontSize: "var(--t14)" }} fontFamily="var(--fm)">
               {t}
             </text>
           </g>
         ))}
-        <text x={MARGIN.left + plotW} y={height - 6} textAnchor="end" fill="var(--mute)" fontSize={14}>
+        <text x={MARGIN.left + plotW} y={height - 6} textAnchor="end" fill="var(--mute)" style={{ fontSize: "var(--t14)" }}>
           temperature °C
         </text>
 
@@ -460,7 +460,7 @@ export function FanCurveEditor({
               stroke="var(--panel)"
               strokeWidth={4}
               paintOrder="stroke"
-              fontSize={14}
+              style={{ fontSize: "var(--t14)" }}
               fontFamily="var(--fm)"
             >
               Full speed
@@ -484,7 +484,7 @@ export function FanCurveEditor({
               stroke="var(--panel)"
               strokeWidth={4}
               paintOrder="stroke"
-              fontSize={14}
+              style={{ fontSize: "var(--t14)" }}
               fontFamily="var(--fm)"
             >
               speeds up
@@ -610,7 +610,7 @@ export function FanCurveEditor({
           stroke="var(--panel)"
           strokeWidth={4}
           paintOrder="stroke"
-          fontSize={14}
+          style={{ fontSize: "var(--t14)" }}
           fontFamily="var(--fm)"
           pointerEvents="none"
         >

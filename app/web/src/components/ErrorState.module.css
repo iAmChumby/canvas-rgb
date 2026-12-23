@@ -5,16 +5,16 @@
   padding: 14px 16px;
   border: 1px solid var(--line-2);
   border-left: 3px solid var(--down);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--panel);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--t14);
   line-height: 1.5;
 }
 
 .title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--t15);
   font-weight: 600;
   color: var(--ink);
 }
@@ -57,7 +57,7 @@
 .line {
   margin: 0;
   color: var(--error-ink);
-  font-size: 14px;
+  font-size: var(--t14);
 }
 
 .step {
@@ -89,7 +89,7 @@
   flex: 0 0 auto;
   height: var(--s4);
   margin: calc(-1 * var(--s4)) 0;
-  font-size: 14px;
+  font-size: var(--t14);
   line-height: var(--s4);
 }
 

@@ -1666,7 +1666,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     {curveUndo[curveUndo.length - 1]?.label}
                   </Button>
                 )}
-                <span className="mute fig" style={{ fontSize: 14 }}>
+                <span className="mute fig" style={{ fontSize: "var(--t14)" }}>
                   <AnimatedNumber value={points.length} /> of {MAX_POINTS} points
                 </span>
               </div>
@@ -1675,7 +1675,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
         )}
 
         {chosen === "fixed" && (
-          <p className="mute" style={{ fontSize: 14 }}>
+          <p className="mute" style={{ fontSize: "var(--t14)" }}>
             Running at{" "}
             <Figure unit="%">
               {header.pwm_percent === null ? <UnreadValue label="Duty" /> : <AnimatedNumber value={header.pwm_percent} />}

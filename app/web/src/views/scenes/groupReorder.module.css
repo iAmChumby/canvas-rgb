@@ -39,7 +39,7 @@
   flex: 0 0 auto;
   width: 4px;
   height: 18px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--tone);
 }
 

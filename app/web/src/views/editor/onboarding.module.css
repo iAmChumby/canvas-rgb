@@ -693,72 +693,7 @@
 
 /* ---------- the progress dots ---------- */
 
-.dots {
-  display: flex;
-  align-items: center;
-  gap: var(--s4);
-  min-width: 0;
-}
-
-.dotRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dot {
-  display: block;
-  box-sizing: border-box;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--line-2);
-  transition:
-    background var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
-}
-
-.dot[data-state="lit"] {
-  background: var(--a3);
-  box-shadow: 0 0 5px color-mix(in srgb, var(--a3) 70%, transparent);
-}
-
-.dot[data-state="skipped"] {
-  background: transparent;
-  border: 1.5px solid var(--mute);
-}
-
 /* The finish: the dots light one after another, once, after the sweep has crossed the PC. */
-.dotRow[data-celebrate="true"] .dot[data-state="lit"] {
-  animation: dotOn 360ms var(--ease) both;
-  animation-delay: calc(3000ms + var(--i) * 45ms);
-}
-
-@keyframes dotOn {
-  from {
-    background: var(--line-2);
-    box-shadow: none;
-    transform: scale(0.8);
-  }
-  60% {
-    transform: scale(1.35);
-  }
-  to {
-    transform: scale(1);
-  }
-}
-
-.dotCount {
-  flex: none;
-  color: var(--dim);
-  font-family: var(--fm);
-  font-size: var(--t14);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 
 .pad {
   min-width: 2ch;
@@ -767,40 +702,6 @@
 }
 
 /* ---------- the finish ---------- */
-
-.sweepBar {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--line-2);
-  overflow: hidden;
-}
-
-.sweepBar::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 30%;
-  border-radius: 3px;
-  background: var(--live);
-  animation: sweepAcross 2400ms var(--ease) both;
-}
-
-.sweepBar[data-still="true"]::after {
-  animation: none;
-  width: 100%;
-}
-
-@keyframes sweepAcross {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(340%);
-  }
-}
 
 .tiles {
   display: flex;

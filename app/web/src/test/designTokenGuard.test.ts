@@ -7,12 +7,14 @@
 //   3. a DOM `title` attribute: Windows draws it in its own face and colors (#882; use `data-tip`,
 //      components/AppTooltip.tsx). `<iframe title>` and a component prop named `title` pass;
 //   4. a new hex or rgb() literal outside tokens.css. Each file that has some is listed with its
-//      count (they are tokens of their own, mask stops, or a light's data); the count only shrinks.
+//      count (they are tokens of their own, mask stops, or a light's data); the count only shrinks;
+//   5. a raw type size, radius, duration or delay (#883), a named color, and `oklch()` and the
+//      other color functions. What stays is listed in RAW, one line each with its reason.
 //
 // It reads text, not the cascade: a library's own stylesheet, what an element inherits and what the
-// browser draws by default are `tools/font-check.mjs`'s job (fonts only). It does not see named
-// colours, `oklch()` and the other colour functions, radii, shadows, spacing or durations; the
-// colour count lets one literal be swapped for another, and raising a number is for review.
+// browser draws by default are `tools/font-check.mjs`'s job (fonts only). It does not see shadows
+// or spacing, an SVG drawing's own `rx`/`ry`, or a time handed to a timer; the color count lets
+// one literal be swapped for another, and raising a number is for review.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -32,8 +34,76 @@ const COLOURS: Record<string, number> = {
   "views/patterns/DotCanvas.tsx": 4, "views/patterns/patterns.module.css": 1, "views/scenes/LedRun.tsx": 2,
 };
 
-/** Rules no component uses any more, whose variable nobody sets: listed, not fixed. */
-const DEAD_VARS = ["styles/app.css: --zc", "views/editor/onboarding.module.css: --i"];
+/** Named colors and the color functions that skip the hex/rgb/hsl patterns. */
+const NAMED =
+  "white|black|red|green|blue|yellow|orange|purple|pink|gray|grey|silver|cyan|magenta|teal|navy|gold|maroon|olive|lime|aqua|fuchsia|rebeccapurple";
+const COLOUR_FNS = /\b(?:oklch|oklab|lch|lab|hwb|color|device-cmyk)\(\s*(?:[\d.]|from\b|srgb|display-p3)/g;
+
+const LENGTH = /(?<![\w.#-])(?!0(?:px|r?em|pt)\b)\d*\.?\d+(?:px|r?em|pt)\b/;
+const TIME = /(?<![\w.#-])(?!(?:0|0\.01)m?s\b)\d*\.?\d+m?s\b/;
+
+/** Each raw type size, radius, duration and named color in one file, as `property: value`. */
+export function rawValues(name: string, text: string): string[] {
+  const out: string[] = [];
+  const add = (prop: string, value: string) => out.push(`${prop}: ${value.replace(/\s+/g, " ").trim()}`);
+  if (name.endsWith(".css")) {
+    for (const [, prop, value] of text.matchAll(/(?<=[;{}]\s*)(-?-?[a-zA-Z][\w-]*)\s*:\s*([^;{}]+)(?=[;}])/g)) {
+      const p = prop!.toLowerCase();
+      // A step inside a token is derived from it: calc(var(--r-md) - 3px).
+      const v = value!.replace(/calc\(\s*var\(--[\w-]+\)\s*[-+]\s*\d+px\s*\)/g, "");
+      // What follows the slash of a `font` shorthand is the line height, not the size.
+      if ((p === "font" || p === "font-size") && LENGTH.test(v.split("/")[0]!)) add(p, value!);
+      // A circle (50%) and a pill (999px) are shapes, not a step of the radius scale.
+      if (p.endsWith("radius") && LENGTH.test(v.replace(/\b999px\b/g, ""))) add(p, value!);
+      if (/^(?:transition|animation)(?:-duration|-delay)?$|^--/.test(p) && TIME.test(v)) add(p, value!);
+      if (new RegExp(`(?<![\\w-])(?:${NAMED})(?![\\w-])`, "i").test(v.replace(/(["']).*?\1|var\([^)]*\)/g, ""))) add(p, value!);
+    }
+  } else {
+    // A style object, a JSX attribute or a canvas context. A bare number is a length or a time in ms.
+    const style =
+      /\b(fontSize|font|borderRadius|transition(?:Duration|Delay)?|animation(?:Duration|Delay)?|duration|delay)\s*[:=]\s*\{?\s*(\d*\.?\d+\b|"[^"\n]*"|'[^'\n]*'|`[^`\n]*`)/g;
+    for (const [, prop, value] of text.matchAll(style)) {
+      const raw = /^["'`]/.test(value!) ? LENGTH.test(value!) || TIME.test(value!) : Number(value) !== 0;
+      if (raw) add(prop!, value!);
+    }
+    const named = new RegExp(
+      `\\b(color|background(?:Color)?|borderColor|fill|stroke|stopColor|fillStyle|strokeStyle|shadowColor)\\s*[:=]\\s*\\{?\\s*["'\`](?:${NAMED})["'\`]`,
+      "gi",
+    );
+    for (const m of text.matchAll(named)) add(m[1]!, m[0].slice(m[0].search(/["'`]/)));
+  }
+  for (const m of text.matchAll(COLOUR_FNS)) add("color function", m[0]);
+  return out;
+}
+
+/** The raw values that stay, each with how many times it appears and why. A count only shrinks. */
+const RAW: Record<string, [number, string]> = {
+  "components/ThumbState.module.css | animation: thumb-sweep 1800ms ease-in-out infinite": [1, "a loop's own period, not a step of the UI motion scale"],
+  "styles/motion.css | animation: canvas-spin 900ms linear infinite": [1, "a loop's own period, not a step of the UI motion scale"],
+  "styles/update.css | animation: upd-slot-wait 800ms linear infinite": [1, "a loop's own period, not a step of the UI motion scale"],
+  "views/devices/devices.module.css | animation: pulse 1s var(--ease) infinite alternate": [1, "a loop's own period, not a step of the UI motion scale (#715)"],
+  "views/devices/devices.module.css | border-radius: 2px": [1, "left for the Devices rework (#715)"],
+  "styles/hardware.css | animation: knob-on 300ms var(--ease) both": [1, "the knob and thumb smear (#375): two edges timed against each other"],
+  "styles/hardware.css | animation: knob-off 300ms var(--ease) both": [1, "the knob and thumb smear (#375): two edges timed against each other"],
+  "styles/hardware.css | transition: transform 300ms var(--ease), background-color var(--release) var(--ease)": [1, "the knob and thumb smear (#375): two edges timed against each other"],
+  "styles/hardware.css | transition: left 300ms var(--ease), right 300ms var(--ease), height var(--dur) var(--ease)": [1, "the knob and thumb smear (#375): two edges timed against each other"],
+  "styles/hardware.css | transition: left 320ms var(--ease) 40ms, right 200ms var(--ease), height var(--dur) var(--ease)": [1, "the knob and thumb smear (#375): two edges timed against each other"],
+  "styles/hardware.css | transition: left 200ms var(--ease), right 320ms var(--ease) 40ms, height var(--dur) var(--ease)": [1, "the knob and thumb smear (#375): two edges timed against each other"],
+  "views/editor/onboarding.module.css | animation: greetIn 1200ms var(--ease) both": [1, "onboarding's one-off greeting choreography"],
+  "views/editor/onboarding.module.css | animation: wait 1200ms var(--ease) infinite": [1, "a loop's own period, not a step of the UI motion scale"],
+  "views/editor/onboarding.module.css | animation-delay: 120ms": [1, "the waiting dots' phase within their loop"],
+  "views/editor/onboarding.module.css | animation-delay: 240ms": [1, "the waiting dots' phase within their loop"],
+  "views/editor/onboarding.module.css | animation-delay: 360ms": [1, "the waiting dots' phase within their loop"],
+  "views/editor/onboarding.module.css | animation-delay: 480ms": [1, "the waiting dots' phase within their loop"],
+  "views/editor/onboarding.module.css | font-size: 64px": [1, "the hello, a display size used nowhere else"],
+  "views/editor/onboarding.module.css | font-size: 52px": [1, "the hello on a phone"],
+  "styles/app.css | font-size: 17px": [1, "text in the pad drawing's own units, sized to reach 14 px on a phone"],
+  "styles/app.css | font: 500 8px var(--fm)": [1, "text in the desk drawing's own units"],
+  "styles/app.css | border-radius: 1px": [1, "a hairline mark"],
+  "views/patterns/patterns.module.css | border-radius: 1px": [1, "a hairline mark"],
+  "views/scenes/groupReorder.module.css | border-radius: 1px": [1, "a hairline mark"],
+  "views/scenes/stripReorder.module.css | border-radius: 1px": [1, "a hairline mark"],
+};
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -64,7 +134,7 @@ describe("the design tokens (#714)", () => {
     const missing = files.flatMap(({ name, text }) =>
       [...text.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].filter((m) => !defined.has(m[1]!)).map((m) => `${name}: ${m[1]}`),
     );
-    expect([...new Set(missing)]).toEqual(DEAD_VARS);
+    expect([...new Set(missing)]).toEqual([]);
   });
 
   it("nothing names a face of its own", () => {
@@ -91,6 +161,42 @@ describe("the design tokens (#714)", () => {
       if (hits) found[name] = hits.length;
     }
     expect(found).toEqual(COLOURS);
+  });
+
+  it("no raw type size, radius, duration or named color outside tokens.css (#883)", () => {
+    const found: Record<string, number> = {};
+    for (const { name, text } of files) {
+      if (name === "styles/tokens.css") continue;
+      for (const hit of rawValues(name, text)) found[`${name} | ${hit}`] = (found[`${name} | ${hit}`] ?? 0) + 1;
+    }
+    expect(found).toEqual(Object.fromEntries(Object.entries(RAW).map(([key, [count]]) => [key, count])));
+  });
+});
+
+describe("each raw-value rule can fail (#883)", () => {
+  it.each([
+    ["a.css", ".a { font-size: 13px; }"],
+    ["a.css", ".a { font: 500 13px / 1 var(--fm); }"],
+    ["a.css", ".a {\n  border-top-left-radius: 6px;\n}"],
+    ["a.css", ".a { transition:\n  color var(--dur) var(--ease),\n  left 260ms; }"],
+    ["a.css", ".a { animation-delay: .2s; }"],
+    ["a.css", ".a { --press: 60ms; }"],
+    ["a.css", ".a { color: color-mix(in srgb, var(--a1), black); }"],
+    ["a.css", ".a { color: oklch(0.7 0.1 200); }"],
+    ["a.tsx", "<p style={{ fontSize: 14 }} />"],
+    ["a.tsx", "<text fontSize={14} />"],
+    ["a.tsx", 'const t = { borderRadius: "6px" };'],
+    ["a.tsx", "el.animate(frames, { duration: 200 });"],
+    ["a.tsx", '<rect fill="white" />'],
+  ])("fails %s: %s", (name, text) => {
+    expect(rawValues(name, text)).toHaveLength(1);
+  });
+
+  it("passes tokens, shapes and line heights", () => {
+    const ok = `.a { font: 400 var(--t14) / 18px var(--fu); border-radius: calc(var(--r-md) - 3px); white-space: nowrap; }
+      .b { border-radius: 999px; transition: visibility 0s linear var(--dur); animation-duration: 0.01ms !important; }
+      .c { border-radius: 50%; font-size: 0; }`;
+    expect(rawValues("a.css", ok)).toEqual([]);
   });
 });
 

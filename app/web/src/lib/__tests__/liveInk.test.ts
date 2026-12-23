@@ -194,9 +194,13 @@ describe("the live key's ink (#423)", () => {
       const rule = hardware.find((r) => r.selectors.includes(selector));
       expect({ selector, background: decl(rule?.body ?? "", "background-color") }).toEqual({
         selector,
-        background: `color-mix(in srgb, var(--a1) ${share}, black)`,
+        background: `color-mix(in srgb, var(--a1) ${share}, var(--shade))`,
       });
     }
+  });
+
+  it("the shade the accent deepens toward is black", () => {
+    expect(read("src/styles/tokens.css")).toContain("--shade: #000000;");
   });
 
   it("every hue of both themes keeps 4.5:1 at rest, on hover and while pressed", () => {

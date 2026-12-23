@@ -362,7 +362,7 @@
   flex: 0 1 14px;
   min-width: 0;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--trail);
 }
 
@@ -374,7 +374,7 @@
 .bar {
   flex: 1 1 auto;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--trail);
 }
 
@@ -384,7 +384,7 @@
   right: 0;
   bottom: -2px;
   width: 4px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--end);
 }
 
