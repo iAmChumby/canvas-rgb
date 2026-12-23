@@ -45,7 +45,7 @@ test("every docs page has a Markdown twin at the same URL plus .md", () => {
   for (const page of pages) {
     const twin = path.join(publicDir, page.mdPath.replace(/^\//, ""));
     assert.ok(fs.existsSync(twin), `no Markdown twin for ${page.url} (${twin})`);
-    const text = fs.readFileSync(twin, "utf8");
+    const text = fs.readFileSync(twin, "utf8").replace(/\r\n/g, "\n"); // a CRLF checkout
     assert.match(text, new RegExp(`^# ${page.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n`));
     assert.ok(text.length > 40, `the twin for ${page.url} is empty`);
   }

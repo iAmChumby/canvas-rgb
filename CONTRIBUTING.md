@@ -42,6 +42,29 @@ hardware. They are for a person at the machine, not for a test run. See
 Match the code around your change: its naming, its error handling and its comments. There is no
 separate style guide. Clippy runs with warnings as errors, so fix its warnings.
 
+## Line endings and encoding
+
+CI fails a pull request whose committed files have line endings that differ from `.gitattributes`
+or from the file's earlier version, a change that is only line endings, text that is not valid
+UTF-8, or newly double-encoded characters. Run the same check on your commits:
+
+```sh
+node tools/check-line-endings.mjs
+```
+
+To run it before every push, if you choose to, put these two lines in `.git/hooks/pre-push`:
+
+```sh
+#!/bin/sh
+exec node tools/check-line-endings.mjs --pre-push
+```
+
+## Site docs
+
+The Markdown copies under `site/public/` are generated and committed. After a change to the site's
+docs, the API reference or the CLI reference, run `npm --prefix site run gen:docs` and commit the
+result; CI fails a pull request whose copies are behind.
+
 ## Fixing a bug
 
 A fix commit names its issue (`Fixes #N`) and adds a regression test that runs on the fakes. Before
