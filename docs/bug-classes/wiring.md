@@ -207,3 +207,15 @@ sent it, and it cannot express "none", so Clear had no path at all.
   half the wiring. Name the writer of the second store, call it from the save, the import and
   the (re)connection, and prove it with a fake that holds its own copy: set it, change it, clear
   it, and take the fake down during the save.
+
+The same shape with a guard instead of a control: the piece exists and a screen never connects it.
+
+- [#473](https://github.com/iAmChumby/canvas-rgb/issues/473), flow F8: Displays and Peripherals held
+  edits until Save and never registered the leave guard the editors use, so a rail link, the command
+  palette or Back dropped them without asking, and closing the window did not warn. Fix: both use
+  `app/web/src/lib/useUnsavedPage.tsx`, which is the editors' `useLeaveGuard`, `LeavePrompt` and focus
+  trap for a whole page. **Class fix:** `app/web/src/test/leaveGuard.test.ts` reads every screen and
+  fails on one that keeps a draft or a dirty flag and calls no guard, unless it is listed there with
+  the reason. It sees the names `dirty`, `setDraft`, `setStagedBy` and `setDirty` only. Left: chain
+  setup still drops its answers on Back and the command palette (its answers cannot be saved partway,
+  so the prompt's Save has nothing to do there).

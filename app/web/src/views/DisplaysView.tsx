@@ -2,7 +2,7 @@
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowClockwise, FloppyDisk, Plugs, WarningOctagon } from "@phosphor-icons/react";
 import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button } from "@/components/Button";
@@ -18,6 +18,7 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
+import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
@@ -208,16 +209,25 @@ function previewValue(
   return value;
 }
 
+/** What leaving the page asks of a card with an edit that is not saved. */
+interface CardEdit {
+  save: () => Promise<boolean>;
+  discard: () => void;
+}
+
 /** One display: what it shows now, and the source it is driven from. */
 function DisplayCard({
   row,
   fans,
   fansLoading,
+  onEdit,
 }: {
   row: DisplayStatus;
   fans: FansStatus | null;
   /** The fan and sensor read has not answered yet: sensor-driven values are unknown, not absent. */
   fansLoading: boolean;
+  /** Says whether this card holds an edit that is not saved: null when it does not. */
+  onEdit: (id: string, edit: CardEdit | null) => void;
 }) {
   const [draft, setDraft] = useState<DisplayConfig>(row.config);
   const [doing, setDoing] = useState<"save" | "stop" | null>(null);
@@ -250,7 +260,9 @@ function DisplayCard({
   const savedKey = JSON.stringify(row.config);
   // A display that has never been written to is not driven yet, so its source is not saved either.
   const driven = row.shown !== null;
-  const dirty = JSON.stringify(draft) !== savedKey || !driven;
+  // An edit is what leaving would lose; a display that was never driven is "Unsaved" without one.
+  const edited = JSON.stringify(draft) !== savedKey;
+  const dirty = edited || !driven;
   const rpm = isRpm(draft.source);
   const temperature = !rpm;
   // What the pump head would show with the source in the editor, in the unit it is written in.
@@ -273,12 +285,20 @@ function DisplayCard({
     try {
       await api.putDisplay(row.info.id, draft);
       await refreshDisplays();
+      return true;
     } catch (e) {
       setError(caught(e));
+      return false;
     } finally {
       setDoing(null);
     }
   };
+
+  const id = row.info.id;
+  useEffect(() => {
+    onEdit(id, edited ? { save, discard: () => setDraft(row.config) } : null);
+  });
+  useEffect(() => () => onEdit(id, null), [id, onEdit]);
 
   const stop = async () => {
     setConfirmingStop(false);
@@ -535,6 +555,26 @@ export function DisplaysView() {
   // How many displays are there, and how many of them are there: the strip says it in one line.
   const connectedCount = displays?.filter((d) => d.info.connected).length ?? 0;
 
+  // The cards with an edit that is not saved: one guard and one prompt for the whole page.
+  const edits = useRef(new Map<string, CardEdit>());
+  const [dirty, setDirty] = useState(false);
+  const onEdit = useCallback((id: string, edit: CardEdit | null) => {
+    if (edit) edits.current.set(id, edit);
+    else edits.current.delete(id);
+    setDirty(edits.current.size > 0);
+  }, []);
+  const prompt = useUnsavedPage({
+    dirty,
+    sentinel: "canvasRgbDisplaysGuard",
+    subject: "display",
+    save: async () => {
+      let landed = true;
+      for (const edit of [...edits.current.values()]) landed = (await edit.save()) && landed;
+      return landed;
+    },
+    discard: () => edits.current.forEach((edit) => edit.discard()),
+  });
+
   return (
     <div className="rd-page rd-displays">
       <PageTitle title="Displays" context={<>{connectedCount} connected</>} />
@@ -602,9 +642,11 @@ export function DisplaysView() {
             row={row}
             fans={fans}
             fansLoading={fansLoading}
+            onEdit={onEdit}
           />
         ))}
       </LoadFrame>
+      {prompt}
     </div>
   );
 }
