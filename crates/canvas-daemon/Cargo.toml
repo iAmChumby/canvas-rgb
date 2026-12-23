@@ -29,7 +29,7 @@ axum = { version = "0.8", features = ["ws", "json", "macros"] }
 # loop in `api/serve.rs` builds the connection itself. Pinned to the version axum already
 # puts in Cargo.lock, and only the features axum already enables, so no package is added and
 # no feature is turned on that axum's build did not have.
-hyper-util = { version = "=0.1.21", default-features = false, features = ["http1", "server", "service", "tokio"] }
+hyper-util = { version = "=0.1.22", default-features = false, features = ["http1", "server", "service", "tokio"] }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -48,7 +48,7 @@ zip = { version = "9", default-features = false, features = ["deflate", "time"] 
 rustfft = "6"
 png = "0.18"
 # The client of the live previews (#831). The version axum already puts in Cargo.lock.
-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
