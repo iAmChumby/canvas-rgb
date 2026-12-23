@@ -69,6 +69,12 @@
 //! board is, or may be, in light mode 13: the mode must be confirmed direct on this connection
 //! first.
 //!
+//! **A board that leaves the mode on its own (#309)** keeps taking colour reports and shows
+//! nothing. Every [`MODE_POLL`] the adapter asks for the light mode (`0x87`, a query) and reads
+//! the answer before its next report. Only another mode than the one it set sends a report, at
+//! most [`MODE_RESENDS_PER_HOUR_MAX`] times a rolling hour. Re-sending on a timer instead was
+//! rejected: whether the firmware stores a mode report in flash is UNKNOWN.
+//!
 //! `sent_mode` is *certainty*, never a guess: it is set only after a send that returned Ok, and
 //! cleared by every resume (the board may have lost its mode in any sleep), by a disconnect, and
 //! by any mode report whose send returned an error (the report may have landed, so the next frame
@@ -96,6 +102,41 @@ const USAGE: u16 = 0x0002;
 const REPORT_LEN: usize = 65;
 /// Re-send the same colour at least this often.
 const KEEPALIVE: Duration = Duration::from_secs(1);
+
+// ---------------------------------------------------------------- mode read-back (#309)
+
+/// How often the board is asked which light mode it is in. A board that left the mode is dark
+/// for at most this long, and one query is two HID transfers, so 720 an hour is a small cost.
+pub const MODE_POLL: Duration = Duration::from_secs(5);
+/// The shortest gap between the query and the read of its answer (`royuan_check` waits 30 ms).
+/// Nothing sleeps for it: a frame that arrives sooner sends nothing.
+const MODE_REPLY_GAP: Duration = Duration::from_millis(30);
+/// The most mode resends in any rolling hour, the same as [`UPLOADS_PER_HOUR_MAX`]: 96 a day if
+/// the board never stops leaving, against flash rated near 100k erase cycles, in case the
+/// firmware stores the mode (UNKNOWN).
+pub const MODE_RESENDS_PER_HOUR_MAX: usize = 4;
+/// Unusable answers in a row before the adapter stops asking until the next connect.
+pub const MODE_READ_FAILURES_MAX: u32 = 3;
+const GET_LEDPARAM: u8 = 0x87;
+
+/// The query for the board's light mode: `00 87 00 00 00 00 00 00 78`. It stores nothing.
+pub fn light_mode_query() -> [u8; REPORT_LEN] {
+    let mut r = [0u8; REPORT_LEN];
+    r[1] = GET_LEDPARAM;
+    r[8] = complement(u32::from(GET_LEDPARAM));
+    r
+}
+
+/// The light mode in an answer to [`light_mode_query`] (`00 87 <mode> ...`, the report id
+/// first). `None` for a short answer, another command's, or the query echoed back.
+fn light_mode_of(reply: &[u8]) -> Option<u8> {
+    let query = light_mode_query();
+    (reply.len() >= 9
+        && reply[0] == 0
+        && reply[1] == GET_LEDPARAM
+        && reply[..9] != query[..9])
+        .then(|| reply[2])
+}
 
 // ---------------------------------------------------------------- live per-key (#10)
 
@@ -652,12 +693,14 @@ fn device_id() -> DeviceId {
 
 // ---------------------------------------------------------------- transport
 
-/// An open handle that can send one feature report.
+/// An open handle that can send one feature report and read one back.
 ///
 /// This is the seam the tests fake (the guard test over the daemon's adapters needs to see the
 /// reports the keyboard sends), the way the service's `PortIo` and `FanChip` are.
 pub trait Transport: Send + Sync {
     fn send_feature(&mut self, data: &[u8]) -> Result<(), String>;
+    /// Reads the feature report into `buf` (`buf[0]` is the report id) and returns its length.
+    fn get_feature(&mut self, buf: &mut [u8]) -> Result<usize, String>;
 }
 
 /// Finds and opens the vendor interface.
@@ -677,6 +720,11 @@ impl Transport for HidTransport {
     fn send_feature(&mut self, data: &[u8]) -> Result<(), String> {
         let dev = self.0.get_mut().map_err(|e| e.to_string())?;
         dev.send_feature_report(data).map_err(|e| e.to_string())
+    }
+
+    fn get_feature(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let dev = self.0.get_mut().map_err(|e| e.to_string())?;
+        dev.get_feature_report(buf).map_err(|e| e.to_string())
     }
 }
 
@@ -765,6 +813,43 @@ pub struct RoyuanAdapter {
     still_after: Duration,
     /// The live per-key path (#10).
     live: Live,
+    /// The light mode read-back (#309).
+    watch: ModeWatch,
+}
+
+/// The light mode read-back's state (#309).
+#[derive(Default)]
+struct ModeWatch {
+    /// When the query still waiting for its read went out.
+    asked: Option<Instant>,
+    /// When the next query is due; `None` until the first frame of a connection or a mode report.
+    due: Option<Instant>,
+    /// Unusable answers in a row on this connection.
+    failures: u32,
+    /// Every mode resend of the last hour. It outlives a reconnect.
+    resends: VecDeque<Instant>,
+    /// The hourly bound has been logged on this connection.
+    bound_logged: bool,
+}
+
+impl ModeWatch {
+    /// Forgets a query in flight and starts the wait again: the mode was just set, or another
+    /// report is about to overwrite the answer.
+    fn restart(&mut self) {
+        self.asked = None;
+        self.due = None;
+    }
+
+    fn failed(&mut self, why: &str) {
+        self.failures += 1;
+        if self.failures == MODE_READ_FAILURES_MAX {
+            tracing::warn!(
+                error = %why,
+                "the keyboard's light mode cannot be read; canvas-rgb stops checking it until \
+                 the keyboard connects again"
+            );
+        }
+    }
 }
 
 /// The live per-key path's state (#10).
@@ -910,6 +995,7 @@ impl RoyuanAdapter {
             now: Instant::now(),
             still_after: STILL_AFTER,
             live: Live::new(live),
+            watch: ModeWatch::default(),
         }
     }
 
@@ -1084,7 +1170,78 @@ impl RoyuanAdapter {
         self.drop_picture(self.now);
         self.picture = Picture::default();
         self.live.reset();
+        self.watch.restart();
+        self.watch.failures = 0;
+        self.watch.bound_logged = false;
         Ok(())
+    }
+
+    /// Reads the answer to a query in flight. `false` while it is too soon: nothing may be sent
+    /// then, or the answer is overwritten. A mode other than the one set arms the report that
+    /// sets it again (#309). A bad answer changes nothing.
+    fn read_mode(&mut self, now: Instant) -> bool {
+        let Some(asked) = self.watch.asked else {
+            return true;
+        };
+        if now.saturating_duration_since(asked) < MODE_REPLY_GAP {
+            return false;
+        }
+        self.watch.asked = None;
+        let (Some(dev), Some(expected)) = (self.dev.as_mut(), self.sent_mode) else {
+            return true;
+        };
+        let mut buf = [0u8; REPORT_LEN];
+        let read = dev.get_feature(&mut buf).and_then(|n| {
+            light_mode_of(&buf[..n.min(REPORT_LEN)]).ok_or_else(|| "unexpected answer".into())
+        });
+        match read {
+            Err(e) => self.watch.failed(&e),
+            Ok(mode) => {
+                self.watch.failures = 0;
+                if mode != expected {
+                    tracing::info!(mode, expected, "the keyboard left its light mode; setting it again");
+                    self.watch.resends.push_back(now);
+                    self.sent_mode = None;
+                    // Direct mode goes out next. A picture still current is shown again with
+                    // light mode 13 instead, under that report's own cap and with no upload.
+                    self.direct_pending = true;
+                    self.end_shown();
+                }
+            }
+        }
+        true
+    }
+
+    /// Sends the light mode query when one is due, after the frame's own reports.
+    fn ask_mode(&mut self, now: Instant) {
+        if self.sent_mode.is_none()
+            || self.direct_pending
+            || self.picture.upload.is_some()
+            || self.watch.failures >= MODE_READ_FAILURES_MAX
+        {
+            return;
+        }
+        let due = *self.watch.due.get_or_insert(now + MODE_POLL);
+        if now < due {
+            return;
+        }
+        self.watch.due = Some(now + MODE_POLL);
+        self.watch.resends.retain(|at| now.saturating_duration_since(*at) < ONE_HOUR);
+        if self.watch.resends.len() >= MODE_RESENDS_PER_HOUR_MAX {
+            if !self.watch.bound_logged {
+                self.watch.bound_logged = true;
+                tracing::warn!(
+                    "the keyboard keeps leaving the light mode canvas-rgb sets; it was set again \
+                     {MODE_RESENDS_PER_HOUR_MAX} times in the last hour and is left alone until \
+                     that passes"
+                );
+            }
+            return;
+        }
+        match self.send_picture_report(&light_mode_query()) {
+            Ok(()) => self.watch.asked = Some(now),
+            Err(e) => self.watch.failed(&e),
+        }
     }
 
     /// Takes the resume into account: a wake may have dropped the keyboard out of direct mode
@@ -1102,6 +1259,7 @@ impl RoyuanAdapter {
             self.drop_picture(now);
             // The board may have lost its mode in any sleep, so nothing about it is known now.
             self.sent_mode = None;
+            self.watch.restart();
             // The picture has to be shown again before its time on the board counts.
             self.picture.shown_at = None;
         }
@@ -1229,6 +1387,7 @@ impl RoyuanAdapter {
         } else {
             direct_mode_report()
         };
+        self.watch.restart();
         match self.send_picture_report(&report) {
             Ok(()) => {
                 self.sent_mode = Some(mode);
@@ -1292,6 +1451,8 @@ impl RoyuanAdapter {
         let was_showing = self.picture.showing || self.picture.upload.is_some();
         self.drop_picture(now);
         self.sync_resume(now);
+        // The colour below overwrites the answer to a query in flight.
+        self.watch.restart();
         if was_showing {
             self.direct_pending = true;
         }
@@ -1339,6 +1500,17 @@ impl RoyuanAdapter {
             return Err(AdapterError::NotConnected);
         }
         self.now = now;
+        self.sync_resume(now);
+        if !self.read_mode(now) {
+            return Ok(());
+        }
+        self.write_path_at(colors, now)?;
+        self.ask_mode(now);
+        Ok(())
+    }
+
+    /// [`write_frame_at`](Self::write_frame_at) without the mode read-back around it.
+    fn write_path_at(&mut self, colors: &[Rgb8], now: Instant) -> Result<(), AdapterError> {
         if !self.live.wanted {
             // Live off, the default: exactly the adapter #312 shipped. `colors` is the 128-lamp
             // zone, already in the picture's slot order, and nothing of #10 runs.
@@ -1707,6 +1879,7 @@ impl DeviceAdapter for RoyuanAdapter {
         self.picture = Picture::default();
         self.sent_mode = None;
         self.live.reset();
+        self.watch.restart();
         Ok(())
     }
 
@@ -1740,8 +1913,8 @@ impl DeviceAdapter for RoyuanAdapter {
         self.write_at(Rgb8::WHITE, Instant::now())
     }
 
-    /// The colour last sent (the frame's mean), never what the board shows: the keyboard cannot
-    /// be read back, and a board that ignores a frame without an error looks the same from here.
+    /// The colour last sent (the frame's mean), never what the board shows: the keys' colours
+    /// cannot be read back, and a board that ignores a frame without an error looks the same from here.
     async fn read_back(&mut self, device: &DeviceId) -> Result<Vec<Rgb8>, AdapterError> {
         self.check_id(device)?;
         Ok(vec![self.last_color])
@@ -1896,6 +2069,12 @@ mod tests {
         /// `0x0F` reports the fake refused.
         refused_sync: usize,
         screen: Screen,
+        /// The answer to the light mode query, `None` for a board that answers with its mode.
+        mode_reply: Option<Result<Vec<u8>, String>>,
+        /// Light mode queries, kept apart from `sent`: they change nothing on the board.
+        asked: usize,
+        /// The query was the last report sent, so a read answers it.
+        answering: bool,
     }
 
     struct FakeOpener(Arc<Mutex<Shared>>);
@@ -1907,6 +2086,11 @@ mod tests {
             if s.fail_next_send {
                 s.fail_next_send = false;
                 return Err("unplugged".into());
+            }
+            s.answering = data == light_mode_query();
+            if s.answering {
+                s.asked += 1;
+                return Ok(());
             }
             if s.refuse_sync && data.get(1) == Some(&SYNC_COLOR) {
                 s.refused_sync += 1;
@@ -1933,6 +2117,22 @@ mod tests {
             }
             s.sent.push(data.to_vec());
             Ok(())
+        }
+
+        fn get_feature(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+            let s = self.0.lock().unwrap();
+            assert!(s.answering, "a read with another report sent after the query");
+            let reply = match &s.mode_reply {
+                Some(reply) => reply.clone()?,
+                // `87 15 04 04 07`, as read on the device (2026-11-13), after the report id.
+                None => {
+                    let mut r = vec![0; REPORT_LEN];
+                    r[1..6].copy_from_slice(&[0x87, s.picture.mode.unwrap_or(0), 4, 4, 7]);
+                    r
+                }
+            };
+            buf[..reply.len()].copy_from_slice(&reply);
+            Ok(reply.len())
         }
     }
 
@@ -2086,6 +2286,193 @@ mod tests {
     /// every channel, with no wrap-around, so it pins [`STILL_TOLERANCE`] on its own.
     fn grey_frame(level: u8) -> Vec<Rgb8> {
         vec![Rgb8::new(level, level, level); PER_KEY_SLOTS]
+    }
+
+    /// #309: the keyboard leaves direct mode while its handle stays open (an Fn lighting key,
+    /// say). Colour reports keep succeeding and the keys stay dark until the mode is set again.
+    #[tokio::test]
+    async fn a_keyboard_that_leaves_direct_mode_is_put_back_309() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.connect().await.unwrap();
+        let t0 = Instant::now();
+        let red = [Rgb8::new(255, 0, 0)];
+        hold(&mut a, &red, 0, 1_000, t0);
+        s.lock().unwrap().picture.mode = Some(1);
+        hold(&mut a, &[Rgb8::new(0, 255, 0)], 1_000, 1_500, t0);
+        hold(&mut a, &red, 1_500, 1_900, t0);
+        for ms in (1_900..12_000).step_by(100) {
+            // A moving frame, so no stored picture takes the board.
+            let c = Rgb8::new((ms / 100) as u8, 0, 0);
+            a.write_frame_at(&[c], at(t0, ms)).unwrap();
+        }
+        let g = s.lock().unwrap();
+        assert_eq!(g.picture.mode, Some(MODE_DIRECT), "the keys are still dark");
+        assert_eq!(direct_count(&g), 2, "put back with one report");
+    }
+
+    /// Streams a moving frame every 100 ms in `from..to`, so no still takes the board.
+    fn stream(a: &mut RoyuanAdapter, from: u64, to: u64, t0: Instant) {
+        for ms in (from..to).step_by(100) {
+            a.write_frame_at(&[Rgb8::new((ms / 100) as u8, 0, 0)], at(t0, ms)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_light_mode_query_bytes() {
+        assert_eq!(light_mode_query()[..10], [0, 0x87, 0, 0, 0, 0, 0, 0, 0x78, 0]);
+    }
+
+    #[tokio::test]
+    async fn a_mode_that_holds_is_asked_about_and_never_resent_309() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.connect().await.unwrap();
+        stream(&mut a, 0, 60_100, Instant::now());
+        let g = s.lock().unwrap();
+        assert_eq!(direct_count(&g), 1);
+        assert_eq!(g.asked, 12, "one query every MODE_POLL");
+        assert_eq!(color_count(&g), 601, "the query cost no frame");
+    }
+
+    #[tokio::test]
+    async fn a_board_that_keeps_leaving_is_resent_a_few_times_an_hour_309() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.connect().await.unwrap();
+        let t0 = Instant::now();
+        let leave = |a: &mut RoyuanAdapter, from: u64, to: u64| {
+            for ms in (from..to).step_by(1_000) {
+                s.lock().unwrap().picture.mode = Some(1);
+                stream(a, ms, ms + 1_000, t0);
+            }
+        };
+        leave(&mut a, 0, 3_000_000);
+        assert_eq!(direct_count(&s.lock().unwrap()), 1 + MODE_RESENDS_PER_HOUR_MAX);
+        let asked = s.lock().unwrap().asked;
+        assert_eq!(asked, MODE_RESENDS_PER_HOUR_MAX, "past the bound nothing is asked");
+        // A reconnect does not buy more.
+        a.disconnect().await.unwrap();
+        a.connect().await.unwrap();
+        leave(&mut a, 3_000_000, 3_060_000);
+        assert_eq!(direct_count(&s.lock().unwrap()), 2 + MODE_RESENDS_PER_HOUR_MAX);
+        // The first resends leave the rolling hour.
+        leave(&mut a, 3_700_000, 3_760_000);
+        assert!(direct_count(&s.lock().unwrap()) > 2 + MODE_RESENDS_PER_HOUR_MAX);
+    }
+
+    #[tokio::test]
+    async fn an_unusable_answer_changes_nothing_and_ends_the_asking_309() {
+        let _serial = serial();
+        let echo = light_mode_query().to_vec();
+        let mut other = vec![0; REPORT_LEN];
+        other[1] = 0x8F;
+        for reply in [Err("timed out".into()), Ok(vec![0, 0x87]), Ok(echo), Ok(other)] {
+            let (mut a, s) = rig(true);
+            a.connect().await.unwrap();
+            s.lock().unwrap().mode_reply = Some(reply.clone());
+            let t0 = Instant::now();
+            stream(&mut a, 0, 60_000, t0);
+            assert!(a.is_connected(), "{reply:?}");
+            {
+                let g = s.lock().unwrap();
+                assert_eq!(g.asked, MODE_READ_FAILURES_MAX as usize, "{reply:?}");
+                assert_eq!(direct_count(&g), 1, "{reply:?}");
+                assert_eq!(color_count(&g), 600, "{reply:?}: every frame still went out");
+            }
+            // A new connection asks again.
+            a.disconnect().await.unwrap();
+            a.connect().await.unwrap();
+            s.lock().unwrap().mode_reply = None;
+            stream(&mut a, 60_000, 66_000, t0);
+            assert_eq!(s.lock().unwrap().asked, MODE_READ_FAILURES_MAX as usize + 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_too_soon_after_the_query_sends_nothing_309() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.connect().await.unwrap();
+        let t0 = Instant::now();
+        stream(&mut a, 0, 5_100, t0);
+        let sent = s.lock().unwrap().sent.len();
+        assert_eq!(s.lock().unwrap().asked, 1);
+        a.write_frame_at(&[Rgb8::BLACK], at(t0, 5_010)).unwrap();
+        assert_eq!(s.lock().unwrap().sent.len(), sent);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_asked_while_a_picture_uploads_309() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.connect().await.unwrap();
+        let t0 = Instant::now();
+        // The still window is 2 s, so the upload starts at 4.8 s and is still settling at 5 s.
+        stream(&mut a, 0, 2_800, t0);
+        hold(&mut a, &distinct_frame(), 2_800, 7_400, t0);
+        {
+            let g = s.lock().unwrap();
+            assert_eq!(userpic_count(&g), PER_KEY_PAGES);
+            assert_eq!(mode_count(&g), 0, "still settling");
+            assert_eq!(g.asked, 0);
+        }
+        hold(&mut a, &distinct_frame(), 7_400, 20_000, t0);
+        let g = s.lock().unwrap();
+        assert_eq!(mode_count(&g), 1);
+        assert_eq!(g.asked, 2, "asked again once the picture is on show");
+    }
+
+    #[tokio::test]
+    async fn a_shown_picture_that_the_board_left_comes_back_without_a_write_309() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.connect().await.unwrap();
+        let t0 = Instant::now();
+        hold(&mut a, &distinct_frame(), 0, 8_000, t0);
+        assert_eq!(s.lock().unwrap().picture.mode, Some(MODE_USER_PICTURE));
+        s.lock().unwrap().picture.mode = Some(1);
+        hold(&mut a, &distinct_frame(), 8_000, 20_000, t0);
+        let g = s.lock().unwrap();
+        assert_eq!(g.picture.mode, Some(MODE_USER_PICTURE));
+        assert_eq!(mode_count(&g), 2);
+        assert_eq!(userpic_count(&g), PER_KEY_PAGES, "no second flash write");
+    }
+
+    #[tokio::test]
+    async fn the_watch_starts_over_after_a_resume_and_a_reconnect_309() {
+        let _serial = serial();
+        let (mut a, s) = rig(true);
+        a.connect().await.unwrap();
+        let t0 = Instant::now();
+        stream(&mut a, 0, 5_100, t0);
+        // The query is in flight when the machine sleeps: it is not read.
+        s.lock().unwrap().picture.mode = Some(1);
+        crate::note_resume();
+        stream(&mut a, 5_100, 10_100, t0);
+        assert_eq!(direct_count(&s.lock().unwrap()), 2);
+        assert_eq!(s.lock().unwrap().asked, 1);
+        stream(&mut a, 10_100, 10_300, t0);
+        assert_eq!(s.lock().unwrap().asked, 2);
+        a.disconnect().await.unwrap();
+        a.connect().await.unwrap();
+        stream(&mut a, 10_300, 15_300, t0);
+        assert_eq!(s.lock().unwrap().asked, 2, "a whole interval after the connect");
+        s.lock().unwrap().picture.mode = Some(1);
+        stream(&mut a, 15_300, 16_000, t0);
+        assert_eq!(s.lock().unwrap().picture.mode, Some(MODE_DIRECT));
+    }
+
+    #[tokio::test]
+    async fn the_live_path_is_put_back_too_309() {
+        let _serial = serial();
+        let (mut a, s) = rig_live(true);
+        a.connect().await.unwrap();
+        let t0 = Instant::now();
+        stream(&mut a, 0, 1_000, t0);
+        s.lock().unwrap().picture.mode = Some(1);
+        stream(&mut a, 1_000, 6_000, t0);
+        assert_eq!(s.lock().unwrap().picture.mode, Some(MODE_DIRECT));
     }
 
     #[test]
