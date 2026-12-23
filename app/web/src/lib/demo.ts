@@ -2627,7 +2627,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       const next = body as Stack;
       // `?state=stack-save-error`: the write fails as a locked file does (D95.5.8).
       if (scenario().has("stack-save-error")) {
-        fail(500, "internal", "could not write stacks.json: the file is locked");
+        fail(500, "internal", "Couldn't save the stack. The file could not be written. Close any program that has canvas-rgb's files open, then try again. If it keeps failing, restart canvas-rgb.");
       }
       const name = next.id.startsWith("stack:") ? next.id.slice("stack:".length) : next.id;
       if (next.id !== `stack:${name}`) fail(422, "validation", "a stack's id is stack: and its name");

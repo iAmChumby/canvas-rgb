@@ -92,7 +92,7 @@ fn pattern_failure(error: PatternsError) -> WriteFailure {
         PatternsError::Stale(Some(current)) => WriteFailure::changed("pattern", &*current),
         PatternsError::Stale(None) => WriteFailure::removed("pattern"),
         PatternsError::Io(message) => {
-            ApiFailure::internal(format!("could not save the pattern: {message}")).into()
+            ApiFailure::internal(crate::api::unwritten("save the pattern")).logged(message).into()
         }
     }
 }
@@ -194,7 +194,7 @@ pub async fn finish_pattern_delete(
             if e.kind() == std::io::ErrorKind::NotFound {
                 return ApiFailure::not_found(format!("no pattern with the id or name {missing_id}"));
             }
-            ApiFailure::internal(format!("the pattern was left as it was: {e}"))
+            ApiFailure::internal(crate::api::unwritten("delete the pattern")).logged(e)
         },
     )
     .await?;

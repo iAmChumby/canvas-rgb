@@ -267,6 +267,24 @@ impl ApiFailure {
     }
 }
 
+impl ApiFailure {
+    /// Writes the raw error (an OS code, a path) to the log. It never goes into the message: the
+    /// message is a sentence for the person (#801).
+    pub(crate) fn logged(self, error: impl std::fmt::Display) -> Self {
+        tracing::warn!(error = %error, "{}", self.message);
+        self
+    }
+}
+
+/// The next step after a file canvas-rgb could not write.
+pub(crate) const WRITE_NEXT_STEP: &str = "Close any program that has canvas-rgb's files open, then \
+     try again. If it keeps failing, restart canvas-rgb.";
+
+/// The sentence a failed save answers with. `what` finishes "Couldn't ...".
+pub(crate) fn unwritten(what: &str) -> String {
+    format!("Couldn't {what}. The file could not be written. {WRITE_NEXT_STEP}")
+}
+
 impl axum::response::IntoResponse for ApiFailure {
     fn into_response(self) -> axum::response::Response {
         let body = canvas_proto::api::ApiError {

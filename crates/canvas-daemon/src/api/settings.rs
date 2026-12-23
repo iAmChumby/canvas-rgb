@@ -66,7 +66,7 @@ pub async fn put_settings(
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the settings")).logged(e))
         },
     )
     .await;
@@ -114,7 +114,7 @@ pub async fn dismiss_zone_panel(State(app): State<Arc<App>>) -> ApiResult<Json<s
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("dismiss that panel")).logged(e))
         },
     )
     .await?;
@@ -171,7 +171,7 @@ pub async fn dismiss_fault(
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("dismiss that note")).logged(e))
         },
     )
     .await?;
@@ -197,7 +197,7 @@ pub async fn show_fault_again(
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("show that note again")).logged(e))
         },
     )
     .await?;
@@ -217,7 +217,7 @@ pub async fn complete_onboarding(State(app): State<Arc<App>>) -> ApiResult<Json<
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save that the setup is done")).logged(e))
         },
     )
     .await?;
@@ -422,15 +422,28 @@ pub async fn config_import(
                 // caller's to fix, not an internal failure. A file the import writes that could
                 // not be snapshotted is the same blocked-store state, so it is a conflict too.
                 crate::storage::ImportError::Blocked(_) => ApiFailure::conflict(e.to_string()),
-                crate::storage::ImportError::Snapshot(_) => ApiFailure::conflict(e.to_string()),
+                crate::storage::ImportError::Snapshot(file) => ApiFailure::conflict(format!(
+                    "Nothing was imported: the snapshot taken first could not copy {file}. {}",
+                    crate::api::WRITE_NEXT_STEP
+                ))
+                .logged(&e),
                 crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
-                _ => ApiFailure::internal(format!("could not import the config: {e}")),
+                crate::storage::ImportError::Io(_) => ApiFailure::internal(format!(
+                    "The import did not finish: a file could not be written. {} Then import the \
+                     file again.",
+                    crate::api::WRITE_NEXT_STEP
+                ))
+                .logged(&e),
+                _ => ApiFailure::internal(e.to_string()),
             })?;
             Ok(())
         })
         .await
     };
-    written.map_err(|e| ApiFailure::internal(format!("the config import did not finish: {e}")))??;
+    written.map_err(|e| {
+        ApiFailure::internal("The import stopped part way. Restart canvas-rgb, then import the file again.")
+            .logged(e)
+    })??;
 
     // A draft on the lights holds the layout's effect from before the import as its prior,
     // and the import brings a layout of its own. The draft ends here, before the store is
@@ -466,7 +479,13 @@ pub async fn config_import(
         let reload_from = home.clone();
         let loaded = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from))
             .await
-            .map_err(|e| ApiFailure::internal(format!("the imported config could not be read back: {e}")))?;
+            .map_err(|e| {
+                ApiFailure::internal(
+                    "The files were imported, but canvas-rgb could not read them back. Restart \
+                     canvas-rgb to use them.",
+                )
+                .logged(e)
+            })?;
         crate::store_io::store_edit(&app, |guard| *guard = loaded).await;
         // The stacks are read again from the file the import wrote, so the library shows them at
         // once and the next frame resolves them against the new layout.

@@ -216,7 +216,7 @@ describe("PresetStrip", () => {
   it("names the reason when the daemon could not save, not just that it refused", async () => {
     const h = handlers();
     h.onSave = vi.fn<(name: string) => Promise<void>>(async () => {
-      throw new ApiFailure(500, "internal", "could not save the effects: the disk is full");
+      throw new ApiFailure(500, "internal", "Couldn't save the preset. The file could not be written. Close any program that has canvas-rgb's files open, then try again. If it keeps failing, restart canvas-rgb.");
     });
     mount({}, h);
     fireEvent.click(screen.getByRole("button", { name: "Save current values as a preset" }));
@@ -225,7 +225,7 @@ describe("PresetStrip", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() =>
       expect(screen.getByRole("alert").textContent).toBe(
-        "Not saved: The disk is full",
+        "Not saved: The file could not be written. Close any program that has canvas-rgb's files open, then try again. If it keeps failing, restart canvas-rgb.",
       ),
     );
   });

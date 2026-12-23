@@ -157,7 +157,13 @@ pub async fn write_bundle_with(
     })
     .await
     .map_err(|e| ApiFailure::internal(format!("the diagnostics bundle task ended: {e}")))?
-    .map_err(|e| ApiFailure::internal(format!("the diagnostics bundle could not be written: {e}")))?;
+    .map_err(|e| {
+        ApiFailure::internal(
+            "Couldn't write the diagnostics file. Check that the disk has free space, then save \
+             diagnostics again.",
+        )
+        .logged(e)
+    })?;
     Ok(Json(result))
 }
 /// `GET /api/v1/diag/readback`.

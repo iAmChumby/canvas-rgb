@@ -2004,7 +2004,12 @@ fn prepared_scenes(
 fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
     for name in IMPORT_FILES {
         match paths::read_checked(&home.join(name)) {
-            Err(e) => return Err(ImportError::Blocked(format!("{name} could not be read ({e})"))),
+            Err(e) => {
+                tracing::warn!(file = name, error = %e, "a file the import would replace could not be read");
+                return Err(ImportError::Blocked(format!(
+                    "{name} could not be read. Close any program that has it open, then import again"
+                )));
+            }
             // A file that is there but does not parse is one the load could not move aside
             // (`Loaded::Unreadable`): the store holds it as blocked, so the import must not write
             // over it either.
@@ -2087,13 +2092,22 @@ pub fn import_bundle_with_saved(
     validate_bundle_rated(bundle, devices, rated_cpu_max_c, rated_gpu_max_c)?;
     // The snapshot is required: without a complete copy of what is there now, an import that goes
     // wrong could not be recovered, so it refuses before writing anything (G10, #632).
-    snapshot_for_import(home).map_err(|e| ImportError::Snapshot(e.to_string()))?;
+    snapshot_for_import(home).map_err(|e| {
+        tracing::warn!(error = %e, "the pre-import snapshot could not be written");
+        // The answer names the file, and leaves its path and the OS error to the log (#801).
+        let text = e.to_string();
+        let file = IMPORT_FILES.iter().find(|name| text.contains(*name));
+        ImportError::Snapshot(file.map_or("your current files", |name| *name).to_string())
+    })?;
 
     // A bundle carries the settings and nothing else of `config.toml`, so everything else stays this
     // machine's: the audio source, whose endpoint ids are its own (#166), the white balance of its
     // LEDs (#50), its ports, and what its owner already finished or dismissed (#864).
     let current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
-        .map_err(|e| ImportError::Blocked(format!("config.toml could not be read ({e})")))?
+        .map_err(|e| {
+            tracing::warn!(error = %e, "config.toml could not be read for the import");
+            ImportError::Blocked("config.toml could not be read. Close any program that has it open, then import again".into())
+        })?
         .unwrap_or_default();
 
     // The import is a save over the settings that are already there, so their `rev` goes up by one
@@ -2145,7 +2159,12 @@ pub fn import_bundle_with_saved(
     // The fan profiles are saved over the ones the daemon already had, so each one's `rev` goes up
     // (#473): a Fans page that read the old profile is refused on its next save.
     let previous_fans = load_fans_last(home)
-        .map_err(|e| ImportError::Blocked(format!("{FANS_LAST_FILE} could not be read ({e})")))?;
+        .map_err(|e| {
+            tracing::warn!(error = %e, "{FANS_LAST_FILE} could not be read for the import");
+            ImportError::Blocked(format!(
+                "{FANS_LAST_FILE} could not be read. Close any program that has it open, then import again"
+            ))
+        })?;
     // A bundle with no fan settings in it leaves the daemon's copy as it is (#862).
     let fans = match previous_fans {
         Some(previous) if !carries_fan_settings(&bundle.fans) => previous,

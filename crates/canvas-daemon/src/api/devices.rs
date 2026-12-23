@@ -163,7 +163,7 @@ async fn resize_the_zone(
         };
         // A `zones.json` that exists but could not be read at start is left alone (#626): the
         // resize holds in memory, and the route says the size could not be saved.
-        writable.map_err(|e| ApiFailure::internal(format!("could not save the zone sizes: {e}")))?;
+        writable.map_err(|e| ApiFailure::internal(crate::api::unwritten("save the zone size")).logged(e))?;
         let snapshot = tokio::task::spawn_blocking(move || {
             let file = home.join(canvas_proto::config::ZONES_FILE);
             let snapshot = canvas_proto::config::ZonesFile {
@@ -174,7 +174,7 @@ async fn resize_the_zone(
         })
         .await
         .map_err(|e| ApiFailure::internal(format!("the zone size write did not finish: {e}")))?
-        .map_err(|e| ApiFailure::internal(format!("could not save the zone sizes: {e}")))?;
+        .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the zone size")).logged(e))?;
         // The store's copy is what a chain commit and an export write back: keep it in step.
         crate::store_io::store_edit(app, |store| store.zones.sizes = snapshot.sizes).await;
     }
@@ -355,7 +355,7 @@ async fn set_white_balance(
         },
         |before, store, e, _| {
             store.config.white_balance = before;
-            ApiFailure::internal(format!("could not save the config: {e}"))
+            ApiFailure::internal(crate::api::unwritten("save the white balance")).logged(e)
         },
     )
     .await?;

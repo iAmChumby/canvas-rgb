@@ -343,7 +343,7 @@ pub async fn patch_defaults(
         |store| {
             store
                 .save_effects()
-                .map_err(|e| ApiFailure::internal(format!("could not save the effects: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the effect's starting values")).logged(e))
         },
     )
     .await?;
@@ -373,7 +373,7 @@ pub async fn put_favorite(
         |store| {
             store
                 .save_effects()
-                .map_err(|e| ApiFailure::internal(format!("could not save the effects: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the favorite")).logged(e))
         },
     )
     .await?;
@@ -409,7 +409,7 @@ pub async fn put_effect(
         |store| {
             store
                 .save_effects()
-                .map_err(|e| ApiFailure::internal(format!("could not save the effects: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the effect's settings")).logged(e))
         },
     )
     .await?;
@@ -607,7 +607,7 @@ pub async fn create_preset(
         |store| store.save_effects(),
         |(before, key), store, e, _| {
             restore_presets(store, &key, before);
-            ApiFailure::internal(format!("could not save the effects: {e}"))
+            ApiFailure::internal(crate::api::unwritten("save the preset")).logged(e)
         },
     )
     .await?;
@@ -661,7 +661,7 @@ pub async fn replace_preset(
         |store| store.save_effects(),
         |(before, key), store, e, _| {
             restore_presets(store, &key, before);
-            ApiFailure::internal(format!("could not save the effects: {e}"))
+            ApiFailure::internal(crate::api::unwritten("save the preset")).logged(e)
         },
     )
     .await?;
@@ -692,7 +692,7 @@ pub async fn delete_preset(
         |store| store.save_effects(),
         |(before, key), store, e, _| {
             restore_presets(store, &key, before);
-            ApiFailure::internal(format!("could not save the effects: {e}"))
+            ApiFailure::internal(crate::api::unwritten("delete the preset")).logged(e)
         },
     )
     .await?;
@@ -891,9 +891,10 @@ fn import_write_failure(path: &std::path::Path, e: std::io::Error) -> ApiFailure
             "the effect's path cannot be written: the name is {name_length} UTF-16 units and the \
              full path is {length}; the file system allows 255 per name and Windows takes under \
              260 per path without long-path support. Give the file a shorter name or move the \
-             effects folder (the system said: {e})"
-        )),
-        _ => ApiFailure::internal(format!("could not write the effect file: {e}")),
+             effects folder."
+        ))
+        .logged(e),
+        _ => ApiFailure::internal(crate::api::unwritten("write the effect file")).logged(e),
     }
 }
 
@@ -1155,7 +1156,7 @@ pub async fn delete_effect(
     tokio::task::spawn_blocking(move || std::fs::remove_file(&removed_path))
         .await
         .map_err(|e| ApiFailure::internal(format!("the effect file removal did not finish: {e}")))?
-        .map_err(|e| ApiFailure::internal(format!("could not remove the effect file: {e}")))?;
+        .map_err(|e| ApiFailure::internal(crate::api::unwritten("remove the effect file")).logged(e))?;
 
     // The folder is rescanned, so the effect leaves the library at once.
     {
@@ -1193,8 +1194,11 @@ pub async fn delete_effect(
         |before, store, e, _| {
             store.effects = before;
             ApiFailure::internal(format!(
-                "the effect file is gone but its saved values and presets could not be removed: {e}"
+                "The effect file is gone, but its saved values and presets could not be removed. \
+                 {} Then import the effect and delete it again.",
+                crate::api::WRITE_NEXT_STEP
             ))
+            .logged(e)
         },
     )
     .await?;
@@ -1242,7 +1246,7 @@ mod tests {
 
     /// The three codes Windows uses for a path it cannot create are a validation error only
     /// when the name or the full path is in fact long; on a short legal name they stay the
-    /// daemon's own error, with the OS text.
+    /// daemon's own error.
     #[test]
     fn a_path_windows_refuses_is_a_validation_failure_only_when_it_is_long() {
         let short = std::path::Path::new("effects").join("short.html");
@@ -1254,8 +1258,9 @@ mod tests {
                 "os error {code} on a short name"
             );
             assert!(
-                failure.message.contains("could not write the effect file"),
-                "os error {code} keeps the OS text: {}",
+                failure.message.starts_with("Couldn't write the effect file.")
+                    && !failure.message.contains("os error"),
+                "os error {code} answers without the OS text: {}",
                 failure.message
             );
         }

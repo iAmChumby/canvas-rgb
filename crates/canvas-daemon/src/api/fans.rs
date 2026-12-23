@@ -412,7 +412,7 @@ pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> 
     let held = base_fans_config(app).await?;
     write_fans_copy(&home, &held, fans_last_blocked)
         .await
-        .map_err(|e| ApiFailure::internal(format!("the fans in use could not be backed up: {e}")))?;
+        .map_err(|e| ApiFailure::internal(crate::api::unwritten("back up the fan settings in use")).logged(e))?;
     *guard = Some(held);
     Ok(())
 }
