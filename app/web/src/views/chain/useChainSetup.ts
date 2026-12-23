@@ -78,6 +78,8 @@ export interface ChainPartRow {
 
 export interface ChainSetup {
   step: ChainStep;
+  /** True once the owner has given an answer in this flow. */
+  answered: boolean;
   /** What the starting screen is for. */
   intent: ChainIntent;
   /** The LEDs on the header, as the slider has them. Never a resize: the slider only lights. */
@@ -237,6 +239,9 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   const [error, setError] = useState<Failure | null>(null);
   const [doneKind, setDoneKind] = useState<"saved" | "empty">("saved");
   const [intent, setIntent] = useState<ChainIntent>("setup");
+  /** True once the owner has given an answer: leaving would lose it (#473). */
+  const [answered, setAnswered] = useState(false);
+  const answeredNow = useRef(false);
 
   /** The one copy the timers read. */
   const live = useRef<Live>({
@@ -355,6 +360,11 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   const apply = useCallback(
     (next: Partial<Live>, opts?: { send?: boolean }) => {
       const merged = { ...live.current, ...next };
+      // A value the owner set is an answer; a step alone is not (`next` marks its own).
+      if ("length" in next || "copies" in next || "rows" in next || "mirrorName" in next) {
+        answeredNow.current = true;
+        setAnswered(true);
+      }
       live.current = merged;
       if ("step" in next) setStep(merged.step);
       if ("length" in next) setLengthState(merged.length);
@@ -609,6 +619,9 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
 
   const next = useCallback(() => {
     const at = live.current;
+    // Next accepts what the screen says, so it is an answer even when nothing was touched.
+    answeredNow.current = true;
+    setAnswered(true);
     if (at.step === "lit") apply({ step: "length" });
     else if (at.step === "length") {
       if (at.copies >= 2) apply({ step: "check" });
@@ -711,8 +724,13 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   // The session, its heartbeat, and the two ways a page going away ends it.
   useEffect(() => {
     const onHide = () => endSession(true);
+    // With an answer to lose the browser asks before it goes (`useLeaveGuard`), and the owner may
+    // stay: the session then lives on, and `pagehide` ends it when the page really goes.
+    const onUnload = () => {
+      if (!answeredNow.current) endSession(true);
+    };
     window.addEventListener("pagehide", onHide);
-    window.addEventListener("beforeunload", onHide);
+    window.addEventListener("beforeunload", onUnload);
     const beat = setInterval(() => {
       if (session.current === null || finished.current) return;
       // The heartbeat is an ordinary ask: it takes the throttle's window like a drag, and the
@@ -739,7 +757,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     return () => {
       clearInterval(beat);
       window.removeEventListener("pagehide", onHide);
-      window.removeEventListener("beforeunload", onHide);
+      window.removeEventListener("beforeunload", onUnload);
       endSession(false);
       // Nothing is sent for a tree that is gone, even when the start answer has not landed yet.
       finished.current = true;
@@ -766,6 +784,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
 
   return {
     step,
+    answered,
     intent,
     length,
     setLength,
