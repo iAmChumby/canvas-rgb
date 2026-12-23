@@ -585,9 +585,15 @@
     gap: var(--s1);
   }
 
+  /* The fader's cell takes 8 px from the two gaps beside it, so the slider keeps its travel
+     beside the word and the effect's name keeps its room. */
   .controls {
-    grid-template-columns: minmax(0, 1fr) 124px auto;
-    column-gap: var(--s3);
+    grid-template-columns: minmax(0, 1fr) 118px auto;
+    column-gap: var(--s2);
+  }
+
+  .fader {
+    gap: var(--s1);
   }
 }
 
