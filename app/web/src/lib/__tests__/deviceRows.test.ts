@@ -179,12 +179,45 @@ describe("the row of each device type", () => {
 
   it("a device not answering says to check it, and keeps its last count", () => {
     const rows = rowsOf({ devices: [stick("c", "0x75", { connected: false }), stick("a", "0x71"), stick("b", "0x73")] });
-    expect(rows[0]).toMatchObject({ sub: "Check it is plugged in", name: "ENE DRAM 0x75", count: "8 LEDs", status: "not_answering" });
+    expect(rows[0]).toMatchObject({
+      sub: "Memory · 0x75. Check it is plugged in",
+      name: "ENE DRAM 0x75",
+      count: "8 LEDs",
+      status: "not_answering",
+    });
+  });
+
+  it("an absent device with a title of its own needs only the advice", () => {
+    const [row] = rowsOf({ devices: [stick("c", "0x75", { connected: false })] });
+    expect(row).toMatchObject({ sub: "Check it is plugged in", name: "ENE DRAM" });
   });
 
   it("two absent twins keep their addresses", () => {
     const rows = rowsOf({ devices: [stick("a", "0x71", { connected: false }), stick("b", "0x73", { connected: false })] });
-    expect(rows.map((r) => r.sub)).toEqual(["Check it is plugged in · 0x71", "Check it is plugged in · 0x73"]);
+    expect(rows.map((r) => r.sub)).toEqual([
+      "Memory · 0x71. Check it is plugged in",
+      "Memory · 0x73. Check it is plugged in",
+    ]);
+  });
+
+  it("two absent devices of one name and different kinds never read alike", () => {
+    const rows = rowsOf({
+      devices: [
+        device("a", { name: "Twin", connected: false }),
+        device("b", { name: "Twin", kind: "mouse", vendor: "Other", connected: false }),
+      ],
+    });
+    expect(rows.map((r) => [r.sub, r.name])).toEqual([
+      ["Graphics card · Acme. Check it is plugged in", "Twin, Graphics card · Acme"],
+      ["Mouse · Other. Check it is plugged in", "Twin, Mouse · Other"],
+    ]);
+  });
+
+  it("a hub whose zone has no name is numbered, never untitled", () => {
+    const rows = rowsOf({ devices: [hub("a", "Front fan"), hub("b", "")] });
+    expect(rows.map((r) => r.title)).toEqual(["Front fan", "Lian Li UNI FAN 2"]);
+    const [, first] = rowsOf({ devices: [device("g", { zones: [zone(0, "", 2), zone(1, "Side", 8)] })] });
+    expect(first?.title).toBe("g 1");
   });
 });
 

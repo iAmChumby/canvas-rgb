@@ -54,7 +54,18 @@ function colourAt(index: number): string {
 }
 
 /** One part of a set-up header: its colour, its name, what it is, and which way it runs. */
-function PartRow({ view, index }: { view: LightView; index: number }) {
+function PartRow({
+  view,
+  index,
+  status,
+  onFailed,
+}: {
+  view: LightView;
+  index: number;
+  /** The part's own status, when it has one. */
+  status?: ReactNode;
+  onFailed?: (lightId: string, failed: boolean) => void;
+}) {
   const light = view.light;
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(view.label);
@@ -65,12 +76,14 @@ function PartRow({ view, index }: { view: LightView; index: number }) {
   const patch = async (body: LightPatch): Promise<boolean> => {
     setBusy(true);
     setError(null);
+    onFailed?.(light.id, false);
     try {
       await api.lights.patch(light.id, body);
       await Promise.all([refreshLights(), refreshChains()]);
       return true;
     } catch (e) {
       setError(caught(e));
+      onFailed?.(light.id, true);
       return false;
     } finally {
       setBusy(false);
@@ -125,6 +138,7 @@ function PartRow({ view, index }: { view: LightView; index: number }) {
           {view.led_count} {view.led_count === 1 ? "LED" : "LEDs"}
           {shown > 1 ? ` · shown ${shown} times` : ""}
         </span>
+        {status}
       </span>
       <span className={s.partKind}>
         {kind ? (
@@ -163,7 +177,20 @@ function PartRow({ view, index }: { view: LightView; index: number }) {
  * One resizable ARGB header's row. `status` is the one status the row shows (`lib/deviceRows.ts`);
  * the key is the only thing that opens a setup session.
  */
-export function ChainRow({ chain, lead, status }: { chain: ChainView; lead?: ReactNode; status?: ReactNode }) {
+export function ChainRow({
+  chain,
+  lead,
+  status,
+  partStatus,
+  onFailed,
+}: {
+  chain: ChainView;
+  lead?: ReactNode;
+  status?: ReactNode;
+  partStatus?: (lightId: string) => ReactNode;
+  /** Whether the last edit to a part's light failed. */
+  onFailed?: (lightId: string, failed: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   /** One callback for the overlay's life: Escape's listener depends on it and must not re-subscribe. */
   const close = useCallback(() => setOpen(false), []);
@@ -206,7 +233,13 @@ export function ChainRow({ chain, lead, status }: { chain: ChainView; lead?: Rea
       {state === "set_up" && count > 0 && (
         <ul className={s.parts} aria-label={`Devices on ${chain.zone_name}`}>
           {chain.parts.map((view, i) => (
-            <PartRow key={view.light.id} view={view} index={i} />
+            <PartRow
+              key={view.light.id}
+              view={view}
+              index={i}
+              status={partStatus?.(view.light.id)}
+              onFailed={onFailed}
+            />
           ))}
         </ul>
       )}

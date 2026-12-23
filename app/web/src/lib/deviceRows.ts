@@ -223,13 +223,16 @@ function zoneRow(device: DeviceInfo, zone: ZoneInfo, own: boolean, input: RowsIn
     const twins = input.devices.filter((d) => d.name === device.name);
     const byZone =
       twins.length > 1 &&
+      zone.name.trim() !== "" &&
       twins.filter((d) => d.zones.length === 1 && d.zones[0]?.name === zone.name).length === 1 &&
       twins.some((d) => d.zones[0]?.name !== zone.name);
-    title = named ?? (byZone ? zone.name : device.name);
+    // A twin whose zone has no name is told apart by its place among them.
+    const numbered = twins.length > 1 && zone.name.trim() === "" ? `${device.name} ${twins.indexOf(device) + 1}` : null;
+    title = named ?? (byZone ? zone.name : (numbered ?? device.name));
     sub = byZone ? device.name : maker;
     if (devices) sub = `${sub} · ${devices}`;
   } else {
-    title = named ?? zone.name;
+    title = named ?? (zone.name.trim() || `${device.name} ${zone.index + 1}`);
     sub = header ? (devices ? `ARGB header · ${devices}` : "ARGB header") : device.name;
   }
 
@@ -282,31 +285,29 @@ function groupOf(device: DeviceInfo, input: RowsInput): DeviceGroup {
 }
 
 /**
- * Adds the address where rows cannot be told apart, then puts the advice in place of the second
- * line of a device that is not answering.
+ * Adds the address where rows cannot be told apart, and the advice to the second line of a device
+ * that is not answering. An absent device that shares its title keeps what identifies it in front
+ * of the advice.
  */
 function finish(groups: DeviceGroup[]): DeviceGroup[] {
   const heads = groups.map((g) => g.rows[0]!);
-  const same = (a: DeviceRow, b: DeviceRow) => a.title === b.title && a.sub === b.sub;
-  const marks = groups.map(({ device }, i) => {
-    const head = heads[i]!;
-    const twins = heads.filter((h) => same(h, head));
-    if (twins.length < 2) return null;
-    return address(device) ?? `#${twins.indexOf(head) + 1}`;
-  });
-  const away = groups.map((g) => !g.device.connected);
   return groups.map(({ device, rows }, i) => {
-    const mark = marks[i];
+    const head = heads[i]!;
+    const titled = heads.filter((h) => h.title === head.title);
+    const twins = titled.filter((h) => h.sub === head.sub);
+    const mark = twins.length > 1 ? (address(device) ?? `#${twins.indexOf(head) + 1}`) : null;
+    let sub = mark ? `${head.sub} · ${mark}` : head.sub;
+    let headName = mark ? `${head.title} ${mark}` : head.title;
+    if (!device.connected) {
+      const who = titled.length < 2 ? null : mark ? `${KIND_LABEL[device.kind]} · ${mark}` : head.sub;
+      sub = who ? `${who}. Check it is plugged in` : "Check it is plugged in";
+      if (who && !mark) headName = `${head.title}, ${head.sub}`;
+    }
     return {
       device,
-      rows: rows.map((row, at) => {
-        const name = mark ? `${row.title} ${mark}` : row.title;
-        if (at > 0) return { ...row, name };
-        if (!away[i]) return { ...row, name, sub: mark ? `${row.sub} · ${mark}` : row.sub };
-        // The address stays in the line only when another absent row reads the same.
-        const alsoAway = heads.some((h, j) => j !== i && away[j] && h.title === row.title);
-        return { ...row, name, sub: mark && alsoAway ? `Check it is plugged in · ${mark}` : "Check it is plugged in" };
-      }),
+      rows: rows.map((row, at) =>
+        at === 0 ? { ...row, name: headName, sub } : { ...row, name: mark ? `${row.title} ${mark}` : row.title },
+      ),
     };
   });
 }

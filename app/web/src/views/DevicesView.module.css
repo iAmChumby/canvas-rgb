@@ -27,7 +27,13 @@
 
 @container page (min-width: 1500px) {
   .list {
-    --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 104px 96px;
+    --row-cols: 28px minmax(140px, 210px) minmax(80px, 1fr) 104px 120px 128px 96px;
+  }
+
+  /* Room for a name over a two-line second line, so a device that stops answering changes its
+     words without changing its row's height. */
+  .devices .list :global(.rd-dev-row) {
+    min-height: 64px;
   }
 }
 
@@ -67,4 +73,13 @@
 /* A status longer than its column takes a second line, never the next column. */
 .devices .list :global(.rd-dev) :global(.state) {
   white-space: normal;
+}
+
+/* The LED 1 readout and its keys lie at the right of their cell, the drag handle at the left
+   (#715). The cell reaches into the room "Runs the other way" leaves free, so the keys never cover
+   the handle. Narrower pages and the two-column list give the control a line of its own. */
+@container page (min-width: 761px) and (max-width: 1499px) {
+  .devices :global(.rd-led-order) {
+    width: calc(100% + 36px);
+  }
 }
