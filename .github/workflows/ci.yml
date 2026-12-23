@@ -26,6 +26,7 @@ concurrency:
 #   rust-daemon  the daemon's tests pass (the longest suite, in a job of its own)
 #   rust-release the paint effects and the stock tiles meet their frame budget
 #   installer    the installer's own tests pass
+#   site         the site builds and its tests pass
 #   dependencies the dependency gate (unchanged)
 #   changelog    changelog.d/ is well formed, no released CHANGELOG.md section moved, and no
 #                changed file has damaged line endings or encoding
@@ -54,6 +55,7 @@ jobs:
       rust_release: ${{ steps.flags.outputs.rust_release }}
       installer: ${{ steps.flags.outputs.installer }}
       versions: ${{ steps.flags.outputs.versions }}
+      site: ${{ steps.flags.outputs.site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +80,11 @@ jobs:
               - 'tools/bar-check.mjs'
               - 'tools/tests/bar-check.test.mjs'
               - 'tools/poison-compare/js/**'
+              # Editor tests read these from outside the editor (tools/tests/ci-path-filters.test.mjs).
+              - 'CHANGELOG.md'
+              - 'docs/preset-equality.json'
+              - 'crates/canvas-daemon/src/scenes.rs'
+              - 'crates/canvas-daemon/src/thumbnail.rs'
             rust:
               # Every crate, the Tauri shell, the workspace's manifests and lock file, the
               # advisory and licence policy and the workspace member under tools/.
@@ -108,6 +115,8 @@ jobs:
               # The in-router example test reads the published reference; the generator writes it.
               - 'site/content/docs/api-reference.json'
               - 'site/scripts/gen-api-reference.mjs'
+              # The process-launch test reads every script under tools/.
+              - 'tools/**/*.{rs,ps1,iss,cmd,bat}'
             rust-release:
               # What the release-mode tests build: canvas-daemon (the tile quality test) depends on
               # every crate except canvas-svc, so any crate change can move a frame time. The
@@ -117,6 +126,8 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.cargo/**'
+              # The tile quality test measures the strips the editor ships.
+              - 'app/web/public/demo-thumbs/**'
             installer:
               - 'installer/**'
               # installer/tests/Detect.Tests.ps1 reads these to check the installer and the
@@ -129,6 +140,13 @@ jobs:
               # installer/tests/PagesWorkflow.Tests.ps1 guards this workflow's shape, so a change to
               # it alone has to run that suite too.
               - '.github/workflows/pages.yml'
+              # The installer's tests read these too.
+              - 'CHANGELOG.md'
+              - 'LICENSE'
+              - 'README.md'
+              - 'docs/releasing.md'
+              - 'docs/thanks.md'
+              - 'tools/signer/**'
             versions:
               # Every file that carries a copy of the version (tools/set-version.ps1 lists them):
               # the manifests, the lock file, the editor's and the site's packages, the Tauri
@@ -140,6 +158,19 @@ jobs:
               - 'site/**'
               - 'installer/**'
               - 'tools/set-version.ps1'
+              # set-version.ps1 reads the crate names from the members' manifests.
+              - 'crates/*/Cargo.toml'
+              - 'tools/poison-compare/Cargo.toml'
+            site:
+              # The site, the editor's source it is built from, and what its docs generator and
+              # tests read.
+              - 'site/**'
+              - 'app/web/src/**'
+              - 'app/web/package.json'
+              - 'app/web/package-lock.json'
+              - 'crates/canvas-daemon/src/**'
+              - 'crates/canvas-proto/src/**'
+              - 'docs/**'
             ci:
               # A change to this workflow changes what runs, so every job runs.
               - '.github/workflows/ci.yml'
@@ -158,13 +189,14 @@ jobs:
           RUST_RELEASE: ${{ steps.filter.outputs.rust-release }}
           INSTALLER: ${{ steps.filter.outputs.installer }}
           VERSIONS: ${{ steps.filter.outputs.versions }}
+          SITE: ${{ steps.filter.outputs.site }}
         run: |
           all=false
           if [ "$EVENT" = "push" ] || [ "$FILTER_OUTCOME" != "success" ] || [ "$CI_FILE" = "true" ]; then
             all=true
           fi
           echo "all=$all" >> "$GITHUB_OUTPUT"
-          for pair in "editor:$EDITOR" "rust:$RUST" "rust_release:$RUST_RELEASE" "installer:$INSTALLER" "versions:$VERSIONS"; do
+          for pair in "editor:$EDITOR" "rust:$RUST" "rust_release:$RUST_RELEASE" "installer:$INSTALLER" "versions:$VERSIONS" "site:$SITE"; do
             name="${pair%%:*}"
             value="${pair#*:}"
             if [ "$value" != "true" ]; then value=false; fi
@@ -452,6 +484,40 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File installer/tests/run-all.ps1
 
+  site:
+    # The site's tests. Some read the built pages, so the site is built first, as pages.yml does.
+    needs: changes
+    if: needs.changes.outputs.all == 'true' || needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/web/package-lock.json
+            site/package-lock.json
+
+      - name: Install the editor's and the site's packages
+        run: npm ci --prefix app/web && npm ci --prefix site
+
+      # A stand-in hash: this build is never published, and a pull request has no release to read.
+      - name: Build the site
+        env:
+          CANVAS_SETUP_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+        run: npm --prefix site run build
+
+      - name: The committed copies under site/public match their sources
+        run: |
+          git status --porcelain site/public
+          test -z "$(git status --porcelain site/public)"
+
+      - name: Site tests
+        run: npm --prefix site test
+
   dependencies:
     # The dependency gate (#167): the advisories, the licences, the npm audit floor, the
     # install scripts and the approval ledger. It runs on every pull request and on every
@@ -528,9 +594,10 @@ jobs:
       - name: Install-page hash checks
         run: node --test site/tests/install-hash.test.mjs
 
-      # The tests of the byte-churn check the changelog job runs (#695).
-      - name: Line-ending check tests
-        run: node --test tools/tests/check-line-endings.test.mjs
+      # Every file a job's tests read is in that job's path filter above (#693), and the tests of
+      # the byte-churn check the changelog job runs (#695). Both run on every pull request.
+      - name: CI path filters and line-ending check tests
+        run: node --test tools/tests/ci-path-filters.test.mjs tools/tests/check-line-endings.test.mjs
 
   changelog:
     # PRs only: a new CHANGELOG.md line must land under ## [Unreleased] (#149).
@@ -576,7 +643,7 @@ jobs:
   # when a job it needs failed or was cancelled. A job that was skipped is not a failure: a
   # pull request that touches one area skips the jobs for the others, and that is a green run.
   ci-ok:
-    needs: [changes, versions, editor, editor-layout, editor-tests, clippy, rust, rust-daemon, rust-release, installer, dependencies, changelog]
+    needs: [changes, versions, editor, editor-layout, editor-tests, clippy, rust, rust-daemon, rust-release, installer, site, dependencies, changelog]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

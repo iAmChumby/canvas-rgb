@@ -219,3 +219,19 @@ The same shape with a guard instead of a control: the piece exists and a screen 
   the reason. It sees the names `dirty`, `setDraft`, `setStagedBy` and `setDirty` only. Left: chain
   setup still drops its answers on Back and the command palette (its answers cannot be saved partway,
   so the prompt's Save has nothing to do there).
+
+## A test that CI never runs on the change that breaks it (#689, #693)
+
+The same mistake in CI's wiring: a job's tests read a file that the job's path filter does not
+name, or a test file that no job runs, so the pull request is green and main goes red.
+
+- [#689](https://github.com/iAmChumby/canvas-rgb/issues/689): the installer's test read a file
+  that had moved, and a Rust-only pull request never ran the `installer` job.
+- [#693](https://github.com/iAmChumby/canvas-rgb/issues/693): the editor, Rust, release, installer
+  and version filters each left out files their tests read, and only one of the site's test files
+  (and later a second) ran in CI.
+- **Class fix:** `tools/tests/ci-path-filters.test.mjs` runs on every pull request and fails when a
+  path named in a job's test files is outside that job's filter in `.github/workflows/ci.yml`. It
+  reads strings only: a folder walk or a built path has to be added to its `ALSO_READS` table by
+  hand. The `site` job runs `npm test` in `site/`, which takes every `site/tests/*.test.mjs`.
+

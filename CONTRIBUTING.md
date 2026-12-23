@@ -59,6 +59,12 @@ To run it before every push, if you choose to, put these two lines in `.git/hook
 exec node tools/check-line-endings.mjs --pre-push
 ```
 
+## Site docs
+
+The Markdown copies under `site/public/` are generated and committed. After a change to the site's
+docs, the API reference or the CLI reference, run `npm --prefix site run gen:docs` and commit the
+result; CI fails a pull request whose copies are behind.
+
 ## Fixing a bug
 
 A fix commit names its issue (`Fixes #N`) and adds a regression test that runs on the fakes. Before
