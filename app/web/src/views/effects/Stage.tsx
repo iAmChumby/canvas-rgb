@@ -622,6 +622,9 @@ export function Stage({
             data-wait={wait}
           />
         )}
+        {!empty && (wait === "shown" || wait === "failed") && (
+          <span className="effect-preview-note">{wait === "shown" ? "Loading" : "Could not load"}</span>
+        )}
         {empty && (
           <div className="rd-canvas-empty">
             {/* The stage's own drop hint (#257 phase 4, spec §5): a faint outline that reads as a

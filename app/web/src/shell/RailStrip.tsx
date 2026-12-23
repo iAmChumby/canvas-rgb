@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { onFrame } from "@/lib/preview";
 import { getSnap } from "@/lib/store";
 import { loadThumb } from "@/lib/thumbs";
+import { stillFrame } from "@/lib/still";
 import { onLightFrame, useLightFeed, type LightColours } from "@/views/scenes/useLightFeed";
 import type { LightView } from "@/proto/LightView";
 import type { Scene } from "@/proto/Scene";
@@ -185,7 +186,7 @@ function CanvasStrip({ effectId, paused }: { effectId: string | null; paused: bo
       void loadThumb(effectId, { first: true }).then((thumb) => {
         if (stopped || live || !thumb) return;
         const bytes = thumb.w * thumb.h * 3;
-        paint(sampleColumns(thumb.data.subarray(0, bytes), thumb.w, thumb.h, CELLS));
+        paint(sampleColumns(thumb.data.subarray(stillFrame(thumb).frame * bytes, (stillFrame(thumb).frame + 1) * bytes), thumb.w, thumb.h, CELLS));
       });
     }
 

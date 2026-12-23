@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useDocumentVisible } from "@/lib/motion";
 import { useMotionOff } from "@/components/Motion";
 import { useCanvasWait } from "@/components/Skeleton";
+import { stillFrame } from "@/lib/still";
 import { blit, type Surface, type Thumb } from "@/lib/thumbs";
 
 /** The loop the daemon's previews and thumbnails run on. */
@@ -12,7 +13,7 @@ const LOOP_FPS = 12;
 /**
  * A loop the daemon rendered, played on a canvas: the effect editor's live preview, which holds
  * no effect code of its own and draws only what the daemon answered (D2.4). Reduced motion
- * draws one frame and stays still; a hidden window stops the timer.
+ * draws one frame (`stillFrame`) and stays still; a hidden window stops the timer.
  */
 export function LoopPreview({
   thumb,
@@ -41,7 +42,7 @@ export function LoopPreview({
     if (!canvas || !ctx || !thumb) return;
     const surface: Surface = { ctx, canvas, img: null };
     const frameBytes = thumb.w * thumb.h * 3;
-    let frame = 0;
+    let frame = stillFrame(thumb).frame;
     const draw = () => blit(surface, thumb.data, frame * frameBytes, thumb.w, thumb.h);
     draw();
     if (motionOff || !visible || paused) return;

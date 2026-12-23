@@ -228,7 +228,7 @@ describe("a thumbnail whose fetch fails", () => {
   it("ends the wait: a still no-picture tile, no skeleton, aria-busy off", async () => {
     vi.useRealTimers();
     vi.resetModules();
-    vi.doMock("@/lib/thumbs", () => ({ loadThumb: () => Promise.resolve(null), blit: () => undefined }));
+    vi.doMock("@/lib/thumbs", () => ({ thumbQueued: () => false, onThumbQueue: () => () => undefined, loadThumb: () => Promise.resolve(null), blit: () => undefined }));
     const { Thumb } = await import("@/components/Thumb");
     const { container } = render(<Thumb id="x" label="Comet" />);
     await waitFor(() => expect(container.querySelector(".thumb-none")).not.toBeNull());
@@ -243,7 +243,7 @@ describe("a thumbnail whose fetch fails", () => {
   it("EffectPreview of an effect whose thumbnail fetch fails is a still box", async () => {
     vi.useRealTimers();
     vi.resetModules();
-    vi.doMock("@/lib/thumbs", () => ({ loadThumb: () => Promise.resolve(null), blit: () => undefined }));
+    vi.doMock("@/lib/thumbs", () => ({ thumbQueued: () => false, onThumbQueue: () => () => undefined, loadThumb: () => Promise.resolve(null), blit: () => undefined }));
     const { EffectPreview } = await import("@/components/EffectPreview");
     const { container } = render(<EffectPreview id="x" />);
     await waitFor(() => expect((container.querySelector("canvas") as HTMLCanvasElement).dataset.wait).toBe("failed"));
