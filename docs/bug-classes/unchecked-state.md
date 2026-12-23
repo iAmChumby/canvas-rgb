@@ -5,7 +5,7 @@ or acts as if a step worked without checking that it did.
 
 - [#14](https://github.com/iAmChumby/canvas-rgb/issues/14): Displays always says to close ZEUS
   CAST. The warning is hard-coded; the daemon knows whether ZEUS CAST runs but never sends it.
-- [#18](https://github.com/iAmChumby/canvas-rgb/issues/18): the boot colour is written before
+- [#18](https://github.com/iAmChumby/canvas-rgb/issues/18): the boot color is written before
   OpenRGB has found any device (`devices=0`), and the service moves on as if it had worked.
 - [#19](https://github.com/iAmChumby/canvas-rgb/issues/19): the daemon's exits leave no line, so
   the service's "crashed" is the only account and it is a guess.
@@ -39,7 +39,7 @@ or acts as if a step worked without checking that it did.
 - [#509](https://github.com/iAmChumby/canvas-rgb/issues/509): on OpenRGB protocol 5 a packet names a
   controller by its position in OpenRGB's list, and a rescan swaps the list into the server before
   it sends packet 100 (`ResourceManager.cpp:1041,1045,1067`). The adapter held the list only from
-  packet 100, so a frame, a zone resize or a colour read sent between its own
+  packet 100, so a frame, a zone resize or a color read sent between its own
   REQUEST_RESCAN_DEVICES and packet 100 reached whatever device then sat at that position
   (`crates/canvas-adapters/src/openrgb.rs`, `rescan_shared`). Fixed: `rescan_shared` takes a hold
   (`Session::rescan_requests`, the `RescanHold` guard) before it writes packet 140, a 100 hands the
@@ -125,7 +125,7 @@ or acts as if a step worked without checking that it did.
   is missing, so an unknown value reads as a real one.
   [#258](https://github.com/iAmChumby/canvas-rgb/issues/258): "0 of 0 connected" before the first
   status. [#264](https://github.com/iAmChumby/canvas-rgb/issues/264): a device with reads off drew the
-  schema's DPI stages, colours and profile as if read.
+  schema's DPI stages, colors and profile as if read.
   [#276](https://github.com/iAmChumby/canvas-rgb/issues/276): a read that came back with only some
   keys drew the missing ones from the schema (`app/web/src/views/PropertyControls.tsx`
   `?? defaultFor(def.kind)`; the DPI panel's `?? 6`, `?? "1"`, `?? 0`, `?? "#ffffff"` and the
@@ -138,7 +138,7 @@ or acts as if a step worked without checking that it did.
   "not read from the device" and no control, so a default the device never held cannot be written. The
   DPI strip and the controller's profile and button map do the same. One test over every peripheral
   schema in the fakes (`app/web/src/views/__tests__/PeripheralPartialRead.test.tsx`) removes each key
-  in turn and fails on a control labelled with that setting, a chip with a figure or a colour for it,
+  in turn and fails on a control labeled with that setting, a chip with a figure or a color for it,
   a stage strip with no count, an active stage or an active profile that was not read. Siblings
   closed by [#279](https://github.com/iAmChumby/canvas-rgb/issues/279): `header.pwm_percent ?? 0`
   and `header.rpm ?? 0` in `app/web/src/views/FansView.tsx` (the duty meter and the RPM figures,
@@ -218,7 +218,7 @@ or acts as if a step worked without checking that it did.
   every adapter that talks HID now shares one helper, `io_failure` in
   `crates/canvas-adapters/src/link.rs` (the 8BitDo and the X6 use it too), and a failed HID call
   is `Io`: the ROYUAN's direct-mode report on a connect, the direct report a resume arms, and the
-  whole-board colour write; the CHIONE's query write and read, the display write and the ack read.
+  whole-board color write; the CHIONE's query write and read, the display write and the ack read.
   Tests on each adapter's fake: `a_dead_handle_on_the_colour_write_is_io_570`,
   `a_dead_handle_on_the_connect_report_is_io_570`,
   `a_dead_handle_on_the_direct_report_is_io_570`, `a_failed_query_write_is_io_570`,
@@ -229,8 +229,8 @@ or acts as if a step worked without checking that it did.
   Left: an `open()` failure stays `Protocol` (Windows could not open the collection: another
   program holds it, as with the X6's `not_opened`); a short write stays `Protocol` (a length
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
-  connection on purpose, because falling back to the whole-board colour is what recovers the
-  board (#312), and the colour write that follows reports `Io`.
+  connection on purpose, because falling back to the whole-board color is what recovers the
+  board (#312), and the color write that follows reports `Io`.
 - [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
   file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
   daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
@@ -475,11 +475,11 @@ or acts as if a step worked without checking that it did.
   **Sibling search:** every multi-file action #681 listed is one set now. The chain records are
   one pair: a commit writes the setup's restore record with its intent as one set, so a failed
   write leaves the record the setup wrote and no intent. The effect import writes one file and
-  never `effects.json`, so there is no file-then-favourite pair on that path; a test pins it. The
+  never `effects.json`, so there is no file-then-favorite pair on that path; a test pins it. The
   service's settings and token are one file each and stay out. **The rule:** files that must agree
   are written as one set through `storage::write_set`, never one after another.
 - [#851](https://github.com/iAmChumby/canvas-rgb/issues/851): deleting an imported effect answered as
-  if all of it was gone, and left its starting values and its favourite in `effects.json`
+  if all of it was gone, and left its starting values and its favorite in `effects.json`
   (`delete_effect` in `crates/canvas-daemon/src/api/effects.rs`). The same file imported again got
   both back. Fixed: they leave in the same write as the presets, and a failed write puts all three
   back in memory; only the presets can be kept. Test:
@@ -531,7 +531,7 @@ or acts as if a step worked without checking that it did.
   takes a named mutex until the command ends (`hold` in `crates/canvas-daemon/src/agent_run.rs`). A
   file's `rev` equal to the current one was read as "written from what is there", which a delete and
   recreate breaks (`read_since_the_change` in `crates/canvas-daemon/src/cli/runs.rs`). `effects delete
-  --run` also refuses an effect with starting values or a favourite set since the import.
+  --run` also refuses an effect with starting values or a favorite set since the import.
   **Sibling search:** scenes, stacks, patterns, fan profiles and presets are read by name from the
   daemon before a write, so only effects had a listing that leaves things out; every run command
   reads its record through `read` or `load`, which take the mutex.

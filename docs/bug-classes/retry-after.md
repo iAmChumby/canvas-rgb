@@ -14,7 +14,7 @@ retries can wait for one busy answer.
     latter moved out of `StackBuilder.tsx` in #257 phase 4). 30 s because the renderer's own budget is
     30 s (`RENDER_BUDGET`, `crates/canvas-daemon/src/thumbnail.rs`) and the editor's preview deadline is
     35 s (`EFFECT_PREVIEW_TIMEOUT_MS`, `app/web/src/lib/api.ts`), so a retry inside one render cycle is
-    always honoured and a header past the cycle is not; the daemon's contract is `Retry-After: 1`
+    always honored and a header past the cycle is not; the daemon's contract is `Retry-After: 1`
     (`crates/canvas-daemon/src/api/editor.rs`, the 503 with `.with_retry_after(1)`).
   - the retry timer is cleared before the ref is overwritten at the start of every run
     (`runPreview` in `EffectEditor.tsx`, `sendPreview` in `usePreview.ts`), so one busy answer costs one
@@ -29,7 +29,7 @@ retries can wait for one busy answer.
   (`tokio::sync::OwnedSemaphorePermit`) is moved into the blocking task (`let _slot = slot;` inside the
   `spawn_blocking` closure, `crates/canvas-daemon/src/api/editor.rs`), with the note that a client that
   goes away does not free the slot while the render still runs. The client abort frees only the client's
-  socket; the render is not cancelled and the slot stays held for its full budget.
+  socket; the render is not canceled and the slot stays held for its full budget.
 - **Sibling search:** `git grep retryAfterMs` — the two preview call sites above are the only consumers,
   and both clamp; `git grep -i retry-after` finds no other schedule built on a server-told wait.
 - **Rule:** a schedule built from a server-told wait is clamped to the caller's own render budget, and

@@ -8,7 +8,7 @@ An unchecked item stays `[ ]`. "Looks fine" is not a check.
 
 ## Controls
 <!-- One line per control: what it is, what it does, which API call it makes. -->
-- [ ] <control>: <behaviour> — checked by <test | pair | command>
+- [ ] <control>: <behavior> — checked by <test | pair | command>
 
 ## States
 - [ ] Loading — checked by

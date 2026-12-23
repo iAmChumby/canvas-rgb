@@ -31,7 +31,7 @@ for (const licence of notices.licenses ?? []) {
     const entry = byCrate.get(`${used.crate?.name}@${used.crate?.version}`);
     if (!entry) continue;
     if (entry.license !== licence.id) {
-      throw new Error(`${used.crate.name}@${used.crate.version}: licence ${entry.license} is not ${licence.id}`);
+      throw new Error(`${used.crate.name}@${used.crate.version}: license ${entry.license} is not ${licence.id}`);
     }
     for (const line of entry.copyright) lines.add(line);
   }

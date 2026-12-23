@@ -6,7 +6,7 @@
 canvas-rgb effects edit <effect> --from <file>
 ```
 
-Replaces the effect's saved values, presets and favourite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
+Replaces the effect's saved values, presets and favorite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
 
 ## Flags
 
@@ -26,7 +26,7 @@ Replaces the effect's saved values, presets and favourite as a whole with the JS
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |

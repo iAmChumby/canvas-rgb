@@ -6,7 +6,7 @@ broken and lost, and the supervisor reconnects. Every light pauses for that reco
 work the request was carrying stops half way.
 
 - [#308](https://github.com/iAmChumby/canvas-rgb/issues/308): the zone resize route awaited
-  `set_zone_size` in the handler, so a client that went away in the middle of it cancelled a
+  `set_zone_size` in the handler, so a client that went away in the middle of it canceled a
   request OpenRGB had already answered. Fixed in PR #456.
 - [#457](https://github.com/iAmChumby/canvas-rgb/issues/457): the same mistake in the chain routes:
   `start_setup`, `commit_setup`, `cancel_setup` and `empty_setup` awaited `set_zone_size` in the

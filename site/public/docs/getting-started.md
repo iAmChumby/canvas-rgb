@@ -12,7 +12,7 @@ The daemon creates a 256-bit token on first start. It stores 64 lowercase hex ch
 
 The daemon checks the file's permissions on every start, not only when it first creates it. A file that was copied in, restored from a backup or made by an older build is locked down to the calling user and SYSTEM before the token is handed out, and the token value is never changed. If the permissions cannot be put right, the daemon refuses to start and names the file in its log.
 
-The CLI and the daemon honour `CANVAS_RGB_HOME`. The editor uses the default config folder. With the override set, the CLI and the daemon read the token from the folder it names, and a client that uses the override should look in the same folder.
+The CLI and the daemon honor `CANVAS_RGB_HOME`. The editor uses the default config folder. With the override set, the CLI and the daemon read the token from the folder it names, and a client that uses the override should look in the same folder.
 
 Two groups of routes take their credential another way. `GET /api/v1/status` is open, so the tray can read it without a token. The three preview routes are WebSockets. A browser cannot set a header on a WebSocket handshake, so they take `?token=<token>` in the query string. The host and origin checks still apply to them. A token in a URL can end up in browser history and server logs, so keep these URLs local to the machine.
 

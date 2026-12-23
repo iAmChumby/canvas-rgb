@@ -809,10 +809,10 @@ fn safe_built(app: &App, scene: &Scene, failures: &BTreeMap<String, String>) -> 
     });
     if let Some(why) = failures.get(SAFE_SCENE) {
         if !app.safe_fallback.swap(true, Ordering::SeqCst) {
-            tracing::warn!(error = %why, "safe start could not build Breathing; showing one steady colour");
+            tracing::warn!(error = %why, "safe start could not build Breathing; showing one steady color");
             return true;
         }
-        tracing::error!(error = %why, "safe start could not build the steady colour either; writing it to the lights");
+        tracing::error!(error = %why, "safe start could not build the steady color either; writing it to the lights");
         app.identify.paint_solid(app.engine.as_ref(), STEADY.1);
     }
     *app.safe_effect.lock().unwrap_or_else(|e| e.into_inner()) = playing;

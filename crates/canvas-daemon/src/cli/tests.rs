@@ -4015,7 +4015,7 @@ fn an_effect_someone_set_up_since_the_import_is_not_deleted_by_the_run() {
         for dry_run in [false, true] {
             let api = with(detail);
             let error = effects_delete(&api, &effect_delete_args("agent-1", false, dry_run), false).unwrap_err();
-            assert!(error.to_string().contains("starting values or a favourite mark set since"), "{error}");
+            assert!(error.to_string().contains("starting values or a favorite mark set since"), "{error}");
             assert!(api.writes().is_empty(), "nothing was sent: {:?}", api.asked());
         }
     }

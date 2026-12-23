@@ -395,7 +395,7 @@ begin
   ReadDetection;
 
   // SignalRGB: skipped when it is not installed.
-  Intro := 'Both programs control the same lights, so if both run at once they fight over the colours. ' +
+  Intro := 'Both programs control the same lights, so if both run at once they fight over the colors. ' +
     'canvas-rgb can stop SignalRGB from starting with Windows. Nothing is uninstalled, and uninstalling canvas-rgb ' +
     'puts SignalRGB''s start-up setting back the way it was.';
   if DetSgInstalled = 'Unknown' then

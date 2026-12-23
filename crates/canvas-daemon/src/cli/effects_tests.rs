@@ -442,7 +442,7 @@ fn the_new_effects_commands_parse_and_their_help_says_what_changes_the_lights() 
         .render_long_help()
         .to_string();
     assert!(
-        edit_help.contains("saved values, presets and favourite as a whole"),
+        edit_help.contains("saved values, presets and favorite as a whole"),
         "the edit help says it replaces the whole document: {edit_help}"
     );
     let draft = effects.find_subcommand("draft").expect("draft");

@@ -7,7 +7,7 @@ other people first, and they shared it. This is who, and what each one made poss
 part of PC lighting is talking to the hardware: motherboard ARGB controllers, RAM over SMBus,
 a different chip and protocol for every vendor. OpenRGB's contributors have spent years reverse
 engineering all of it. canvas-rgb runs their official release as a separate program and sends it
-colours; it drives my fan rings, my RAM and my mic. Without OpenRGB this project would only light
+colors; it drives my fan rings, my RAM and my mic. Without OpenRGB this project would only light
 up a keyboard.
 
 **Hypercolor** ([github.com/hyperb1iss/hypercolor](https://github.com/hyperb1iss/hypercolor)).

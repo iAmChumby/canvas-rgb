@@ -25,7 +25,7 @@ For a UI change, attach screenshots at 1440 px and 390 px wide.
 ## Checklist
 
 - [ ] The change does what the linked issue asks, and nothing else.
-- [ ] Tests cover the new behaviour. Device protocol tests run on a fake transport or opener.
+- [ ] Tests cover the new behavior. Device protocol tests run on a fake transport or opener.
 - [ ] Code follows the surrounding code.
 - [ ] For a UI change: screenshots are attached (1440 px and 390 px).
 - [ ] For an effect: `canvas-rgb effects check` passes (see docs/effects.md).

@@ -105,6 +105,6 @@ const result = {
 fs.mkdirSync(bundleDir, { recursive: true });
 fs.writeFileSync(path.join(bundleDir, "credits.json"), JSON.stringify(result, null, 2) + "\n");
 console.log(
-  `credits: ${result.counts.rustCrates} Rust crates, ${result.counts.npmPackages} npm packages, ${result.counts.licences} licences, ${result.thanks.length} credited projects`,
+  `credits: ${result.counts.rustCrates} Rust crates, ${result.counts.npmPackages} npm packages, ${result.counts.licences} licenses, ${result.thanks.length} credited projects`,
 );
 for (const g of ordered) console.log(`  ${g.licence}: ${g.count}`);

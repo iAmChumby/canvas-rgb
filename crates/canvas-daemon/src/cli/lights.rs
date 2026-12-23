@@ -6,7 +6,7 @@ use super::*;
 /// [`canvas_proto::scene::Arrangement`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ArrangementArg {
-    /// One colour: the slot's centre.
+    /// One color: the slot's center.
     Single,
     /// A line, left to right at mid-height.
     Strip,
