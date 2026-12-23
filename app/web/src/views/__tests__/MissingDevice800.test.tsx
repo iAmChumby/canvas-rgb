@@ -79,6 +79,24 @@ describe("the checklist's next step for a device OpenRGB does not list", () => {
     expect(await screen.findByText(/Rescan failed: OpenRGB did not answer in time/)).toBeTruthy();
   });
 
+  it("says what each rescan found, also twice in one minute with nothing new", async () => {
+    vi.spyOn(api, "rescanDevices").mockResolvedValue({ devices: [] });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      render(<DeviceChecklist />);
+      const press = async (second: number) => {
+        vi.setSystemTime(new Date(2026, 11, 23, 10, 30, second));
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Rescan devices" }));
+        });
+        return screen.getByText(/^0 connected at /).textContent;
+      };
+      expect(await press(5)).not.toBe(await press(9));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["OpenRGB's device list", "https://openrgb.org/devices.html"],
     ["Device support template", "device_support.yml"],

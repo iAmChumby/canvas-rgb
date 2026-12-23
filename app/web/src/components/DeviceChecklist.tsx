@@ -78,6 +78,8 @@ export function DeviceChecklist() {
   };
   const [checking, setChecking] = useState(false);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  /** What the last rescan found; null when the last read was not a rescan. */
+  const [rescanFound, setRescanFound] = useState<number | null>(null);
 
   // A press re-reads from the background service first: the cached snapshot alone can be a
   // few seconds old, so the rows would repaint unchanged and the press would look dead.
@@ -88,6 +90,7 @@ export function DeviceChecklist() {
     } finally {
       setSeen(snapshot());
       setCheckedAt(Date.now());
+      setRescanFound(null);
       setChecking(false);
     }
   }, []);
@@ -102,8 +105,10 @@ export function DeviceChecklist() {
       const outcome = await rescanForDevices();
       if (outcome !== undefined) setRescanError(outcome);
       if (outcome === null) {
-        setSeen(snapshot());
+        const after = snapshot();
+        setSeen(after);
         setCheckedAt(Date.now());
+        setRescanFound(connectedCount(after.devices));
       }
     } finally {
       setRescanning(false);
@@ -286,11 +291,17 @@ export function DeviceChecklist() {
           Try again
         </Button>
         <span className="mute" aria-live="polite">
-          {checkedAt === null ? "" : `Checked at ${new Date(checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+          {checkedAt === null ? "" : checkedWords(checkedAt, rescanFound)}
         </span>
       </div>
     </Panel>
   );
+}
+
+/** The seconds are there so that a second press in the same minute visibly did something. */
+function checkedWords(at: number, rescanFound: number | null): string {
+  const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return rescanFound === null ? `Checked at ${time}` : `${rescanFound} connected at ${time}`;
 }
 
 function connectedCount(devices: DeviceInfo[] | null): number {
