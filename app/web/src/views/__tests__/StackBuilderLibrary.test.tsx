@@ -179,7 +179,7 @@ describe("the keyboard sensor", () => {
     const solid = tile("Solid");
     act(() => void fireEvent.keyDown(solid, { key: "Enter" }));
     act(() => void fireEvent.keyDown(window, { key: "Escape" }));
-    expect(live()).toBe("Cancelled; nothing changed.");
+    expect(live()).toBe("Canceled; nothing changed.");
     expect(rows()).toHaveLength(3);
   });
 
@@ -248,7 +248,7 @@ describe("the pointer sensor", () => {
   it("adds nothing when a drag ends on the library", async () => {
     await openBuilder();
     dragTileTo(10, 700);
-    await waitFor(() => expect(live()).toBe("Cancelled; nothing changed."));
+    await waitFor(() => expect(live()).toBe("Canceled; nothing changed."));
     expect(rows()).toHaveLength(3);
   });
 });

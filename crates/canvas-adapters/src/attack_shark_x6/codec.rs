@@ -279,7 +279,7 @@ pub fn parse_stages(text: &str) -> Result<[Stage; STAGE_COUNT], String> {
     let mut out = [Stage { dpi: None, rgb: (0, 0, 0) }; STAGE_COUNT];
     for (i, part) in parts.iter().enumerate() {
         let (dpi, colour) =
-            part.split_once('@').ok_or_else(|| format!("stage {} has no colour: {part:?}", i + 1))?;
+            part.split_once('@').ok_or_else(|| format!("stage {} has no color: {part:?}", i + 1))?;
         out[i].dpi = if dpi.trim() == "off" {
             None
         } else {
@@ -296,7 +296,7 @@ pub fn parse_stages(text: &str) -> Result<[Stage; STAGE_COUNT], String> {
             Some(d)
         };
         out[i].rgb = parse_hex_colour(colour.trim())
-            .ok_or_else(|| format!("stage {} colour is not #RRGGBB: {colour:?}", i + 1))?;
+            .ok_or_else(|| format!("stage {} color is not #RRGGBB: {colour:?}", i + 1))?;
     }
     Ok(out)
 }
@@ -1216,7 +1216,7 @@ mod tests {
             (&good.replace("800@", "75@"), "50 to 26000"),
             (&good.replace("26000@", "26050@"), "50 to 26000"),
             (&good.replace("800@", "0@"), "50 to 26000"),
-            (&good.replace("800@#FF0000", "800"), "no colour"),
+            (&good.replace("800@#FF0000", "800"), "no color"),
             (&good.replace("#FF0000", "red"), "#RRGGBB"),
             (&good.replace("#FF0000", "#FF00"), "#RRGGBB"),
             (&good.replace("800@", "fast@"), "resolution"),

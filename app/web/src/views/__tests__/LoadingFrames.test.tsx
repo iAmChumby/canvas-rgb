@@ -9,6 +9,12 @@ import { PeripheralsView } from "@/views/PeripheralsView";
 import { UpdatesView, TRAY_TIMEOUT_MS } from "@/views/UpdatesView";
 import type { Status } from "@/proto/Status";
 
+// The list's way to the Help checklist is a ButtonLink, which needs a router.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  usePathname: () => "/devices/",
+}));
+
 // The frames of every view in its states: the error frame says it in one line and keeps the raw
 // words behind a disclosure, the retry goes back to the placeholder while it runs, and the
 // gallery's cards do not move when a file did not load.

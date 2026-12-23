@@ -518,7 +518,7 @@ describe("the open group", () => {
     // Nothing is hidden: every device of the group carries what the pattern does to it.
     expect(rows[0]?.textContent).toContain("Stretched");
     expect(rows[1]?.textContent).toContain("Built for a different shape");
-    expect(rows[2]?.textContent).toContain("One LED shows the first colour");
+    expect(rows[2]?.textContent).toContain("One LED shows the first color");
   });
 
   it("the mode control is hidden for a group playing a pattern and returns for a canvas effect", async () => {

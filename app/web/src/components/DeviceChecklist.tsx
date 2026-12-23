@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowClockwise, Check, Question, Warning } from "@phosphor-icons/react";
 import { Button, ButtonLink } from "@/components/Button";
+import { ErrorState } from "@/components/ErrorState";
 import { Panel } from "@/components/Panel";
-import { getSnap, refreshAll, useSnap } from "@/lib/store";
+import { openExternal } from "@/lib/host";
+import { getSnap, refreshAll, rescanForDevices, useSnap } from "@/lib/store";
 import { SUPPORTED_DEVICES } from "@/lib/supportedDevices";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { FansStatus } from "@/proto/FansStatus";
@@ -12,6 +14,8 @@ import type { Status } from "@/proto/Status";
 
 const DEVICE_SUPPORT =
   "https://github.com/iAmChumby/canvas-rgb/blob/main/.github/ISSUE_TEMPLATE/device_support.yml";
+/** OpenRGB's own list of the hardware it has support for. */
+const OPENRGB_DEVICES = "https://openrgb.org/devices.html";
 
 type Verdict = "OK" | "Problem" | "Unknown";
 
@@ -74,6 +78,8 @@ export function DeviceChecklist() {
   };
   const [checking, setChecking] = useState(false);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  /** What the last rescan found; null when the last read was not a rescan. */
+  const [rescanFound, setRescanFound] = useState<number | null>(null);
 
   // A press re-reads from the background service first: the cached snapshot alone can be a
   // few seconds old, so the rows would repaint unchanged and the press would look dead.
@@ -84,9 +90,36 @@ export function DeviceChecklist() {
     } finally {
       setSeen(snapshot());
       setCheckedAt(Date.now());
+      setRescanFound(null);
       setChecking(false);
     }
   }, []);
+
+  // OpenRGB looks for hardware when it starts and when it is asked to; a plain re-read does not ask.
+  const [rescanning, setRescanning] = useState(false);
+  const [rescanError, setRescanError] = useState<string | null>(null);
+  const rescan = useCallback(async () => {
+    setRescanning(true);
+    setRescanError(null);
+    try {
+      const outcome = await rescanForDevices();
+      if (outcome !== undefined) setRescanError(outcome);
+      if (outcome === null) {
+        const after = snapshot();
+        setSeen(after);
+        setCheckedAt(Date.now());
+        setRescanFound(connectedCount(after.devices));
+      }
+    } finally {
+      setRescanning(false);
+    }
+  }, []);
+
+  const [linkFailed, setLinkFailed] = useState(false);
+  const openAway = (href: string) => {
+    setLinkFailed(false);
+    void openExternal(href).catch(() => setLinkFailed(true));
+  };
 
   // A link from another page ("Open the checklist" on Devices) lands on this panel by its hash.
   // The page is drawn by the time this runs, so the scroll is done here rather than by the
@@ -202,12 +235,27 @@ export function DeviceChecklist() {
   rows.push({
     label: "Everything else comes through OpenRGB",
     verdict: "Unknown",
-    words: "If OpenRGB lists it and canvas-rgb does not, report it with the support template.",
-    next: "Open the device support template and attach the system report from Help and About.",
+    words:
+      "canvas-rgb lists what OpenRGB finds, and OpenRGB finds only hardware it has support for. RAM, motherboard and graphics card lights can also need the PawnIO driver.",
+    next: "Connect the device, then rescan. Still missing: look for its model on OpenRGB's list, then send the support template with the system report from Help and About.",
     detail: (
-      <ButtonLink href={DEVICE_SUPPORT} external size="sm" variant="ghost">
-        Device support template
-      </ButtonLink>
+      <>
+        <div className="help-check-keys">
+          <Button size="sm" icon={<ArrowClockwise size={14} />} busy={rescanning} onClick={() => void rescan()}>
+            Rescan devices
+          </Button>
+          <ButtonLink href={OPENRGB_DEVICES} external size="sm" variant="ghost" onClick={() => openAway(OPENRGB_DEVICES)}>
+            OpenRGB&apos;s device list
+          </ButtonLink>
+          <ButtonLink href={DEVICE_SUPPORT} external size="sm" variant="ghost" onClick={() => openAway(DEVICE_SUPPORT)}>
+            Device support template
+          </ButtonLink>
+        </div>
+        {rescanError !== null && (
+          <ErrorState compact error={rescanError} context="Rescan failed:" next="Press Rescan devices again." />
+        )}
+        {linkFailed && <ErrorState compact message="The link did not open." next="Press it again." />}
+      </>
     ),
   });
 
@@ -243,11 +291,17 @@ export function DeviceChecklist() {
           Try again
         </Button>
         <span className="mute" aria-live="polite">
-          {checkedAt === null ? "" : `Checked at ${new Date(checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+          {checkedAt === null ? "" : checkedWords(checkedAt, rescanFound)}
         </span>
       </div>
     </Panel>
   );
+}
+
+/** The seconds are there so that a second press in the same minute visibly did something. */
+function checkedWords(at: number, rescanFound: number | null): string {
+  const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return rescanFound === null ? `Checked at ${time}` : `${rescanFound} connected at ${time}`;
 }
 
 function connectedCount(devices: DeviceInfo[] | null): number {

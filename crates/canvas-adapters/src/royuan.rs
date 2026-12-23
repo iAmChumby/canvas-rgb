@@ -1485,7 +1485,7 @@ impl RoyuanAdapter {
                 self.drop_picture(now);
                 self.picture = Picture::default();
                 // A failed HID call is the link, not the keyboard refusing the colour (#570).
-                Err(io_failure(format!("the colour report failed: {e}")))
+                Err(io_failure(format!("the color report failed: {e}")))
             }
         }
     }

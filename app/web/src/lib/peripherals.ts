@@ -65,9 +65,9 @@ const CHOICE_WORDS: Record<string, string> = {
   breathing: "Breathing",
   neon: "Neon",
   off: "Off",
-  "color-breathing": "Colour breathing",
-  "static-dpi": "Static (DPI colour)",
-  "breathing-dpi": "Breathing (DPI colour)",
+  "color-breathing": "Color breathing",
+  "static-dpi": "Static (DPI color)",
+  "breathing-dpi": "Breathing (DPI color)",
 };
 
 /** What a person reads for a choice id: a known word, or the id with its hyphens opened. */

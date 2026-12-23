@@ -342,7 +342,7 @@ export function ColorPicker({
       )}
 
       {swatches && swatches.length > 0 && (
-        <div className="picker-swatches" role="group" aria-label={`${label} colours`}>
+        <div className="picker-swatches" role="group" aria-label={`${label} colors`}>
           {swatches.map((sw, at) => {
             const parsed = parseHex(sw.hex);
             const swHex = parsed ?? hex;

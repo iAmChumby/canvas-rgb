@@ -25,6 +25,8 @@ release-assets.githubusercontent.com
 codeberg.org
 # Docs site linked from Help & About; the browser opens it, the app never fetches it (row 5)
 iamchumby.github.io
+# OpenRGB's device list, linked from the missing-device checklist; the browser opens it (row 5)
+openrgb.org
 # Tauri config schema: a build-time $schema URL, never fetched by the app
 schema.tauri.app
 

@@ -26,6 +26,19 @@ describe("stillFrame", () => {
     expect(stillFrame(loop(black, red, bars))).toEqual({ frame: 2, kind: "picture" });
     expect(stillFrame(loop(black, red))).toEqual({ frame: 1, kind: "flat" });
   });
+  it("holds a breath of one color at its brightest frame, not its first lit one", () => {
+    const violet = (v: number): Fill => () => [Math.round(v * 0.38), 0, v];
+    expect(stillFrame(loop(violet(128), violet(64), violet(248), violet(200)))).toEqual({ frame: 2, kind: "flat" });
+  });
+  it("keeps the first lit frame of a loop that only changes hue", () => {
+    const cyan: Fill = () => [0, 192, 248];
+    const yellow: Fill = () => [248, 248, 0];
+    expect(stillFrame(loop(cyan, yellow))).toEqual({ frame: 0, kind: "flat" });
+  });
+  it("shows an effect that peaks at grey 32, the dimmest lit grey, and does not call it dark", () => {
+    const grey = (v: number): Fill => () => [v, v, v];
+    expect(stillFrame(loop(grey(0), grey(16), grey(32), grey(31)))).toEqual({ frame: 2, kind: "grey" });
+  });
   it("says so when the whole loop is dark", () => {
     expect(stillFrame(loop(black, black))).toEqual({ frame: 0, kind: "dark" });
   });

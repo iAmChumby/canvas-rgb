@@ -459,7 +459,7 @@ impl DeviceAdapter for RingLightAdapter {
         let frame: &[Rgb8; RING_LEDS] = colors.try_into().map_err(|_| AdapterError::Zone {
             device: device.clone(),
             zone: 0,
-            reason: format!("a ring frame is {RING_LEDS} colours, this one is {}", colors.len()),
+            reason: format!("a ring frame is {RING_LEDS} colors, this one is {}", colors.len()),
         })?;
         let words = pack_ring_colours(frame);
         let hash = frame_hash(&words);

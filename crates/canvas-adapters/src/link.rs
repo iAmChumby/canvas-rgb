@@ -23,12 +23,12 @@ mod tests {
 
     #[test]
     fn a_failed_hid_call_is_a_link_failure_not_a_refusal() {
-        let error = io_failure("the colour report failed: The device is not connected. (os error 1167)");
+        let error = io_failure("the color report failed: The device is not connected. (os error 1167)");
         assert!(
             matches!(
                 &error,
                 AdapterError::Io(cause)
-                    if cause.to_string() == "the colour report failed: The device is not connected. (os error 1167)"
+                    if cause.to_string() == "the color report failed: The device is not connected. (os error 1167)"
             ),
             "{error:?}"
         );
