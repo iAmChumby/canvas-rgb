@@ -58,6 +58,13 @@ impl Drop for TempHome {
 /// that drive `maybe_run` at once would skip one. The tests that drive it take this lock.
 static FIRST_RUN_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// `apply_devices` starts a first run on a task of its own, and the daemon's "a first run is in
+/// progress" flag is one per process: a test that is not about the first run keeps its app out of
+/// it, or a first run under test is skipped as already running.
+fn no_first_run(app: &App) {
+    app.first_run_attempted.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// The most frames a [`Rec`] keeps; the oldest go first.
 const REC_HISTORY: usize = 4096;
 
@@ -1416,6 +1423,29 @@ async fn the_first_run_writes_what_the_stores_hold() {
     );
 }
 
+/// #473 review: a first run whose `first_run_done` could not be saved does not run again on the
+/// next device list, so a header size changed since stays changed.
+#[tokio::test(start_paused = true)]
+async fn a_first_run_whose_done_flag_cannot_be_saved_does_not_run_again_in_the_same_start() {
+    let _first_run = FIRST_RUN_TEST.lock().await;
+    canvas_daemon::first_run::set_counts_for_test(twelve_leds());
+    let home = TempHome::new();
+    let header = jargb_header();
+    write_empty_zones(&home);
+    let app = first_run_app(&home, &header).await;
+
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    gate.fail_write_of(home.path.join(canvas_proto::config::CONFIG_FILE));
+    canvas_daemon::first_run::maybe_run(&app).await;
+    assert!(!app.store.read().await.config.first_run_done, "the flag was saved: the write did not fail");
+
+    // The person changes the header, and another device list arrives.
+    app.adapter.lock().await.set_zone_size(&header.id, 0, 8).await.expect("the fake resizes");
+    canvas_daemon::first_run::maybe_run(&app).await;
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 8, "the first run ran again and put its size back");
+}
+
 /// #692: a first run whose sizing could not be saved is not marked done. The set write fails,
 /// so the store, the shared zone map and the files stay unsized, the fake header is never
 /// resized, and `first_run_done` stays false in memory and on disk. The same start does not try
@@ -2655,6 +2685,7 @@ async fn a_device_list_puts_the_daemon_in_scene_mode() {
     let rig = rig().await;
     assert!(rig.app.scene.is_on(), "apply_active puts the engine in scene mode");
     let app = Arc::clone(&rig.app);
+    no_first_run(&app);
     // The list arrives again (a rescan): the scene is applied to it, and the legacy layout path
     // does not take the engine back out of scene mode.
     canvas_daemon::device_sync::apply_devices(&app, vec![device(A), device(B)]).await;
@@ -2700,6 +2731,7 @@ fn placed(id: &str, x: f32) -> canvas_proto::layout::PlacedZone {
 async fn the_wait_timer_writes_the_scenes_when_a_placed_device_never_arrives() {
     let (app, _router, home, layouts) = held_app().await;
 
+    no_first_run(&app);
     canvas_daemon::device_sync::apply_devices(&app, vec![device(A)]).await;
     assert!(app.store.read().await.scenes_pending.is_some(), "fake:gone is placed and absent: it waits");
     assert!(!home.path.join("scenes.json").exists() && !home.path.join("lights.json").exists());

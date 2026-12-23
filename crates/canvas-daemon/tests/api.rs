@@ -5770,3 +5770,53 @@ async fn a_settings_save_from_an_older_rev_is_stale_and_the_shell_bumps_the_rev(
         .expect("the router answers");
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+/// #473 review: the service saved the profile and only the follow-up whole-config push failed.
+/// The answer says what the service holds, so the next save is not refused as stale.
+#[tokio::test]
+async fn a_profile_the_service_saved_is_answered_as_saved_when_the_push_fails() {
+    let home = TempHome::new();
+    let store = canvas_daemon::storage::Store::at(&home.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        store,
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    );
+    app.pipe = Arc::new(PushFailsPipe(Default::default()));
+    let router = api::router(Arc::new(app));
+    let response = router
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/quiet", &profile_body_quiet()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "{:?}", json(response).await);
+}
+
+/// A service that saves a `PutProfile` and refuses every whole-config push.
+struct PushFailsPipe(std::sync::Mutex<canvas_proto::config::FansFile>);
+
+#[async_trait::async_trait]
+impl canvas_daemon::pipe_client::PipeLink for PushFailsPipe {
+    async fn exchange(
+        &self,
+        request: &canvas_proto::pipe::PipeRequest,
+    ) -> Result<canvas_proto::pipe::PipeResponse, canvas_daemon::pipe_client::PipeError> {
+        use canvas_proto::pipe::{PipeRequest, PipeResponse};
+        Ok(match request {
+            PipeRequest::GetFanConfig => PipeResponse::FanConfig { config: self.0.lock().unwrap().clone() },
+            PipeRequest::PutProfile { profile } => {
+                let mut config = self.0.lock().unwrap();
+                config.profiles.retain(|p| p.name != profile.name);
+                config.profiles.push(profile.clone());
+                PipeResponse::Ok
+            }
+            PipeRequest::PutFanConfig { .. } => {
+                PipeResponse::Error { code: "service_unavailable".into(), message: "no".into() }
+            }
+            _ => PipeResponse::Ok,
+        })
+    }
+}

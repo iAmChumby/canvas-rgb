@@ -633,13 +633,23 @@ pub async fn put_profile(
         Some(existing) => *existing = profile.clone(),
         None => next.profiles.push(profile.clone()),
     }
-    // Send first: the daemon's copy is updated below only after the service said Ok. Known gap:
-    // `PutProfile` above already saved the profile in the service, so if this push fails or times
-    // out the route answers 503 while the service has the profile. The next whole-config push
-    // starts from the service's own config (`GetFanConfig`), so it carries the profile and the two
-    // agree again; the daemon's copy here only feeds the export while the service is down.
-    let response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await?;
-    expect_ok(response)?;
+    // `PutProfile` above already saved the profile in the service. When only this push fails, the
+    // answer is what the service holds: a failure would say the profile was not saved, and the
+    // editor's next save, from the old `rev`, would be refused as changed elsewhere (#473). A
+    // service that cannot be read back keeps the push's failure.
+    let pushed = match send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await {
+        Ok(response) => expect_ok(response),
+        Err(failure) => Err(failure),
+    };
+    if let Err(failure) = pushed {
+        match base_fans_config(&app).await {
+            Ok(held) if held.profiles.contains(&profile) => {
+                tracing::warn!(error = %failure.message, profile = %profile.name, "the fan config push failed; the service holds the profile");
+                next = held;
+            }
+            _ => return Err(failure.into()),
+        }
+    }
     crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
     *guard = Some(next);
     refresh_fan_status(&app, |status| {

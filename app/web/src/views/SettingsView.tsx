@@ -35,6 +35,8 @@ import { UpdatesPanel } from "./UpdatesPanel";
 import { AudioSourcePanel } from "./AudioSourcePanel";
 import { PageTitle } from "@/shell/PageHeader";
 
+const CHANGE_NOT_SAVED = "Your change was not saved: the settings changed again in another window. Make the change again.";
+
 export function SettingsView() {
   const settings = useSnap((s) => s.settings);
   const settingsError = useSnap((s) => s.settingsError);
@@ -124,9 +126,10 @@ export function SettingsView() {
             const retried = await api.putSettings({ ...stale.current, ...patch }, stale.current.rev);
             patchSnap({ settings: retried });
             flashSaved();
-          } catch {
-            // The second save is refused too: the page keeps the daemon's document, and the
-            // control sits on the value that is stored.
+          } catch (again) {
+            // The second save failed too: the change is not saved, and the page says so beside
+            // the controls, which sit on the value that is stored.
+            failError(staleWriteOf<Settings>(again) ? CHANGE_NOT_SAVED : caught(again));
           }
         }
         await refreshSettings();

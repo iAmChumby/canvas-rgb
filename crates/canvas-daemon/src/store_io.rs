@@ -6,11 +6,11 @@
 //! reader, including `GET /api/v1/settings`, waited for the write to finish while the port kept
 //! listening. That is the "Daemon connecting" hang in #241.
 //!
-//! The helpers here split the old block in two. [`store_save`] and [`store_save_rolled`] change
-//! memory under the store write lock, then drop the lock and write a snapshot on
-//! `spawn_blocking`. [`store_publish`] does the reverse for routes that must never show unsaved
-//! state: it changes a copy, writes the copy, and swaps it in only after the write succeeded.
-//! [`store_edit`] covers the mutations that do not write at all.
+//! The helpers here split the old block in two, and the store lock is free while `spawn_blocking`
+//! writes. [`store_save`] and [`store_publish`] change a copy, write the copy, and swap it in only
+//! after the write succeeded (#473). [`store_save_rolled`] changes memory first and puts it back
+//! when the write fails, for the routes that need the old value to do that. [`store_edit`] covers
+//! the mutations that do not write at all.
 //!
 //! Three rules hold for every helper, and `docs/bug-classes/blocking-io.md` names them:
 //!
@@ -24,10 +24,8 @@
 //!    changed and disk not, and a following save cannot start while that write is still on its
 //!    blocking thread: no two writes to one target overlap.
 //! 3. **A reader never waits for the disk.** The store lock is held only for the in-memory change
-//!    and the commit. The price is a read window: after [`store_save`] or [`store_save_rolled`]
-//!    changes memory and before the write lands, a `GET` can see state that a failed save then
-//!    rolls back. Routes whose state acts on the outside world ([`store_publish`]: displays,
-//!    peripheral access, light patches) take the other path, so unsaved state is never visible.
+//!    and the commit. With [`store_save_rolled`] there is a read window: a `GET` can see state
+//!    that a failed save then rolls back. [`store_save`] and [`store_publish`] have none.
 
 use std::sync::Arc;
 
@@ -40,38 +38,37 @@ fn task_failed(e: &tokio::task::JoinError) -> String {
     format!("the store write did not finish: {e}")
 }
 
-/// Changes the store, then writes a snapshot off the runtime worker with the store lock free.
+/// Changes a copy of the store, writes it off the runtime worker, and publishes it only after the
+/// write succeeded: a failed save leaves memory as the disk is.
 ///
-/// `mutate` runs under the writer mutex and the store write lock, so it may read the store and
-/// decide what to change in one step. `save` runs on a blocking thread against a snapshot taken
-/// just after `mutate`, and reports its own failure so each caller keeps its current error text
-/// and its current memory (a route with no rollback keeps the change it made).
+/// `mutate` runs under the writer mutex, so it may read the store and decide what to change in one
+/// step. `save` runs on a blocking thread against the changed copy and reports its own failure, so
+/// each caller keeps its current error text. A `save` that acts on the outside world (the engine)
+/// does so here, under the writer mutex, for both outcomes.
 pub(crate) async fn store_save<T: Send + 'static>(
     app: &Arc<App>,
     mutate: impl FnOnce(&mut Store) -> Result<T, ApiFailure>,
     save: impl FnOnce(&mut Store) -> Result<(), ApiFailure> + Send + 'static,
 ) -> Result<T, ApiFailure> {
     let writer = Arc::clone(&app.store_writer).lock_owned().await;
-    let (value, mut snapshot) = {
-        let mut store = app.store.write().await;
-        let value = mutate(&mut store)?;
-        (value, store.clone())
-    };
-    // No await between the mutation above and the spawn below: a caller cannot be cancelled
-    // between "memory changed" and "the write is in a task that will finish the job".
+    let mut next = app.store.read().await.clone();
+    let value = mutate(&mut next)?;
+    // No await between here and the spawn's own work: a caller that goes away cannot stop the
+    // write and the publish that follows it.
     let app = Arc::clone(app);
     let task = tokio::spawn(async move {
         let _writer = writer;
         let written = tokio::task::spawn_blocking(move || {
-            let result = save(&mut snapshot);
-            (result, snapshot)
+            let result = save(&mut next);
+            (result, next)
         })
         .await;
         match written {
-            Ok((result, snapshot)) => {
-                *app.store.write().await = snapshot;
-                result.map(|()| value)
+            Ok((Ok(()), next)) => {
+                *app.store.write().await = next;
+                Ok(value)
             }
+            Ok((Err(e), _)) => Err(e),
             Err(e) => Err(ApiFailure::internal(task_failed(&e))),
         }
     });

@@ -138,46 +138,75 @@ async fn resize_the_zone(
         )));
     }
 
+    // A `zones.json` that exists but could not be read at start is left alone (#626): nothing is
+    // resized, because the size could not be saved.
+    let (home, writable) = {
+        let store = app.store.read().await;
+        (store.home.clone(), store.ensure_writable(canvas_proto::config::ZONES_FILE))
+    };
+    writable.map_err(|e| ApiFailure::internal(crate::api::unwritten("save the zone size")).logged(e))?;
+    let key = (id.clone(), zone);
+    let saved_before = app.zones.read().await.get(&id).and_then(|sizes| sizes.get(&zone)).copied();
+    let before = match saved_before {
+        Some(leds) => Some(leds),
+        None => app.devices.read().await.iter().find(|d| d.id.0 == id).and_then(|d| {
+            d.zones.iter().find(|z| z.index == zone).map(|z| z.led_count)
+        }),
+    };
+    // While the write is slow, a reconnect applies the new size, as the device has it now.
+    app.zone_holds.write().await.insert(key.clone(), led_count);
+
     // Resize in OpenRGB first: if the hardware refuses, the saved size must not change.
-    {
+    let resized = {
         let mut adapter = app.adapter.lock().await;
         adapter
             .set_zone_size(&DeviceId(id.clone()), zone, led_count)
             .await
-            .map_err(|e| ApiFailure::internal(format!("could not resize the zone: {e}")))?;
+            .map_err(|e| ApiFailure::internal(format!("could not resize the zone: {e}")))
+    };
+    if let Err(failure) = resized {
+        app.zone_holds.write().await.remove(&key);
+        return Err(failure);
     }
 
-    // Save it off the runtime worker, so a slow disk cannot block a request (#241).
-    {
-        let (home, writable) = {
-            let store = app.store.read().await;
-            (
-                store.home.clone(),
-                store.ensure_writable(canvas_proto::config::ZONES_FILE),
-            )
+    // Save it off the runtime worker, so a slow disk cannot block a request (#241). The size is
+    // published to memory only after the write (#473).
+    let mut sizes = app.zones.read().await.clone();
+    sizes.entry(id.clone()).or_default().insert(zone, led_count);
+    let written = tokio::task::spawn_blocking(move || {
+        let file = home.join(canvas_proto::config::ZONES_FILE);
+        let snapshot = canvas_proto::config::ZonesFile {
+            schema_version: canvas_proto::config::ZONES_SCHEMA,
+            sizes,
         };
-        let sizes = {
-            let mut zones = app.zones.write().await;
-            zones.entry(id.clone()).or_default().insert(zone, led_count);
-            zones.clone()
-        };
-        // A `zones.json` that exists but could not be read at start is left alone (#626): the
-        // resize holds in memory, and the route says the size could not be saved.
-        writable.map_err(|e| ApiFailure::internal(crate::api::unwritten("save the zone size")).logged(e))?;
-        let snapshot = tokio::task::spawn_blocking(move || {
-            let file = home.join(canvas_proto::config::ZONES_FILE);
-            let snapshot = canvas_proto::config::ZonesFile {
-                schema_version: canvas_proto::config::ZONES_SCHEMA,
-                sizes,
-            };
-            crate::storage::write_json(&file, &snapshot).map(|()| snapshot)
-        })
-        .await
-        .map_err(|e| ApiFailure::internal(format!("the zone size write did not finish: {e}")))?
-        .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the zone size")).logged(e))?;
-        // The store's copy is what a chain commit and an export write back: keep it in step.
-        crate::store_io::store_edit(app, |store| store.zones.sizes = snapshot.sizes).await;
-    }
+        crate::storage::write_json(&file, &snapshot).map(|()| snapshot)
+    })
+    .await
+    .map_err(std::io::Error::other)
+    .and_then(|written| written);
+    let saved = match written {
+        Ok(snapshot) => {
+            app.zones.write().await.entry(id.clone()).or_default().insert(zone, led_count);
+            // The store's copy is what a chain commit and an export write back: keep it in step.
+            crate::store_io::store_edit(app, |store| store.zones.sizes = snapshot.sizes).await;
+            Ok(())
+        }
+        Err(e) => {
+            // The header goes back to the length that is saved (#473).
+            let mut said = crate::api::unwritten("save the zone size");
+            if let Some(leds) = before {
+                let mut adapter = app.adapter.lock().await;
+                if let Err(back) = adapter.set_zone_size(&DeviceId(id.clone()), zone, leds).await {
+                    tracing::warn!(device = %id, zone, leds, error = %back, "the zone could not be resized back");
+                    said = format!(
+                        "{said} The header still has {led_count} LEDs: it could not be put back to {leds}."
+                    );
+                }
+            }
+            Err(ApiFailure::internal(said).logged(e))
+        }
+    };
+    app.zone_holds.write().await.remove(&key);
 
     // Re-discover so the device list carries the new LED count, then re-set the layout.
     let devices = {
@@ -193,6 +222,7 @@ async fn resize_the_zone(
     }
     // The scene's plans are built from the zone sizes: the groups follow the new count.
     crate::scenes::apply_for_devices(app).await;
+    saved?;
 
     tracing::info!(device = %id, zone, leds = led_count, "the zone size changed");
     Ok(())

@@ -112,6 +112,39 @@ describe("the Settings page and settings another window saved (#473)", () => {
     await waitFor(() => expect(getSnap().settings?.fps).toBe(48));
   });
 
+  it("says so when the change could not be put on top of theirs either (#473)", async () => {
+    page(4);
+    const theirs: Settings = { ...INITIAL_SETTINGS, rev: 9 };
+    const stale = () =>
+      new ApiFailure(409, "stale", "the settings are stale", undefined, undefined, {
+        error: "stale",
+        message: "the settings are stale",
+        current: theirs,
+      });
+    vi.spyOn(api, "putSettings").mockRejectedValueOnce(stale()).mockRejectedValueOnce(stale());
+
+    fireEvent.click(blackOnLock());
+
+    expect(await screen.findByText(/Your change was not saved/)).toBeTruthy();
+  });
+
+  it("shows why when the second save could not be written (#473)", async () => {
+    page(4);
+    vi.spyOn(api, "putSettings")
+      .mockRejectedValueOnce(
+        new ApiFailure(409, "stale", "the settings are stale", undefined, undefined, {
+          error: "stale",
+          message: "the settings are stale",
+          current: { ...INITIAL_SETTINGS, rev: 9 },
+        }),
+      )
+      .mockRejectedValueOnce(new ApiFailure(500, "internal", "Couldn't save the settings."));
+
+    fireEvent.click(blackOnLock());
+
+    expect(await screen.findByText("Couldn't save the settings.")).toBeTruthy();
+  });
+
   it("still shows a refusal in its own words, not as a stale write", async () => {
     page(4);
     vi.spyOn(api, "putSettings").mockRejectedValueOnce(
