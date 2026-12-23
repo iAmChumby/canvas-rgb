@@ -36,6 +36,7 @@ export function ErrorState({
   error,
   version,
   onRetry,
+  keys,
   onCopy,
   onOpenLogs,
   onSaveDiagnostics,
@@ -65,6 +66,8 @@ export function ErrorState({
   /** The version appended by Copy error. */
   version?: string | null;
   onRetry?: () => void;
+  /** Full card only: a key of the page's own, after the retry. */
+  keys?: ReactNode;
   onCopy?: () => void;
   onOpenLogs?: () => void;
   onSaveDiagnostics?: () => void;
@@ -199,6 +202,7 @@ export function ErrorState({
             {retryLabel}
           </Button>
         ) : null}
+        {keys}
         <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={() => void copy()}>
           {copied ? "Copied" : "Copy error"}
         </Button>

@@ -123,7 +123,7 @@ describe("the count lists every problem (C1)", () => {
   it("says a device is not connected instead of all-clear beside it (#741)", () => {
     patchSnap({
       status: status({ devices_connected: 12, devices_total: 13 }),
-      devices: [{ name: "Strip", connected: false }, { name: "Stick", connected: true }] as never,
+      devices: [{ id: "a", name: "Strip", connected: false, zones: [] }, { id: "b", name: "Stick", connected: true, zones: [] }] as never,
     });
     openStrip();
     expect(mark().textContent).toContain("1 device not connected");

@@ -1,1 +1,0 @@
-- Each ARGB header and each device on it is a row on Devices like any other light, with its own Blink and Details. (#715)

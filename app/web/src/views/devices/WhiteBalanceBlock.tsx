@@ -66,6 +66,7 @@ export function WhiteBalanceBlock({
   error,
   blinks,
   onWhite,
+  closing,
 }: {
   device: DeviceInfo;
   name: string;
@@ -91,6 +92,8 @@ export function WhiteBalanceBlock({
   blinks: number;
   /** White was asked for: it takes the lights from a running Blink. */
   onWhite: () => void;
+  /** The panel is on its way out: white on the lights ends now, not when the motion does. */
+  closing: boolean;
 }) {
   // The read failed and nothing is known: an error and a way to ask again, never a skeleton for ever.
   const readFailed = !known && error !== null;
@@ -116,6 +119,7 @@ export function WhiteBalanceBlock({
     taken.current = true;
     setWhite(false);
   }, [blinks]);
+  const on = white && !closing;
   const sendFlash = useCallback((stop: boolean) => {
     const send = () => api.lights.flash({ lights: lightIds.current, stop });
     const sent = flashQueue.current ? flashQueue.current.then(send) : send();
@@ -126,7 +130,7 @@ export function WhiteBalanceBlock({
     return sent;
   }, []);
   useEffect(() => {
-    if (!white) return;
+    if (!on) return;
     const every = setInterval(() => {
       void sendFlash(false).catch(() => undefined);
     }, WHITE_RENEW_MS);
@@ -135,7 +139,7 @@ export function WhiteBalanceBlock({
       // Off, closed or unmounted: white ends here instead of with the watchdog.
       if (!taken.current) void sendFlash(true).catch(() => undefined);
     };
-  }, [white, sendFlash]);
+  }, [on, sendFlash]);
   const toggleWhite = () => {
     const next = !white;
     setWhite(next);
