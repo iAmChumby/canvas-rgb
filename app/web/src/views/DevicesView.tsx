@@ -69,12 +69,11 @@ const KIND_ICON: Record<DeviceKind, Icon> = {
 const ACCENTS = ["--a1", "--a2", "--a3", "--a4", "--a5"] as const;
 
 /** The count cell, in the same place on every row. */
-function RowCount({ row, zone }: { row: DeviceRow; zone?: ZoneInfo }) {
+function RowCount({ row }: { row: DeviceRow }) {
   if (row.leds === null) return <span className="mute">{row.count}</span>;
   return (
     <>
       <AnimatedNumber value={row.leds} /> {ledWord(row.leds)}
-      {zone?.resizable && <span className="mute"> · {zone.min_leds}–{zone.max_leds}</span>}
     </>
   );
 }
@@ -1005,7 +1004,7 @@ export function DevicesView() {
                       {one ? <ZoneStrip zone={one} /> : <span aria-hidden="true" />}
                       {head.count !== null ? (
                         <span className="zone-strip-count">
-                          <RowCount row={head} zone={one ?? undefined} />
+                          <RowCount row={head} />
                         </span>
                       ) : (
                         <span aria-hidden="true" />
@@ -1025,7 +1024,7 @@ export function DevicesView() {
                       <ZoneStrip zone={z} />
                       {row.count !== null ? (
                         <span className="zone-strip-count">
-                          <RowCount row={row} zone={z} />
+                          <RowCount row={row} />
                         </span>
                       ) : (
                         <span aria-hidden="true" />

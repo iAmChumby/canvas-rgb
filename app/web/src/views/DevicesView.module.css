@@ -11,10 +11,32 @@
 }
 
 /* devices-B/F6 + devices-C/F12: the white-balance key needs the wider of the two columns beside
-   it. The status column is wide enough for its longest words ("Nothing plugged in") on one line
-   (#715); the LED drawing gives up the room. */
+   it. The status column takes "Not answering" on one line (#715). */
 .list {
-  --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 176px 96px;
+  --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 128px 96px;
+}
+
+/* A page with the room takes the longest status ("Nothing plugged in") on one line; a narrower
+   one wraps it, so the names keep their column. From 1500 px the list is two columns (app.css),
+   each too narrow for more than the status column had. */
+@container page (min-width: 1100px) {
+  .list {
+    --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 176px 96px;
+  }
+}
+
+@container page (min-width: 1500px) {
+  .list {
+    --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 104px 96px;
+  }
+}
+
+/* A name or second line too long for its column wraps; a cut one hides what tells rows apart. */
+.devices :global(.rd-dev-who) :global(.one-line) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 /* devices-C/F12: the tint mark is a round dot, on the key and in the panel, so it cannot read as
@@ -32,4 +54,17 @@
 
 .chevron[data-open="true"] {
   transform: rotate(180deg);
+}
+
+/* On a narrow page a row is a wrapping line: the name block keeps its own width, and the controls
+   move down before a header's second line is squeezed into slivers. */
+@container page (max-width: 760px) {
+  .devices .list :global(.rd-dev) :global(.rd-dev-who) {
+    flex-basis: auto;
+  }
+}
+
+/* A status longer than its column takes a second line, never the next column. */
+.devices .list :global(.rd-dev) :global(.state) {
+  white-space: normal;
 }
