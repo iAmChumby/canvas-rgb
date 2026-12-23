@@ -3,6 +3,7 @@
 use axum::extract::State;
 use axum::Json;
 use canvas_proto::api::{OutputState, PatchOutput, Power};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::api::ApiResult;
@@ -28,8 +29,19 @@ pub struct OutputPending {
     power: u32,
     /// The power state the lights hold outside a blackout: the newest one asked for or settled.
     wanted: Option<Power>,
-    /// A suspend or shutdown holds the lights black.
-    parked: bool,
+    /// Why the lights are held black; empty outside a blackout.
+    held: BTreeSet<Hold>,
+}
+
+/// One reason to hold the lights black. The blackout ends when the last one does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Hold {
+    /// A suspend or shutdown.
+    Suspend,
+    /// The session is locked, and "black on lock and monitors off" is on.
+    Lock,
+    /// The monitors are off, and "black on lock and monitors off" is on.
+    MonitorsOff,
 }
 
 /// One PATCH's values on the lights, until its write settles.
@@ -37,7 +49,7 @@ pub struct OutputPending {
 /// The one rule (#473): when a PATCH settles, each of its values that no newer PATCH is waiting
 /// on goes on the lights as it is stored. So the last to settle leaves the lights and the store
 /// agreeing, whichever writes failed, and a drag never jumps back while one is waiting. A settle
-/// never switches the lights on over a suspend or shutdown blackout.
+/// never switches the lights on over a blackout.
 struct Pending {
     app: Arc<App>,
     brightness: bool,
@@ -87,8 +99,8 @@ impl Drop for Pending {
             self.app.engine.set_warmth(warmth);
         }
         if self.power && count.power == 0 && count.wanted != Some(power) {
-            if count.parked {
-                // The resume puts it on.
+            if !count.held.is_empty() {
+                // The end of the blackout puts it on.
                 count.wanted = Some(power);
             } else {
                 drive(&self.app, &mut count, power);
@@ -187,9 +199,20 @@ pub fn apply_power(app: &Arc<App>, power: Power) {
     drive(app, &mut count, power);
 }
 
+/// [`apply_power`] for a change nobody asked for as such (safe start, a config import): under a
+/// lock or monitors-off hold it is kept for the end of the hold and the lights stay black.
+pub(crate) fn follow_power(app: &Arc<App>, power: Power) {
+    let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
+    if count.held.contains(&Hold::Lock) || count.held.contains(&Hold::MonitorsOff) {
+        count.wanted = Some(power);
+    } else {
+        drive(app, &mut count, power);
+    }
+}
+
 fn drive(app: &Arc<App>, count: &mut OutputPending, power: Power) {
     count.wanted = Some(power);
-    count.parked = false;
+    count.held.clear();
     match power {
         Power::Paused => {
             // Paused writes black once, then stops the render loop.
@@ -205,19 +228,46 @@ fn drive(app: &Arc<App>, count: &mut OutputPending, power: Power) {
     }
 }
 
-/// Black for a suspend or shutdown, and parked until [`unpark`] or someone asks for a state.
-pub(crate) fn park(app: &Arc<App>) {
+/// Black and parked until every hold has ended ([`unpark`]) or someone asks for a state.
+pub(crate) fn park(app: &Arc<App>, hold: Hold) {
     let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
-    count.parked = true;
+    count.held.insert(hold);
+    black(app);
+}
+
+/// The end of one hold. When it was the last, the lights take what is wanted now, or `stored`
+/// when nothing has asked for a state since the start, and this answers true. A resume under
+/// another hold writes black again: the sleep reset the controllers.
+pub(crate) fn unpark(app: &Arc<App>, hold: Hold, stored: Power) -> bool {
+    let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
+    // A resume is applied even with nothing held, as it always was. The end of a lock or
+    // monitors-off that never held (the setting is off, or its start was lost) does nothing.
+    if !count.held.remove(&hold) && hold != Hold::Suspend {
+        return false;
+    }
+    if !count.held.is_empty() {
+        if hold == Hold::Suspend {
+            black(app);
+        }
+        return false;
+    }
+    app.engine.set_power(count.wanted.unwrap_or(stored));
+    true
+}
+
+/// "Black on lock and monitors off" is off: its holds end. A suspend's stays.
+pub(crate) fn release_screen_holds(app: &Arc<App>, stored: Power) {
+    unpark(app, Hold::Lock, stored);
+    unpark(app, Hold::MonitorsOff, stored);
+}
+
+/// Whether the lights are held black right now.
+pub(crate) fn is_held(app: &Arc<App>) -> bool {
+    !app.output_pending.lock().unwrap_or_else(|e| e.into_inner()).held.is_empty()
+}
+
+fn black(app: &Arc<App>) {
     app.identify.stop();
     app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
     app.engine.set_power(Power::Paused);
-}
-
-/// The end of a blackout: the lights take what is wanted now, or `stored` when nothing has
-/// asked for a state since the start.
-pub(crate) fn unpark(app: &Arc<App>, stored: Power) {
-    let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
-    count.parked = false;
-    app.engine.set_power(count.wanted.unwrap_or(stored));
 }

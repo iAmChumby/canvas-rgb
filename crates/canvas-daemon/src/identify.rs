@@ -602,14 +602,14 @@ pub fn spawn_ticker(app: Arc<App>) {
 }
 
 /// Puts the lights back after the override: the engine resumes by itself when running; a
-/// paused output needs its one black frame again.
+/// paused or held output needs its one black frame again.
 ///
 /// The identify is a sink-level override: it never took the lights away from what the engine
 /// runs. A draft on the lights stays on the lights, the onboarding effect is not killed, and
 /// the scene is not rebuilt. Nothing is applied here.
 pub async fn restore(app: &Arc<App>) {
     let power = app.effective_output(&app.store.read().await.config.settings).0;
-    if power == Power::Paused {
+    if power == Power::Paused || crate::api::output::is_held(app) {
         app.identify.paint_solid(app.engine.as_ref(), Rgb8::BLACK);
     }
 }

@@ -20,6 +20,13 @@ once per connection or once per start and trusts it forever.
   `SUSPEND_HOLD_CAP_TICKS`; a failed readback logs every reading and the mode bit.
   Regression tests: `fans_tests.rs`, on a `FakeChip` that models firmware owning the controller.
   UNKNOWN until one real wake: whether the chip resets or firmware only holds it, and for how long.
+- [#875](https://github.com/iAmChumby/canvas-rgb/issues/875): "black on lock and monitors off" wrote
+  black once and left the engine running, and the display-state registration used a mistyped GUID,
+  which registers without an error and never notifies. The lock and monitors-off are now holds in the
+  same set as a suspend's (`crates/canvas-daemon/src/api/output.rs`), and a resume under a remaining
+  hold writes black again. Regression tests: `crates/canvas-daemon/tests/screen_hold.rs`, and a test
+  that holds the GUID equal to the `windows` crate's. UNKNOWN until a real lock and monitors-off:
+  whether Windows sends both as expected.
 - **Sibling search (#29, canvas-svc):** the GPU fans (NVML) re-assert manual mode on every speed write,
   so the same re-apply covers them. The daemon supervisor's 5 s heartbeat check compares `Instant`s; if
   `Instant` counts the sleep, a wake looks like a missed heartbeat, so a resume now refreshes the
@@ -69,7 +76,7 @@ once per connection or once per start and trusts it forever.
   built); (b) whether the 8BitDo pad keeps the stick and trigger ranges and the paddle map the app
   wrote (the app writes no LED state to this pad); (c) whether the resume reaches the daemon at all:
   the RAM has the keepalive as a second path, but the keyboard has none, so its reset depends on the
-  resume arriving (`crates/canvas-daemon/src/power.rs:135`).
+  resume arriving (`PowerEvent::Resume` in `crates/canvas-daemon/src/power.rs`).
 - **Sibling search (#5, canvas-adapters and canvas-daemon):** OpenRGB (every controller, GPU and
   motherboard included): fixed. ROYUAN keyboard: fixed. CHIONE pump display: no mode state (every
   250 ms packet carries its mode bytes; the 0xFF query is firmware info). Attack Shark X6 mouse and
