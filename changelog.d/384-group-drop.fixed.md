@@ -1,1 +1,0 @@
-- After you drop a group or a light by its grip, no tooltips pop up over the row until you move the pointer elsewhere or use the keyboard. (#384)

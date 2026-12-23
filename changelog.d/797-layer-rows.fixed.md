@@ -1,1 +1,0 @@
-- In the stack builder, layer keys no longer cover layer names, and the preset name field is wide enough to type in. (#797)

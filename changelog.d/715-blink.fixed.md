@@ -1,1 +1,0 @@
-- Blink and Find LED are off where canvas-rgb cannot flash a light (the controller's stick rings) and say why; a refused flash leaves the other lights as they are. (#715)

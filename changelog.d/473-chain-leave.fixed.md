@@ -1,1 +1,0 @@
-- Leaving the ARGB header setup after you have answered something now asks whether to stay or leave. (#473)

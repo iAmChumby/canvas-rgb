@@ -1,1 +1,0 @@
-- A change that could not be saved no longer shows as made: settings, lighting, effect favorites and values, header sizes and fan settings stay as they were, and a half-done import is shown as it is. (#473)

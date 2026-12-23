@@ -120,20 +120,20 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | axum | rust, prod | 0.8.9 | MIT | approved (baseline 2026-11-05) |
 | base64 | rust, prod | 0.23.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | bytes | rust, prod | 1.12.2 | MIT | approved (baseline 2026-11-05) |
-| canvas-adapters | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-client | rust, prod | 0.23.0 | Apache-2.0 | approved (2026-11-06) |
-| canvas-core | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-diag | rust, prod | 0.23.0 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
-| canvas-effects | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-html | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
-| canvas-proto | rust, prod | 0.23.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-adapters | rust, prod | 0.24.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-client | rust, prod | 0.24.0 | Apache-2.0 | approved (2026-11-06) |
+| canvas-core | rust, prod | 0.24.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-diag | rust, prod | 0.24.0 | Apache-2.0 | approved (2026-11-27, internal workspace crate moved out of canvas-daemon; no new third-party code) |
+| canvas-effects | rust, prod | 0.24.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-html | rust, prod | 0.24.0 | Apache-2.0 | approved (baseline 2026-11-05) |
+| canvas-proto | rust, prod | 0.24.0 | Apache-2.0 | approved (baseline 2026-11-05) |
 | clap | rust, prod | 4.6.10 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | futures-util | rust, prod | 0.3.34 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | gif | rust, prod | 0.14.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | hidapi | rust, prod | 2.6.7 | MIT | approved (baseline 2026-11-05) |
-| hyper-util | rust, prod | 0.1.21 | MIT | approved (2026-12-13) |
+| hyper-util | rust, prod | 0.1.22 | MIT | approved (2026-12-13) |
 | libloading | rust, prod | 0.9.1 | ISC | approved (2026-11-18, by the main agent on Luke's standing instruction) |
-| minisign-verify | rust, prod | 0.3.0 | MIT | approved (baseline 2026-11-05) |
+| minisign-verify | rust, prod | 0.3.2 | MIT | approved (baseline 2026-11-05) |
 | png | rust, prod | 0.18.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | rand | rust, prod | 0.10.5 | MIT OR Apache-2.0 | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | reqwest | rust, prod | 0.13.5 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
@@ -151,14 +151,14 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | thiserror | rust, prod | 2.0.21 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | time | rust, prod | 0.3.55 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | tiny-skia | rust, prod | 0.12.0 | BSD-3-Clause | approved (baseline 2026-11-05) |
-| tokio | rust, prod | 1.54.1 | MIT | approved (baseline 2026-11-05) |
+| tokio | rust, prod | 1.55.0 | MIT | approved (baseline 2026-11-05) |
 | toml | rust, prod | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | approved (2026-11-18, by the main agent on Luke's standing instruction) |
 | tower | rust, dev | 0.5.3 | MIT | approved (baseline 2026-11-05) |
-| tracing | rust, prod | 0.1.44 | MIT | approved (baseline 2026-11-05) |
-| tracing-appender | rust, prod | 0.2.5 | MIT | approved (baseline 2026-11-05) |
-| tracing-subscriber | rust, prod | 0.3.23 | MIT | approved (baseline 2026-11-05) |
+| tracing | rust, prod | 0.1.45 | MIT | approved (baseline 2026-11-05) |
+| tracing-appender | rust, prod | 0.2.6 | MIT | approved (baseline 2026-11-05) |
+| tracing-subscriber | rust, prod | 0.3.24 | MIT | approved (baseline 2026-11-05) |
 | ts-rs | rust, prod | 12.0.1 | MIT | approved (baseline 2026-11-05) |
-| tungstenite | rust, prod | 0.29.0 | MIT OR Apache-2.0 | approved (2026-12-22) |
+| tungstenite | rust, prod | 0.30.0 | MIT OR Apache-2.0 | approved (2026-12-22) |
 | ureq | rust, prod | 3.5.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | url | rust, prod | 2.5.9 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | webview2-com | rust, prod | 0.39.1 | MIT | approved (2026-12-13, pinned to the version wry resolves; move the pin and wry together on every tauri/wry bump) |
@@ -166,7 +166,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | windows-core | rust, prod | 0.62.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-service | rust, prod | 0.8.1 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | windows-sys | rust, prod | 0.61.2 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
-| zip | rust, prod | 9.9.0 | MIT | approved (baseline 2026-11-05) |
+| zip | rust, prod | 9.10.0 | MIT | approved (baseline 2026-11-05) |
 
 ### npm: direct dependencies
 
@@ -177,26 +177,26 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | @codemirror/language | npm, prod | 6.13.1 | MIT | approved (baseline 2026-11-05) |
 | @codemirror/lint | npm, prod | 6.9.8 | MIT | approved (baseline 2026-11-05) |
 | @codemirror/state | npm, prod | 6.7.6 | MIT | approved (baseline 2026-11-05) |
-| @codemirror/view | npm, prod | 6.44.2 | MIT | approved (baseline 2026-11-05) |
+| @codemirror/view | npm, prod | 6.44.3 | MIT | approved (baseline 2026-11-05) |
 | @fontsource-variable/jetbrains-mono | npm, prod | 5.3.1 | OFL-1.1 | approved (baseline 2026-11-05) |
 | @fontsource-variable/schibsted-grotesk | npm, prod | 5.3.1 | OFL-1.1 | approved (baseline 2026-11-05) |
 | @lezer/highlight | npm, prod | 1.2.5 | MIT | approved (baseline 2026-11-05) |
 | @phosphor-icons/react | npm, prod | 2.1.10 | MIT | approved (baseline 2026-11-05) |
-| @tauri-apps/cli | npm, prod | 2.13.0 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
+| @tauri-apps/cli | npm, prod | 2.13.1 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | @testing-library/dom | npm, dev | 10.4.2 | MIT | approved (baseline 2026-11-05) |
 | @testing-library/react | npm, dev | 16.3.3 | MIT | approved (baseline 2026-11-05) |
-| @types/node | npm, dev | 26.6.11 | MIT | approved (baseline 2026-11-05) |
-| @types/react | npm, dev | 19.3.3 | MIT | approved (baseline 2026-11-05) |
+| @types/node | npm, dev | 26.6.12 | MIT | approved (baseline 2026-11-05) |
+| @types/react | npm, dev | 19.3.4 | MIT | approved (baseline 2026-11-05) |
 | @types/react-dom | npm, dev | 19.3.0 | MIT | approved (baseline 2026-11-05) |
-| eslint | npm, dev | 10.16.0 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
-| eslint-config-next | npm, dev | 16.5.1 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
-| jsdom | npm, dev | 31.0.1 | MIT | approved (baseline 2026-11-05) |
-| next | npm, prod | 16.5.1 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
-| playwright | npm, dev | 1.65.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| eslint | npm, dev | 10.17.0 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| eslint-config-next | npm, dev | 16.5.3 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| jsdom | npm, dev | 31.3.0 | MIT | approved (baseline 2026-11-05) |
+| next | npm, prod | 16.5.3 | MIT | approved (2026-11-18, by the main agent on Luke's standing instruction) |
+| playwright | npm, dev | 1.66.1 | Apache-2.0 | approved (baseline 2026-11-05) |
 | react | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | react-dom | npm, prod | 19.3.1 | MIT | approved (baseline 2026-11-05) |
 | sonner | npm, prod | 2.0.8 | MIT | approved (2026-11-05) |
-| typescript | npm, dev | 6.0.3 / 7.0.2 | Apache-2.0 | approved (baseline 2026-11-05) |
+| typescript | npm, dev | 6.0.3 / 7.1.2 | Apache-2.0 | approved (baseline 2026-11-05) |
 | vitest | npm, dev | 5.1.2 | MIT | approved (baseline 2026-11-05) |
 
 ### npm: packages with an install script

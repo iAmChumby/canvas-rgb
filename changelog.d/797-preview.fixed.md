@@ -1,1 +1,0 @@
-- The stack builder's preview no longer disappears on a tall, narrow window. (#797)

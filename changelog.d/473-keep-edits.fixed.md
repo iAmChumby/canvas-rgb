@@ -1,1 +1,0 @@
-- Edits made while a save is still running are no longer lost: they stay on screen and marked unsaved, and the app says when that kept a page open. Back and closing the window now ask about a typed number that is not entered yet, and quick changes on Settings are all saved. (#473)

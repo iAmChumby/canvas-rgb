@@ -1,1 +1,0 @@
-- The numbers beside the stack builder's sliders sit in the middle of their boxes. (#886)

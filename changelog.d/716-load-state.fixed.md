@@ -1,1 +1,0 @@
-- Effect tiles now say whether they are waiting, loading or could not load, show a fuller frame for an effect that opens on black, and are marked Dark when the whole picture is dark. (#716)

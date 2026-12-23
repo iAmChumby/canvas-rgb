@@ -1,1 +1,0 @@
-- A settings, effect, fan or device pane that has more than it shows can be scrolled from the keyboard, and more of each fits at 1280x860 and 1440x900. (#886)

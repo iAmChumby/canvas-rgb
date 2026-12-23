@@ -6,6 +6,59 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-23
+
+### Added
+
+- Importing a config now brings back its fan profiles, the active one and the hot limits, and says when it could not. An export made before 0.23.0 holds no fan settings, so importing one leaves your fans as they are. (#862)
+
+### Changed
+
+- Devices is new: one line per light, ARGB headers and the devices on them included, with its name, its LEDs, one status and a Blink key to find it on your desk. (#715)
+- Everything you set once is under the Details key on a row: name, layout, direction, where the light starts, white balance and a header's setup. (#715)
+- Undo and "Why isn't my device here?" are in the top bar of Devices, above the list in a narrow window; hubs that share a name are listed by zone, and the list keeps its order while you are on it. (#715)
+- "Runs the other way" on a device of an ARGB header now keeps its LED 1 where it is. (#715)
+- On a page that says it may be out of date, Try again now shows that it is working and says when it failed again. (#715)
+- The effects library keeps its previews between starts, and draws again only the effects that changed. (#716)
+- The stack builder's Undo and Redo keys sit at the top of the page, beside Revert and Save. (#797)
+- When something fails, the message now stands beside the button or control that failed, with what to do next, instead of a note in the corner. Saving a stack while you keep editing now shows one message, not two. (#798)
+- The app, the command line and the documentation use US spelling ("color", "license", "canceled"). (#800)
+- The smallest labels and the code editor's text are a touch larger (14 px). (#883)
+
+### Fixed
+
+- While an effect is moving, the MonsGeek keyboard lights again within a few seconds if it drops out of canvas-rgb's lighting mode while staying connected. (#309)
+- After you drop a group or a light by its grip, no tooltips pop up over the row until you move the pointer elsewhere or use the keyboard. (#384)
+- A pause or resume from the app that finishes saving as the PC goes to sleep no longer turns the lights back on, and a first setup that runs a second time keeps the header sizes you have set. (#473)
+- Leaving Displays or Peripherals with edits that are not saved now asks whether to save them, and leaving the ARGB header setup halfway asks whether to stay or leave. (#473)
+- Edits made while a save is still running are no longer lost: they stay on screen and marked unsaved, and the app says when that kept a page open. Back and closing the window now ask about a typed number that is not entered yet, and quick changes on Settings are all saved. (#473)
+- A change that could not be saved no longer shows as made: settings, lighting, effect favorites and values, header sizes and fan settings stay as they were, and a half-done import is shown as it is. (#473)
+- Notifications, tooltips and the effect code editor use the app's own fonts, and the browser's default selection and placeholder colors now follow the theme. (#714)
+- Blink and Find LED are off where canvas-rgb cannot flash a light (the controller's stick rings) and say why; a refused flash leaves the other lights as they are. (#715)
+- Effect tiles now say whether they are waiting, loading or could not load, show a fuller frame for an effect that opens on black, and are marked Dark when the whole picture is dark. (#716)
+- When a save or a read fails, Copy error and the command line now include the underlying error, so a problem report names the cause. (#794)
+- The pointer hand shows on links only, and every key now changes while it is pressed. (#795)
+- In the stack builder, layer keys no longer cover layer names, and the preset name field is wide enough to type in. (#797)
+- The stack builder's preview no longer disappears on a tall, narrow window. (#797)
+- A refused Pause or Resume names the key you pressed, stays when Escape closes a list, and returns the keyboard to that key. (#798)
+- A group's brightness slider on the Scenes page has its word beside it. (#799)
+- A missing device now has a way to help: Devices and the command palette open the checklist, which can rescan and links to OpenRGB's device list; its support template link opens again. (#800)
+- Effect tiles keep their names whole on a narrow window, and a breathing effect's still tile is no longer dim. (#800)
+- A failed save now says in plain words what was not saved and what to do next, without the Windows error code. (#801)
+- Renaming a scene from the bar at the top: "Scene name" now sits beside the field. It was drawn above it, cut off against the top of the window, and it pushed the "Scenes" title up. (#816)
+- Importing a config no longer brings back the welcome screen, runs the first-run setup again or shows notices you had dismissed. The line that says what the import did now wraps inside its card. (#864)
+- "Black on lock and monitors off" keeps the lights black until you unlock or the monitors are on again. Monitors off was never noticed before. The controller stick rings keep their color, also through sleep and shutdown. (#875)
+- The audio source list shows your sound devices by name instead of a long code. One you picked and then unplugged stays in the list as not connected, and Settings says what is used until it returns. (#878 #880)
+- A long name in a drop-down list wraps and stays inside a narrow window. (#878)
+- Tooltips are drawn by the app, in its own type and theme, instead of by Windows; cut names show in full on hover or keyboard focus. (#882)
+- The editor's own screens now replace the framework's plain ones when a page or the editor crashes, or an address has no page. (#886)
+- A menu or prompt that has just appeared answers a click outside it and Escape at once. (#886)
+- In the stack builder, Ctrl+Z and the other keys work in a narrow window, and the numbers beside the sliders sit in the middle of their boxes. (#886)
+- A settings, effect, fan or device pane that has more than it shows can be scrolled from the keyboard, and more of each fits at 1280x860 and 1440x900. (#886)
+- The pattern editor's Spin slider no longer runs under its speed figure on a narrow window. (#886)
+- The tooltips on the effect preview's pause key and the stack builder's layer keys stay inside their column, so it no longer scrolls sideways. (#886)
+- Closing the window, choosing Quit from the tray, or pressing Update now with unsaved changes now asks first: Save, Discard or Keep editing. (#889)
+
 ## [0.23.0] - 2026-12-22
 
 ### Added
@@ -888,7 +941,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.3...v0.22.0
 [0.21.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...v0.21.3
