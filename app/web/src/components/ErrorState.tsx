@@ -36,6 +36,7 @@ export function ErrorState({
   error,
   version,
   onRetry,
+  keys,
   onCopy,
   onOpenLogs,
   onSaveDiagnostics,
@@ -49,6 +50,7 @@ export function ErrorState({
   tooltip = false,
   next,
   details = false,
+  lineRetry = false,
   showRaw = false,
   className,
   style,
@@ -65,6 +67,8 @@ export function ErrorState({
   /** The version appended by Copy error. */
   version?: string | null;
   onRetry?: () => void;
+  /** Full card only: a key of the page's own, after the retry. */
+  keys?: ReactNode;
   onCopy?: () => void;
   onOpenLogs?: () => void;
   onSaveDiagnostics?: () => void;
@@ -87,6 +91,8 @@ export function ErrorState({
   next?: string;
   /** Compact only: a Details key that opens the full card over what is below the line. */
   details?: boolean;
+  /** Compact with `details`: the retry stands on the line as well, not only in the card. */
+  lineRetry?: boolean;
   /** The card a Details key opened: it shows the raw error too. Copy error always carries it. */
   showRaw?: boolean;
   className?: string;
@@ -157,6 +163,19 @@ export function ErrorState({
               {open ? "Hide details" : "Details"}
             </button>
           ) : null}
+          {onRetry && line !== null && details && lineRetry ? (
+            // A link like Details: a full key is taller than the row a note has.
+            <button
+              type="button"
+              className={s.link}
+              // Not `disabled`: that would drop the keyboard's focus. A press while it runs does nothing.
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              onClick={busy ? undefined : onRetry}
+            >
+              {retryLabel}
+            </button>
+          ) : null}
           {onRetry && line !== null && !details ? (
             <Button size="sm" variant="ghost" icon={<ArrowClockwise size={15} />} onClick={onRetry} busy={busy}>
               {retryLabel}
@@ -168,7 +187,7 @@ export function ErrorState({
             message={message}
             error={error}
             hint={lead ?? next}
-            onRetry={onRetry}
+            onRetry={lineRetry ? undefined : onRetry}
             busy={busy}
             showRaw
             className={s.over}
@@ -199,6 +218,7 @@ export function ErrorState({
             {retryLabel}
           </Button>
         ) : null}
+        {keys}
         <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={() => void copy()}>
           {copied ? "Copied" : "Copy error"}
         </Button>

@@ -66,6 +66,7 @@ export function WhiteBalanceBlock({
   error,
   blinks,
   onWhite,
+  closing,
 }: {
   device: DeviceInfo;
   name: string;
@@ -91,6 +92,8 @@ export function WhiteBalanceBlock({
   blinks: number;
   /** White was asked for: it takes the lights from a running Blink. */
   onWhite: () => void;
+  /** The panel is on its way out: white on the lights ends now, not when the motion does. */
+  closing: boolean;
 }) {
   // The read failed and nothing is known: an error and a way to ask again, never a skeleton for ever.
   const readFailed = !known && error !== null;
@@ -116,6 +119,9 @@ export function WhiteBalanceBlock({
     taken.current = true;
     setWhite(false);
   }, [blinks]);
+  // A closing panel turns its key off, so one opened again within the motion shows what the
+  // lights do.
+  if (closing && white) setWhite(false);
   const sendFlash = useCallback((stop: boolean) => {
     const send = () => api.lights.flash({ lights: lightIds.current, stop });
     const sent = flashQueue.current ? flashQueue.current.then(send) : send();

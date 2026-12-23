@@ -4155,71 +4155,6 @@ button.chip:active:not(:disabled) {
   border-bottom: 0;
 }
 
-/* #715: the page's undo line, right-aligned above the list: the last change to a light, named. */
-.rd-undo-line {
-  display: flex;
-  justify-content: flex-end;
-  min-width: 0;
-}
-
-.devices-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: var(--s4);
-  align-items: start;
-}
-
-.device {
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--panel);
-  overflow: hidden;
-}
-
-.device + .device {
-  margin-top: var(--s3);
-}
-
-.device-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2) var(--s3);
-  padding: var(--s3) var(--s4);
-  border-bottom: 1px solid var(--line);
-}
-
-.zone-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.zone-table th,
-.zone-table td {
-  padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--line);
-  text-align: left;
-  vertical-align: middle;
-  font-size: var(--t14);
-}
-
-.zone-table th {
-  color: var(--mute);
-  font-weight: 500;
-}
-
-.zone-table tr:last-child td {
-  border-bottom: 0;
-}
-
-.zone-table .num-col {
-  text-align: right;
-  font-family: var(--fm);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /* ---------- fans page ---------- */
 
 /* The frame is the page's height, so the two columns reach the bottom of the window and the
@@ -5650,7 +5585,6 @@ button.chip:active:not(:disabled) {
 @media (max-width: 960px) {
   .layout-grid,
   .effects-grid,
-  .devices-grid,
   .fans-grid,
   .settings-grid,
   .peripheral-grid,
@@ -10838,7 +10772,6 @@ button.chip:active:not(:disabled) {
 .help-check-label { color: var(--dim); font-weight: 600; }
 .help-check-actions { margin-top: var(--s3); }
 .help-check-keys { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
-.missing-device-key { display: flex; margin-top: var(--s2); }
 
 .help-count {
   color: var(--mute);

@@ -75,6 +75,7 @@ export function ErrorPanel({
   onRetry,
   retryLabel,
   busy,
+  keys,
 }: {
   title: string;
   /** The caught value. */
@@ -86,6 +87,8 @@ export function ErrorPanel({
   retryLabel?: string;
   /** The retry is running: the key shows the wait and takes no second press. */
   busy?: boolean;
+  /** A key of the page's own, after the retry. */
+  keys?: ReactNode;
 }) {
   return (
     <ErrorState
@@ -96,6 +99,7 @@ export function ErrorPanel({
       onRetry={onRetry}
       retryLabel={retryLabel}
       busy={busy}
+      keys={keys}
     />
   );
 }
