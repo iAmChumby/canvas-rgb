@@ -12,7 +12,12 @@ import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 // Flow F8 of #473: Displays and Peripherals hold edits until Save, and leaving them dropped the
 // edits without asking. `requestNavigation` is what a rail link and the palette call.
 
-const world = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
+// The mock store can publish, as the real one does when a read lands: `onRefresh` is that read.
+const world = vi.hoisted(() => ({
+  state: {} as Record<string, unknown>,
+  listeners: new Set<() => void>(),
+  onRefresh: null as null | (() => void),
+}));
 const { api } = vi.hoisted(() => ({
   api: {
     putDisplay: vi.fn(),
@@ -24,12 +29,27 @@ const { api } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/store", () => ({
-  useSnap: (sel: (s: Record<string, unknown>) => unknown) => sel(world.state),
-  refreshDisplays: vi.fn(async () => {}),
+vi.mock("@/lib/store", async () => {
+  const { useEffect, useState } = await import("react");
+  return {
+  useSnap: (sel: (s: Record<string, unknown>) => unknown) => {
+    const [, set] = useState(0);
+    useEffect(() => {
+      const again = () => set((n) => n + 1);
+      world.listeners.add(again);
+      return () => void world.listeners.delete(again);
+    }, []);
+    return sel(world.state);
+  },
+  refreshDisplays: vi.fn(async () => {
+    world.onRefresh?.();
+    for (const again of world.listeners) again();
+    await new Promise((r) => setTimeout(r, 0));
+  }),
   retryDisplays: vi.fn(),
   SLOW_POLL_MS: 30_000,
-}));
+  };
+});
 vi.mock("@/lib/endpoints", () => ({ api }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
@@ -109,6 +129,7 @@ const held: PeripheralDetail = {
 };
 
 beforeEach(() => {
+  world.onRefresh = null;
   for (const fn of Object.values(api)) fn.mockReset();
   world.state = {
     displays: [row],
@@ -535,5 +556,59 @@ describe("a typed number that is not committed yet", () => {
     await click(key("Save"));
     await waitFor(() => expect(write()).toHaveBeenCalledTimes(1));
     expect(JSON.stringify(write().mock.calls[0])).toContain("900");
+  });
+});
+
+// The read after a write hands the page new objects: "did the person change something since" must
+// not be answered by comparing objects (#473).
+describe.each(pages)("$name: the Save of the leave prompt, with a fresh reply", ({ name, view, saved, edited, write }) => {
+  const start = async (stored: (sent: Record<string, unknown>) => Record<string, unknown>) => {
+    let answer!: () => void;
+    write().mockImplementation(
+      (_id: string, sent: Record<string, unknown>) =>
+        new Promise((resolve) => {
+          answer = () => {
+            const kept = stored(structuredClone(sent));
+            world.onRefresh = () => {
+              if (name === "Displays") world.state = { ...world.state, displays: [{ ...row, config: kept }] };
+            };
+            api.peripheral.mockImplementation(async () => structuredClone(held));
+            resolve({});
+          };
+        }),
+    );
+    render(
+      <>
+        <NotifyHost />
+        {view}
+      </>,
+    );
+    await click(radio(edited));
+    const go = ask();
+    await click(key("Save"));
+    return { go, land: () => act(async () => answer()) };
+  };
+
+  it("leaves when nothing was edited since", async () => {
+    const { go, land } = await start((sent) => sent);
+    await land();
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(STAYED)).toBeNull();
+  });
+
+  it("stays, and says so, when something was", async () => {
+    const { go, land } = await start((sent) => sent);
+    await click(radio(saved));
+    await land();
+    expect(await screen.findByText(STAYED)).toBeTruthy();
+    expect(go).not.toHaveBeenCalled();
+    expect(await checked(saved)).toBe("true");
+  });
+
+  it("leaves when the daemon stored a value of its own", async () => {
+    const { go, land } = await start((sent) => ({ ...sent, blink_above: 61 }));
+    await land();
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(STAYED)).toBeNull();
   });
 });

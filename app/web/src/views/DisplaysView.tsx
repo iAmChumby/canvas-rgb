@@ -287,16 +287,17 @@ function DisplayCard({
   const sensorsPending = fansLoading && sensorSource;
   const blockedBy = row.info.blocked_by;
 
+  // The person's edits, counted: the card replaces the draft object when the config follows a
+  // save, so comparing drafts cannot say whether the person changed something (#473).
+  const edits = useRef(0);
+
   const set = (patch: Partial<DisplayConfig>) => {
+    edits.current += 1;
     setDraft((prev) => ({ ...prev, ...patch }));
     setError(null);
   };
 
-  // The draft on screen now, and the write that is out: the leave prompt asks both.
-  const latest = useRef(draft);
-  useEffect(() => {
-    latest.current = draft;
-  });
+  // The write that is out: the leave prompt waits for it rather than sending again.
   const writing = useRef<Promise<SaveResult> | null>(null);
   // True when what is on screen is saved. A write already out is waited for, not sent again.
   const save = () => {
@@ -314,11 +315,12 @@ function DisplayCard({
     setError(null);
     setNothingSaved(false);
     setSent(JSON.stringify(draft));
+    const at = edits.current;
     try {
       await api.putDisplay(row.info.id, draft);
       await refreshDisplays();
       // An edit made while the write was out is not saved.
-      return latest.current === draft ? "saved" : "edited";
+      return edits.current === at ? "saved" : "edited";
     } catch (e) {
       // Nothing was saved, so nothing counts as sent.
       setSent(null);

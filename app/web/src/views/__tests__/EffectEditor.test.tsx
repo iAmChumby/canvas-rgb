@@ -172,3 +172,21 @@ describe("typing while the effect's save is out", () => {
     write.mockRestore();
   });
 });
+
+describe("the effect's Save with a reply of the daemon's own (#473)", () => {
+  it("closes the editor when nothing was edited since", async () => {
+    window.history.replaceState({}, "", "/effects/?state=html");
+    await mount();
+    const real = api.importEffect;
+    const write = vi
+      .spyOn(api, "importEffect")
+      .mockImplementationOnce(async (...args) => structuredClone(await real(...args)));
+    await replaceSource(`${await source()}\n<script>// sent</script>\n`);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    fireEvent.click(within(ask).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull());
+    write.mockRestore();
+  });
+});

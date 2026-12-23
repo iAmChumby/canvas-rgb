@@ -252,3 +252,18 @@ describe("a new pattern renamed while its save is out", () => {
     write.mockRestore();
   });
 });
+
+describe("a new pattern's Save with a reply of the daemon's own (#473)", () => {
+  it("closes the panel when nothing was edited since", async () => {
+    const editor = await editorOn();
+    const real = api.putPattern;
+    const write = vi.spyOn(api, "putPattern").mockImplementationOnce(async (...args) => ({
+      ...structuredClone(await real(...args)),
+      motion: { type: "none" },
+      rev: 41,
+    }));
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
+    write.mockRestore();
+  });
+});

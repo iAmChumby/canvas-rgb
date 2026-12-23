@@ -156,7 +156,8 @@ export function PatternNew({
         pattern={{ ...pattern, id }}
         // A saved pattern says, in the row under its name, that a change here reaches its groups.
         note={
-          renamed
+          // Said only for a name Save would take: not an empty one, not the same one in other case.
+          renamed && trimmed.length > 0 && trimmed.toLowerCase() !== mine.toLowerCase()
             ? `${mine} is saved. Saving as ${trimmed} makes a second pattern.`
             : fresh
               ? null

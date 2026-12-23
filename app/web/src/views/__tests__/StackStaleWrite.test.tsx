@@ -258,3 +258,21 @@ describe("a stack builder that stays open after Save and leave (#473)", () => {
     expect(screen.queryByText("Unsaved")).toBeNull();
   });
 });
+
+describe("the stack builder's Save and leave, with a reply of the daemon's own (#473)", () => {
+  it("leaves when nothing was edited since, though the daemon stored another value", async () => {
+    await openBuilder();
+    const real = api.putStack;
+    const write = vi.spyOn(api, "putStack").mockImplementationOnce(async (...args) => {
+      const reply = structuredClone(await real(...args));
+      reply.layers[0]!.opacity = 41;
+      return reply;
+    });
+    duplicate();
+    fireEvent.click(screen.getByRole("button", { name: "Back to the effects" }));
+    await prompted(/^Save/);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("stack-builder")).toBeNull());
+    expect(screen.queryByText(STAYED)).toBeNull();
+  });
+});
