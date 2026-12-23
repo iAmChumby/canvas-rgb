@@ -15,7 +15,7 @@ import type { LightView } from "@/proto/LightView";
 import type { Pattern } from "@/proto/Pattern";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { cleanupHistory, waitForEditorGuard, waitForStackGuard } from "@/test/historyGuard";
-import { editorContent } from "@/test/editor";
+import { editorContent, pressEditCode } from "@/test/editor";
 import { ChainSetup } from "@/views/chain/ChainSetup";
 import { DisplaysView } from "@/views/DisplaysView";
 import { EffectsView } from "@/views/EffectsView";
@@ -145,7 +145,7 @@ describe("closing the window with the daemon down", () => {
   it("leaves the effect code editor", async () => {
     await effects(`/effects/?${STATE}`);
     fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Edit code" }));
+    await pressEditCode();
     const content = await editorContent();
     content.focus();
     fireEvent.keyDown(content, { key: "a", code: "KeyA", keyCode: 65, ctrlKey: true });
