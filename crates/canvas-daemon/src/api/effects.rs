@@ -702,7 +702,8 @@ pub async fn delete_preset(
 /// `GET /api/v1/effects/{id}/thumbnail`.
 ///
 /// The effect is rendered headless at its schema defaults, on a blocking thread, and cached
-/// until the user-effects set changes. The body is the binary format in
+/// until the user-effects set changes; a finished tile is also kept on disk for the next start
+/// ([`crate::tile_store`]). The body is the binary format in
 /// [`crate::thumbnail`].
 pub async fn thumbnail(
     State(app): State<Arc<App>>,
@@ -723,6 +724,18 @@ pub async fn thumbnail(
     if let Some(why) = app.thumbnails.failure(generation, &schema.id) {
         tracing::debug!(effect = %schema.id, cache = "failure", "thumbnail tile");
         return Err(ApiFailure::service_unavailable(given_up(&id, &why)));
+    }
+    // A tile kept from an earlier start needs no render slot.
+    let key = tile_key(&app, &schema.id);
+    if let (Some(disk), Some(key)) = (app.thumbnails.disk().cloned(), key.clone()) {
+        let effect_id = schema.id.clone();
+        let loaded = tokio::task::spawn_blocking(move || disk.load(&effect_id, &key)).await;
+        if let Ok(Some(bytes)) = loaded {
+            tracing::debug!(effect = %schema.id, cache = "disk", "thumbnail tile");
+            let bytes = Arc::new(bytes);
+            app.thumbnails.put(generation, &schema.id, bytes.clone());
+            return Ok(binary_response(&bytes));
+        }
     }
     tracing::debug!(effect = %schema.id, cache = "miss", "thumbnail tile");
 
@@ -790,6 +803,13 @@ pub async fn thumbnail(
             Ok(bytes) => {
                 let bytes = Arc::new(bytes);
                 rendering.thumbnails.put(generation, &effect_id, bytes.clone());
+                // Kept only under the key of the effect that was drawn: one that changed while
+                // it rendered is not.
+                if let (Some(disk), Some(key)) = (rendering.thumbnails.disk(), &key) {
+                    if tile_key(&rendering, &effect_id).as_ref() == Some(key) {
+                        disk.save(&effect_id, key, &bytes);
+                    }
+                }
                 TileOutcome::Tile(bytes)
             }
             Err(error) => {
@@ -817,6 +837,21 @@ pub async fn thumbnail(
             Err(ApiFailure::service_unavailable(given_up(&id, error.reason())))
         }
     }
+}
+
+/// The disk key of an effect's tile as the effect is now; `None` for a tile that is not kept.
+///
+/// A stack is not kept: its layers are held to a time limit while they draw, so its picture can
+/// depend on how busy the machine was.
+fn tile_key(app: &App, id: &str) -> Option<String> {
+    let disk = app.thumbnails.disk()?;
+    if id.starts_with(canvas_proto::stack::STACK_ID_PREFIX) {
+        return None;
+    }
+    let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, id)?;
+    let source = app.user_effects.source_and_file_name(id).map(|(source, _)| source);
+    let material = serde_json::to_string(&(&schema, source.as_deref())).ok()?;
+    Some(disk.key(&material))
 }
 
 /// How a tile render ended, inside the blocking task.
