@@ -97,15 +97,15 @@
   line-height: inherit;
 }
 
-/* A note that carries its own key is as tall as the key: it takes that room while it stands. */
-.slot.asking {
-  height: auto;
-  margin: 0;
-  line-height: 1.5;
+/* A note that carries its own key keeps the reserved row (nothing moves): the key stands a little
+   into the page's gaps, over whatever comes after. */
+.slot[data-direct] {
+  z-index: 5;
 }
 
-.slot.asking :global(.error-line) button {
+.slot[data-direct] :global(.error-line) button {
   margin-left: var(--s2);
+  vertical-align: middle;
 }
 
 /* The full card a Details key opens lies over the page, so opening it moves nothing either. */

@@ -50,6 +50,7 @@ export function ErrorState({
   tooltip = false,
   next,
   details = false,
+  lineRetry = false,
   showRaw = false,
   className,
   style,
@@ -90,6 +91,8 @@ export function ErrorState({
   next?: string;
   /** Compact only: a Details key that opens the full card over what is below the line. */
   details?: boolean;
+  /** Compact with `details`: the retry stands on the line as well, not only in the card. */
+  lineRetry?: boolean;
   /** The card a Details key opened: it shows the raw error too. Copy error always carries it. */
   showRaw?: boolean;
   className?: string;
@@ -160,7 +163,7 @@ export function ErrorState({
               {open ? "Hide details" : "Details"}
             </button>
           ) : null}
-          {onRetry && line !== null && !details ? (
+          {onRetry && line !== null && (!details || lineRetry) ? (
             <Button size="sm" variant="ghost" icon={<ArrowClockwise size={15} />} onClick={onRetry} busy={busy}>
               {retryLabel}
             </Button>
@@ -171,7 +174,7 @@ export function ErrorState({
             message={message}
             error={error}
             hint={lead ?? next}
-            onRetry={onRetry}
+            onRetry={lineRetry ? undefined : onRetry}
             busy={busy}
             showRaw
             className={s.over}

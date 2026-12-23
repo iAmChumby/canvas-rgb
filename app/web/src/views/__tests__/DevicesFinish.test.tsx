@@ -65,8 +65,9 @@ function device(id: string, name: string, connected = true): DeviceInfo {
 
 function lightOf(d: DeviceInfo, label: string): LightView {
   return {
-    light: { id: `light-${d.id}`, device_id: d.id, zone_index: 0, label, leds: { start: 0, count: 8 }, first_led: null, reversed: false, arrangement: "linear" },
+    light: { id: `light-${d.id}`, device_id: d.id, zone_index: 0, name: label, leds: { start: 0, count: 8 }, first_led: null, reversed: false, arrangement: "linear" },
     led_count: 8,
+    label,
   } as unknown as LightView;
 }
 

@@ -21,18 +21,19 @@ export function StaleNotice({
   error: string | null;
   everyMs: number;
   onRetry: () => void;
-  /** The line carries its own Try again, with no Details card behind it. */
+  /** The line carries its own Try again, beside Details. */
   direct?: boolean;
 }) {
   // While canvas-rgb itself is not answering the polls back off, so no beat is promised.
   const away = useSnap((s) => s.statusError !== null);
   const beat = everyMs === 1000 ? "every second" : `every ${everyMs / 1000} s`;
   return (
-    <div className={direct && error !== null ? `${s.slot} ${s.asking}` : s.slot} data-slot="stale-notice">
+    <div className={s.slot} data-slot="stale-notice" data-direct={direct || undefined}>
       {error !== null ? (
         <ErrorState
           compact
-          details={!direct}
+          details
+          lineRetry={direct}
           message={message}
           error={error}
           next={away ? "Retrying when canvas-rgb answers." : `Retrying ${beat}.`}
