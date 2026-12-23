@@ -32,9 +32,12 @@ describe("the pages whose bar carries actions", () => {
   });
 
   it("does not hand a second row to a page with no actions", () => {
-    for (const file of ["DevicesView.tsx", "DisplaysView.tsx", "SettingsView.tsx", "HelpView.tsx", "UpdatesView.tsx", "CreditsView.tsx"]) {
+    for (const file of ["DisplaysView.tsx", "SettingsView.tsx", "HelpView.tsx", "UpdatesView.tsx", "CreditsView.tsx"]) {
       expect({ file, actions: usesActions(file) }).toEqual({ file, actions: false });
     }
+    // Devices puts its keys in the bar only from 1180 px (#715); narrower they are in the page,
+    // so the phone never holds a second row for it.
+    expect(view("DevicesView.tsx")).toContain('useMediaQuery("(max-width: 1179px)")');
     expect(pageHasBarActions("/devices/")).toBe(false);
     expect(pageHasBarActions("/settings")).toBe(false);
     expect(pageHasBarActions("/")).toBe(true);

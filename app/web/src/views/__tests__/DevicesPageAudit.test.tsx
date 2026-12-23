@@ -318,7 +318,7 @@ describe("a Devices row", () => {
     patchSnap({ devices: [], devicesTotal: 0, devicesError: null, lights: [], chains: [], status: null, statusError: null });
     render(<DevicesView />);
 
-    const link = await screen.findByRole("link", { name: "Open the checklist" });
+    const link = await screen.findByRole("link", { name: "Why isn't my device here?" });
     expect(link.getAttribute("href")).toMatch(/^\/help\/?#checklist$/);
   });
 });

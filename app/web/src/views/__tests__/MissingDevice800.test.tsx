@@ -8,6 +8,7 @@ import { ApiFailure } from "@/lib/errors";
 import { patchSnap, refreshDevices } from "@/lib/store";
 import { missingDeviceCommand } from "@/shell/commands";
 import { DevicesView } from "@/views/DevicesView";
+import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
 // #800: a person whose device is not there can get from the list and from search to the
 // checklist, and the checklist gives them something to do about it.
@@ -43,16 +44,21 @@ afterEach(() => {
 const WHY = "Why isn't my device here?";
 
 describe("the way to the checklist", () => {
-  it("stands under a device list that has devices, after every card", async () => {
+  it("stands in the top bar of a device list that has devices", async () => {
     window.history.replaceState({}, "", "/devices/");
     await act(async () => {
       await refreshDevices();
     });
-    render(<DevicesView />);
+    render(
+      <StripSlotsProvider>
+        <StripSlot kind="actions" />
+        <DevicesView />
+      </StripSlotsProvider>,
+    );
     const cards = await screen.findAllByTestId("device-card");
-    const key = screen.getByRole("link", { name: WHY });
+    const key = await screen.findByRole("link", { name: WHY });
     expect(key.getAttribute("href")).toMatch(/^\/help\/?#checklist$/);
-    expect(cards.at(-1)!.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cards[0]!.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it.each(["missing", "not showing", "detect"])("is found in the palette by %j", (query) => {

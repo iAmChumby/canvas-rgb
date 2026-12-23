@@ -398,6 +398,9 @@ export function DeviceListShape({ cards = 3 }: { cards?: number }) {
       <span className={devices.count}>
         <Skeleton height={14} width={64} />
       </span>
+      <span className={devices.status}>
+        <Skeleton height={14} width={84} />
+      </span>
     </div>
   );
   return (
