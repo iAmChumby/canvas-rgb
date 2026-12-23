@@ -5820,3 +5820,111 @@ impl canvas_daemon::pipe_client::PipeLink for PushFailsPipe {
         })
     }
 }
+
+/// #878: a pick saved while devices were named by their raw id takes the device's name the next
+/// time the device is listed, in memory and on disk. A name the person's pick already had stays.
+#[tokio::test]
+async fn a_saved_raw_id_takes_the_device_name_when_the_device_is_listed() {
+    use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioFlow, AudioSource};
+    for (saved_hint, healed_hint) in [("{raw}.{id}", "Speakers (Some Audio)"), ("Old name", "Old name")] {
+        let home = TempHome::new();
+        let mut store = canvas_daemon::storage::Store::at(&home.path);
+        let pick = |name_hint: &str| AudioSource::Endpoint {
+            id: "{raw}.{id}".to_string(),
+            flow: AudioFlow::Render,
+            name_hint: name_hint.to_string(),
+        };
+        store.config.audio_source = pick(saved_hint);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            store,
+            Arc::new(FakeEngine::default()),
+            Box::new(FakeAdapter::default()),
+            TOKEN.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        );
+        let backend = canvas_daemon::capture::audio::FakeBackend::with_endpoints(vec![AudioEndpoint {
+            id: "{raw}.{id}".to_string(),
+            flow: AudioFlow::Render,
+            name: "Speakers (Some Audio)".to_string(),
+            is_default: true,
+            state: AudioEndpointState::Active,
+        }]);
+        app.inputs = Arc::new(canvas_daemon::capture::DaemonInputs::with_backend(Arc::new(backend)));
+        app.inputs.set_requested(pick(saved_hint));
+        let app = Arc::new(app);
+
+        let response = api::router(app.clone())
+            .oneshot(request("GET", routes::AUDIO_SOURCES))
+            .await
+            .expect("the router answers");
+        assert_eq!(response.status(), StatusCode::OK);
+        let answer = json(response).await;
+        assert_eq!(answer["current"]["requested"]["name_hint"], healed_hint);
+        assert_eq!(app.store.read().await.config.audio_source, pick(healed_hint));
+        let saved = std::fs::read_to_string(home.path.join("config.toml")).unwrap_or_default();
+        assert_eq!(saved.contains("Speakers (Some Audio)"), saved_hint != healed_hint, "{saved}");
+    }
+}
+
+/// #880: a saved device that is unplugged stays in the list as not connected, under its saved
+/// name or in plain words, and becomes the live entry when it is plugged in again.
+#[tokio::test]
+async fn an_unplugged_saved_device_is_listed_as_not_connected_until_it_returns() {
+    use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioFlow, AudioSource};
+    let endpoint = |id: &str, name: &str, is_default: bool| AudioEndpoint {
+        id: id.to_string(),
+        flow: AudioFlow::Render,
+        name: name.to_string(),
+        is_default,
+        state: AudioEndpointState::Active,
+    };
+    let speakers = endpoint("spk", "Speakers", true);
+    for (hint, shown) in [("Headphones", "Headphones"), ("gone-id", "Saved device"), ("", "Saved device")] {
+        let home = TempHome::new();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            canvas_daemon::storage::Store::at(&home.path),
+            Arc::new(FakeEngine::default()),
+            Box::new(FakeAdapter::default()),
+            TOKEN.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        );
+        let backend = Arc::new(canvas_daemon::capture::audio::FakeBackend::with_endpoints(vec![speakers.clone()]));
+        app.inputs = Arc::new(canvas_daemon::capture::DaemonInputs::with_backend(backend.clone()));
+        app.inputs.set_requested(AudioSource::Endpoint {
+            id: "gone-id".to_string(),
+            flow: AudioFlow::Render,
+            name_hint: hint.to_string(),
+        });
+        let app = Arc::new(app);
+        let list = || async {
+            let response = api::router(app.clone())
+                .oneshot(request("GET", routes::AUDIO_SOURCES))
+                .await
+                .expect("the router answers");
+            assert_eq!(response.status(), StatusCode::OK);
+            json(response).await
+        };
+
+        let away = list().await;
+        assert_eq!(
+            away["endpoints"],
+            serde_json::json!([
+                { "id": "spk", "flow": "render", "name": "Speakers", "is_default": true, "state": "active" },
+                { "id": "gone-id", "flow": "render", "name": shown, "is_default": false, "state": "not_connected" },
+            ])
+        );
+        assert_eq!(away["current"]["name"], "Speakers", "the default is used meanwhile");
+        assert_eq!(away["current"]["fallback"]["reason"], "picked_missing");
+
+        backend.set_endpoints(vec![speakers.clone(), endpoint("gone-id", "Headphones", false)]);
+        let back = list().await;
+        assert_eq!(back["endpoints"].as_array().unwrap().len(), 2);
+        assert_eq!(back["endpoints"][1]["state"], "active");
+        assert_eq!(back["current"]["endpoint_id"], "gone-id");
+        assert_eq!(back["current"]["fallback"], serde_json::Value::Null);
+    }
+}

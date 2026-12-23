@@ -6,30 +6,61 @@
 
 use axum::extract::{Query, State};
 use axum::Json;
-use canvas_proto::audio::{AudioSource, AudioSources, AudioTestLease, AudioTestRequest, AudioTestState, ResolvedAudioSource};
+use canvas_proto::audio::{AudioEndpoint, AudioSource, AudioSources, AudioTestLease, AudioTestRequest, AudioTestState, ResolvedAudioSource};
 use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::api::{ApiFailure, ApiResult};
+use crate::capture::audio::{healed_pick, list_saved_missing};
 use crate::state::App;
 
+/// Saves the device's name over a `name_hint` that holds its raw id (#878). A failed save is
+/// logged and the list still answers; the next listing tries again.
+async fn heal_name_hint(app: &Arc<App>, endpoints: &[AudioEndpoint]) {
+    let old = app.inputs.requested();
+    let Some(new) = healed_pick(&old, endpoints) else { return };
+    let (from, to) = (old.clone(), new.clone());
+    let saved = crate::store_io::store_save(
+        app,
+        |store| {
+            if store.config.audio_source == from {
+                store.config.audio_source = to;
+            }
+            Ok(())
+        },
+        |store| {
+            store
+                .save_config()
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the audio source")).logged(e))
+        },
+    )
+    .await;
+    if saved.is_ok() {
+        app.inputs.rename_requested(&old, new);
+    }
+}
+
 /// `GET /api/v1/audio/sources`: enumerates on demand (and after a device
-/// notification), never on a timer. COM work runs on a blocking thread.
+/// notification); the daemon never does so on a timer (the editor re-reads this list while a
+/// device is picked). The saved device is listed even when it is away (#880). COM work runs on a
+/// blocking thread.
 pub async fn get_sources(State(app): State<Arc<App>>) -> ApiResult<Json<AudioSources>> {
     let inputs = Arc::clone(&app.inputs);
-    let sources = tokio::task::spawn_blocking(move || {
-        let endpoints = inputs.backend().enumerate();
-        let requested = inputs.requested();
-        let resolved = inputs.backend().resolve(&requested);
-        (endpoints, resolved)
-    })
-    .await
-    .map_err(|e| ApiFailure::internal(format!("the audio enumeration did not finish: {e}")))?;
+    let endpoints = tokio::task::spawn_blocking(move || inputs.backend().enumerate())
+        .await
+        .map_err(|e| ApiFailure::internal(format!("the audio enumeration did not finish: {e}")))?;
+    let mut endpoints = endpoints;
+    heal_name_hint(&app, &endpoints).await;
+    let inputs = Arc::clone(&app.inputs);
+    let resolved = tokio::task::spawn_blocking(move || inputs.backend().resolve(&inputs.requested()))
+        .await
+        .map_err(|e| ApiFailure::internal(format!("the audio resolve did not finish: {e}")))?;
     // The API reads the same resolved value the log reads: record it so the
     // two cannot disagree.
-    let resolved = sources.1.clone();
     app.inputs.record_resolved_public(&resolved);
-    Ok(Json(AudioSources { endpoints: sources.0, current: resolved }))
+    // After the resolve: the saved device is listed for the picker and never captured from.
+    list_saved_missing(&mut endpoints, &resolved.requested);
+    Ok(Json(AudioSources { endpoints, current: resolved }))
 }
 
 /// `PUT /api/v1/audio/source`: the only writer of the pick.

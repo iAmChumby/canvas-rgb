@@ -115,8 +115,11 @@ impl DaemonInputs {
     /// Records the resolved value and logs it: one INFO per open, one WARN per fallback.
     pub(crate) fn record_resolved_public(&self, resolved: &ResolvedAudioSource) {
         // A resolve from the API routes is not an open (N4): it must not log
-        // "opened".
-        self.record_resolved(resolved, false);
+        // "opened". The editor re-reads the list while a saved device is away (#880), so an
+        // unchanged answer is not logged again.
+        if *resolved != self.resolved() {
+            self.record_resolved(resolved, false);
+        }
     }
 
     /// Records the resolved value and logs it: one INFO per open, one WARN per
@@ -314,6 +317,15 @@ impl DaemonInputs {
         self.reopen_audio();
     }
 
+    /// Replaces the saved pick's words without reopening anything: the same endpoint under a
+    /// repaired `name_hint`. A pick that changed meanwhile is left alone.
+    pub fn rename_requested(&self, from: &AudioSource, to: AudioSource) {
+        let mut requested = self.requested.lock().unwrap_or_else(|e| e.into_inner());
+        if *requested == *from {
+            *requested = to;
+        }
+    }
+
     /// Starts and stops the captures so they match what the active effect needs,
     /// counting live test leases as well as the effect (#166).
     pub fn apply_needs(&self, needs: InputNeeds) {
@@ -497,6 +509,11 @@ impl DaemonInputs {
 
     /// What `GET /audio/test` reports for a live lease.
     pub fn test_state(&self) -> AudioTestState {
+        // A running capture may have moved to another device since it was opened (#880).
+        let switched = self.audio.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.take_switch());
+        if let Some(switched) = switched.filter(|s| *s != self.resolved()) {
+            self.record_resolved(&switched, true);
+        }
         let resolved = self.resolved();
         let snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let status = if !self.audio_needed() && snap.status == AudioTestStatus::Off {
@@ -820,4 +837,26 @@ mod tests {
         assert_eq!(state.source.endpoint_id, resolved.endpoint_id);
     }
 
+
+    /// #880: the capture thread moves to another device on its own; the test state follows.
+    #[test]
+    fn the_test_state_names_the_source_the_running_capture_moved_to() {
+        let speakers = canvas_proto::audio::AudioEndpoint {
+            id: "spk".into(),
+            flow: AudioFlow::Render,
+            name: "Speakers".into(),
+            is_default: true,
+            state: canvas_proto::audio::AudioEndpointState::Active,
+        };
+        let fake = Arc::new(audio::FakeBackend::with_endpoints(vec![speakers.clone()]));
+        let inputs = DaemonInputs::with_backend(fake.clone());
+        inputs.take_lease(false);
+        assert_eq!(inputs.test_state().source.endpoint_id.as_deref(), Some("spk"));
+        let moved = audio::resolve_from(
+            &[speakers],
+            &AudioSource::Endpoint { id: "gone".into(), flow: AudioFlow::Render, name_hint: "Gone".into() },
+        );
+        fake.switch_to(moved.clone());
+        assert_eq!(inputs.test_state().source, moved);
+    }
 }

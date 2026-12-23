@@ -1897,7 +1897,13 @@ function demoResolvedSource(source: AudioSource): ResolvedAudioSource {
 }
 
 function demoAudioSources(s: DemoState): AudioSources {
-  return { endpoints: DEMO_AUDIO_ENDPOINTS.map((e) => ({ ...e })), current: demoResolvedSource(s.audioSource) };
+  const endpoints: AudioSources["endpoints"] = DEMO_AUDIO_ENDPOINTS.map((e) => ({ ...e }));
+  // Like the daemon, the saved device is listed while it is away (#880).
+  const saved = s.audioSource;
+  if (saved.kind === "endpoint" && !endpoints.some((e) => e.id === saved.id)) {
+    endpoints.push({ id: saved.id, flow: saved.flow, name: saved.name_hint || "Saved device", is_default: false, state: "not_connected" });
+  }
+  return { endpoints, current: demoResolvedSource(s.audioSource) };
 }
 
 /** A moving peak and bands, so the meter visibly moves between polls. */

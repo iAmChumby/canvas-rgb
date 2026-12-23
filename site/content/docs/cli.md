@@ -403,7 +403,7 @@ Lists audio endpoints and what the current audio source resolved to.
 
 `canvas-rgb audio set <target>`
 
-Picks the audio source. Pass `default` to follow the Windows default output, or an endpoint id or name. Names match without regard to case; an ambiguous name is refused and the matches are listed.
+Picks the audio source. Pass `default` to follow the Windows default output, or an endpoint id or name. Names match without regard to case; an ambiguous name is refused and the matches are listed. When a connected device and the saved device that is not connected share a name, the connected one is picked.
 
 `canvas-rgb audio test start [--listen]`
 

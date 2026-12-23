@@ -1,7 +1,7 @@
 "use client";
 import { ErrorState } from "@/components/ErrorState";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { SpeakerHigh } from "@phosphor-icons/react";
 import { Button, WaitMark } from "@/components/Button";
 import { Field, Panel } from "@/components/Panel";
@@ -18,6 +18,9 @@ import type { AudioTestState } from "@/proto/AudioTestState";
 const FOLLOW_VALUE = "follow-default";
 const LED_CELLS = 24;
 const BAND_CELLS = 32;
+/** How often the list is read again while a device is picked (#880). One listing costs the
+ *  daemon about 8 ms (measured with 23 devices). */
+export const LIST_POLL_MS = 2000;
 /** S3: the disclosure the reviewer asked for — an input feeds the audio
  *  effects whenever one runs, not only while this panel is open. */
 const EFFECT_NOTE = "Audio effects read this input whenever an audio effect is active (not only while this panel is open).";
@@ -154,6 +157,10 @@ export function AudioSourcePanel() {
   const popoverFocusRef = useRef<HTMLDivElement>(null);
   const lastPopoverOpen = useRef(false);
   const leaseRef = useRef<string | null>(null);
+  // Only the newest read of the list is shown: a slow one must not undo a pick.
+  const readSeq = useRef(0);
+  // Reads still out: the timer waits for them, or a slow listing would never be shown.
+  const reading = useRef(0);
   const usePopover = useMediaQuery("(max-height: 899px), (max-width: 639px)");
 
   useEffect(() => {
@@ -170,6 +177,39 @@ export function AudioSourcePanel() {
       cancelled = true;
     };
   }, []);
+
+  // A picked device can go and come back while this panel is shown (#880). With none running
+  // (readings closed, or an input without Listen) only reading the list again finds that out,
+  // so it is read on a timer while a device is picked and the window is visible. A running
+  // capture also names the source it moved to in the test state, which reads it at once.
+  const reread = useCallback(async () => {
+    const seq = ++readSeq.current;
+    reading.current += 1;
+    try {
+      const next = await api.audioSources();
+      if (seq === readSeq.current) setSources(next);
+    } catch {
+      // The list on screen stays; the next change or tick reads it again.
+    } finally {
+      reading.current -= 1;
+    }
+  }, []);
+  const captured = state ? `${state.source.endpoint_id}|${state.source.fallback?.reason}` : null;
+  const lastCaptured = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = lastCaptured.current;
+    lastCaptured.current = captured;
+    if (previous !== null && captured !== null && previous !== captured) void reread();
+  }, [captured, reread]);
+  const away = sources?.current.fallback?.reason === "picked_missing";
+  const pinned = sources?.current.requested.kind === "endpoint";
+  useEffect(() => {
+    if (!pinned || !documentVisible) return;
+    const timer = setInterval(() => {
+      if (reading.current === 0) void reread();
+    }, LIST_POLL_MS);
+    return () => clearInterval(timer);
+  }, [pinned, documentVisible, reread]);
 
   // The readings are on screen: inline via IntersectionObserver, or the
   // popover open. Only then is a lease taken.
@@ -276,8 +316,10 @@ export function AudioSourcePanel() {
       value: e.id,
       label: e.state === "not_connected" ? `${e.name} (not connected)` : e.name,
     }));
-  // UI finding 3: the resolved name appears only once it is known.
-  const followLabel = resolvedName ? `Follow Windows default output: ${resolvedName}` : "Follow Windows default output";
+  // UI finding 3: the name appears only once it is known. It is the default output's, which
+  // with a device picked is another one than the resolved source.
+  const defaultName = sources?.endpoints.find((e) => e.flow === "render" && e.is_default && e.state === "active")?.name;
+  const followLabel = defaultName ? `Follow Windows default output: ${defaultName}` : "Follow Windows default output";
   const groups: SelectGroup[] = [
     { label: "", options: [{ value: FOLLOW_VALUE, label: followLabel }] },
     { label: "Outputs (loopback)", options: outputs },
@@ -301,11 +343,11 @@ export function AudioSourcePanel() {
             };
           })();
     setErr(null);
+    readSeq.current += 1;
     try {
       const resolved = await api.putAudioSource(body);
       setSources((s) => (s ? { ...s, current: resolved } : s));
-      const fresh = await api.audioSources();
-      setSources(fresh);
+      await reread();
     } catch (e) {
       setErr(caught(e));
     }
@@ -332,15 +374,24 @@ export function AudioSourcePanel() {
     </span>
   );
 
-  const words = audioStatusWords(state);
-  const waiting = state?.status === "waiting";
+  // With the saved device away, what is used meanwhile outranks the capture's own state; a
+  // state that says nothing can be heard still wins.
+  const broken = state?.status === "held_exclusive" || state?.status === "unsupported_format" || state?.status === "no_device";
+  const usingInstead = away && !broken;
+  const words = !usingInstead
+    ? audioStatusWords(state)
+    : resolvedName
+      ? `Saved device not connected: using ${resolvedName}`
+      : "Saved device not connected";
+  const waiting = !usingInstead && state?.status === "waiting";
   // S3 in the compact form: with an input picked and Listen off, nothing is live
   // yet, so the state slot carries the disclosure (short, one line, the full
   // sentence in `title`); with Listen on it carries the live state. The readings
   // popover always states the full sentence. There is no room for another line
   // at 1024x768, where Settings fits the window exactly.
-  const compactNote = inputSelected && !listen;
-  const compactWords = compactNote ? EFFECT_NOTE_SHORT : words;
+  const compactNote = inputSelected && !listen && !usingInstead;
+  // The compact slot is one line, so the device's name stays in the title.
+  const compactWords = compactNote ? EFFECT_NOTE_SHORT : usingInstead && resolvedName ? "Using the default output" : words;
   const compactTitle = compactNote ? EFFECT_NOTE : words;
 
   return (

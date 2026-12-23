@@ -1879,6 +1879,8 @@ button.chip:active:not(:disabled) {
   position: fixed;
   z-index: 80;
   max-height: min(320px, calc(100vh - 16px));
+  /* Never wider than the window: a long row, such as a device name, wraps (#878). */
+  max-width: calc(100vw - 16px);
   overflow: auto;
   margin: 0;
   padding: 4px;
@@ -1928,12 +1930,17 @@ button.chip:active:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
-  height: 32px;
-  padding: 0 10px;
+  min-height: 32px;
+  padding: 4px 10px;
   border-radius: var(--r-sm);
   color: var(--dim);
   font-size: var(--t14);
   cursor: default;
+}
+
+.listbox-opt .one-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .listbox-opt[data-active="true"] {

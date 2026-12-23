@@ -50,6 +50,7 @@ png = "0.18"
 # The client of the live previews (#831). The version axum already puts in Cargo.lock.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 windows = { version = "0.62", features = [
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
@@ -58,6 +59,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_System_Console",
     "Win32_System_Power",
+    "Win32_System_ProcessStatus",
     "Win32_System_Services",
     "Win32_System_LibraryLoader",
     "Win32_Storage_FileSystem",
@@ -109,6 +111,11 @@ path = "tests/it.rs"
 [[test]]
 name = "api_fuzz"
 path = "tests/api_fuzz.rs"
+
+# Sends a resume, which every live OpenRGB adapter in the process sees (#875).
+[[test]]
+name = "screen_hold"
+path = "tests/screen_hold.rs"
 
 # parks a save, which holds the save lock of the whole process
 [[test]]

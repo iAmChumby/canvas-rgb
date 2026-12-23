@@ -1,7 +1,7 @@
 //! `canvas-rgb audio ...`
 
 use super::*;
-use canvas_proto::audio::{AudioEndpoint, AudioFlow, AudioSource, AudioTestRequest};
+use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioFlow, AudioSource, AudioTestRequest};
 
 /// `canvas-rgb audio ...`
 #[derive(Debug, Subcommand)]
@@ -82,10 +82,15 @@ pub fn audio_set(api: &dyn Api, target: &str, json: bool) -> Result<Output, CliE
         let picked = if let Some(ep) = exact_id {
             ep
         } else {
-            let matches: Vec<&AudioEndpoint> = endpoints
+            let mut matches: Vec<&AudioEndpoint> = endpoints
                 .iter()
                 .filter(|ep| ep.name.eq_ignore_ascii_case(target))
                 .collect();
+            // A saved device that is away may share its name with one that is plugged in
+            // (another port gives a new id): the name means the one that is there.
+            if matches.iter().any(|ep| ep.state == AudioEndpointState::Active) {
+                matches.retain(|ep| ep.state == AudioEndpointState::Active);
+            }
             match matches.as_slice() {
                 [] => {
                     return Err(CliError::Other(format!(
@@ -210,8 +215,10 @@ pub fn audio_list_text(answer: &serde_json::Value) -> String {
         text.push_str("no audio endpoints\n");
         return text;
     }
+    // As wide as the longest name, so a long one does not push its id out of the column.
+    let width = endpoints.iter().map(|ep| str_of(ep, "name").chars().count()).max().unwrap_or(0).max(4);
     text.push_str(&format!(
-        "\n{:<8} {:<14} {:<8} {:<30} ID\n",
+        "\n{:<8} {:<14} {:<8} {:<width$} ID\n",
         "FLOW", "STATE", "DEFAULT", "NAME"
     ));
     for ep in &endpoints {
@@ -228,7 +235,7 @@ pub fn audio_list_text(answer: &serde_json::Value) -> String {
         };
         let name = str_of(ep, "name");
         let id = str_of(ep, "id");
-        text.push_str(&format!("{flow:<8} {state:<14} {default:<8} {name:<30} {id}\n"));
+        text.push_str(&format!("{flow:<8} {state:<14} {default:<8} {name:<width$} {id}\n"));
     }
     text
 }
