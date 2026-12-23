@@ -342,11 +342,14 @@ impl FakeEngine {
     }
 }
 
+/// One frame a device was given.
+pub type Frame = (DeviceId, Vec<canvas_proto::Rgb8>);
+
 /// A test adapter that records the frames it was given.
 pub struct FakeAdapter {
     pub connected: Mutex<bool>,
     pub devices: Mutex<Vec<DeviceInfo>>,
-    pub frames: std::sync::Arc<Mutex<Vec<(DeviceId, Vec<canvas_proto::Rgb8>)>>>,
+    pub frames: std::sync::Arc<Mutex<Vec<Frame>>>,
     /// Every `set_zone_size` call, in order. An `Arc` so a test keeps the log after the adapter
     /// is boxed: `first_run_app_with`'s hook clones the `Arc` before the `App` takes the adapter.
     pub zone_sizes: std::sync::Arc<Mutex<Vec<(DeviceId, u32, u32)>>>,

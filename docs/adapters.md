@@ -269,7 +269,8 @@ whole-board `0x0E` stream and the `SET_USERPIC` still; they stay as the fallback
 - **A board that ignores `0x0F` cannot be detected over HID.** The adapter falls back only when the feature-report
   write returns an error. A board that accepts the write and shows nothing returns no error, so live frames keep
   going out and the keys stay dark. `read_back` does not help: it returns the colour last sent (the frame's mean),
-  never what the board shows, because the keyboard cannot be read back. The only check is looking at the keys
+  never what the board shows, because the keys' colours cannot be read back (the light mode can, "Reading the
+  mode back", below). The only check is looking at the keys
   (`tools/kbd-map.py map`).
 - **A single frame showed nothing; a stream lit the keys.** The adapter sends at most one frame per
   `LIVE_FRAME_INTERVAL` (33 ms, the vendor painter's 30 ms), skips a frame identical to the last, and resends
@@ -413,6 +414,28 @@ lines 253 to 255); that the FUN60 Pro counts like gen2 is an inference, UNKNOWN.
 After the upload the keyboard stays in mode 13. canvas-rgb's own mode is `direct_mode_report`
 (`00 07 15 04 04 07 00 00 00 D4`); sending it hands the board back to canvas-rgb.
 
+### Reading the mode back (#309)
+
+A board that leaves the mode the app set (an Fn lighting key or its own timeout; which one did it is UNKNOWN)
+keeps accepting colour reports and shows nothing. While it holds the board in direct mode with live off, the
+adapter sends the query `00 87 00 00 00 00 00 00 78` every 5 s (`MODE_POLL`) and reads the feature report before
+its next frame, at least 30 ms after the query (a sooner frame waits out the rest, then goes out; none is
+dropped): `00 87 <mode> ...`. The answer was `checked on the device` (2026-11-13, `royuan_check read`, below); that the
+report id sits in front of it is read from the key map reply there, not noted for `87` itself. A mode other than
+direct sends the direct-mode report again. The query is not a `SET_LEDPARAM`, so it stores nothing.
+
+- Nothing is asked in light mode 13 (a stored picture on show) or with live per-key on: what `87` answers there
+  was never checked on the device, and a wrong answer would blink the keys. A board that leaves mode 13 stays
+  dark until the frame moves or it reconnects.
+- At most 4 resends in a rolling hour (`MODE_RESENDS_PER_HOUR_MAX`), across reconnects; then it logs once and
+  stops asking until a slot frees. A daemon restart resets the count.
+- Three unusable answers in a row (an error, a short reply, another command's, the query echoed) stop the
+  asking until the keyboard connects again. None of them changes what the keyboard gets.
+- Nothing is asked while a picture uploads or settles.
+- Cost: one report and one read every 5 s; the time they take on the board is UNKNOWN. The wait of under 30 ms
+  happens only when a frame follows the query that closely (above about 33 fps, or a one-off write); it holds the
+  adapter lock, so other writes through it wait that long. OpenRGB frames do not take that lock.
+
 ### Key map
 
 `checked on the device`: none. `source:` the keymap images sharkfin read and the FUN60 Pro notes.
@@ -484,12 +507,13 @@ table for another board.
   an identify) leaves the flash unknown, so the next still writes all seven pages and light mode 13 is never
   sent for a torn one.
 - **Mode reports are bounded (#312 review passes 3 and 4).** A report is skipped when the board is already in that
-  mode on this connection. Entering light mode 13 is capped at 12 entries in a rolling hour (the stamps are kept in
+  mode on this connection, as far as the adapter knows ("Reading the mode back", above, is how it finds out it
+  is not). Entering light mode 13 is capped at 12 entries in a rolling hour (the stamps are kept in
   the file, so a crash loop cannot exceed it), and that cap is the *only* report a budget refuses: the report that
   takes a picture off the board and the direct report on a (re)connect are always sent, because refusing them is
   what would leave a wrong picture on the board. Past the cap the board stays in direct mode and the whole-board
   colour streams, and no upload starts unless the board is confirmed in direct mode on this connection. What the
-  driver knows about the board's mode is only ever "a send returned Ok": every resume makes it unknown and sends the
+  driver knows about the board's mode is "a send returned Ok", until a read of the mode says otherwise: every resume makes it unknown and sends the
   mode again (one report per wake, bounded only by the OS's event rate), and so does any mode report whose send
   returned an error, because that report may have landed. The composite reopens a keyboard that keeps dropping on a
   wait that doubles from 5 s to 5 min while it drops within 30 s of connecting, and starts again from 5 s once it
