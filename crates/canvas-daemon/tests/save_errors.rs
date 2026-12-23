@@ -110,6 +110,20 @@ async fn a_fan_save_with_the_service_down_answers_without_the_os_error() {
             );
         }
     }
+    // The writes that ask the service and nothing else.
+    let installer = serde_json::json!({ "installer": home.join("setup.exe"), "signature": "c2ln" }).to_string();
+    let fan = "The fan service is not reachable. Check that it is running, then try again.";
+    let update = "Couldn't install the update: the canvas-rgb service is not reachable. Check that it \
+                  is running, then install the update again.";
+    for (method, path, body, expected) in [
+        ("PUT", "/api/v1/fans/headers/cpu_fan/availability", r#"{"available":false}"#, fan),
+        ("POST", "/api/v1/diag/fail-sensor", r#"{"source":"cpu","failed":true}"#, fan),
+        ("POST", "/api/v1/update/install", installer.as_str(), update),
+    ] {
+        let (status, message) = send(&router, method, path, body).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {path}: {message}");
+        assert_eq!(message, expected, "{method} {path}");
+    }
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -178,9 +192,6 @@ const NOT_A_WRITE: &[&str] = &[
     "could not raise the header",
     "could not set the header",
     "could not put the header back",
-    // The reads of the service (`diag`, header availability) and the update exchange.
-    ".map_err(|e| ApiFailure::service_unavailable(format!(\"the fan service is not reachable: {e}",
-    "the service is not reachable: {e}",
     // A refused import's own words: fan limits, settings and the like, never a write.
     "_ => ApiFailure::internal(e.to_string())",
     "the service exchange broke",

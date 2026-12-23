@@ -83,7 +83,11 @@ fn bad_gateway(message: impl Into<String>) -> ApiFailure {
 fn pipe_failure(e: crate::pipe_client::PipeError) -> ApiFailure {
     match &e {
         crate::pipe_client::PipeError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
-            ApiFailure::service_unavailable(format!("the service is not reachable: {e}"))
+            ApiFailure::service_unavailable(
+                "Couldn't install the update: the canvas-rgb service is not reachable. Check that \
+                 it is running, then install the update again.",
+            )
+            .logged(e)
         }
         _ => bad_gateway(format!("the service exchange broke: {e}")),
     }

@@ -250,7 +250,7 @@ pub async fn fail_sensor(
         &canvas_proto::pipe::PipeRequest::FailSensor { source: source.clone(), failed: request.failed },
     )
     .await
-    .map_err(|e| ApiFailure::service_unavailable(format!("the fan service is not reachable: {e}")))?;
+    .map_err(crate::api::fans::service_unreachable)?;
     // Issue #225: the service's refusal is the answer, not a toggle that happened.
     crate::api::fans::expect_ok(response)?;
 
