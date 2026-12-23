@@ -8,7 +8,7 @@
 //
 // Redesigned for #715: the marker is a visible thumb ring, its hit circle is measured from what is
 // on screen so it is never under 24 CSS px across, and an "LED 1" readout with minus and plus keys
-// sits beside it so both the drag and an explicit step are obvious. Identify is an ordinary key
+// sits beside it so both the drag and an explicit step are obvious. Blink is an ordinary key
 // under the readout, not a glyph inside the picture; the direction belongs to the row's own switch.
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
@@ -105,7 +105,7 @@ export function LedOrderControl({
   /** The notch and keys take no press while a restore owns the light (#740): focus leaves too. */
   disabled?: boolean;
   onFirstLed: (led: number) => void;
-  /** Offered as a standard Identify key under the readout (the Devices row); omitted elsewhere. */
+  /** Offered as a standard Blink key under the readout (the Devices row); omitted elsewhere. */
   onIdentify?: () => void;
 }) {
   const svg = useRef<SVGSVGElement>(null);
@@ -255,7 +255,7 @@ export function LedOrderControl({
       <div className={s.bar} role="group" aria-label={`${label}: change the first LED`}>
         <IconButton
           size="sm"
-          label="Previous LED"
+          label="Move the start back one LED"
           icon={<CaretLeft size={14} weight="bold" />}
           disabled={disabled}
           onClick={() => step(-1)}
@@ -265,7 +265,7 @@ export function LedOrderControl({
         </span>
         <IconButton
           size="sm"
-          label="Next LED"
+          label="Move the start on one LED"
           icon={<CaretRight size={14} weight="bold" />}
           disabled={disabled}
           onClick={() => step(1)}
@@ -275,12 +275,12 @@ export function LedOrderControl({
             size="sm"
             variant="ghost"
             className={s.identify}
-            aria-label="Identify LED 1"
+            aria-label="Blink LED 1"
             data-testid="led-order-identify"
             disabled={disabled}
             onClick={onIdentify}
           >
-            Identify
+            Blink LED 1
           </Button>
         )}
       </div>

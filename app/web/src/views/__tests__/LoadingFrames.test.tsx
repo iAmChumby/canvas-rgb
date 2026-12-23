@@ -287,7 +287,7 @@ describe("the devices list", () => {
     expect(document.querySelectorAll(".rd-dev-list .skeleton").length).toBeGreaterThan(0);
   });
 
-  it("says a device reports no zones, and offers Try again in its row", async () => {
+  it("says a device reports no zones, and offers Look again in its row", async () => {
     patchSnap({
       status: { ...status, devices_connected: 1, devices_total: 1 },
       devices: [
@@ -310,7 +310,7 @@ describe("the devices list", () => {
     render(<DevicesView />);
     const row = await screen.findByTestId("device-card");
     expect(within(row).getByText("Mystery Hub reports no zones")).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Look again" })).toBeTruthy();
     cleanup();
     patchSnap({ devices: null, devicesTotal: null, devicesError: null });
   });
