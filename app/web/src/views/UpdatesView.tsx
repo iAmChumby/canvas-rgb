@@ -30,6 +30,7 @@ import {
   fmtChecked,
   isInstalling,
   isSkipped,
+  isWorking,
   keyStep,
   slotFill,
   stateLine,
@@ -68,7 +69,7 @@ function UpdateKey({
   const [err, setErr] = useState<Failure | null>(null);
   const step = keyStep(u);
   const fill = slotFill(u);
-  const busy = isInstalling(u);
+  const busy = isWorking(u);
   const acts = canUpdate();
   const downloading = u.phase.kind === "downloading";
   return (
@@ -141,12 +142,12 @@ function StateLine({ u, stopped }: { u: UpdateState; stopped: string | null }) {
 }
 
 /**
- * The live half of the update card: the key, Cancel download, and the state line. Keyed by the
- * offered version where it is used, so a new offer starts with no stopped line.
+ * The live half of the update card: the key, Cancel download, and the state line. It stays when
+ * Update now finds a newer version, so the key keeps the focus (#902).
  */
 function UpdateCard({ u, avail }: { u: UpdateState; avail: NonNullable<UpdateState["available"]> }) {
-  // The version whose download this page stopped. Cleared by the next Install press, and by the
-  // remount a new offer causes.
+  // The version whose download this page stopped. Cleared by the next Install press; another
+  // version on offer does not show it.
   const [stoppedFor, setStoppedFor] = useState<string | null>(null);
   const [err, setErr] = useState<Failure | null>(null);
   // After a stop the Cancel key is gone: focus goes to the Install key, the one press that undoes it.
@@ -274,7 +275,7 @@ export function UpdatesView() {
     notesOf ? { version: notesOf.version, date: notesOf.pub_date ?? null, notes: notesOf.notes } : null,
   );
   const acts = canUpdate();
-  const busy = isInstalling(u);
+  const busy = isWorking(u);
 
   return (
     <div className="rd-page rd-updates">
@@ -302,7 +303,7 @@ export function UpdatesView() {
         <div className="stack">
           {avail ? (
             <Panel title={`canvas-rgb ${avail.version}`}>
-              <UpdateCard key={avail.version} u={u} avail={avail} />
+              <UpdateCard u={u} avail={avail} />
               <p className="upd-uac">{uacLine(avail.version)}</p>
               <div className="row-wrap upd-more">
                 {!isSkipped(u) && (

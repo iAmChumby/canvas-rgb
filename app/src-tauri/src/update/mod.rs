@@ -723,6 +723,11 @@ impl Controller {
         if !self.begin(UpdatePhase::Checking) {
             return self.state();
         }
+        self.run_check(app, manual).await
+    }
+
+    /// The check itself, once `begin` has moved to `Checking`.
+    async fn run_check<R: Runtime>(&self, app: &AppHandle<R>, manual: bool) -> UpdateState {
         let outcome = self.fetch_manifest(app).await;
         let now = state::rfc3339(OffsetDateTime::now_utc());
         self.change(|i| match outcome {
@@ -803,26 +808,28 @@ impl Controller {
         }
     }
 
-    /// Starts `run_install` as the install task, with its handle kept.
-    pub fn spawn_run_install(self: &Arc<Self>, update: Update) {
-        let this = self.clone();
-        let seq = self.next_install_seq();
-        let task = tauri::async_runtime::spawn(async move {
-            this.run_install(&update).await;
-            this.finish_install_task(seq);
-        });
-        self.keep_install_task(seq, task);
-    }
-
-    /// Starts `check_and_install` as the install task, with its handle kept.
-    pub fn spawn_check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) {
+    /// Update now: starts the check and the install that follows it as the install task, with its
+    /// handle kept, and returns the state it starts from (`Checking`). Does nothing while another
+    /// operation runs.
+    pub fn spawn_check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) -> UpdateState {
+        let wanted = self.offered();
+        if !self.begin(UpdatePhase::Checking) {
+            return self.state();
+        }
+        let state = self.state();
         let (this, app) = (self.clone(), app.clone());
         let seq = self.next_install_seq();
         let task = tauri::async_runtime::spawn(async move {
-            this.check_and_install(&app).await;
+            this.run_check_and_install(&app, wanted).await;
             this.finish_install_task(seq);
         });
         self.keep_install_task(seq, task);
+        state
+    }
+
+    /// The version on offer now.
+    fn offered(&self) -> Option<Version> {
+        self.lock().available.as_ref().and_then(|a| a.version.parse().ok())
     }
 
     /// Cancel download: stops a running download and puts the version back on offer. The phase
@@ -921,12 +928,12 @@ impl Controller {
         }
     }
 
-    /// Try again with no live release object (after a restart): checks the feed first, then installs
-    /// only a release at least as new as the one that was on offer. A check that finds nothing or
-    /// fails leaves its own honest phase; nothing is silently dropped.
-    pub async fn check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) -> UpdateState {
-        let wanted = self.lock().available.as_ref().and_then(|a| a.version.parse::<Version>().ok());
-        let state = self.check(app, true).await;
+    /// Reads the feed, then installs what it offers: the offer on screen can be a day old, and a
+    /// newer release may be out (#902). Installs only a release at least as new as `wanted`, the one
+    /// that was on offer. A check that finds nothing or fails leaves its own honest phase; nothing
+    /// is silently dropped.
+    async fn run_check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>, wanted: Option<Version>) -> UpdateState {
+        let state = self.run_check(app, true).await;
         if state.phase != UpdatePhase::Available {
             return state;
         }
@@ -940,10 +947,14 @@ impl Controller {
         }
     }
 
-    /// True when Try again has no release object to install and may start a check.
-    pub fn needs_check_to_install(&self) -> bool {
-        let inner = self.lock();
-        !in_flight(&inner.phase) && inner.update.is_none()
+    /// [`spawn_check_and_install`](Self::spawn_check_and_install), waited for.
+    #[cfg(test)]
+    pub async fn check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) -> UpdateState {
+        let wanted = self.offered();
+        if !self.begin(UpdatePhase::Checking) {
+            return self.state();
+        }
+        self.run_check_and_install(app, wanted).await
     }
 
     /// `begin_install` then `run_install`.
@@ -1329,25 +1340,11 @@ pub async fn update_check_now<R: Runtime>(app: AppHandle<R>) -> UpdateState {
     controller(&app).check(&app, true).await
 }
 
-/// Starts the install and returns at once; progress arrives as `canvas://update-state`. Refused
-/// (returns the current state) while a check or an install runs.
+/// Reads the feed, installs the newest release it offers, and returns at once; progress arrives as
+/// `canvas://update-state`. Refused (returns the current state) while a check or an install runs.
 #[tauri::command]
 pub fn update_install<R: Runtime>(app: AppHandle<R>) -> UpdateState {
-    let ctl = controller(&app);
-    match ctl.begin_install() {
-        Some(update) => {
-            let state = ctl.state();
-            ctl.spawn_run_install(update);
-            state
-        }
-        None if ctl.needs_check_to_install() => {
-            // No release object (the tray restarted): check first, install what that finds.
-            let state = ctl.state();
-            ctl.spawn_check_and_install(&app);
-            state
-        }
-        None => ctl.state(),
-    }
+    controller(&app).spawn_check_and_install(&app)
 }
 
 /// Cancel download: stops a download in progress. The version stays on offer; Install starts it

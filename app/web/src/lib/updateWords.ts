@@ -47,9 +47,16 @@ export function isInstalling(u: UpdateState): boolean {
   return k === "downloading" || k === "verifying" || k === "waiting_for_uac" || k === "installing";
 }
 
-/** Which Swap label of the Update now key is showing: 0 Update now ... 4 Installing. */
+/** The same, or the check Update now makes first: it installs the newest release (#902). */
+export function isWorking(u: UpdateState): boolean {
+  return u.phase.kind === "checking" || isInstalling(u);
+}
+
+/** Which Swap label of the Update now key is showing: an index of KEY_LABELS. */
 export function keyStep(u: UpdateState): number {
   switch (u.phase.kind) {
+    case "checking":
+      return 6;
     case "downloading":
       return 1;
     case "verifying":
@@ -75,6 +82,7 @@ export const KEY_LABELS = [
   "Waiting for Windows",
   "Installing",
   "Try again",
+  "Checking",
 ];
 
 /**
@@ -95,6 +103,7 @@ export function slotFill(u: UpdateState): number | null {
   switch (p.kind) {
     case "downloading":
       return p.total && p.total > 0 ? Math.min(1, p.downloaded / p.total) : null;
+    case "checking":
     case "verifying":
     case "waiting_for_uac":
     case "installing":

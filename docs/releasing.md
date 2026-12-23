@@ -96,7 +96,8 @@ push and the release workflow runs it before it builds.
 ## Updates: the signing key and `latest.json`
 
 The tray checks for a newer release by itself (once a day, or from Settings) and installs it when the
-person clicks Update now. Two things make that safe, and both come from the release workflow.
+person clicks Update now. Update now reads the feed again first, so it installs the newest release even when
+the last daily check found an older one; when that check fails, nothing is installed. Two things make that safe, and both come from the release workflow.
 
 **The signing key.** The installer is signed with a minisign key made by `tauri signer generate`.
 The public half is one constant, `canvas_proto::consts::UPDATE_PUBKEY`: the tray (`app/src-tauri/src/update/rules.rs`) and the
