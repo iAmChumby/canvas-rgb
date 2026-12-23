@@ -10,7 +10,7 @@
 // Call sites import `notify` from here and nothing else: they never touch the library, so the
 // policy can change in one place.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Toaster, toast as sonnerToast } from "sonner";
 import { CheckCircle, Info, Warning, WarningOctagon, X } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
@@ -45,6 +45,19 @@ export interface NotifyOptions {
 
 /** How long a plain note stays up before it goes. */
 const NOTE_MS = 3000;
+
+/** A version number in a message is set in the figure face (--fm), like the rail's own. */
+function figures(words: string): ReactNode {
+  return words.split(/(\d+\.\d+\.\d+(?:-[\w.]+)?)/).map((part, at) =>
+    at % 2 ? (
+      <span key={at} className="fig">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
 
 const TONE_ICON = {
   ok: CheckCircle,
@@ -258,8 +271,8 @@ function NotifyBody({ id, text, tone, action, detail, onClose }: NotifyBodyProps
         <Icon size={16} weight="fill" />
       </span>
       <span className="notify-text">
-        <span className="notify-title">{text}</span>
-        {detail && <span className="notify-detail">{detail}</span>}
+        <span className="notify-title">{figures(text)}</span>
+        {detail && <span className="notify-detail">{figures(detail)}</span>}
       </span>
       {action && (
         <Button

@@ -78,6 +78,7 @@ jobs:
               - 'tools/nav-check.mjs'
               - 'tools/rail-check.mjs'
               - 'tools/bar-check.mjs'
+              - 'tools/font-check.mjs'
               - 'tools/tests/bar-check.test.mjs'
               - 'tools/poison-compare/js/**'
               # Editor tests read these from outside the editor (tools/tests/ci-path-filters.test.mjs).
@@ -308,6 +309,13 @@ jobs:
         if: (success() || failure()) && matrix.shard == strategy.job-total
         timeout-minutes: 5
         run: node tools/nav-check.mjs
+
+      # Every text the editor draws is in --fu or --fm, third-party roots and overlays
+      # included (#714). jsdom loads no stylesheet, so only a browser can see it.
+      - name: Check the fonts
+        if: (success() || failure()) && matrix.shard == 1
+        timeout-minutes: 8
+        run: node tools/font-check.mjs
 
       # The rail never scrolls sideways (#467, #478): its tooltips and labels are measured against
       # the rail box at every size.

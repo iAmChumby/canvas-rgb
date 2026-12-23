@@ -16,6 +16,8 @@
   --mobile-offset-bottom: 12px !important;
   /* Above the app's own chrome, below the modal layers (the palette, a scrim). */
   z-index: 65;
+  /* The library sets a system font stack on the lane (#714). */
+  font-family: var(--fu);
 }
 
 @media (max-width: 720px) {
@@ -43,6 +45,12 @@
 
 .notify-lane[data-sonner-toaster] [data-sonner-toast] > * {
   transition: opacity var(--dur) var(--ease);
+}
+
+/* The library draws its own grey ring by shadow; the app's ring is the outline (#714). */
+.notify-lane[data-sonner-toaster] [data-sonner-toast]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }
 
 /* A message that is past the three the lane shows is not on screen. Hiding it with
