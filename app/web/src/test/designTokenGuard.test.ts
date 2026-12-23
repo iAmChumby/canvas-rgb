@@ -3,13 +3,14 @@
 //
 //   1. a `var(--name)` with no fallback that nothing defines (the code pane asked for `--mono`,
 //      so it was silently drawn in the proportional face);
-//   2. a `font-family` or `font:` in a stylesheet that names a face instead of a token;
+//   2. a `font-family` or `font` (stylesheet, style object or canvas) that names a face;
 //   3. a new hex or rgb() literal outside tokens.css. Each file that has some is listed with its
 //      count (they are tokens of their own, mask stops, or a light's data); the count only shrinks.
 //
 // It reads text, not the cascade: a library's own stylesheet, what an element inherits and what the
-// browser draws by default are `tools/font-check.mjs`'s job (fonts only). Radii, spacing and
-// durations are not checked.
+// browser draws by default are `tools/font-check.mjs`'s job (fonts only). It does not see named
+// colours, `oklch()` and the other colour functions, radii, shadows, spacing or durations; the
+// colour count lets one literal be swapped for another, and raising a number is for review.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -25,7 +26,7 @@ const COLOURS: Record<string, number> = {
   "views/chain/ChainRow.tsx": 1, "views/chain/LitAnswers.tsx": 1, "views/chain/PartRow.tsx": 1,
   "views/chain/RunDrawing.tsx": 1, "views/chain/partColours.ts": 12, "views/chain/split.ts": 1,
   "views/chain/useChainSetup.ts": 2, "views/effects/Stage.tsx": 2, "views/effects/blankEffect.ts": 3,
-  "views/patterns/DotCanvas.tsx": 4, "views/scenes/LedRun.tsx": 2,
+  "views/patterns/DotCanvas.tsx": 4, "views/patterns/patterns.module.css": 1, "views/scenes/LedRun.tsx": 2,
 };
 
 /** Rules no component uses any more, whose variable nobody sets: listed, not fixed. */
@@ -41,9 +42,10 @@ function sources(dir: string): string[] {
 
 const files = sources(ROOT).map((path) => ({
   name: relative(ROOT, path).replace(/\\/g, "/"),
+  // Line comments first: a `/*` inside one would open a block that hides the code under it.
   text: readFileSync(path, "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/^\s*\/\/.*$/gm, ""),
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(/\/\*[\s\S]*?\*\//g, " "),
 }));
 const css = files.filter((f) => f.name.endsWith(".css"));
 
@@ -62,14 +64,19 @@ describe("the design tokens (#714)", () => {
     expect([...new Set(missing)]).toEqual(DEAD_VARS);
   });
 
-  it("no stylesheet names a face of its own", () => {
-    const named = css
+  it("nothing names a face of its own", () => {
+    // `cs.` is a computed style read back off an element (shell/barFit.ts measures with it).
+    const ours = /var\(--f[um]\)|^["']?inherit|\$\{cs\./;
+    const named = files
       .filter((f) => f.name !== "styles/tokens.css")
-      .flatMap(({ name, text }) =>
-        [...text.matchAll(/(?<![\w-])(font(?:-family)?)\s*:\s*([^;}]+)/g)]
-          .filter(([, prop, value]) => !/var\(--f[um]\)|^inherit/.test(value!.trim()) && (prop === "font-family" || /,|serif|monospace/.test(value!)))
-          .map((m) => `${name}: ${m[0].trim()}`),
-      );
+      .flatMap(({ name, text }) => {
+        const declared = name.endsWith(".css")
+          ? // A `font` shorthand always names a face, so it must be a token's.
+            text.matchAll(/(?<![\w-])font(?:-family)?\s*:\s*([^;}]+)/g)
+          : // A style object, a JSX attribute or a canvas context.
+            text.matchAll(/\b(?:fontFamily|font)\s*[:=]\s*\{?\s*(["'`][^"'`\n]*["'`])/g);
+        return [...declared].filter((m) => !ours.test(m[1]!.trim())).map((m) => `${name}: ${m[0].trim()}`);
+      });
     expect(named).toEqual([]);
   });
 
@@ -77,9 +84,7 @@ describe("the design tokens (#714)", () => {
     const found: Record<string, number> = {};
     for (const { name, text } of files) {
       if (name === "styles/tokens.css") continue;
-      // `#714` in a string is an issue number, so a literal here is 3, 6 or 8 hex digits and, when
-      // all digits, not a three-digit one.
-      const hits = text.match(/(?<![\w&])#(?!\d{3}\b)(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?)\(\s*\d/g);
+      const hits = text.match(/(?<![\w&])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b|\b(?:rgba?|hsla?)\(\s*\d/g);
       if (hits) found[name] = hits.length;
     }
     expect(found).toEqual(COLOURS);

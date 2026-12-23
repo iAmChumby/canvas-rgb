@@ -6,6 +6,9 @@
 // with text of its own (or a field, or its placeholder) computes a `font-family` other than --fu or
 // --fm, or when a tooltip bubble or the toast lane is not in --fu.
 //
+// Every row names something only its own state draws (`see`), and waits for it before it measures,
+// so a renamed `?state=` value or a page whose script never ran is a failure, not a pass.
+//
 // What it cannot see: native `title` tooltips (Windows draws them), the tray's native menu, and any
 // state no row below opens.
 //
@@ -37,48 +40,66 @@ const showCode = async (page) => {
   if (await key.isVisible()) await key.click({ timeout: T });
 };
 
+// What each of bar-check's rows must show. A route is its own title in the bar.
+const title = (words) => `.rd-title h1:text-is("${words}")`;
+const SEE = {
+  "scenes/loaded": title("Scenes"), "effects/loaded": title("Effects"), "devices/loaded": title("Devices"),
+  "displays/loaded": title("Displays"), "peripherals/loaded": title("Peripherals"), "fans/loaded": title("Fans"),
+  "settings/loaded": title("Settings"), "help/loaded": title("Help and About"), "updates/loaded": title("Updates"),
+  "credits/loaded": title("Credits"), "patterns/loaded": "text=No patterns yet",
+  "builder/loaded": '.rd-layers', "builder/dirty": "[data-bar-primary][data-dirty='true']",
+  "builder/renaming": "text=Name this stack",
+  "peripherals/pending": "text=Polling rate (Hz)",
+  "fans/dirty": 'main [role="radio"][aria-checked="true"]:has-text("Fixed %")',
+  "scenes/renaming": 'input[aria-label="Scene name"]:visible',
+  "command-palette/palette": ".cmdk", "status-popover/popover": ".strip-details",
+};
+
 // The states bar-check does not open: the overlays, the code editor and the daemon's bad days.
 const EXTRA = [
-  { name: "toast-updated", url: "/?update=updated&state=complete", drive: (p) => p.waitForSelector("[data-sonner-toast]", { timeout: T }) },
+  { name: "toast-updated", url: "/?update=updated&state=complete", see: '[data-sonner-toast]:has-text("Updated to") .notify-title .fig' },
   {
     name: "code-editor",
+    see: ".cm-content",
     url: "/effects/?state=complete,html",
     drive: async (p) => {
       await click(p, "Sample HTML");
       await click(p, "Edit code");
       await showCode(p);
-      await p.waitForSelector(".cm-content", { timeout: T });
     },
   },
   {
     name: "code-editor-error",
+    see: ".cm-tooltip",
     url: "/effects/?state=complete,html,source-error",
     drive: async (p) => {
       await click(p, "Sample HTML");
       await click(p, "Edit code");
       await showCode(p);
       await p.locator(".cm-lint-marker").first().hover({ timeout: 15000 });
-      await p.waitForSelector(".cm-tooltip", { timeout: T });
     },
   },
   {
     name: "fans-source-list",
+    see: ".listbox",
     url: "/fans/",
     drive: async (p) => {
       const curve = p.getByRole("radio", { name: "Curve" }).first();
       if (!(await curve.isVisible())) await p.locator("main .fan-card").first().click({ timeout: T });
       await curve.click({ timeout: T });
       await p.getByRole("combobox", { name: "CPU fan temperature source", exact: true }).click({ timeout: T });
-      await p.waitForSelector(".listbox", { timeout: T });
     },
   },
-  { name: "daemon-down", url: "/?state=daemon-down" },
-  { name: "engine-down", url: "/?state=engine-down" },
-  { name: "openrgb-down", url: "/devices/?state=openrgb-down" },
-  { name: "device-empty", url: "/devices/?state=device-empty" },
-  { name: "first-run", url: "/?state=first-run", fresh: true },
-  { name: "conflict", url: "/?state=conflict" },
-  { name: "patterns-full", url: "/patterns/?state=patterns" },
+  { name: "daemon-down", url: "/?state=daemon-down", see: "text=canvas-rgb is not answering" },
+  { name: "engine-down", url: "/?state=engine-down", see: "text=rendering is stopped" },
+  { name: "openrgb-down", url: "/devices/?state=openrgb-down", see: "text=OpenRGB is not connected." },
+  // One device reports no zones: eight LEDs fewer than the demo's 582.
+  { name: "device-empty", url: "/devices/?state=device-empty", see: "text=574 LEDs >> visible=true" },
+  { name: "first-run", url: "/?state=first-run", see: "text=Set up your addressable RGB" },
+  // A browser with nothing stored: the welcome.
+  { name: "onboarding", url: "/", fresh: true, see: "text=Continue to setup" },
+  { name: "conflict", url: "/?state=conflict", see: "text=SignalRGB is running" },
+  { name: "patterns-full", url: "/patterns/?state=patterns", see: "text=Intake" },
 ];
 
 const SIZES = [{ w: 1440, h: 900 }, { w: 390, h: 844 }];
@@ -150,9 +171,10 @@ async function main() {
   let browser;
   try { browser = await chromium.launch({ headless: true }); }
   catch { browser = await chromium.launch({ headless: true, channel: "chrome" }); }
-  // Only the states that open something of their own; "regrow" and the bar's own variants add no text.
+  // Only the states that open something of their own: "regrow" and the bar's own variants add no
+  // text, and "complete" is Scenes as the flags below already leave it.
   const only = flag("--only");
-  let rows = [...STATES.filter((s) => !["regrow", "sticky", "overflow", "long-name", "long-scene", "loading"].includes(s.state)), ...EXTRA];
+  let rows = [...STATES.filter((s) => !["regrow", "sticky", "overflow", "long-name", "long-scene", "loading", "complete"].includes(s.state)), ...EXTRA];
   if (only) rows = rows.filter((r) => r.name.startsWith(only));
   const failures = [];
   let states = 0;
@@ -169,14 +191,27 @@ async function main() {
           localStorage.setItem("canvas-rgb.demo-onboarded", "1");
         }, row.fresh === true);
         const page = await ctx.newPage();
+        const lost = [];
+        page.on("response", (r) => {
+          if (r.status() >= 400 && /\/_next\/static\/.*\.(js|css)$/.test(r.url())) lost.push(path.basename(r.url()));
+        });
         const id = `${size.w}x${size.h} ${row.name}/${row.state ?? "extra"}`;
         try {
           await page.goto(base + row.url, { waitUntil: "load" });
           await page.evaluate(() => document.fonts.ready);
-          await page.waitForSelector(".app", { timeout: T });
+          // The exported HTML draws the shell by itself; only React's script makes it the editor.
+          await page.waitForFunction(
+            () => Object.keys(document.querySelector(".app") ?? {}).some((k) => k.startsWith("__reactFiber")),
+            undefined,
+            { timeout: T },
+          );
           await page.waitForTimeout(300);
           if (row.drive) await row.drive(page);
           else if (row.state) await driveState(page, row);
+          const see = row.see ?? SEE[`${row.name}/${row.state}`];
+          if (!see) throw new Error("the row names nothing its state draws");
+          await page.locator(see).first().waitFor({ state: "visible", timeout: T });
+          if (lost.length) throw new Error(`the page did not load ${lost.join(", ")}`);
           await page.waitForTimeout(350);
           if (shots) {
             fs.mkdirSync(shots, { recursive: true });
