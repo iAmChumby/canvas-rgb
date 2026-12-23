@@ -3,7 +3,7 @@
 // question has to end in the shell being told to close. The pages are filled by the demo backend
 // first; then the daemon goes down.
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/endpoints";
 import { patchSnap, refreshAll } from "@/lib/store";
@@ -21,6 +21,7 @@ import { DisplaysView } from "@/views/DisplaysView";
 import { EffectsView } from "@/views/EffectsView";
 import { PatternEditor } from "@/views/patterns/PatternEditor";
 import { PeripheralsView } from "@/views/PeripheralsView";
+import { ORDER_KEY } from "@/views/patterns/useLightOrder";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), back: vi.fn() }),
@@ -72,6 +73,7 @@ afterEach(() => {
 
 const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>) => null);
 let ask: () => void;
+let asked = 0;
 
 /** The daemon stops answering: every call of the client fails from here. */
 function daemonDown(node: Record<string, unknown> = api as unknown as Record<string, unknown>): void {
@@ -95,30 +97,59 @@ afterEach(() => {
   }
 });
 
-/** Takes the daemon down, presses the window's X, and works through the keys on offer. */
-async function closeWithDaemonDown(): Promise<void> {
+/** Listens as the shell's page does, with a shell that only records the answers. */
+async function shell(): Promise<void> {
   invoke.mockClear();
   window.__TAURI__ = {
     core: { invoke },
     event: {
       listen: async (_event, handler) => {
-        ask = () => handler({ payload: { ask: 1 } });
+        ask = () => handler({ payload: { ask: ++asked } });
         return () => undefined;
       },
     },
   };
   await listenForWindowClose();
-  daemonDown();
+}
+
+/** The window's X. */
+async function pressX(): Promise<void> {
   act(() => ask());
   await wait();
-  expect(closed()).toBe(false);
+}
+
+/** Presses the key of that name: the question's own while it is up (a page has a Save too). */
+async function press(name: RegExp | string): Promise<boolean> {
+  const question = screen.queryByRole("alertdialog", { name: "Unsaved changes" });
+  const keys = question ? within(question).queryAllByRole("button", { name }) : screen.queryAllByRole("button", { name });
+  expect(keys.length).toBeLessThan(2);
+  const key = keys[0];
+  if (!key) return false;
+  fireEvent.click(key);
+  await wait();
+  return true;
+}
+
+/** X, then the keys that let go, until the shell is told to close. */
+async function leaveByTheQuestion(): Promise<void> {
+  await pressX();
   for (const name of [/^Discard$/, /^Leave setup$/, /^Leave anyway$/]) {
-    const key = screen.queryByRole("button", { name });
-    if (!key || closed()) continue;
-    fireEvent.click(key);
-    await wait();
+    if (!closed()) await press(name);
   }
   expect(closed()).toBe(true);
+}
+
+/**
+ * Takes the daemon down and leaves by the question. With `saveFirst` the question's Save is tried
+ * first, fails, and X is pressed again: a failed save must not take the way out with it.
+ */
+async function closeWithDaemonDown(saveFirst: boolean): Promise<void> {
+  await shell();
+  daemonDown();
+  await pressX();
+  expect(closed()).toBe(false);
+  if (saveFirst && (await press(/^Save$/))) expect(closed()).toBe(false);
+  await leaveByTheQuestion();
 }
 
 async function effects(address: string) {
@@ -141,7 +172,114 @@ const framed = (view: React.ReactNode) =>
     </StripSlotsProvider>,
   );
 
-describe("closing the window with the daemon down", () => {
+const fanLight = {
+  light: { id: "fake:a#z0", device_id: "fake:a", zone_index: 0, arrangement: "ring", reversed: false },
+  led_count: 8,
+  connected: true,
+  label: "Fan 1",
+} as unknown as LightView;
+
+/** The pattern editor on one fan, whose light takes writes until the daemon goes down. */
+function pattern(light: LightView = fanLight) {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+    left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON() {},
+  } as DOMRect);
+  const device = {
+    id: "fake:a",
+    name: "fake:a",
+    zones: [{ index: 0, name: "zone0", kind: { type: "linear" }, led_count: 8, min_leds: 8, max_leds: 8 }],
+    connected: true,
+  } as unknown as DeviceInfo;
+  vi.spyOn(api.lights, "patch").mockImplementation(async (_id, patch) => ({
+    ...light,
+    light: { ...light.light, ...patch } as LightView["light"],
+  }));
+  vi.spyOn(api.lights, "list").mockResolvedValue({ lights: [light] });
+  patchSnap({ lights: [light], devices: [device] });
+  const doc: Pattern = {
+    id: "pattern:Fan",
+    built_on: { led_count: 8, arrangement: "ring" },
+    frames: [{ colors: Array.from({ length: 8 }, () => "#000000"), hold: 0 }],
+    motion: { type: "none" },
+  };
+  const onCancel = vi.fn();
+  const onSave = vi.fn(() => Promise.reject(new Error("the daemon is down")));
+  render(<PatternEditor pattern={doc} onSave={onSave} onCancel={onCancel} />);
+  return { onCancel };
+}
+
+/** The ways out that failed for the pattern editor in review (#889). */
+describe("the pattern editor's way out with the daemon down", () => {
+  const moveFirstLed = async () => {
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId("first-led-notch"), { key: "ArrowRight" });
+    });
+    await wait();
+  };
+
+  it("is still there after a failed Save", async () => {
+    pattern();
+    await moveFirstLed();
+    await shell();
+    daemonDown();
+    await pressX();
+    await press(/^Save$/);
+    await leaveByTheQuestion();
+  });
+
+  it("is still there after a failed shape change", async () => {
+    pattern();
+    await moveFirstLed();
+    await shell();
+    daemonDown();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("radio", { name: "Line" }));
+    });
+    await wait();
+    await leaveByTheQuestion();
+  });
+
+  it("does not offer to leave when only Put it back failed, and Try again does not leave", async () => {
+    window.localStorage.setItem(
+      ORDER_KEY,
+      JSON.stringify({
+        "fake:a#z0": {
+          original: { arrangement: "ring", first_led: 0, reversed: false },
+          last: { arrangement: "ring", first_led: 2, reversed: false },
+        },
+      }),
+    );
+    const { onCancel } = pattern({ ...fanLight, light: { ...fanLight.light, first_led: 2 } });
+    await wait();
+    await press("Fill all");
+    daemonDown();
+    await press("Put the LED order back");
+    expect(screen.queryByRole("button", { name: "Leave anyway" })).toBeNull();
+    expect(await press("Try putting the light back again")).toBe(true);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Leave anyway" })).toBeNull();
+  });
+
+  it("asks again after the person goes on painting over a stopped leave", async () => {
+    pattern();
+    await moveFirstLed();
+    await shell();
+    daemonDown();
+    await pressX();
+    await press(/^Discard$/);
+    expect(screen.getByRole("button", { name: "Leave anyway" })).toBeTruthy();
+    await press("Fill all");
+    expect(screen.queryByRole("button", { name: "Leave anyway" })).toBeNull();
+    await pressX();
+    expect(screen.getByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(closed()).toBe(false);
+  });
+});
+
+describe.each([
+  ["Discard", false],
+  ["Save, then Discard", true],
+])("closing the window with the daemon down: %s", (_name, saveFirst) => {
   it("leaves the effect code editor", async () => {
     await effects(`/effects/?${STATE}`);
     fireEvent.click(await screen.findByRole("button", { name: "Sample HTML" }));
@@ -153,7 +291,7 @@ describe("closing the window with the daemon down", () => {
       fireEvent.paste(content, { clipboardData: { getData: () => `${SAMPLE_SOURCE}<!-- edit -->` } });
     });
     await waitForEditorGuard();
-    await closeWithDaemonDown();
+    await closeWithDaemonDown(saveFirst);
   });
 
   it("leaves the stack builder", async () => {
@@ -161,43 +299,16 @@ describe("closing the window with the daemon down", () => {
     await screen.findByTestId("stack-builder");
     fireEvent.click(await screen.findByRole("button", { name: /(Hide|Show) Sparkles/ }));
     await waitForStackGuard();
-    await closeWithDaemonDown();
+    await closeWithDaemonDown(saveFirst);
   });
 
   it("leaves the pattern editor after its light restore fails", async () => {
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
-      left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON() {},
-    } as DOMRect);
-    const light = {
-      light: { id: "fake:a#z0", device_id: "fake:a", zone_index: 0, arrangement: "ring", reversed: false },
-      led_count: 8,
-      connected: true,
-      label: "Fan 1",
-    } as unknown as LightView;
-    const device = {
-      id: "fake:a",
-      name: "fake:a",
-      zones: [{ index: 0, name: "zone0", kind: { type: "linear" }, led_count: 8, min_leds: 8, max_leds: 8 }],
-      connected: true,
-    } as unknown as DeviceInfo;
-    vi.spyOn(api.lights, "patch").mockImplementation(async (_id, patch) => ({
-      ...light,
-      light: { ...light.light, ...patch } as LightView["light"],
-    }));
-    vi.spyOn(api.lights, "list").mockResolvedValue({ lights: [light] });
-    patchSnap({ lights: [light], devices: [device] });
-    const pattern: Pattern = {
-      id: "pattern:Fan",
-      built_on: { led_count: 8, arrangement: "ring" },
-      frames: [{ colors: Array.from({ length: 8 }, () => "#000000"), hold: 0 }],
-      motion: { type: "none" },
-    };
-    render(<PatternEditor pattern={pattern} onSave={vi.fn()} onCancel={vi.fn()} />);
+    pattern();
     await act(async () => {
       fireEvent.keyDown(screen.getByTestId("first-led-notch"), { key: "ArrowRight" });
     });
     await wait();
-    await closeWithDaemonDown();
+    await closeWithDaemonDown(saveFirst);
   });
 
   it("leaves Displays", async () => {
@@ -205,7 +316,7 @@ describe("closing the window with the daemon down", () => {
     framed(<DisplaysView />);
     fireEvent.click(await screen.findByRole("radio", { name: "°F" }));
     await wait();
-    await closeWithDaemonDown();
+    await closeWithDaemonDown(saveFirst);
   });
 
   it("leaves Peripherals", async () => {
@@ -234,7 +345,7 @@ describe("closing the window with the daemon down", () => {
     framed(<PeripheralsView />);
     fireEvent.click(await screen.findByRole("radio", { name: "1000" }));
     await wait();
-    await closeWithDaemonDown();
+    await closeWithDaemonDown(saveFirst);
   });
 
   it("leaves the ARGB header setup", async () => {
@@ -254,6 +365,6 @@ describe("closing the window with the daemon down", () => {
     render(<ChainSetup chain={chain} onClose={vi.fn()} onLater={vi.fn()} />);
     for (const name of ["Start", "Next"]) fireEvent.click(await screen.findByRole("button", { name }));
     await waitFor(() => expect(screen.getByRole("slider")).toBeTruthy());
-    await closeWithDaemonDown();
+    await closeWithDaemonDown(saveFirst);
   });
 });

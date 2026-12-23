@@ -318,6 +318,7 @@ export function PatternEditor({
   const light = choosable.find((l) => l.light.id === chosenId) ?? choosable[0] ?? null;
   const zone = zoneOf(light, devices);
   const chooseShape = async (shape: Shape) => {
+    edited();
     setShapeProblem(null);
     // The light keeps its own arrangement, so the step records both ends for the history (#481).
     const step: LightStep | null =
@@ -365,9 +366,33 @@ export function PatternEditor({
       })
       .catch(() => undefined);
   };
+  // A leave the light's restore stopped (it failed, or a light was changed elsewhere). Its two
+  // keys, Try again and Leave anyway, belong to it and to nothing else (#889).
+  const [stopped, setStoppedState] = useState<LeaveReason | null>(null);
+  const stoppedRef = useRef<LeaveReason | null>(null);
+  const setStopped = useCallback((reason: LeaveReason | null) => {
+    stoppedRef.current = reason;
+    setStoppedState(reason);
+  }, []);
+  /** How often the person has gone on editing: a restore that was out meanwhile stops nothing. */
+  const edits = useRef(0);
+  const dismissOrder = order.dismiss;
+  /** Going on editing ends a stopped leave: the next way out asks again, so Leave anyway can only
+   *  drop what the person already chose to discard. */
+  const edited = useCallback(() => {
+    edits.current += 1;
+    if (stoppedRef.current === null) return;
+    setStopped(null);
+    setOrderNote(null);
+    dismissOrder();
+    cancelNavigation();
+  }, [setStopped, dismissOrder]);
+  useEffect(() => edited(), [editor.frames, editor.builtOn, editor.motion, editor.loop, edited]);
+
   /** One LED-order change: written at once, then one step of the history, so Undo writes it back. */
   const changeOrder = async (to: LightFields, label: string): Promise<boolean> => {
     if (!light || !alive.current) return false;
+    edited();
     const from: LightFields = {};
     if (to.arrangement !== undefined) from.arrangement = light.light.arrangement;
     if (to.first_led !== undefined) from.first_led = firstLed;
@@ -443,6 +468,7 @@ export function PatternEditor({
    */
   const save = async (then?: () => void) => {
     if (!onSave) return;
+    edited();
     setSaving(true);
     let landed = false;
     try {
@@ -476,8 +502,6 @@ export function PatternEditor({
 
   /** A restore of the light is running: a second leave press must not start it twice. */
   const restoringLeave = useRef(false);
-  /** The leave a restore stopped (it failed, or a light changed elsewhere): its key carries it out. */
-  const stayedLeave = useRef<LeaveReason | null>(null);
 
   /**
    * Carries out the leave the prompt was asked about, as it was asked: a Back the guard caught is
@@ -496,7 +520,7 @@ export function PatternEditor({
    * entry that has it: a Forward onto one lands on the effects page.
    */
   const leaveNow = (reason: LeaveReason) => {
-    stayedLeave.current = null;
+    setStopped(null);
     pendingLeave.current = true;
     allowBack();
     if (reason === "back" && openedInApp.current) {
@@ -526,46 +550,55 @@ export function PatternEditor({
    * all run this one restore; the editor going away runs the record's own. A restore that failed
    * keeps the editor open with its reason in the note row, a retry and a way to leave anyway
    * (#889: otherwise a window could not close while the daemon is down); a field another window
-   * changed is named there too, and the leave can go on.
+   * changed is named there too.
    */
   const goAfterLeave = (reason: LeaveReason) => {
     if (restoringLeave.current) return;
     restoringLeave.current = true;
+    setStopped(null);
     setOrderNote(null);
+    const chosenAt = edits.current;
     void order.restore().then((result) => {
       restoringLeave.current = false;
-      if (result.outcome === "failed") {
-        stayedLeave.current = reason;
+      if (result.outcome !== "failed" && result.changed.length === 0) {
+        leaveNow(reason);
         return;
       }
+      pendingLeave.current = false;
       if (result.changed.length > 0) {
-        stayedLeave.current = reason;
         setOrderNote(
           `${result.changed.join("; ")} ${result.changed.length === 1 ? "was" : "were"} changed elsewhere, so ${
             result.changed.length === 1 ? "it was" : "they were"
           } left alone`,
         );
-        return;
       }
-      leaveNow(reason);
+      // Editing went on while the restore was out: the leave that was chosen is not stopped, it is
+      // over.
+      if (chosenAt !== edits.current) cancelNavigation();
+      else setStopped(reason);
     });
   };
 
   /** The retry of a restore that failed: the same leave again. */
-  const retryLeave = () => goAfterLeave(stayedLeave.current ?? "close");
+  const retryLeave = () => goAfterLeave(stoppedRef.current ?? "close");
   /** Leave with the light as it is: a field another window changed, or a restore that failed. */
-  const leaveAnyway = () => leaveNow(stayedLeave.current ?? "close");
+  const leaveAnyway = () => leaveNow(stoppedRef.current ?? "close");
 
   /** Keep editing: the prompt closes, the held page change is dropped, and the strokes stay. */
-  const keepEditing = useCallback(() => {
+  const keepEditing = () => {
+    edited();
     setLeaving(false);
     cancelNavigation();
-  }, []);
+  };
 
   /** Discard: the strokes go, and the leave happens. */
   const discardLeave = () => {
     const reason = leaving || "close";
     setLeaving(false);
+    // Discarded is discarded: an older failure does not stand in front of what happens now.
+    setSaveProblem(null);
+    setShapeProblem(null);
+    setStopped(null);
     goAfterLeave(reason);
   };
 
@@ -573,6 +606,8 @@ export function PatternEditor({
   const saveLeave = () => {
     const reason = leaving || "close";
     setLeaving(false);
+    // Not an edit that ends the leave just asked for: `save` must not drop its page change.
+    setStopped(null);
     pendingLeave.current = true;
     void save(() => goAfterLeave(reason));
   };
@@ -694,15 +729,20 @@ export function PatternEditor({
             )}
           </>
         )}
-        {order.problem !== null && failure === order.problem && (
-          <>
-            <Chip label="Try putting the light back again" testId="led-order-retry" onClick={retryLeave}>
-              <span className={s.keyWord}>Try again</span>
-            </Chip>
-            <Chip label="Leave anyway" testId="led-order-leave-anyway" onClick={leaveAnyway}>
-              <span className={s.keyWord}>Leave anyway</span>
-            </Chip>
-          </>
+        {(stopped !== null || order.problem !== null) && !order.restoring && (
+          <Chip
+            label="Try putting the light back again"
+            testId="led-order-retry"
+            // With no leave stopped it is Put it back that failed, and trying again leaves nothing.
+            onClick={stopped !== null ? retryLeave : () => void order.putBack()}
+          >
+            <span className={s.keyWord}>Try again</span>
+          </Chip>
+        )}
+        {stopped !== null && !order.restoring && (
+          <Chip label="Leave anyway" testId="led-order-leave-anyway" onClick={leaveAnyway}>
+            <span className={s.keyWord}>Leave anyway</span>
+          </Chip>
         )}
         {order.offer.length > 0 && (
           <>
@@ -723,14 +763,7 @@ export function PatternEditor({
             {order.elsewhere.join(", ")} changed elsewhere, so it was left alone.
           </span>
         )}
-        {orderNote !== null && (
-          <>
-            <span className={s.note}>{orderNote}.</span>
-            <Chip label="Leave anyway" testId="led-order-leave-anyway" onClick={leaveAnyway}>
-              <span className={s.keyWord}>Leave anyway</span>
-            </Chip>
-          </>
-        )}
+        {orderNote !== null && <span className={s.note}>{orderNote}.</span>}
       </div>
 
       <div className={s.stage}>
@@ -841,8 +874,14 @@ export function PatternEditor({
         onTool={editor.setTool}
         onColour={editor.setColour}
         onFillAll={editor.fillAll}
-        onUndo={editor.undo}
-        onRedo={editor.redo}
+        onUndo={() => {
+          edited();
+          editor.undo();
+        }}
+        onRedo={() => {
+          edited();
+          editor.redo();
+        }}
         onWrap={editor.setWrap}
         onAddStop={editor.addStop}
         onRemoveStop={() => editor.gradient && editor.removeStop(editor.gradient.selected)}
