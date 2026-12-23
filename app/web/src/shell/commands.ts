@@ -14,3 +14,14 @@ export function sceneCommands(answer: ScenesResponse | null, set: (id: string) =
     run: () => set(scene.id),
   }));
 }
+
+/** The way to Help's "Why isn't my device here?" checklist, under the words a person types (#800). */
+export function missingDeviceCommand(run: () => void): Command {
+  return {
+    id: "missing-device",
+    group: "Pages",
+    label: "Why isn't my device here?",
+    keywords: "missing device not showing detect",
+    run,
+  };
+}

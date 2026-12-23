@@ -1447,7 +1447,7 @@ a.btn {
 }
 
 /* The success pulse (issue #187, rule 6): one short ring on the control that
-   succeeded â€” applying to the lights, saving a layout, saving an effect.
+   succeeded — applying to the lights, saving a layout, saving an effect.
    One run, no loop; with motion off the ring is already gone. */
 @keyframes success-pulse {
   0% {
@@ -2094,7 +2094,7 @@ button.chip:active:not(:disabled) {
 }
 
 /* S3/N6: the effect disclosure gets its own line under the compact row and
-   may wrap â€” it is never part of the ellipsised state line. */
+   may wrap — it is never part of the ellipsised state line. */
 .audio-readings {
   margin-top: var(--s3);
   height: var(--audio-readings-h);
@@ -3831,7 +3831,8 @@ button.chip:active:not(:disabled) {
   line-height: 1.4;
 }
 
-/* Play on â€¦: the groups of the active scene, and every group as one choice. */.play-on-anchor {
+/* Play on …: the groups of the active scene, and every group as one choice. */
+.play-on-anchor {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
@@ -5221,7 +5222,7 @@ button.chip:active:not(:disabled) {
 }
 
 /* The words, the figure and its unit are one group and never wrap inside it (#268: the figure's
-   own row-wrap let "Â°C" drop under it when the note was narrow). The state after it (the word
+   own row-wrap let "°C" drop under it when the note was narrow). The state after it (the word
    "automatic" or the Reset key) is the only part that moves to its own line, and it is as wide
    in both states (the hidden sizer is the key), so setting a limit never changes the note's
    height. */
@@ -7281,7 +7282,7 @@ button.chip:active:not(:disabled) {
 
 /* The mouse's DPI stages: a chip per stage, the active one marked. Equal columns, not a wrapping
    flex row (#387): a chip is as wide as its figure, so with `flex-wrap` a stage could land on a row
-   of its own â€” at 1440 the wider figures put "26000" alone on the third row, and the panel grew
+   of its own — at 1440 the wider figures put "26000" alone on the third row, and the panel grew
    40 px and reshuffled the columns beside it. Six stages are 3 + 3, five are 3 + 2, and two or
    four are 2 + 2, so no row is left with one chip on it. Every cell is wider than the chip's own
    content at every panel width (the narrowest cell is 78.7 px at 1440, and a chip is its 2 px
@@ -8600,7 +8601,7 @@ button.chip:active:not(:disabled) {
   }
 }
 
-/* Build mode keeps `Stack Â· N layers` beside the title at every desktop size: it is the one
+/* Build mode keeps `Stack · N layers` beside the title at every desktop size: it is the one
    line that says what is open. The strip's own rule gives the context up below 1100 for the
    pages whose actions need the room; this page's actions are two keys. */
 .rd-stack-main,
@@ -8776,7 +8777,7 @@ button.chip:active:not(:disabled) {
   pointer-events: none;
 }
 
-/* The three starter stacks under an empty stage (#257 phase 4, spec Â§5). */
+/* The three starter stacks under an empty stage (#257 phase 4, spec §5). */
 .rd-starters {
   display: flex;
   flex-direction: column;
@@ -9052,7 +9053,7 @@ button.chip:active:not(:disabled) {
 .rd-area-frame .edge.w { left: -13px; }
 
 /* The side bars: the corners' knob in a long, thin shape, centred on each side, so a side
-   resize can be found without hunting (spec Â§4). Off when the side is too short to hold one. */
+   resize can be found without hunting (spec §4). Off when the side is too short to hold one. */
 .rd-area-frame .edge::before {
   content: "";
   position: absolute;
@@ -9411,7 +9412,7 @@ button.chip:active:not(:disabled) {
 }
 
 /* On a phone the chip is its thumb and the x and nothing more, so the row's subtitle keeps its
-   room: "Add 70% Â· Rectangle" read "Rectanglâ€¦" at 390 (#257 review). */
+   room: "Add 70% · Rectangle" read "Rectangl…" at 390 (#257 review). */
 @media (max-width: 480px) {
   .layer-row .layer-thumbs {
     gap: 2px;
@@ -10291,7 +10292,7 @@ button.chip:active:not(:disabled) {
   }
 
   /* The builder's title yields to its one key: a long stack name ellipsises instead of pushing
-     Save off the strip. The `Stack Â· N layers` context is a desktop line: the mockup's phone
+     Save off the strip. The `Stack · N layers` context is a desktop line: the mockup's phone
      strip is the back key, the name and Save (D95.5.7). */
   /* The builder's user-named title uses the shared middle-truncation rule; Save stays visible. */
 
@@ -11279,6 +11280,8 @@ button.chip:active:not(:disabled) {
 .help-check-connected { color: var(--mute); font-size: var(--t14); }
 .help-check-label { color: var(--dim); font-weight: 600; }
 .help-check-actions { margin-top: var(--s3); }
+.help-check-keys { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s2); }
+.missing-device-key { display: flex; margin-top: var(--s2); }
 
 .help-count {
   color: var(--mute);

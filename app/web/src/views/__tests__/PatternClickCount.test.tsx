@@ -149,10 +149,10 @@ describe("the click count of the fan flow, from New effect to a saved spinning r
 
     /** Opens the selected stop's colour and chooses on the picker's square: two clicks. */
     const colour = async (stop: number, x: number, y: number) => {
-      const field = within(editor).getByRole("button", { name: `Stop ${stop} colour` });
-      await click(`Stop ${stop}: open its colour`, field);
-      const square = await screen.findByRole("slider", { name: `Stop ${stop} colour saturation and brightness` });
-      clicks.push(`Stop ${stop}: choose a colour`);
+      const field = within(editor).getByRole("button", { name: `Stop ${stop} color` });
+      await click(`Stop ${stop}: open its color`, field);
+      const square = await screen.findByRole("slider", { name: `Stop ${stop} color saturation and brightness` });
+      clicks.push(`Stop ${stop}: choose a color`);
       const before = stopColours()[stop - 1];
       await act(async () => {
         fireEvent.pointerDown(square, { pointerId: 1, clientX: x, clientY: y });

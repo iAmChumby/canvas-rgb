@@ -39,7 +39,7 @@ export function MirrorCheck({
       <h3 className={s.prompt}>
         The same {length} {length === 1 ? "LED shows" : "LEDs show"} {copies} times on {zone}.
       </h3>
-      <p className={s.body}>You can colour them together. You cannot set one on its own.</p>
+      <p className={s.body}>You can color them together. You cannot set one on its own.</p>
       <p className={m.lit} style={{ "--white": TRAIL_COLOUR } as CSSProperties}>
         <span className={m.litDot} aria-hidden="true" />
         {length === 1 ? "The LED is lit white now." : `All ${length} LEDs are lit white now.`}

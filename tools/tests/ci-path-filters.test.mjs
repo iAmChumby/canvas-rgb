@@ -98,8 +98,9 @@ function pathsNamedIn(file) {
   const out = new Set();
   for (let name of named) {
     name = name.replace(/\\+/g, "/").replace(/^\//, "").replace(/\/$/, "");
-    if (!name.includes("/")) continue;
-    for (const base of bases) {
+    // A bare name counts only as a file in the repository root: resolved against a test's own
+    // folder, every "package.json" and "lib.rs" would name a neighbour of the test.
+    for (const base of name.includes("/") ? bases : ["."]) {
       const hit = path.posix.join(base, name);
       if (files.has(hit) || folders.has(hit)) {
         out.add(hit);

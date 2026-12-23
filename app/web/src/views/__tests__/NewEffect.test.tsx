@@ -122,7 +122,7 @@ describe("a new effect", () => {
     const field = screen.getByLabelText("Name") as HTMLInputElement;
     expect(field.value).toBe("Ink Drop copy");
     expect(screen.getByText("ink-drop-copy.html")).toBeTruthy();
-    expect(await source()).toContain("MIT licence");
+    expect(await source()).toContain("MIT license");
     expect(await source()).toContain("<title>Ink Drop copy</title>");
     // Saving reads the file name, imports it, and the library shows the copy.
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

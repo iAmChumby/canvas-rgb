@@ -484,7 +484,7 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
         unseen.is_empty(),
         "docs/privacy-allowlist.txt names connections the scan did not find; remove the stale rows or fix the scan: {unseen:?}"
     );
-    assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
+    assert_eq!(found_hosts.len(), 5, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(
         unexpected.is_empty(),

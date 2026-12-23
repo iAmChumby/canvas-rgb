@@ -1,4 +1,4 @@
-// The controller's RGB rings panel says what the rings take now (#376): one still colour set per
+// The controller's RGB rings panel says what the rings take now (#376): one still color set per
 // scene, written while the person is away. It used to say the rings were "not read yet".
 
 import { cleanup, render, screen } from "@testing-library/react";
@@ -25,7 +25,7 @@ vi.mock("@/lib/endpoints", () => ({ api }));
 const fixture = PERIPHERALS.find((p) => p.info.kind === "game_controller")!;
 
 const RINGS_TEXT =
-  "Rings hold one still colour set per scene. A scene change writes it to the pad while you are away, when this pad\u2019s reads and writes are on. The app cannot see the rings\u2019 light.";
+  "Rings hold one still color set per scene. A scene change writes it to the pad while you are away, when this pad\u2019s reads and writes are on. The app cannot see the rings\u2019 light.";
 
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({

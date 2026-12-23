@@ -65,7 +65,7 @@ export function NewEffectChooser({
 
       <Panel title="Copy an effect" className="eff-choose-panel">
         <p className="dim eff-choose-sub">
-          An HTML effect from your library. Its author and licence line stay at the top of the file.
+          An HTML effect from your library. Its author and license line stay at the top of the file.
         </p>
         {/* When there is nothing to copy, only the fact: the Blank effect key is in the next
             panel, so this must not name an action it cannot carry (EM4). */}
@@ -105,7 +105,7 @@ export function NewEffectChooser({
 
       <Panel title="Start blank" className="eff-choose-panel">
         <p className="dim eff-choose-sub">
-          The minimal file from the docs: a canvas, a colour and a draw loop that moves.
+          The minimal file from the docs: a canvas, a color and a draw loop that moves.
         </p>
         <Button
           variant="primary"

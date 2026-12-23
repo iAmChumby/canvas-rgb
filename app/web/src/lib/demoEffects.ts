@@ -14,7 +14,7 @@ import type { Props } from "@/proto/props";
 export const SAMPLE_SOURCE = `<!doctype html>
 <head>
   <title>Sample HTML</title>
-  <meta description="A demo user effect: three colours drifting across the canvas." />
+  <meta description="A demo user effect: three colors drifting across the canvas." />
   <meta property="speed" label="Speed" type="number" min="0" max="100" default="40" />
   <meta property="ink" label="Ink" type="color" default="#7fd4ff" />
 </head>
@@ -53,14 +53,14 @@ export const SAMPLE_SOURCE = `<!doctype html>
 `;
 
 /** The licence line a downloaded effect carries; a copy keeps it (issue #2). */
-const LICENCE = `<!-- Ink Drop, MIT licence. Copyright (c) a SignalRGB author. Keep this line. -->`;
+const LICENCE = `<!-- Ink Drop, MIT license. Copyright (c) a SignalRGB author. Keep this line. -->`;
 
 /** Stock effect one: a slow bloom of ink. */
 export const INK_DROP_SOURCE = `<!doctype html>
 ${LICENCE}
 <head>
   <title>Ink Drop</title>
-  <meta description="A drop of colour blooming into cold water." />
+  <meta description="A drop of color blooming into cold water." />
   <meta property="ink" label="Ink" type="color" default="#5b7cff" />
   <meta property="speed" label="Speed" type="number" min="1" max="60" default="14" />
   <meta property="drops" label="Drops" type="number" min="1" max="12" step="1" default="4" />

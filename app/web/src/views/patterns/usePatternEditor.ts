@@ -625,7 +625,7 @@ export function usePatternEditor(
       if (!changed) return;
       if (!inStroke.current) {
         inStroke.current = true;
-        pushUndo("colour stroke");
+        pushUndo("color stroke");
       }
       commit(next);
     },

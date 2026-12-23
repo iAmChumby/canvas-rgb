@@ -83,6 +83,7 @@ jobs:
               - 'tools/poison-compare/js/**'
               # Editor tests read these from outside the editor (tools/tests/ci-path-filters.test.mjs).
               - 'CHANGELOG.md'
+              - 'LICENSE'
               - 'docs/preset-equality.json'
               - 'crates/canvas-daemon/src/scenes.rs'
               - 'crates/canvas-daemon/src/thumbnail.rs'
@@ -142,6 +143,7 @@ jobs:
               # it alone has to run that suite too.
               - '.github/workflows/pages.yml'
               # The installer's tests read these too.
+              - 'Cargo.toml'
               - 'CHANGELOG.md'
               - 'LICENSE'
               - 'README.md'
@@ -521,7 +523,10 @@ jobs:
       - name: The committed copies under site/public match their sources
         run: |
           git status --porcelain site/public
-          test -z "$(git status --porcelain site/public)"
+          if [ -n "$(git status --porcelain site/public)" ]; then
+            echo "::error::site/public is out of date. Run 'npm run gen:docs' in site/ and commit the result."
+            exit 1
+          fi
 
       - name: Site tests
         run: npm --prefix site test

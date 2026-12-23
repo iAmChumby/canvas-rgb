@@ -1046,7 +1046,7 @@ impl AttackSharkX6 {
             let (r, g, b) = KNOWN_STAGE_COLOUR[i];
             dpi.push(PropertyDef {
                 key: stage_colour_key(i),
-                label: format!("DPI stage {} colour", i + 1),
+                label: format!("DPI stage {} color", i + 1),
                 kind: PropKind::Color { default: Rgb8::new(r, g, b) },
             });
         }
@@ -1094,7 +1094,7 @@ impl AttackSharkX6 {
             },
             PropertyDef {
                 key: KEY_LED_COLOUR.into(),
-                label: "LED colour".into(),
+                label: "LED color".into(),
                 kind: PropKind::Color { default: Rgb8::new(0xEF, 0x3F, 0xFF) },
             },
             PropertyDef {

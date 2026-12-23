@@ -23,6 +23,7 @@ import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { notify } from "@/components/Notify";
 import { NameField } from "@/components/NameField";
 import { LedOrderControl } from "@/components/LedOrderControl";
+import { MissingDeviceKey } from "@/components/MissingDeviceKey";
 import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
 import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
 import { Panel, StateDot } from "@/components/Panel";
@@ -1145,6 +1146,10 @@ export function DevicesView() {
           })}
         </div>
       </LoadFrame>
+      {/* Under the list, so it moves no row. The fault note above carries the same key. */}
+      {(devices?.length ?? 0) > 0 && !(openrgb === "down" && openrgbFault && !openrgbFault.dismissed) && (
+        <MissingDeviceKey />
+      )}
     </div>
   );
 }

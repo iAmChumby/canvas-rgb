@@ -15,7 +15,7 @@ export interface CategoryOption {
 }
 
 export const EFFECT_CATEGORIES: CategoryOption[] = [
-  { value: "ambient", label: "Solid & ambient", hint: "One colour, held or pulsing" },
+  { value: "ambient", label: "Solid & ambient", hint: "One color, held or pulsing" },
   { value: "motion", label: "Motion", hint: "Patterns that move on their own" },
   { value: "reactive", label: "Reactive", hint: "Effects that read the screen or the audio" },
   { value: "nature", label: "Nature", hint: "Weather, fire and the northern lights" },

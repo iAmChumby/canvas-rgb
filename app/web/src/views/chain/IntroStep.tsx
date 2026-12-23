@@ -44,7 +44,7 @@ export function IntroStep({
         <>
           <h3 className={s.prompt}>Tell the app about your lights.</h3>
           <p className={s.body}>
-            Your motherboard has ARGB headers: small plugs for colour-changing lights. Each fan or strip on
+            Your motherboard has ARGB headers: small plugs for color-changing lights. Each fan or strip on
             one is a device. Your manual may call them connectors. This one is called {zone}. Look at your
             case and answer a few questions.
           </p>

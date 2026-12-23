@@ -345,12 +345,12 @@ export function Inspector({
                   value={mask.source}
                   options={[
                     { value: "luma", label: "Brightness" },
-                    { value: "alpha", label: "Strongest colour" },
+                    { value: "alpha", label: "Strongest color" },
                   ]}
                   onChange={onMaskSource}
                 />
                 <span className="rd-mask-hint">
-                  Strongest colour: each pixel shows as much of the layer as its strongest colour channel is
+                  Strongest color: each pixel shows as much of the layer as its strongest color channel is
                   bright.
                 </span>
               </div>
