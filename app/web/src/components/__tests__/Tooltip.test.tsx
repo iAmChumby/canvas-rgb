@@ -1,4 +1,4 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Tooltip } from "@/components/Tooltip";
 
@@ -175,5 +175,69 @@ describe("the bubble and the press (#384)", () => {
     });
     press(tip);
     expect(tip.getAttribute("data-hold")).toBeNull();
+  });
+});
+
+describe("after a drop (#384)", () => {
+  /** Two grips a drag can swap, and one key that is no grip. */
+  function grips() {
+    cleanup();
+    const { getByRole } = render(
+      <>
+        <Tooltip label="Move Case fans" holdOnPress>
+          <button type="button">A</button>
+        </Tooltip>
+        <Tooltip label="Move Memory" holdOnPress>
+          <button type="button">B</button>
+        </Tooltip>
+        <Tooltip label="Close">
+          <button type="button">C</button>
+        </Tooltip>
+      </>,
+    );
+    const key = (name: string) => getByRole("button", { name });
+    /** What the two rules in app.css leave to be drawn on hover or focus. */
+    const mayShow = (name: string) => {
+      const tip = key(name).parentElement!;
+      const dropped = document.documentElement.hasAttribute("data-tip-drop") && tip.hasAttribute("data-holds");
+      return !dropped && !tip.hasAttribute("data-hold");
+    };
+    const at = (el: Element, type: "pointerDown" | "pointerUp" | "pointerMove" | "pointerOver", y: number) =>
+      fireEvent[type](el, { clientX: 10, clientY: y, buttons: type === "pointerDown" ? 1 : 0 });
+    const drag = () => {
+      at(key("A"), "pointerDown", 10);
+      at(key("A"), "pointerUp", 100);
+      // The row went with it; the other grip now lies under the pointer.
+      at(key("B"), "pointerMove", 101);
+    };
+    return { key, mayShow, at, drag };
+  }
+
+  it("shows no bubble on either grip until the pointer is on another control", () => {
+    const { key, mayShow, at, drag } = grips();
+    drag();
+    expect([mayShow("A"), mayShow("B"), mayShow("C")]).toEqual([false, false, true]);
+    at(key("C"), "pointerMove", 200);
+    expect(mayShow("B")).toBe(true);
+    // The dragged grip still holds the focus: it speaks again only when the pointer comes back.
+    expect(mayShow("A")).toBe(false);
+    fireEvent.pointerMove(key("A"), { clientX: 0, clientY: 0 });
+    expect(mayShow("A")).toBe(true);
+  });
+
+  it("gives the bubble back to the keyboard, and Escape alone does not", () => {
+    const { key, mayShow, drag } = grips();
+    drag();
+    fireEvent.keyDown(key("A"), { key: "Escape" });
+    expect(mayShow("A")).toBe(false);
+    fireEvent.keyDown(key("A"), { key: "ArrowDown", ctrlKey: true });
+    expect([mayShow("A"), mayShow("B")]).toEqual([true, true]);
+  });
+
+  it("a press that does not travel is a click, as before", () => {
+    const { key, mayShow, at } = grips();
+    at(key("A"), "pointerDown", 10);
+    at(key("A"), "pointerUp", 11);
+    expect(mayShow("B")).toBe(true);
   });
 });
