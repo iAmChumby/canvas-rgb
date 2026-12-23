@@ -10,10 +10,14 @@
 
 /* The whole window, when there is no frame left to stand in. */
 .window {
-  min-height: 100vh;
+  height: 100vh;
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
   overflow: auto;
   padding: var(--s4);
+}
+
+/* The middle of the window. Auto margins, unlike alignment, never push the card's top out of
+   reach when the window is shorter than the card: they fall to zero and the window scrolls. */
+.window > .screen {
+  margin: auto;
 }

@@ -12,7 +12,7 @@ export default function NotFound() {
     <div className={s.screen}>
       <ErrorState
         message="There is no page at this address."
-        hint="Your lights and fans are as you left them. Go to Scenes, or pick another page."
+        hint="Go to Scenes, or pick another page."
         retryLabel="Go to Scenes"
         retryIcon={FilmSlate}
         onRetry={() => router.push("/")}
