@@ -137,9 +137,9 @@
   text-align: left;
   cursor: default;
   transition:
-    background-color var(--release, 240ms) var(--ease),
-    border-color var(--release, 240ms) var(--ease),
-    box-shadow var(--release, 240ms) var(--ease);
+    background-color var(--release) var(--ease),
+    border-color var(--release) var(--ease),
+    box-shadow var(--release) var(--ease);
 }
 
 .row:hover:not(:disabled) {
@@ -147,9 +147,9 @@
 }
 
 .row:active:not(:disabled) {
-  background-color: color-mix(in oklab, var(--raised) 94%, black);
+  background-color: color-mix(in oklab, var(--raised) 94%, var(--shade));
   box-shadow: 0 0 0 var(--skirt);
-  transition-duration: var(--press-in, 60ms);
+  transition-duration: var(--press-in);
 }
 
 .row:focus-visible {

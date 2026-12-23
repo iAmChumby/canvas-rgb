@@ -329,7 +329,7 @@
 .recovery-keys { display: flex; flex-direction: column; gap: var(--s3); }
 .recovery-keys-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .recovery-panel {
-  padding: var(--s3); border: 1px solid var(--line-2); border-radius: 8px;
+  padding: var(--s3); border: 1px solid var(--line-2); border-radius: var(--r-sm);
   background: var(--panel); font-size: var(--t14); color: var(--dim);
 }
 
@@ -413,7 +413,7 @@
 /* The chip the HTML effects wear. */
 .skeleton-chip {
   flex: none;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
 }
 
 .effect-card-text {
@@ -437,7 +437,7 @@
 }
 
 .effect-card-excerpt mark {
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   padding: 0 1px;
   background: color-mix(in srgb, var(--live) 14%, transparent);
   color: var(--dim);
@@ -583,7 +583,7 @@
 .load-tick {
   width: 10px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--line-2);
   transition: background-color var(--dur-instant) var(--ease);
 }
@@ -612,12 +612,6 @@
 .load-frame .load-note .panel,
 .load-frame .load-note .empty-state {
   border-radius: var(--r-md);
-}
-
-/* The title of an error or an empty card in a load frame is read text: 14 px at the least
-   (ui-taste). The loaded panels keep the 13 px of the case print. */
-.load-frame .load-note .panel-title {
-  font-size: var(--t14);
 }
 
 /* A placeholder panel as tall as the panel it stands for: its height is set per panel and per width
@@ -753,7 +747,7 @@
 .skel-zone {
   position: absolute;
   border: 1px dashed var(--line-2);
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--skeleton);
 }
 
@@ -795,7 +789,7 @@
 .skel-digit-point {
   width: 5px;
   border-color: var(--line);
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: transparent;
 }
 
@@ -902,7 +896,7 @@
 .cmdk-group {
   padding: var(--s3) var(--s3) var(--s1);
   color: var(--mute);
-  font-size: 12px;
+  font-size: var(--t12);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1032,7 +1026,7 @@
 
 .effect-hint code {
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-2xs);
   background: var(--sunk);
   color: var(--dim);
   font-family: var(--fm);
@@ -1165,7 +1159,7 @@
   left: 8px;
   bottom: 6px;
   font-family: var(--fm);
-  font-size: 12px;
+  font-size: var(--t12);
   line-height: 1;
   padding: 3px 6px;
   border: 1px solid var(--line-2);
@@ -1231,7 +1225,7 @@
 
 /* The letters the search matched are marked in the name. */
 .effect-card-name mark {
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   padding: 0 1px;
   background: color-mix(in srgb, var(--live) 20%, transparent);
   color: var(--ink);
@@ -1398,7 +1392,7 @@
   width: 100%;
   min-width: 54px;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--raised);
   overflow: hidden;
 }
@@ -1406,7 +1400,7 @@
 .meter-fill {
   position: absolute;
   inset: 0;
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--tone, var(--a3));
   transform: scaleX(var(--p, 0));
   transform-origin: left center;
@@ -1662,7 +1656,7 @@
   width: 18px;
   height: 18px;
   border: 1px solid var(--control-line);
-  border-radius: 5px;
+  border-radius: var(--r-xs);
   background: var(--sunk);
   color: var(--on-accent);
   transition:
@@ -1870,7 +1864,7 @@
   .rd-fans .fan-card .tick-box {
     width: 24px;
     height: 24px;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
   }
 
   .rd-fans .fan-select-key {

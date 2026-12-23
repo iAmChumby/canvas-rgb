@@ -17,11 +17,9 @@
   /* an unlit LED */
   --led-off: rgba(255, 255, 255, 0.14);
   /* a latched key's face */
-  --raised-press: color-mix(in oklab, var(--raised) 92%, black);
+  --raised-press: color-mix(in oklab, var(--raised) 92%, var(--shade));
   /* the LED that says "these values differ from the preset": amber, apart from the status colours */
   --modified: #f2a93b;
-  --press-in: 60ms;
-  --release: 240ms;
 }
 
 :root[data-theme="light"] {
@@ -50,11 +48,13 @@
 
 /* Titles are printed on the case: mono, small capitals, spaced. */
 .panel-title {
+  /* The line box and the letter advance of the 13 px titles, so 14 px wraps and moves nothing (#883). */
+  line-height: var(--s4);
   color: var(--mute);
   font-family: var(--fm);
-  font-size: 13px;
+  font-size: var(--t14);
   font-weight: 500;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
 }
 
@@ -97,7 +97,7 @@ button.chip:hover {
 .btn:active:not(:disabled),
 .select-trigger:active,
 button.chip:active {
-  background-color: color-mix(in oklab, var(--raised) 94%, black);
+  background-color: color-mix(in oklab, var(--raised) 94%, var(--shade));
   box-shadow: 0 0 0 var(--skirt);
   transition-duration: var(--press-in);
 }
@@ -116,16 +116,16 @@ button.chip:active > * {
   border-color: transparent;
   background-color: var(--a1);
   color: var(--on-accent);
-  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--a1) 55%, black);
+  box-shadow: 0 var(--skirt-h) 0 color-mix(in oklab, var(--a1) 55%, var(--shade));
 }
 
 .btn-primary:not(:disabled):hover {
-  background-color: color-mix(in srgb, var(--a1) 90%, black);
+  background-color: color-mix(in srgb, var(--a1) 90%, var(--shade));
 }
 
 .btn-primary:active:not(:disabled) {
-  background-color: color-mix(in srgb, var(--a1) 86%, black);
-  box-shadow: 0 0 0 color-mix(in oklab, var(--a1) 55%, black);
+  background-color: color-mix(in srgb, var(--a1) 86%, var(--shade));
+  box-shadow: 0 0 0 color-mix(in oklab, var(--a1) 55%, var(--shade));
 }
 
 .btn-ghost,
@@ -169,9 +169,9 @@ button.chip:active > * {
    rises out of a blur. Every variant keeps its cell, so the key never changes width. */
 .swap > * {
   transition:
-    opacity 200ms var(--ease),
-    transform 260ms var(--ease),
-    filter 200ms var(--ease),
+    opacity var(--dur) var(--ease),
+    transform var(--dur-slow) var(--ease),
+    filter var(--dur) var(--ease),
     visibility 0s linear 0s;
 }
 
@@ -181,14 +181,14 @@ button.chip:active > * {
   transform: translateY(-55%);
   filter: blur(2px);
   transition:
-    opacity 160ms var(--ease-exit),
-    transform 200ms var(--ease-exit),
-    filter 160ms var(--ease-exit),
-    visibility 0s linear 200ms;
+    opacity var(--dur) var(--ease-exit),
+    transform var(--dur) var(--ease-exit),
+    filter var(--dur) var(--ease-exit),
+    visibility 0s linear var(--dur);
 }
 
 .swap > [data-on="true"] {
-  animation: swap-in 280ms var(--ease) both;
+  animation: swap-in var(--dur-slow) var(--ease) both;
 }
 
 @keyframes swap-in {
@@ -228,7 +228,7 @@ button.chip::before,
 .chip[aria-pressed="true"],
 .chip-on {
   border-color: var(--control-line);
-  background-color: color-mix(in oklab, var(--raised) 92%, black);
+  background-color: color-mix(in oklab, var(--raised) 92%, var(--shade));
   box-shadow: 0 0 0 var(--skirt);
   color: var(--ink);
 }
@@ -303,7 +303,7 @@ button.chip::before,
   width: 40px;
   height: 22px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: 999px;
   background: var(--sunk);
   box-shadow: var(--well);
   transition:
@@ -316,7 +316,7 @@ button.chip::before,
   left: 2px;
   width: 16px;
   height: 16px;
-  border-radius: 8px;
+  border-radius: 50%;
   background-color: var(--dim);
   box-shadow: 0 1px 0 var(--skirt);
   transition:
@@ -406,7 +406,7 @@ button.chip::before,
   top: 50%;
   height: 4px;
   transform: translateY(-50%);
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   pointer-events: none;
 }
 
@@ -424,7 +424,7 @@ button.chip::before,
   background: var(--live);
   transform: translateY(-50%) translateX(calc(var(--cap-w) / 2)) scaleX(var(--p));
   transform-origin: left center;
-  transition: transform 260ms var(--ease);
+  transition: transform var(--dur-slow) var(--ease);
 }
 
 /* While the pointer is down the fill follows the pointer exactly: no lag. */
@@ -451,7 +451,7 @@ button.chip::before,
   height: 24px;
   transform: translate(-50%, -50%);
   border: 1px solid var(--control-line);
-  border-radius: 4px;
+  border-radius: var(--r-2xs);
   background-color: var(--raised);
   background-image: linear-gradient(var(--live), var(--live));
   background-size: 8px 2px;
@@ -460,7 +460,7 @@ button.chip::before,
   box-shadow: 0 var(--skirt-h) 0 var(--skirt);
   pointer-events: none;
   transition:
-    left 260ms var(--ease),
+    left var(--dur-slow) var(--ease),
     box-shadow var(--release) var(--ease),
     background-color var(--release) var(--ease);
 }
@@ -525,13 +525,13 @@ button.chip::before,
 .listbox-opt {
   border-radius: var(--r-sm);
   transition:
-    background-color 140ms var(--ease),
-    color 140ms var(--ease);
+    background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
 }
 
 /* The chosen value slides in from below when it changes, like a label behind a window. */
 .select-value > [data-on="true"] {
-  animation: swap-in 240ms var(--ease) both;
+  animation: swap-in var(--dur-slow) var(--ease) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

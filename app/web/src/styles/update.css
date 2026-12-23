@@ -17,8 +17,8 @@
   position: relative;
   height: 4px;
   overflow: hidden;
-  /* The fader's slot radius (hardware.css .slider-track): no token exists for 2 px. */
-  border-radius: 2px;
+  /* The fader's slot radius (hardware.css .slider-track): --r-2xs, as there. */
+  border-radius: var(--r-2xs);
   background: var(--sunk);
   box-shadow: var(--well), inset 0 0 0 1px var(--line);
   pointer-events: none;
@@ -30,7 +30,7 @@
   background: var(--live);
   transform: scaleX(var(--p, 0));
   transform-origin: left center;
-  transition: transform 260ms var(--ease);
+  transition: transform var(--dur-slow) var(--ease);
 }
 
 /* The length is not known (a download with no size, or a step with no measure of its own):
@@ -195,7 +195,7 @@
   flex: 0 0 auto;
   width: 10px;
   height: 2px;
-  border-radius: 2px;
+  border-radius: var(--r-2xs);
   background: var(--tone, var(--line-2));
 }
 
@@ -250,7 +250,7 @@
 /* The same chip as `.effect-hint code` (motion.css): its padding, radius, ground and colour. */
 .notes-text code {
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-2xs);
   background: var(--sunk);
   color: var(--dim);
   font-family: var(--fm);
@@ -284,7 +284,7 @@
   align-items: center;
   height: 20px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   background: var(--sunk);
   color: var(--mute);
   font-size: var(--t14);
