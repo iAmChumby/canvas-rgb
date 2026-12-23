@@ -402,6 +402,12 @@ export function StackBuilder({
         groupName={groupName}
         backRef={backRef}
         onBack={saver.askLeave}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={undoChange}
+        onRedo={redoNow}
+        undoLabel={undoLabel ?? undefined}
+        redoLabel={redoLabel ?? undefined}
         onRevert={saver.revert}
         onSave={() => void saver.save()}
       />
@@ -479,12 +485,6 @@ export function StackBuilder({
                 pickedLayer={pickedLayer}
                 parts={parts}
                 onParts={setParts}
-                canUndo={canUndo}
-                canRedo={canRedo}
-                onUndo={undoChange}
-                onRedo={redoNow}
-                undoLabel={undoLabel ?? undefined}
-                redoLabel={redoLabel ?? undefined}
                 onSelect={pick}
                 onAreaChange={(area, run, hold) =>
                   pickedLayer && edits.patch(pickedLayer.id, { area }, run, hold)

@@ -53,9 +53,9 @@ function ruleBody(text: string, selector: string): string {
   return found ? found.body : "";
 }
 
-const rowSelector = `
-.preset-line .name-field,
-.preset-save .name-field`;
+// The stack builder's preset field left this rule: it sits in a column label, where width: 0
+// drew it as its own padding (builderLayout.test.ts).
+const rowSelector = `.preset-line .name-field`;
 
 describe("the name field rules", () => {
   it("the base rule fills whatever container it sits in, without leaning on being a flex item", () => {
@@ -67,7 +67,7 @@ describe("the name field rules", () => {
     expect(base).not.toMatch(/flex:/);
   });
 
-  it("the row rule takes the space left of its neighbours in the two flex rows that size it", () => {
+  it("the row rule takes the space left of its neighbours in the flex row that sizes it", () => {
     const row = ruleBody(css, rowSelector);
     expect(row).toMatch(/flex:\s*1 1 auto/);
     expect(row).toMatch(/min-width:\s*0/);

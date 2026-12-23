@@ -497,6 +497,17 @@ describe("the stack builder", () => {
     });
   });
 
+  it("keeps Undo and Redo in the builder header, beside Revert and Save (#797)", async () => {
+    await openBuilder();
+    await waitFor(() => expect(layerNames()).toContain("Sparkles"));
+    for (const name of ["Undo the last change", "Redo the change that was undone"]) {
+      const key = screen.getByRole("button", { name });
+      expect(key.closest(".rd-actions")?.querySelector("[data-bar-primary]")).toBeTruthy();
+      // Never sent to the overflow: a phone keeps them in the bar.
+      expect(key.closest(".rd-secondary, .rd-overflow")).toBeNull();
+    }
+  });
+
   it("names what the Undo and Redo keys will do (#737)", async () => {
     await openBuilder();
     await waitFor(() => expect(layerNames()).toContain("Sparkles"));

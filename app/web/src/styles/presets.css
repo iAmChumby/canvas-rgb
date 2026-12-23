@@ -98,10 +98,9 @@ button.chip.chip-add:hover {
 }
 
 /* In a flex row it takes the space left of its neighbours instead of the whole line,
-   and the cap keeps it from stretching across a wide window (the preset line here,
-   preset save in the stack builder). */
-.preset-line .name-field,
-.preset-save .name-field {
+   and the cap keeps it from stretching across a wide window (the preset line here;
+   the stack builder's preset field sits in its own label). */
+.preset-line .name-field {
   flex: 1 1 auto;
   width: 0;
   min-width: 0;
@@ -259,8 +258,7 @@ button.chip.chip-add:hover {
     order: -1;
   }
 
-  .preset-line .name-field,
-  .preset-save .name-field {
+  .preset-line .name-field {
     max-width: none;
   }
 }

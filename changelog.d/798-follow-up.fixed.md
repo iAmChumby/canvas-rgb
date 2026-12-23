@@ -1,0 +1,1 @@
+- A refused Pause or Resume names the key you pressed, stays when Escape closes a list, and returns the keyboard to that key. (#798)
