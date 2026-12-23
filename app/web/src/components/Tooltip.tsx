@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DRAG_THRESHOLD } from "@/lib/pressDrag";
 import { boundsOf, placeTooltip, TIP_MARGIN, type TipAlign, type TipRect, type TipSide } from "@/lib/tooltipPlacement";
 
 const SIDES: readonly TipSide[] = ["top", "bottom", "left", "right"];
@@ -36,6 +37,45 @@ function boundsAround(bubble: HTMLElement): TipRect {
   return box;
 }
 
+type Point = { clientX: number; clientY: number };
+const travelled = (from: Point, to: Point) =>
+  Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY) > DRAG_THRESHOLD;
+const controlAt = (target: EventTarget | Element | null) =>
+  target instanceof Element ? target.closest("button, a, input, select, textarea, [tabindex]") : null;
+
+/** Ends the last drop's hold, so two drags never leave two sets of listeners. */
+let endDrop = () => {};
+
+/**
+ * After a drop the page has moved under the pointer: the dragged grip has the focus and another
+ * grip may lie where it was let go. Every `holdOnPress` bubble stays away (a mark on the root,
+ * read by app.css) until the pointer is on another control, a key moves focus or the item, or a
+ * new press.
+ */
+function holdAfterDrop(drop: Point) {
+  endDrop();
+  const root = document.documentElement;
+  let under = controlAt(document.elementFromPoint?.(drop.clientX, drop.clientY) ?? null);
+  const move = (e: PointerEvent) => {
+    if (!travelled(drop, e)) under = controlAt(e.target);
+    else if (controlAt(e.target) !== under) end();
+  };
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Tab" || e.key === "F6" || e.key.startsWith("Arrow")) end();
+  };
+  const end = () => {
+    root.removeAttribute("data-tip-drop");
+    window.removeEventListener("pointermove", move, true);
+    window.removeEventListener("pointerdown", end, true);
+    window.removeEventListener("keydown", key, true);
+  };
+  root.setAttribute("data-tip-drop", "");
+  window.addEventListener("pointermove", move, true);
+  window.addEventListener("pointerdown", end, true);
+  window.addEventListener("keydown", key, true);
+  endDrop = end;
+}
+
 /**
  * A hover and focus label for an icon control. The bubble's CSS says where it would like to sit;
  * while it is shown it is measured and moved to stay inside the window (#271), and it wraps
@@ -46,7 +86,8 @@ function boundsAround(bubble: HTMLElement): TipRect {
  * (`holdOnPress`): a drag lifts a row over the rows under it (#384), and a bubble over the drag
  * covers what the owner is looking at. It comes back when the pointer has really left the
  * control: the row a drag moved may come to rest under the pointer, and that is not the pointer
- * leaving. Every other bubble behaves as it did before: a press on a normal control does not
+ * leaving. A drop (a press that travelled) holds every such bubble, see `holdAfterDrop`; the
+ * dragged control's own comes back when the pointer is on it again or a key moves. Every other bubble behaves as it did before: a press on a normal control does not
  * take its bubble away.
  */
 export function Tooltip({
@@ -76,6 +117,10 @@ export function Tooltip({
     let bound = false;
     /** The pointer is down on the control. */
     let pressed = false;
+    /** Where this control was pressed. */
+    let from: Point = { clientX: 0, clientY: 0 };
+    /** This control was dragged and let go: leaving it is not enough to bring its bubble back. */
+    let dropped = false;
     /** The bubble is held back. */
     let held = false;
     /** The window's pointer move is watched only while the bubble is held back. */
@@ -187,6 +232,7 @@ export function Tooltip({
     const release = () => {
       if (!held) return;
       held = false;
+      dropped = false;
       setHold(false);
       watch(false);
     };
@@ -201,7 +247,9 @@ export function Tooltip({
       const r = host.getBoundingClientRect();
       const outside =
         e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-      if (outside) release();
+      // A dragged control keeps the focus: leaving it would show that focus's bubble, so it
+      // waits until the pointer is on it again, after the drop's own hold has ended.
+      if (dropped ? !outside && !document.documentElement.hasAttribute("data-tip-drop") : outside) release();
     };
 
     /** The window's pointer move is watched only while the bubble is held back. */
@@ -215,15 +263,25 @@ export function Tooltip({
     // The control is pressed: the bubble goes, and it waits for the pointer to leave the control
     // for good. A bubble over a drag covers the rows under it (#384). Only a control that asks
     // for it holds its bubble back.
-    const press = () => {
+    const press = (e: PointerEvent) => {
       pressed = true;
       if (!holdOnPress) return;
+      from = e;
+      dropped = false;
       held = true;
       setHold(true);
       watch(true);
     };
-    const up = () => {
+    const up = (e: PointerEvent) => {
+      if (pressed && holdOnPress && e.type === "pointerup" && travelled(from, e)) {
+        dropped = true;
+        holdAfterDrop(e);
+      }
       pressed = false;
+    };
+    // A key that moves the focus or the item brings a dragged control's bubble back.
+    const moved = (e: KeyboardEvent) => {
+      if (dropped && (e.key === "Tab" || e.key === "F6" || e.key.startsWith("Arrow"))) release();
     };
 
     host.addEventListener("pointerenter", enter);
@@ -233,6 +291,7 @@ export function Tooltip({
     host.addEventListener("pointerdown", press);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+    if (holdOnPress) window.addEventListener("keydown", moved, true);
     return () => {
       host.removeEventListener("pointerenter", enter);
       host.removeEventListener("pointerleave", leave);
@@ -241,13 +300,14 @@ export function Tooltip({
       host.removeEventListener("pointerdown", press);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
+      window.removeEventListener("keydown", moved, true);
       watch(false);
       unbind();
     };
   }, [holdOnPress]);
 
   return (
-    <span ref={tip} className={className ? `tip ${className}` : "tip"} data-hold={hold ? "true" : undefined}>
+    <span ref={tip} className={className ? `tip ${className}` : "tip"} data-hold={hold ? "true" : undefined} data-holds={holdOnPress ? "" : undefined}>
       {children}
       <span ref={bubble} className="tip-bubble" role="tooltip">
         {label}

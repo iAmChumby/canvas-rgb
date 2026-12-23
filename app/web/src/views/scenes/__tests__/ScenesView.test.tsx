@@ -890,10 +890,14 @@ describe("the order of the groups inside a scene", () => {
     dragHandle(grip, 190);
     expect(tip.getAttribute("data-hold")).toBe("true");
     // The row is dropped: the bubble stays away, because the row may have come to rest under
-    // the pointer. It comes back when the pointer has really left the handle.
+    // the pointer. The handle keeps the focus, so leaving it is not enough either: its bubble
+    // comes back when the pointer is on it again.
     fireEvent.pointerUp(window, { pointerType: "mouse", clientX: 10, clientY: 190 });
     expect(tip.getAttribute("data-hold")).toBe("true");
     fireEvent.pointerMove(window, { pointerType: "mouse", clientX: 600, clientY: 600 });
+    expect(tip.getAttribute("data-hold")).toBe("true");
+    const box = tip.getBoundingClientRect();
+    fireEvent.pointerMove(grip, { pointerType: "mouse", clientX: box.left, clientY: box.top });
     expect(tip.getAttribute("data-hold")).toBeNull();
   });
 

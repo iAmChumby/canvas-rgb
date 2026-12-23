@@ -2533,7 +2533,8 @@ button.chip:active:not(:disabled) {
    a row over the rows under it). The rule stands after the hover ones, so it wins over them, and
    the host only carries the mark while the control is pressed: without the script the answer
    above is still the one. */
-.tip[data-hold="true"] .tip-bubble {
+.tip[data-hold="true"] .tip-bubble,
+:root[data-tip-drop] .tip[data-holds] .tip-bubble {
   opacity: 0;
 }
 
