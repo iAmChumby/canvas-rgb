@@ -15,6 +15,13 @@
 // No resize happens here. The daemon raised the header when the session opened and resizes once
 // more at the commit; the flow only says which LEDs to light and what the devices are.
 //
+// A page that is held (the browser's leave prompt, a frozen tab) sends no heartbeat, so the daemon
+// ends the session under a person who then stays (#473). A `409` that follows such a gap is answered
+// by one new session at the same step with the same answers. The daemon refuses a start while
+// anyone else holds a setup, so this never takes a session from another editor: refused, the flow
+// shows the error it would have shown. A hidden tab gets no new session: its clamped timers look
+// like a hold every minute, and each new session would black the lights again.
+//
 // The bookkeeping lives in refs, because the timers read it between renders; everything a render
 // shows is state. `live` is the one copy the timers read, written by `apply` in the same breath as
 // the state, so a trailing light call can never carry a value older than the last keystroke.
@@ -40,6 +47,8 @@ export const LIGHT_THROTTLE_MS = 60;
  * slow answer.
  */
 export const HEARTBEAT_MS = 2000;
+/** The page's own timer this late means the page was held: the daemon ends a setup at 6 s. */
+const HELD_MS = 5000;
 
 /** The colour of the trail behind the orange end, and of every LED in the mirror check. */
 export const TRAIL_COLOUR = "#ffffff";
@@ -78,6 +87,10 @@ export interface ChainPartRow {
 
 export interface ChainSetup {
   step: ChainStep;
+  /** True once the owner has given an answer in this flow. */
+  answered: boolean;
+  /** True while the commit is out. */
+  saving: boolean;
   /** What the starting screen is for. */
   intent: ChainIntent;
   /** The LEDs on the header, as the slider has them. Never a resize: the slider only lights. */
@@ -237,6 +250,9 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   const [error, setError] = useState<Failure | null>(null);
   const [doneKind, setDoneKind] = useState<"saved" | "empty">("saved");
   const [intent, setIntent] = useState<ChainIntent>("setup");
+  /** True once the owner has given an answer: leaving would lose it (#473). */
+  const [answered, setAnswered] = useState(false);
+  const answeredNow = useRef(false);
 
   /** The one copy the timers read. */
   const live = useRef<Live>({
@@ -263,6 +279,18 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   /** When the last light call went, and the trailing call waiting for its window. */
   const sentAt = useRef(0);
   const trailing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** When the page's timer, or a call, last ran. Timers run on every screen, the calls do not. */
+  const ranAt = useRef(0);
+  /** The light calls sent: only the newest one's answer says the session outlived a hold. */
+  const sends = useRef(0);
+  /** `send`, for the answer of a new session: `sendNow` is made before it. */
+  const relight = useRef<() => void>(() => undefined);
+  /** True once the page was held for longer than the session may survive. */
+  const held = useRef(false);
+  /** The new session being opened for a lost one, so Save waits for it. */
+  const reopening = useRef<Promise<boolean> | null>(null);
+  /** True while the commit is out, as state: what leaving may say depends on it. */
+  const [saving, setSaving] = useState(false);
   /** What the last failure was, so Retry knows what to send again. */
   const failure = useRef<ChainFailure>(null);
   /** The same, as state: the banner draws from it. */
@@ -310,6 +338,85 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     }
   }, []);
 
+  /** Run by the timer and before each use of the session: notes a hold. */
+  const touch = useCallback(() => {
+    const now = Date.now();
+    if (ranAt.current !== 0 && now - ranAt.current >= HELD_MS) held.current = true;
+    ranAt.current = now;
+  }, []);
+
+  /** The flow ends on the error screen: the daemon let the session go. */
+  const lost = useCallback(
+    (e: unknown, kind: ChainFailure) => {
+      finished.current = true;
+      session.current = null;
+      stopTrailing();
+      fail(kind);
+      setError(caught(e));
+      live.current = { ...live.current, step: "error" };
+      setStep("error");
+    },
+    [stopTrailing, fail],
+  );
+
+  /**
+   * A new session for one a held page lost. False when it cannot be had, or the page is hidden:
+   * the error on screen is then `e`, the daemon's word on the old one, unless the start failed for
+   * a reason of its own.
+   */
+  const reopen = useCallback(
+    (e: unknown, kind: ChainFailure): Promise<boolean> => {
+      if (document.visibilityState !== "visible") {
+        lost(e, kind);
+        return Promise.resolve(false);
+      }
+      held.current = false;
+      session.current = null;
+      stopTrailing();
+      const work = (async () => {
+        try {
+          const started = await api.chains.start(device, zone);
+          if (finished.current) {
+            // Left while it was opening.
+            void api.chains.cancel(device, zone, { session: started.session }).catch(() => undefined);
+            return false;
+          }
+          session.current = started.session;
+          sentAt.current = 0;
+          return true;
+        } catch (refused) {
+          if (finished.current) return false;
+          if (refused instanceof ApiFailure && refused.status === 409) lost(e, kind);
+          else lost(refused, "start");
+          return false;
+        } finally {
+          reopening.current = null;
+        }
+      })();
+      reopening.current = work;
+      return work;
+    },
+    [device, zone, stopTrailing, lost],
+  );
+
+  /**
+   * After a write on `id` was refused: true when a new session stands in and the write may go once
+   * more, false when the flow has ended. Throws `e` when the refusal is the flow's to show. A light
+   * call refused first has already replaced `id`, so its new session is the one waited for.
+   */
+  const again = useCallback(
+    async (e: unknown, id: string): Promise<boolean> => {
+      if (!(e instanceof ApiFailure && e.status === 409)) throw e;
+      if (session.current !== id) {
+        await reopening.current;
+        return session.current !== null && !finished.current;
+      }
+      if (!held.current) throw e;
+      return reopen(e, "stale");
+    },
+    [reopen],
+  );
+
   /** Sends one light call now. A stale session (409) ends the flow: the daemon let it go. */
   const sendNow = useCallback(() => {
     const id = session.current;
@@ -317,22 +424,29 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     const runs = runsNow();
     if (runs.length === 0) return;
     sentAt.current = Date.now();
+    touch();
+    const sent = ++sends.current;
     api.chains
       .light(device, zone, { session: id, runs })
+      .then(() => {
+        if (sent === sends.current) held.current = false;
+      })
       .catch((e: unknown) => {
-        if (finished.current) return;
-        fail("light");
-        setError(caught(e));
+        // An answer about a session this flow has since replaced says nothing.
+        if (finished.current || session.current !== id) return;
         if (e instanceof ApiFailure && e.status === 409) {
           // The daemon ended the session (its timeout, or another window): only a new one goes on.
-          finished.current = true;
-          session.current = null;
-          stopTrailing();
-          live.current = { ...live.current, step: "error" };
-          setStep("error");
+          if (!held.current) lost(e, "light");
+          else
+            void reopen(e, "light").then((ok) => {
+              if (ok) relight.current();
+            });
+          return;
         }
+        fail("light");
+        setError(caught(e));
       });
-  }, [device, zone, runsNow, stopTrailing, fail]);
+  }, [device, zone, runsNow, fail, touch, lost, reopen]);
 
   /** Asks for a light call: at most one every 60 ms, and always with the newest value. */
   const send = useCallback(() => {
@@ -351,10 +465,19 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     sendNow();
   }, [sendNow]);
 
+  useEffect(() => {
+    relight.current = send;
+  }, [send]);
+
   /** Puts the values in the state and in the copy the timers read, then lights what they make. */
   const apply = useCallback(
     (next: Partial<Live>, opts?: { send?: boolean }) => {
       const merged = { ...live.current, ...next };
+      // A value the owner set is an answer; a step alone is not (`next` marks its own).
+      if ("length" in next || "copies" in next || "rows" in next || "mirrorName" in next) {
+        answeredNow.current = true;
+        setAnswered(true);
+      }
       live.current = merged;
       if ("step" in next) setStep(merged.step);
       if ("length" in next) setLengthState(merged.length);
@@ -384,7 +507,8 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
 
   /** Marks the header empty. True when the daemon took it. One call at a time. */
   const markEmpty = useCallback(async (): Promise<boolean> => {
-    const id = session.current;
+    await reopening.current;
+    let id = session.current;
     if (id === null || finished.current || emptying.current) return false;
     emptying.current = true;
     /** Where the owner pressed from: the checklist, or the introduction's own empty key. */
@@ -392,7 +516,14 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     fail(null);
     setError(null);
     try {
-      await api.chains.empty(device, zone, { session: id });
+      touch();
+      try {
+        await api.chains.empty(device, zone, { session: id });
+      } catch (e) {
+        if (!(await again(e, id))) return false;
+        id = session.current!;
+        await api.chains.empty(device, zone, { session: id });
+      }
       finished.current = true;
       stopTrailing();
       await refreshChains();
@@ -428,7 +559,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     } finally {
       emptying.current = false;
     }
-  }, [apply, device, stopTrailing, zone, fail]);
+  }, [apply, device, stopTrailing, zone, fail, touch, again]);
 
   /** Opens the session. What comes next is the intent: count the lights, or mark the header empty. */
   const begin = useCallback(async () => {
@@ -453,6 +584,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
         return;
       }
       session.current = started.session;
+      held.current = false;
       sentAt.current = 0;
       setError(null);
       if (intentRef.current === "empty") {
@@ -609,6 +741,9 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
 
   const next = useCallback(() => {
     const at = live.current;
+    // Next accepts what the screen says, so it is an answer even when nothing was touched.
+    answeredNow.current = true;
+    setAnswered(true);
     if (at.step === "lit") apply({ step: "length" });
     else if (at.step === "length") {
       if (at.copies >= 2) apply({ step: "check" });
@@ -637,6 +772,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   }, [apply, fail]);
 
   const confirm = useCallback(async () => {
+    await reopening.current;
     const id = session.current;
     // A ref, not state: the Save key and the error banner's Retry can both be pressed inside one
     // tick, where neither has rendered its busy state yet, and the daemon must see one commit.
@@ -660,8 +796,18 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
             kind: row.kind,
             leds: Math.max(1, row.leds),
           }));
+    setSaving(true);
     try {
-      await api.chains.commit(device, zone, { session: id, parts });
+      touch();
+      try {
+        await api.chains.commit(device, zone, { session: id, parts });
+      } catch (e) {
+        // Refused, so nothing is out until the second request goes.
+        setSaving(false);
+        if (!(await again(e, id))) return;
+        setSaving(true);
+        await api.chains.commit(device, zone, { session: session.current!, parts });
+      }
       finished.current = true;
       stopTrailing();
       await Promise.all([refreshChains(), refreshLights()]);
@@ -685,8 +831,9 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       setError(caught(e));
     } finally {
       confirming.current = false;
+      setSaving(false);
     }
-  }, [apply, device, stopTrailing, zone, fail]);
+  }, [apply, device, stopTrailing, zone, fail, touch, again]);
 
   const retry = useCallback(async () => {
     // One retry at a time: the banner and the error screen both offer the key, and two presses in
@@ -711,9 +858,16 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   // The session, its heartbeat, and the two ways a page going away ends it.
   useEffect(() => {
     const onHide = () => endSession(true);
+    // With an answer to lose the browser asks before it goes (`useLeaveGuard`), and the owner may
+    // stay: the session then lives on, and `pagehide` ends it when the page really goes.
+    const onUnload = () => {
+      if (!answeredNow.current) endSession(true);
+    };
     window.addEventListener("pagehide", onHide);
-    window.addEventListener("beforeunload", onHide);
+    window.addEventListener("beforeunload", onUnload);
+    touch();
     const beat = setInterval(() => {
+      touch();
       if (session.current === null || finished.current) return;
       // The heartbeat is an ordinary ask: it takes the throttle's window like a drag, and the
       // trailing call always goes, so the session never waits more than a window for its next one.
@@ -739,12 +893,12 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     return () => {
       clearInterval(beat);
       window.removeEventListener("pagehide", onHide);
-      window.removeEventListener("beforeunload", onHide);
+      window.removeEventListener("beforeunload", onUnload);
       endSession(false);
       // Nothing is sent for a tree that is gone, even when the start answer has not landed yet.
       finished.current = true;
     };
-  }, [autoStart, begin, endSession, send]);
+  }, [autoStart, begin, endSession, send, touch]);
 
   const mirror = copies >= 2;
   const total = useMemo(() => rows.reduce((n, row) => n + row.leds, 0), [rows]);
@@ -766,6 +920,8 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
 
   return {
     step,
+    answered,
+    saving,
     intent,
     length,
     setLength,
