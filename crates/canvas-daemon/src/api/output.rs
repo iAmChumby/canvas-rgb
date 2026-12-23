@@ -3,6 +3,7 @@
 use axum::extract::State;
 use axum::Json;
 use canvas_proto::api::{OutputState, PatchOutput, Power};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::api::ApiResult;
@@ -41,7 +42,9 @@ pub async fn patch_output(
     if let Some(warmth) = patch.warmth {
         validate_warmth(warmth)?;
     }
-    app.owner_chose_output(patch.power.is_some(), patch.brightness.is_some());
+    // The lights change at once, so a drag is seen while the disk is slow. A failed save puts the
+    // saved values back on them (#473).
+    let reverts = app.output_reverts.load(Ordering::SeqCst);
     if let Some(brightness) = patch.brightness {
         app.engine.set_brightness(brightness);
     }
@@ -55,6 +58,7 @@ pub async fn patch_output(
     // Persist. The memory change and the disk write move together off the runtime worker;
     // the store lock is free while the disk is busy (#241).
     let touched = patch.brightness.is_some() || patch.warmth.is_some() || patch.power.is_some();
+    let saving = Arc::clone(&app);
     crate::store_io::store_save(
         &app,
         |store| {
@@ -74,10 +78,39 @@ pub async fn patch_output(
             }
             Ok(())
         },
-        |store| {
-            store
-                .save_config()
-                .map_err(|e| crate::api::ApiFailure::internal(crate::api::unwritten("save the lighting output")).logged(e))
+        move |store| {
+            if let Err(e) = store.save_config() {
+                // Still the store as it was: nothing is published until this write succeeds.
+                let settings = saving.store.blocking_read().config.settings.clone();
+                let (power, brightness) = saving.effective_output(&settings);
+                saving.output_reverts.fetch_add(1, Ordering::SeqCst);
+                if patch.brightness.is_some() {
+                    saving.engine.set_brightness(brightness);
+                }
+                if patch.warmth.is_some() {
+                    saving.engine.set_warmth(settings.warmth);
+                }
+                if patch.power.is_some() {
+                    apply_power(&saving, power)?;
+                }
+                return Err(crate::api::ApiFailure::internal(crate::api::unwritten("save the lighting output")).logged(e));
+            }
+            // The owner's choice replaces what safe start holds only once it is saved.
+            saving.owner_chose_output(patch.power.is_some(), patch.brightness.is_some());
+            // A PATCH that failed while this one waited put the old values on the lights: this
+            // one's go back on. Not otherwise, so a drag never jumps back to an older value.
+            if saving.output_reverts.load(Ordering::SeqCst) != reverts {
+                if let Some(brightness) = patch.brightness {
+                    saving.engine.set_brightness(brightness);
+                }
+                if let Some(warmth) = patch.warmth {
+                    saving.engine.set_warmth(warmth);
+                }
+                if let Some(power) = patch.power {
+                    apply_power(&saving, power)?;
+                }
+            }
+            Ok(())
         },
     )
     .await?;

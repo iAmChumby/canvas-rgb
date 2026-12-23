@@ -203,10 +203,10 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   listed the sites below; the writes are bounded by the disk, not permanent, so a test needs an
   injected slow writer to expose them.
 - **Class fix:** done (#241). The helpers in `crates/canvas-daemon/src/store_io.rs` are the only
-  path that writes the store from async code: `store_save` and `store_save_rolled` change memory
-  under the store write lock, drop it, and write a snapshot on `spawn_blocking`; `store_publish`
-  changes a copy and publishes it only after the write succeeded; `store_edit` covers mutations
-  with no save. A reader never waits for the disk. Three rules hold for every helper, and the
+  path that writes the store from async code: `store_save` and `store_publish` change a copy,
+  write it on `spawn_blocking` and publish it only after the write succeeded;
+  `store_save_rolled` changes memory first and puts it back when the write fails; `store_edit`
+  covers mutations with no save. A reader never waits for the disk. Three rules hold for every helper, and the
   first review of this fix (`.build/reports/r-517.md`, main checkout) found the rewrite had
   broken all three:
   1. **Read-modify-write is atomic.** The per-App writer mutex is taken before the closure that
@@ -226,14 +226,16 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
      file) therefore run the whole delete as one detached task the handler awaits through its
      join handle, as `commit_setup` does for a chain commit: a client that leaves gets both
      halves or neither. A new route that makes two saves does the same.
-  3. **Memory is never ahead of a failed save, where that matters.** `store_save` and
-     `store_save_rolled` change memory first: a `GET` that lands while the write is in flight sees
-     the new state, and if the write fails the rollback takes it back (the *read window*; main made
-     readers wait on the lock instead). That is accepted for state that only the editor shows.
-     State the daemon acts on (a peripheral's access, a display's config, a light's arrangement)
-     uses `store_publish`: the live store is touched only after the file is written, so a failed
-     save changes nothing, no reader sees the change, and a peripheral access that failed to save
-     never takes effect (fail closed).
+  3. **After a failed save, memory, disk, the devices and the editor agree (#473).** The default
+     is write first: `store_save` and `store_publish` show nothing until the file is written.
+     `store_save_rolled` is for a route that needs the old value to undo itself; a `GET` that lands
+     during its write sees the new state, and a failed write takes it back. A value that must be
+     on the lights at once (an output PATCH, so a drag is seen while the disk is slow) goes to the
+     engine first, and the saved value goes back on when the write fails. A zone resize goes back
+     to the saved length. An import left half done is read back from the files before it answers.
+     The fan service follows the same rule (`FanService::commit`). Until #473, `store_save` changed
+     the live store first and never took it back, so settings, output, the audio source, effect
+     defaults, favourites and the first-run flags showed a change the file did not hold.
   Each route's own rollback text and its 5xx or 503 are unchanged. `GET /api/v1/settings` and the
   other readers take only the store lock. The same class holds for every other write an async
   handler makes, and each runs on `spawn_blocking`, never under a store guard: the snapshots and
@@ -256,6 +258,9 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   `create_dir_all` on its own task, holds no lock and syncs nothing; the config import's
   `stacks.reload_with` and `patterns.reload` read their files under the import's draft gate.
 - **#631 (same class, one more site):** `POST /api/v1/diag/bundle` read the logs and zipped them inside the async handler, holding the scrubber mutex, so a large log or a slow disk held one of the two runtime workers. `GET /api/v1/diag/bundle` read the same logs the same way. Both now run on `spawn_blocking` in `crates/canvas-daemon/src/api/diag.rs`; the handler clones the scrubber under a short lock and holds no guard across an await. Tests: `crates/canvas-daemon/tests/diag_bundle_blocking.rs` holds the helper's write on the blocking pool and asserts another task on a one-thread runtime still runs; `crates/canvas-daemon/tests/diag_bundle_route.rs` sends both routes through the router and fails when either handler does its file work on the runtime thread (#649).
+- **Failed-write class check:** `crates/canvas-daemon/tests/save_through.rs` runs every
+  store-writing route with its write failing and compares memory, disk and the engine with what
+  they were; a new mutating route fails it until it has a case or a stated reason.
 - **Regression tests:** `crates/canvas-daemon/tests/blocking_saves.rs` parks a `PUT
   /api/v1/settings` in the gate and asserts a concurrent `GET` answers while it is parked.
   `crates/canvas-daemon/tests/store_guarantees.rs` covers the three rules: two preset creates

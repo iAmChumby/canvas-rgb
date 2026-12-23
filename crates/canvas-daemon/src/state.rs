@@ -519,6 +519,9 @@ pub struct SafeOutput {
 
 /// The state every handler sees.
 pub struct App {
+    /// How many output PATCHes failed to save and put the old values back on the lights. A PATCH
+    /// that saw it move puts its own values on again (#473).
+    pub output_reverts: AtomicU64,
     /// The on-disk state. Written rarely (a settings change) and read often.
     ///
     /// This is a Tokio lock, not a std one, so the guard is `Send` and an API handler
@@ -812,6 +815,7 @@ impl App {
             fakes: false,
             scene: Default::default(),
             store: tokio::sync::RwLock::new(store),
+            output_reverts: AtomicU64::new(0),
             store_writer: Arc::new(tokio::sync::Mutex::new(())),
             engine,
             adapter: Arc::new(tokio::sync::Mutex::new(adapter as Box<dyn DeviceAdapter>)),

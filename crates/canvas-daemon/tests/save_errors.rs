@@ -164,10 +164,15 @@ async fn a_half_written_import_says_which_settings_changed() {
         gate.fail_write_at(write);
         let bundle = String::from_utf8(bundle.to_vec()).expect("the bundle is text");
         let (_, message) = send(&router, "POST", "/api/v1/config/import", &bundle).await;
+        // #473: what the daemon holds is what the file holds, so a later save cannot write the
+        // old settings back over the imported ones.
+        let held = answer(&router, "GET", "/api/v1/settings", "").await.1;
+        let file = canvas_daemon::storage::Store::load_from(&home).config.settings;
         let _ = std::fs::remove_dir_all(&home);
         assert!(!message.contains("os error") && !message.contains("injected"), "{message}");
         if message.starts_with("The import is only half done.") {
             assert!(message.contains("general settings"), "{message}");
+            assert_eq!(held, serde_json::to_value(file).expect("the settings serialise"), "memory is behind the file");
             return;
         }
         answers.push(format!("{write}: {message}"));
