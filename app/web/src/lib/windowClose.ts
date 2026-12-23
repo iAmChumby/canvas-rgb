@@ -21,6 +21,12 @@ export async function listenForWindowClose(): Promise<() => void> {
     // A refused answer leaves the shell's deadline to close the window.
     const answer = (held: boolean) =>
       void host.core.invoke(CMD_CLOSE_ANSWER, { ask, held }).catch(() => undefined);
-    if (!requestNavigation(() => answer(false))) answer(true);
+    const leave = () => {
+      // The shell destroys the window, which runs neither `beforeunload` nor `pagehide`: the
+      // page's own last calls (a light or a header put back) are made now.
+      window.dispatchEvent(new Event("pagehide"));
+      answer(false);
+    };
+    if (!requestNavigation(leave)) answer(true);
   });
 }

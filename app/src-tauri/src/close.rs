@@ -19,6 +19,9 @@ use crate::{editor, log, tray};
 
 pub const EVT_CLOSE_ASK: &str = "canvas://close-ask";
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+/// A leaving page sends its last calls (a light put back) as it lets go. The window is hidden at
+/// once and destroyed this much later, so they are not cut off with its WebView2.
+const LAST_CALLS: Duration = Duration::from_millis(300);
 
 /// What happens once the page lets go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,18 +138,38 @@ fn finish<R: Runtime>(app: &AppHandle<R>, then: Then) {
         Then::Quit => tray::quit(app),
         Then::Close => {
             let handle = app.clone();
-            // The place may have changed while the question was up, so it is saved again. `destroy`
-            // closes without another close request.
-            let _ = app.run_on_main_thread(move || {
-                editor::save_place_now(&handle);
-                if let Some(window) = handle.get_webview_window(editor::EDITOR_LABEL) {
-                    if let Err(e) = window.destroy() {
-                        log::append(&format!("could not close the editor window: {e}"));
-                    }
-                }
-            });
+            let _ = app.run_on_main_thread(move || close_window(&handle));
         }
     }
+}
+
+/// Hides the window now and destroys it [`LAST_CALLS`] later, unless it was opened again.
+fn close_window<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_webview_window(editor::EDITOR_LABEL) else {
+        return;
+    };
+    // The place may have changed while the question was up, so it is saved again.
+    editor::save_place_now(app);
+    if let Err(e) = window.hide() {
+        log::append(&format!("could not hide the editor window: {e}"));
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(LAST_CALLS);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(window) = handle.get_webview_window(editor::EDITOR_LABEL) else {
+                return;
+            };
+            if window.is_visible().unwrap_or(false) {
+                return;
+            }
+            // `destroy` closes without another close request.
+            if let Err(e) = window.destroy() {
+                log::append(&format!("could not close the editor window: {e}"));
+            }
+        });
+    });
 }
 
 /// The page's answer. `held`: its prompt is up. Otherwise it lets the window go.

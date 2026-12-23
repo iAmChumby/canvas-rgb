@@ -79,7 +79,8 @@ APIs, so the tests pass.
   unsaved work away. The only guard was the page's `beforeunload`, which a destroyed WebView2 does not
   run (Microsoft's `ICoreWebView2Controller::Close` documentation), and the shell let the close go on.
   Fixed: the shell holds the close (`prevent_close`, `app/src-tauri/src/close.rs`) and asks the page,
-  which answers through the one navigation guard (`app/web/src/lib/windowClose.ts`). No answer within
+  which answers through the one navigation guard (`app/web/src/lib/windowClose.ts`). A destroy runs no `pagehide`
+  either, so the page runs those handlers itself before it lets go (an open ARGB setup is ended). No answer within
   2 s closes the window, so a dead page never traps the person. Tray Quit asks the same way, and the
   update banner asks before it starts the installer. Windows sign-out and shutdown are not held: tao
   0.37.2 exits on `WM_ENDSESSION`. The installer and uninstaller end the tray with `Stop-Process`, so
