@@ -27,7 +27,7 @@
 
 @container page (min-width: 1500px) {
   .list {
-    --row-cols: 28px minmax(140px, 210px) minmax(80px, 1fr) 104px 120px 128px 96px;
+    --row-cols: 28px 178px minmax(60px, 1fr) 104px 120px 128px 96px;
   }
 
   /* Room for a name over a two-line second line, so a device that stops answering changes its
