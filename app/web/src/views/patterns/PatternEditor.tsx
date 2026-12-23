@@ -22,7 +22,7 @@ import { ArrowsLeftRight, Crosshair, FloppyDisk, X } from "@phosphor-icons/react
 import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { LedOrderControl } from "@/components/LedOrderControl";
-import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
+import { directionPatch, effectiveFirstLed, identifyLed, noBlinkReason } from "@/lib/ledOrder";
 import { LeavePrompt } from "@/components/LeavePrompt";
 import { Select } from "@/components/Select";
 import { ShapePicker, type Shape } from "@/components/ShapePicker";
@@ -355,8 +355,9 @@ export function PatternEditor({
   const reversed = light?.light.reversed ?? false;
   const firstLed = effectiveFirstLed(light?.light.first_led, reversed, lightLeds);
   // Identify addresses a LED of the zone; `first_led` counts inside the light's slice.
+  const noFind = light ? noBlinkReason(light.light.device_id) : null;
   const identifyFirst = (led: number) => {
-    if (!light) return;
+    if (!light || noFind) return;
     void api
       .identify(light.light.device_id, {
         zone: light.light.zone_index,
@@ -815,7 +816,7 @@ export function PatternEditor({
             label={`Find LED ${firstLed + 1}`}
             title="Light the first LED on the device"
             testId="led-order-identify"
-            disabled={orderLocked}
+            disabled={orderLocked || noFind !== null}
             onClick={() => identifyFirst(firstLed)}
           >
             <span className={s.keyWord}>Find LED {firstLed + 1}</span>
@@ -831,6 +832,7 @@ export function PatternEditor({
           >
             <span className={s.keyWord}>Reverse</span>
           </Chip>
+          {noFind && <span className="mute">{noFind}</span>}
         </div>
       </div>
 

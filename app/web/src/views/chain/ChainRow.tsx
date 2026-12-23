@@ -14,7 +14,7 @@
 // both lists back; the flow is not run for them.
 
 import { ErrorState } from "@/components/ErrorState";
-import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PencilSimple } from "@phosphor-icons/react";
 
@@ -33,6 +33,7 @@ import type { LightView } from "@/proto/LightView";
 import { ChainSetup } from "@/views/chain/ChainSetup";
 import { PART_COLOURS } from "@/views/chain/partColours";
 import s from "@/views/chain/wiring.module.css";
+import list from "@/views/devices/devices.module.css";
 import { setTakeover } from "@/views/editor/takeover";
 
 /** What a part is, in the words on the key and the mark beside them. */
@@ -64,7 +65,7 @@ function PartRow({
   index: number;
   /** The part's own status, when it has one. */
   status?: ReactNode;
-  onFailed?: (lightId: string, failed: boolean) => void;
+  onFailed?: (lightId: string, failure: Failure | null) => void;
 }) {
   const light = view.light;
   const [editing, setEditing] = useState(false);
@@ -76,14 +77,14 @@ function PartRow({
   const patch = async (body: LightPatch): Promise<boolean> => {
     setBusy(true);
     setError(null);
-    onFailed?.(light.id, false);
+    onFailed?.(light.id, null);
     try {
       await api.lights.patch(light.id, body);
       await Promise.all([refreshLights(), refreshChains()]);
       return true;
     } catch (e) {
       setError(caught(e));
-      onFailed?.(light.id, true);
+      onFailed?.(light.id, caught(e));
       return false;
     } finally {
       setBusy(false);
@@ -174,22 +175,30 @@ function PartRow({
 }
 
 /**
- * One resizable ARGB header's row. `status` is the one status the row shows (`lib/deviceRows.ts`);
- * the key is the only thing that opens a setup session.
+ * One resizable ARGB header's row. The Devices list draws its cells, status and Details key, so it
+ * lines up with every other row; the Set up key is the only thing that opens a setup session.
  */
 export function ChainRow({
   chain,
+  row,
   lead,
   status,
+  more,
+  below,
   partStatus,
   onFailed,
 }: {
   chain: ChainView;
+  /** The list's row element: its class and the attributes it lays out by. */
+  row?: HTMLAttributes<HTMLDivElement>;
   lead?: ReactNode;
   status?: ReactNode;
+  more?: ReactNode;
+  /** The header's Details, when open: between the row and the devices on it. */
+  below?: ReactNode;
   partStatus?: (lightId: string) => ReactNode;
-  /** Whether the last edit to a part's light failed. */
-  onFailed?: (lightId: string, failed: boolean) => void;
+  /** The failed edit of a part's light, or null once an edit lands. */
+  onFailed?: (lightId: string, failure: Failure | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   /** One callback for the overlay's life: Escape's listener depends on it and must not re-subscribe. */
@@ -202,22 +211,16 @@ export function ChainRow({
 
   return (
     <div
-      className={lead ? `${s.row} ${s.rowFlat}` : s.row}
+      className={s.row}
       role="group"
       aria-label={`${chain.device_name} ${chain.zone_name}`}
       data-testid="chain-row"
       data-state={state}
     >
-      <div className={lead ? `${s.head} ${s.gridHead}` : s.head}>
-        {/* Devices passes the header's own identity, LED bar and count so this is one row, not a
-            zone row followed by a second "ARGB header" row (#471). The status and the key stay here:
-            the key is a row action, so it carries the secondary weight the other pages use. */}
+      <div {...row}>
         {lead}
-        {!lead && <span className={s.kicker}>ARGB header</span>}
-        {/* Under a zone's own strip the name is already on the page: it is said once. */}
-        {!lead && <span className={s.zone}>{chain.zone_name}</span>}
-        <span className={s.stateCell}>{status}</span>
-        <span className={s.key}>
+        <span className={list.status}>{status}</span>
+        <span className={list.act}>
           <Button
             size="sm"
             variant="default"
@@ -228,7 +231,9 @@ export function ChainRow({
             {key}
           </Button>
         </span>
+        {more}
       </div>
+      {below}
 
       {state === "set_up" && count > 0 && (
         <ul className={s.parts} aria-label={`Devices on ${chain.zone_name}`}>

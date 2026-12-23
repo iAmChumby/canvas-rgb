@@ -1,36 +1,32 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import {
   ArrowClockwise,
   ArrowUUpLeft,
   CaretDown,
   Cpu,
+  Fan,
   GraphicsCard,
   Keyboard,
   Lightbulb,
   Memory,
   Microphone,
   Mouse,
-  PencilSimple,
   Plugs,
-  SlidersHorizontal,
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import { Button, ButtonLink } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { notify } from "@/components/Notify";
-import { NameField } from "@/components/NameField";
-import { LedOrderControl } from "@/components/LedOrderControl";
 import { MissingDeviceKey } from "@/components/MissingDeviceKey";
-import { directionPatch, effectiveFirstLed, identifyLed } from "@/lib/ledOrder";
+import { identifyLed, noBlinkReason } from "@/lib/ledOrder";
+import { motionOffNow } from "@/lib/motion";
+import { effectiveFirstLed } from "@/lib/ledOrder";
 import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
 import { Panel, StateDot } from "@/components/Panel";
-import { ShapePicker, shapesFor } from "@/components/ShapePicker";
-import { Toggle } from "@/components/Toggle";
 import { InlineSkeleton } from "@/components/Skeleton";
-import { Slider } from "@/components/Slider";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { DeviceListShape } from "@/components/LoadShapes";
 import { api } from "@/lib/endpoints";
@@ -39,20 +35,23 @@ import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure, toastText } from "@/lib/errors";
 import { ledWord } from "@/lib/format";
 import { SLOW_POLL_MS, refreshLights, refreshStatus, retryDevices, useSnap } from "@/lib/store";
-import type { Arrangement } from "@/proto/Arrangement";
-import type { LightPatch } from "@/proto/LightPatch";
-import type { LightView } from "@/proto/LightView";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { DeviceKind } from "@/proto/DeviceKind";
+import type { IdentifyRequest } from "@/proto/IdentifyRequest";
+import type { LightPatch } from "@/proto/LightPatch";
+import type { LightView } from "@/proto/LightView";
 import type { WhiteBalance } from "@/proto/WhiteBalance";
 import type { WhiteBalances } from "@/proto/WhiteBalances";
 import type { ZoneInfo } from "@/proto/ZoneInfo";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { ChainRow } from "@/views/chain/ChainRow";
+import { LampWindow } from "@/views/devices/LampWindow";
+import { LightDetails } from "@/views/devices/LightDetails";
+import { NEUTRAL, WhiteBalanceBlock, swatchOf, type UndoStep } from "@/views/devices/WhiteBalanceBlock";
 import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
-import s from "@/views/DevicesView.module.css";
+import s from "@/views/devices/devices.module.css";
 
 const KIND_ICON: Record<DeviceKind, Icon> = {
   motherboard: Cpu,
@@ -66,478 +65,103 @@ const KIND_ICON: Record<DeviceKind, Icon> = {
   other: Plugs,
 };
 
-const ACCENTS = ["--a1", "--a2", "--a3", "--a4", "--a5"] as const;
+/** A colour per kind of device, on its mark and its lamps. */
+const KIND_TONE: Record<DeviceKind, string> = {
+  motherboard: "--a2",
+  dram: "--a4",
+  gpu: "--a5",
+  other: "--a3",
+  led_strip: "--a1",
+  keyboard: "--a5",
+  mouse: "--a5",
+  microphone: "--a5",
+  headset: "--a5",
+};
+
+/** How long a Blink shows: the daemon's identify watchdog, which ends it (`identify.rs`). */
+const BLINK_MS = 4000;
 
 /** The count cell, in the same place on every row. */
 function RowCount({ row }: { row: DeviceRow }) {
-  if (row.leds === null) return <span className="mute">{row.count}</span>;
   return (
-    <>
-      <AnimatedNumber value={row.leds} /> {ledWord(row.leds)}
-    </>
+    <span className={s.count}>
+      {row.leds === null ? (
+        row.count
+      ) : (
+        <>
+          <AnimatedNumber value={row.leds} /> {ledWord(row.leds)}
+        </>
+      )}
+    </span>
   );
 }
 
 /** The one status a row shows. */
 function RowState({ row }: { row: DeviceRow }) {
-  if (!row.status) return <span aria-hidden="true" />;
+  if (!row.status) return null;
   const { words, tone } = ROW_STATUS[row.status];
-  return <StateDot tone={tone}>{words}</StateDot>;
-}
-
-/**
- * A zone drawn as its LEDs: a row of lamps for a short strip, a lit bar for a long one, and the
- * matrix grid with filled cells where the map has an LED. Coloured by the device's accent.
- */
-function ZoneStrip({ zone, unlit = false }: { zone: ZoneInfo; unlit?: boolean }) {
-  // Nothing is plugged in: the bar's empty track, with no light in it.
-  if (unlit) {
-    return (
-      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: nothing plugged in`} data-unlit="true">
-        <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
-      </svg>
-    );
-  }
-  if (zone.kind.type === "matrix") {
-    const { width: cols, height: rows, map } = zone.kind;
-    const cells: ReactElement[] = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const lit = map[r * cols + c] !== null && map[r * cols + c] !== undefined;
-        cells.push(
-          <circle key={`${r}-${c}`} cx={c + 0.5} cy={r + 0.5} r={lit ? 0.36 : 0.12} fill="currentColor" opacity={lit ? 1 : 0.35} />,
-        );
-      }
-    }
-    return (
-      <svg className={`zone-strip-svg ${s.strip}`} viewBox={`0 0 ${cols} ${rows}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${cols} by ${rows} matrix`}>
-        {cells}
-      </svg>
-    );
-  }
-  // A single LED has no strip to draw: its one dot would sit alone in the middle of the row and read
-  // as a stray mark. The count beside it says it is one LED.
-  if (zone.kind.type === "single") {
-    return <span className="zone-strip-svg" aria-hidden="true" />;
-  }
-  const n = Math.max(0, Math.min(zone.led_count, 240));
-  if (n === 0) {
-    return (
-      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: no LEDs yet`}>
-        <line x1="40" y1="11" x2="160" y2="11" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 4" opacity="0.45" />
-      </svg>
-    );
-  }
-  const step = 200 / n;
-  // A short strip: one lamp per LED. A long one: the lamps run into each other, so the strip is
-  // drawn as the lit bar it is, the way it looks on the desk.
-  if (n > 24) {
-    return (
-      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} ${ledWord(zone.led_count)}`}>
-        <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
-        <rect x="0" y="6.5" width="200" height="9" rx="4.5" fill="currentColor" opacity="0.5" />
-        <rect x="0" y="9.5" width="200" height="3" rx="1.5" fill="currentColor" />
-      </svg>
-    );
-  }
-  const r = Math.min(4, Math.max(1.8, step * 0.3));
-  const dots: ReactElement[] = [];
-  for (let i = 0; i < n; i++) {
-    dots.push(<circle key={i} cx={(i + 0.5) * step} cy={11} r={r} fill="currentColor" />);
-  }
   return (
-    <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: ${zone.led_count} ${ledWord(zone.led_count)}`}>
-      <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
-      {dots}
-    </svg>
+    <span key={row.status} className={s.fade}>
+      <StateDot tone={tone}>{words}</StateDot>
+    </span>
   );
 }
 
-const NEUTRAL: WhiteBalance = { red: 1, green: 1, blue: 1 };
-
-/**
- * One change the Devices page can take back (#715): the LED 1 index of a light, or a device's
- * white balance. `before` is what undo writes back and `after` is what the change wrote, so a
- * step applies only while the light still holds it.
- */
-type UndoStep =
-  | { kind: "led"; deviceId: string; lightId: string; name: string; label: string; before: number; after: number }
-  | { kind: "wb"; deviceId: string; name: string; label: string; before: WhiteBalance; after: WhiteBalance };
-
-/** How often the white-on-the-lights flash is renewed: the daemon's identify watchdog is 4 s. */
-const WHITE_RENEW_MS = 2000;
-
-const CHANNELS = [
-  { key: "red", label: "Red" },
-  { key: "green", label: "Green" },
-  { key: "blue", label: "Blue" },
-] as const;
-
-type Channel = (typeof CHANNELS)[number]["key"];
-
-/** What pure white becomes on a device with these gains. */
-function swatchOf(wb: WhiteBalance): string {
-  return `rgb(${Math.round(255 * wb.red)}, ${Math.round(255 * wb.green)}, ${Math.round(255 * wb.blue)})`;
-}
-
-function isNeutral(wb: WhiteBalance): boolean {
-  return wb.red === 1 && wb.green === 1 && wb.blue === 1;
-}
-
-/**
- * One device's white balance (#50), opened under its row from the row's White balance key: one
- * gain per LED channel, shown as 0..100 %. Reset is there only while the device is not neutral.
- *
- * The tracks write while they are dragged (the page throttles them) and again when they settle;
- * the key only closes. White on the lights is offered here, so the instruction is carried out
- * from the panel that gives it, and it is turned off again when the panel closes.
- */
-function WhiteBalanceSection({
-  device,
-  name,
-  shown,
-  saved,
-  known,
-  allLights,
-  onDraft,
-  onLive,
-  onPut,
-  onRecord,
-  onReset,
-  onClose,
-  onRetry,
-  error,
-}: {
-  device: DeviceInfo;
-  name: string;
-  shown: WhiteBalance;
-  saved: WhiteBalance;
-  /** The daemon has answered with this device's gains. False: they are being read, and the rows
-   *  are placeholders, never the neutral values standing in for them. */
-  known: boolean;
-  /** Every light the editor knows: the set that goes white while the panel compares. */
-  allLights: string[];
-  onDraft: (deviceId: string, wb: WhiteBalance) => void;
-  /** A track moved: the page writes it at most every 60 ms, quietly. */
-  onLive: (deviceId: string, wb: WhiteBalance) => void;
-  /** The released value. True when the daemon kept it, so it is worth an undo step. */
-  onPut: (deviceId: string, wb: WhiteBalance) => Promise<boolean>;
-  /** A change that landed, for the page's undo (#715). */
-  onRecord: (step: UndoStep) => void;
-  onReset: (deviceId: string) => Promise<void>;
-  onClose: () => void;
-  /** Reads the white balances again, when the first read failed. */
-  onRetry: () => void;
-  error: Failure | null;
-}) {
-  // The read failed and nothing is known: an error and a way to ask again, never a skeleton for ever.
-  const readFailed = !known && error !== null;
-  // White on the lights while the panel is open, so the channel is lowered against white and not
-  // against whatever effect is playing. It is the reader's choice, and it ends with the panel.
-  // The daemon's identify override stops itself after 4 seconds (its watchdog), so the flash is
-  // renewed well inside that while the key is on, and stopped the moment it is off.
-  const [white, setWhite] = useState(false);
-  const lightIds = useRef(allLights);
-  useEffect(() => {
-    lightIds.current = allLights;
-  });
-  // Every flash request goes out after the one before it has landed: a renew still on its way
-  // when the key goes off would otherwise reach the daemon after the stop and turn white back on.
-  // With nothing on its way, a request goes out at once.
-  const flashQueue = useRef<Promise<unknown> | null>(null);
-  const sendFlash = useCallback((stop: boolean) => {
-    const send = () => api.lights.flash({ lights: lightIds.current, stop });
-    const sent = flashQueue.current ? flashQueue.current.then(send) : send();
-    const settled = sent.catch(() => undefined).then(() => {
-      if (flashQueue.current === settled) flashQueue.current = null;
-    });
-    flashQueue.current = settled;
-    return sent;
-  }, []);
-  useEffect(() => {
-    if (!white) return;
-    const every = setInterval(() => {
-      void sendFlash(false).catch(() => undefined);
-    }, WHITE_RENEW_MS);
-    return () => {
-      clearInterval(every);
-      // Off, closed or unmounted: white ends here instead of with the watchdog.
-      void sendFlash(true).catch(() => undefined);
-    };
-  }, [white, sendFlash]);
-  const toggleWhite = () => {
-    const next = !white;
-    setWhite(next);
-    if (next) {
-      void sendFlash(false).catch(() => {
-        // The lights did not change: the key goes back, and the tracks still work.
-        setWhite(false);
-      });
-    }
-  };
-  const commit = (channel: Channel) => (pct: number) => {
-    const before = saved;
-    const after = { ...shown, [channel]: pct / 100 };
-    // A release that changed nothing (a Home at the value already shown) is no step.
-    const changed = before.red !== after.red || before.green !== after.green || before.blue !== after.blue;
-    void onPut(device.id, after).then((kept) => {
-      if (kept && changed) {
-        onRecord({ kind: "wb", deviceId: device.id, name, label: `White balance on ${name}`, before, after });
-      }
-    });
-  };
-  const drag = (channel: Channel) => (pct: number) => {
-    const next = { ...shown, [channel]: pct / 100 };
-    onDraft(device.id, next);
-    onLive(device.id, next);
-  };
-
+/** The mark, the two lines, the lamps and the count: the left of every row. */
+function RowCells({ row, tone, Glyph, lamps }: { row: DeviceRow; tone: string; Glyph: Icon; lamps: ReactNode }) {
   return (
-    <div className="rd-wb" role="group" aria-label={`White balance channels for ${name}`}>
-      <div className="rd-wb-head">
-        <span
-          className="wb-swatch"
-          data-unknown={known ? undefined : readFailed ? "failed" : "true"}
-          style={known ? { backgroundColor: swatchOf(shown) } : undefined}
-          aria-hidden="true"
-        />
-        <span className="rd-wb-title">White balance</span>
-        <span className="mute rd-wb-hint">
-          If white looks tinted here, lower the color there is too much of. Saved as you move.
-        </span>
-        {known && !isNeutral(saved) && (
-          <Button size="sm" variant="ghost" onClick={() => void onReset(device.id)}>
-            Reset white balance
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={white}
-          disabled={allLights.length === 0}
-          onClick={toggleWhite}
-        >
-          Show white on all lights
-        </Button>
-        <Button size="sm" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-      <div className="rd-wb-rows" aria-busy={known || readFailed ? undefined : true}>
-        {readFailed && (
-          <ErrorState
-            className="rd-wb-failed"
-            message="The white balance could not be read."
-            error={error}
-            onRetry={onRetry}
-          />
-        )}
-        {CHANNELS.map(({ key, label }) => !known ? (
-          readFailed ? null : (
-            <div className="rd-wb-row" key={key} data-channel={key}>
-              <span className="rd-wb-label">{label}</span>
-              <InlineSkeleton width="100%" />
-              <span className="fig rd-wb-fig">
-                <InlineSkeleton width="3ch" />
-              </span>
-            </div>
-          )
-        ) : (
-          <div className="rd-wb-row" key={key} data-channel={key}>
-            <span className="rd-wb-label">{label}</span>
-            <Slider
-              label={`${label} gain for ${name}`}
-              min={0}
-              max={100}
-              value={Math.round(shown[key] * 100)}
-              onChange={drag(key)}
-              onCommit={commit(key)}
-            />
-            <span className="fig rd-wb-fig">{Math.round(shown[key] * 100)}%</span>
-          </div>
-        ))}
-      </div>
-      {error && !readFailed && <ErrorState error={error} />}
-    </div>
-  );
-}
-
-/**
- * One light's row: its name, its shape (a line or a ring, and a grid where the zone is one), and
- * whether it runs the other way. Every change goes straight to the lights route and the list is
- * read back, so two windows never disagree about a light.
- */
-function LightControls({
-  view,
-  zone,
-  onRecord,
-  onFailed,
-}: {
-  view: LightView;
-  zone: ZoneInfo;
-  /** Whether the last edit to this light failed: its row says so. */
-  onFailed: (lightId: string, failed: boolean) => void;
-  /** A landed change, for the page's undo (#715). */
-  onRecord: (step: UndoStep) => void;
-}) {
-  const light = view.light;
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(view.label);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<Failure | null>(null);
-  // A key paints its pressed value at once, before the write and the list read that confirm it
-  // (FB8): the echo holds until the answer lands, and a failed write puts the old value back.
-  const [pressedTurn, setPressedTurn] = useState<boolean | null>(null);
-  const [pressedShape, setPressedShape] = useState<Arrangement | null>(null);
-  const reversed = pressedTurn ?? light.reversed;
-
-  const patch = async (body: LightPatch) => {
-    setBusy(true);
-    setError(null);
-    onFailed(light.id, false);
-    try {
-      await api.lights.patch(light.id, body);
-      await refreshLights();
-    } catch (e) {
-      setError(caught(e));
-      onFailed(light.id, true);
-      throw e;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // The first LED in force (a reversed light with none starts on its last LED), the way the lights
-  // read it. Identify addresses the zone, so the light's slice start is added to it.
-  const first = effectiveFirstLed(light.first_led, reversed, view.led_count);
-  const identifyFirst = (led: number) =>
-    void api
-      .identify(light.device_id, {
-        zone: light.zone_index,
-        led: identifyLed(light.leds, led),
-        count: 1,
-        stop: false,
-      })
-      .catch(() => undefined);
-  const turn = (next: boolean) => {
-    setPressedTurn(next);
-    void patch(directionPatch(next, light.first_led, reversed, view.led_count))
-      .catch(() => undefined)
-      .finally(() => setPressedTurn(null));
-  };
-
-  const commitName = () => {
-    const next = name.trim();
-    setEditing(false);
-    if (next === view.label) return;
-    void patch({ name: next || null }).catch(() => setName(view.label));
-  };
-
-  // The shapes this zone may be laid out as (a line, a ring, and a grid where the zone is one).
-  // A single-LED zone offers none, a matrix also offers Grid (#471 fix pass).
-  const shapes = shapesFor(zone.kind.type);
-  // One LED has no order to re-index and no direction to reverse: neither control has a job there.
-  const orderable = view.led_count > 1 && zone.kind.type !== "single";
-
-  return (
-    <div className="rd-light-row" data-testid="light-row" data-busy={busy ? "true" : undefined}>
-      {/* The label and the name share the name column; the shape (or an empty cell for a one-LED
-          light) and the direction sit in their own columns, so they start at one x on every row. */}
-      <span className="rd-light-who">
-        <span className="mute rd-light-key">Light</span>
-        {editing ? (
-          <NameField
-            value={name}
-            label={`Name for ${view.label}`}
-            maxLength={40}
-            disabled={busy}
-            onChange={setName}
-            onEnter={commitName}
-            onBlur={commitName}
-            onEscape={() => {
-              setName(view.label);
-              setEditing(false);
-            }}
-          />
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="rd-light-name"
-            aria-label={`Rename ${view.label}`}
-            disabled={busy}
-            onClick={() => {
-              setName(view.label);
-              setEditing(true);
-            }}
-          >
-            <PencilSimple size={13} aria-hidden="true" />
-            <span className="one-line">{view.label}</span>
-          </Button>
-        )}
+    <>
+      <span className={s.mark} style={{ "--tone": `var(${tone})` } as CSSProperties} aria-hidden="true">
+        <Glyph size={row.depth === 0 ? 18 : 16} />
       </span>
-      <span className="rd-shape" data-testid="light-shape">
-        <ShapePicker
-          label={`What ${view.label} is`}
-          value={pressedShape ?? light.arrangement}
-          shapes={shapes}
-          disabled={busy}
-          onChange={(next) => {
-            setPressedShape(next);
-            void patch({ arrangement: next })
-              .catch(() => undefined)
-              .finally(() => setPressedShape(null));
-          }}
-        />
+      <span className={s.who}>
+        <span className={`rd-dev-name ${s.name}`}>{row.title}</span>
+        <span className={s.subs}>
+          <span className={`rd-dev-sub ${s.sub}`}>{row.sub}</span>
+          {/* The other state's line, unseen: the row keeps its height when the device goes away. */}
+          {row.altSub !== null && (
+            <span className={`${s.sub} ${s.ghost}`} aria-hidden="true">
+              {row.altSub}
+            </span>
+          )}
+        </span>
       </span>
-
-      {orderable && (
-        <span className="rd-led-order" data-testid="light-led-order">
-          <LedOrderControl
-            ledCount={view.led_count}
-            firstLed={first}
-            reversed={reversed}
-            ring={light.arrangement === "ring"}
-            label={`LED order of ${view.label}`}
-            onFirstLed={(led) => {
-              const before = first;
-              void patch({ first_led: led })
-                .then(() => {
-                  // A press that moved nothing (Home at LED 1) is no step.
-                  if (led !== before) {
-                    onRecord({
-                      kind: "led",
-                      deviceId: light.device_id,
-                      lightId: light.id,
-                      name: view.label,
-                      label: `LED 1 on ${view.label}`,
-                      before,
-                      after: led,
-                    });
-                  }
-                  identifyFirst(led);
-                })
-                .catch(() => undefined);
-            }}
-            onIdentify={() => identifyFirst(first)}
-          />
-        </span>
-      )}
-
-      {orderable && (
-        <span className="rd-light-turn">
-          <span className="mute">Runs the other way</span>
-          <Toggle
-            label="Runs the other way"
-            checked={reversed}
-            disabled={busy}
-            onChange={turn}
-          />
-        </span>
-      )}
-      {error && <ErrorState error={error} className="rd-light-error" />}
-    </div>
+      <span className={s.lampCell} style={{ "--tone": `var(${tone})` } as CSSProperties}>
+        {lamps}
+      </span>
+      <RowCount row={row} />
+    </>
   );
+}
+
+/**
+ * How far the list has to scroll, after a panel opened, to show all of it under its row - or as much
+ * as fits with the row still at the top. 0 when it already fits.
+ */
+export function revealBy(row: { top: number }, foot: number, view: { top: number; bottom: number }): number {
+  return Math.max(0, Math.min(foot - view.bottom, row.top - view.top));
+}
+
+/** What the Details panel says about the hardware itself. */
+function factsOf(device: DeviceInfo, zone: ZoneInfo | null): string {
+  const address = device.location.match(/0x[0-9a-fA-F]+/g)?.pop();
+  const lit = device.adapter === "openrgb" ? "Lit through OpenRGB." : "Lit by canvas-rgb's own driver.";
+  const size = !zone
+    ? ""
+    : zone.resizable
+      ? ` This header takes up to ${zone.max_leds} LEDs.`
+      : ` ${zone.led_count} ${ledWord(zone.led_count)}, fixed.`;
+  const named = zone && zone.name && zone.name !== device.name ? `${device.name}, ${zone.name}` : device.name;
+  return `${named}. Made by ${device.vendor}${address ? `, at ${address}` : ""}. ${lit}${size}`;
+}
+
+/** The nearest ancestor that scrolls, else the page. */
+function scrollerOf(el: Element): Element {
+  for (let at = el.parentElement; at; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if ((overflowY === "auto" || overflowY === "scroll") && at.scrollHeight > at.clientHeight) return at;
+  }
+  return document.scrollingElement ?? document.documentElement;
 }
 
 export function DevicesView() {
@@ -586,8 +210,19 @@ export function DevicesView() {
   const allLights = (lights ?? []).map((l) => l.light.id);
   const [wbDrafts, setWbDrafts] = useState<Record<string, WhiteBalance>>({});
   const [wbError, setWbError] = useState<Failure | null>(null);
-  // The one device whose white balance is open under its row, if any.
-  const [wbOpen, setWbOpen] = useState<string | null>(null);
+  // Devices whose last white-balance write failed: their row says so until one lands.
+  const [wbFailed, setWbFailed] = useState<Readonly<Record<string, Failure>>>({});
+  const onWbFailed = useCallback((deviceId: string, failure: Failure | null) => {
+    setWbFailed((cur) => {
+      if (!failure && !(deviceId in cur)) return cur;
+      const next = { ...cur };
+      if (failure) next[deviceId] = failure;
+      else delete next[deviceId];
+      return next;
+    });
+  }, []);
+  // The one row whose Details are open, if any.
+  const [openKey, setOpenKey] = useState<string | null>(null);
   // What this visit changed on the lights, for Undo (#715): LED 1 moves and white-balance commits,
   // newest last. The stack is the app's own history helper, so its 100-step cap applies here too.
   const [history, setHistory] = useState<History<UndoStep[]>>(() => historyOf<UndoStep[]>([]));
@@ -641,9 +276,9 @@ export function DevicesView() {
   }, []);
   // The panel closed, or another device took its place: nothing throttled goes out for it.
   useEffect(() => {
-    if (wbOpen === null) return;
+    if (openKey === null) return;
     return cancelLive;
-  }, [wbOpen, cancelLive]);
+  }, [openKey, cancelLive]);
   const wbLive = (deviceId: string, wb: WhiteBalance) => {
     live.current.next = { id: deviceId, wb };
     if (live.current.timer !== null) return;
@@ -676,7 +311,7 @@ export function DevicesView() {
         delete next[deviceId];
         return next;
       });
-      setWbError(null);
+      onWbFailed(deviceId, null);
       return true;
     } catch (e) {
       // The control goes back to the value the daemon has: nothing fails silently.
@@ -685,7 +320,7 @@ export function DevicesView() {
         delete next[deviceId];
         return next;
       });
-      setWbError(caught(e));
+      onWbFailed(deviceId, caught(e));
       return false;
     }
   };
@@ -698,7 +333,7 @@ export function DevicesView() {
         delete next[deviceId];
         return next;
       });
-      setWbError(null);
+      onWbFailed(deviceId, null);
       // Reset is a wipe, not an undo of one value: that device's steps no longer describe the
       // light, so they go. Every other device's history stays. The stack is rebuilt from what is
       // kept rather than reset to it: a step left on top with an empty past could never be undone
@@ -709,21 +344,35 @@ export function DevicesView() {
         return kept.reduce((acc, step) => recordStep(acc, [...acc.draft, step]), historyOf<UndoStep[]>([]));
       });
     } catch (e) {
-      setWbError(caught(e));
+      onWbFailed(deviceId, caught(e));
     }
   };
 
-  // Lights whose last edit failed.
-  const [notSaved, setNotSaved] = useState<ReadonlySet<string>>(new Set());
-  const onFailed = useCallback((lightId: string, failed: boolean) => {
-    setNotSaved((cur) => {
-      if (cur.has(lightId) === failed) return cur;
-      const next = new Set(cur);
-      if (failed) next.add(lightId);
-      else next.delete(lightId);
+  // The last failed edit of each light: its row says Not saved, its Details say why.
+  const [failed, setFailed] = useState<Readonly<Record<string, Failure>>>({});
+  const onFailed = useCallback((lightId: string, failure: Failure | null) => {
+    setFailed((cur) => {
+      if (!failure && !(lightId in cur)) return cur;
+      const next = { ...cur };
+      if (failure) next[lightId] = failure;
+      else delete next[lightId];
       return next;
     });
   }, []);
+  const patchLight = useCallback(
+    async (lightId: string, patch: LightPatch) => {
+      onFailed(lightId, null);
+      try {
+        await api.lights.patch(lightId, patch);
+        await refreshLights();
+        return true;
+      } catch (e) {
+        onFailed(lightId, caught(e));
+        return false;
+      }
+    },
+    [onFailed],
+  );
   // One undo at a time: a held Ctrl+Z repeats faster than a write lands, and a second press must
   // not pop the next step while the first is still applying.
   const undoing = useRef(false);
@@ -751,10 +400,10 @@ export function DevicesView() {
         try {
           await api.lights.patch(step.lightId, { first_led: step.before });
         } catch (e) {
-          onFailed(step.lightId, true);
+          onFailed(step.lightId, caught(e));
           throw e;
         }
-        onFailed(step.lightId, false);
+        onFailed(step.lightId, null);
         await refreshLights();
         return;
       }
@@ -769,13 +418,19 @@ export function DevicesView() {
         notify(`Undo skipped: ${step.label} was changed elsewhere.`, "warn");
         return;
       }
-      setWhiteBalances(await api.putWhiteBalance(step.deviceId, step.before));
+      try {
+        setWhiteBalances(await api.putWhiteBalance(step.deviceId, step.before));
+      } catch (e) {
+        onWbFailed(step.deviceId, caught(e));
+        throw e;
+      }
+      onWbFailed(step.deviceId, null);
     } catch (e) {
       notify(toastText(e), "warn");
     } finally {
       undoing.current = false;
     }
-  }, [history, lights, whiteBalances, devices, onFailed]);
+  }, [history, lights, whiteBalances, devices, onFailed, onWbFailed]);
 
   // Ctrl+Z on the page takes back the last step. A field that edits text or a number keeps its own
   // undo: the page yields while the event starts inside one.
@@ -823,9 +478,125 @@ export function DevicesView() {
   const [held, setHeld] = useState<readonly string[]>([]);
   const order = holdOrder(held, devices ?? []);
   if (order !== held) setHeld(order);
+  // A Blink: the whole light (or LED 1) in the room's only light, until the daemon's watchdog.
+  const [blinking, setBlinking] = useState<string | null>(null);
+  // Every press is numbered: only the newest one's answer counts, and white on the lights gives way.
+  const [blinks, setBlinks] = useState(0);
+  const press = useRef(0);
+  const [blinkFailed, setBlinkFailed] = useState<{ key: string; error: Failure } | null>(null);
+  const blinkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (blinkTimer.current !== null) clearTimeout(blinkTimer.current);
+    },
+    [],
+  );
+  const identify = useCallback((lightId: string, deviceId: string, request: IdentifyRequest) => {
+    if (blinkTimer.current !== null) clearTimeout(blinkTimer.current);
+    const mine = ++press.current;
+    setBlinks(mine);
+    setBlinkFailed(null);
+    setBlinking(lightId);
+    blinkTimer.current = setTimeout(() => setBlinking(null), BLINK_MS);
+    void api.identify(deviceId, request).catch((e: unknown) => {
+      // An older press that failed says nothing about the Blink running now.
+      if (mine !== press.current) return;
+      setBlinking(null);
+      setBlinkFailed({ key: lightId, error: caught(e) });
+    });
+  }, []);
+  const whiteTookOver = useCallback(() => {
+    press.current += 1;
+    setBlinking(null);
+    setBlinkFailed(null);
+  }, []);
+  // Identify addresses a LED of the zone; a light's own count starts at its slice.
+  const blink = (view: LightView) =>
+    identify(view.light.id, view.light.device_id, {
+      zone: view.light.zone_index,
+      led: identifyLed(view.light.leds, 0),
+      count: view.led_count,
+      stop: false,
+    });
+  const blinkLed = (view: LightView, led: number) =>
+    noBlinkReason(view.light.device_id) === null &&
+    identify(view.light.id, view.light.device_id, {
+      zone: view.light.zone_index,
+      led: identifyLed(view.light.leds, led),
+      count: 1,
+      stop: false,
+    });
+
+  // Opening one panel closes another; the pressed row stays where it was on screen.
+  const anchor = useRef<{ el: Element; top: number } | null>(null);
+  const toggle = (key: string, from: Element) => {
+    const el = from.closest("[data-row]") ?? from;
+    anchor.current = { el, top: el.getBoundingClientRect().top };
+    setOpenKey((cur) => (cur === key ? null : key));
+  };
+  useLayoutEffect(() => {
+    const at = anchor.current;
+    anchor.current = null;
+    if (!at) return;
+    const moved = at.el.getBoundingClientRect().top - at.top;
+    const scroller = scrollerOf(at.el);
+    if (moved !== 0) scroller.scrollTop += moved;
+    if (openKey === null) return;
+    const row = document.querySelector(`[data-row="${CSS.escape(openKey)}"]`);
+    const panel = document.querySelector<HTMLElement>('.rd-dev-list [role="region"]');
+    if (!row || !panel) return;
+    const still = motionOffNow();
+    const reveal = () => {
+      const page = scroller === document.scrollingElement || scroller === document.documentElement;
+      const rect = scroller.getBoundingClientRect();
+      // On a phone the page scrolls, and the dock of views lies over its foot.
+      const dock = document.querySelector("nav.rail")?.getBoundingClientRect().top ?? 0;
+      const bottom = dock > window.innerHeight / 2 ? dock : window.innerHeight;
+      const view = page ? { top: 0, bottom } : { top: rect.top, bottom: rect.bottom };
+      const by = revealBy(row.getBoundingClientRect(), panel.getBoundingClientRect().bottom, view);
+      if (by > 0) scroller.scrollBy({ top: by, behavior: still ? "auto" : "smooth" });
+    };
+    if (still) return reveal();
+    // The panel grows as it opens: it has its foot, and the list its new length, once it is done.
+    // An animation inside the panel ends on its own time.
+    const ended = (event: Event) => {
+      if (event.target !== panel) return;
+      panel.removeEventListener("animationend", ended);
+      reveal();
+    };
+    panel.addEventListener("animationend", ended);
+    return () => panel.removeEventListener("animationend", ended);
+  }, [openKey]);
+  const close = useCallback(() => {
+    if (openKey === null) return;
+    const key = document.querySelector<HTMLElement>(`[data-details="${CSS.escape(openKey)}"]`);
+    setOpenKey(null);
+    key?.focus();
+  }, [openKey]);
+  useEffect(() => {
+    if (openKey === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      // A field that used Escape, or a window over the page, keeps the key for itself.
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openKey, close]);
+
   const groups = useMemo(
-    () => deviceRows({ devices: inOrder(order, devices ?? []), lights, chains, notSaved, cameBack }),
-    [order, devices, lights, chains, notSaved, cameBack],
+    () =>
+      deviceRows({
+        devices: inOrder(order, devices ?? []),
+        lights,
+        chains,
+        notSaved: new Set(Object.keys(failed)),
+        notSavedDevices: new Set(Object.keys(wbFailed)),
+        blinking: new Set(blinking === null ? [] : [blinking]),
+        cameBack,
+      }),
+    [order, devices, lights, chains, failed, wbFailed, blinking, cameBack],
   );
 
   // How many devices are there, and how many of them are lit: the strip says it in one line.
@@ -835,7 +606,7 @@ export function DevicesView() {
     .reduce((sum, d) => sum + d.zones.reduce((s, z) => s + z.led_count, 0), 0);
 
   return (
-    <div className={`rd-page rd-devices ${s.devices}`}>
+    <div className="rd-page rd-devices">
       <PageTitle
         title="Devices"
         contextBusy={devices === null && !devicesError}
@@ -946,196 +717,214 @@ export function DevicesView() {
         }
       >
         <div className={`rd-dev-list panel ${s.list}`}>
-          {groups.map(({ device: d, rows }, index) => {
-            const Glyph = KIND_ICON[d.kind];
-            const accent = ACCENTS[index % ACCENTS.length];
+          {groups.map(({ device: d, rows }) => {
             const head = rows[0]!;
+            const only = d.zones.length === 1 ? d.zones[0]! : null;
+            const chainOf = (zoneIndex: number) =>
+              chains?.find((c) => c.device_id === d.id && c.zone_index === zoneIndex);
+            const lightOf = (zoneIndex: number) =>
+              lights?.find((l) => l.light.device_id === d.id && l.light.zone_index === zoneIndex);
             const partStatus = (lightId: string) => {
               const row = rows.find((r) => r.type === "part" && r.lightId === lightId);
               return row?.status ? <RowState row={row} /> : null;
             };
-            // The zones of a device that has one are the device's own row; a device with
-            // several gets a row of its own and a row for each of its zones.
-            const one = d.zones.length === 1 ? d.zones[0] : null;
-            const lightOf = (zoneIndex: number) =>
-              lights?.find((l) => l.light.device_id === d.id && l.light.zone_index === zoneIndex);
-            // A resizable header the daemon lists is drawn by its chain row, whatever state it is
-            // in: a set-up header has one light per part, which the per-zone controls cannot say.
-            const chainOf = (zoneIndex: number) =>
-              chains?.find((c) => c.device_id === d.id && c.zone_index === zoneIndex);
-            return (
-              <section
-                key={d.id}
-                className="rd-dev"
-                style={{ "--tone": `var(${accent})` } as CSSProperties}
-                aria-label={head.name}
-                data-testid="device-card"
-              >
-                {(() => {
-                  // Every row on this page is built from the same seven columns: kind, name and
-                  // sub-line, LED bar, count, balance key, state and action. A header's own row
-                  // carries its state and its Set up key inline, so it is no longer drawn twice
-                  // (a zone row followed by a separate "ARGB header" row) as it was before #471.
-                  const wbKnown = whiteBalances !== null;
-                  const wb = wbDrafts[d.id] ?? whiteBalances?.devices[d.id] ?? NEUTRAL;
-                  const open = wbOpen === d.id;
-                  const chainOne = one ? chainOf(one.index) : null;
-                  const balance = (
-                    <Button
-                      size="sm"
-                      className="wb-key"
-                      variant={open ? "primary" : "default"}
-                      aria-expanded={open}
-                      aria-label={`White balance for ${head.name}${wbKnown && !isNeutral(wb) ? " (set)" : ""}`}
-                      icon={
-                        <span
-                          className="wb-swatch"
-                          data-unknown={wbKnown ? undefined : wbError ? "failed" : "true"}
-                          style={wbKnown ? { backgroundColor: swatchOf(wb) } : undefined}
-                          aria-hidden="true"
-                        />
-                      }
-                      onClick={() => setWbOpen(open ? null : d.id)}
-                    >
-                      <span className="wb-key-text">White balance</span>
-                      <SlidersHorizontal size={14} className="wb-key-glyph" aria-hidden="true" />
-                      <CaretDown
-                        size={12}
-                        weight="bold"
-                        className={s.chevron}
-                        data-open={open ? "true" : "false"}
-                        aria-hidden="true"
+            const wbShown = wbDrafts[d.id] ?? whiteBalances?.devices[d.id] ?? NEUTRAL;
+
+            /** One row and its Details. `zone` is null for the row of a board or of no zones. */
+            const rowOf = (row: DeviceRow, zone: ZoneInfo | null) => {
+              const chain = zone ? chainOf(zone.index) : undefined;
+              const view = zone && !chain ? lightOf(zone.index) : undefined;
+              const own = row.depth === 0;
+              // A header under a board has no Details yet: its rows are the next part of #715.
+              const detailed = own || !chain;
+              const open = openKey === row.key;
+              const ring = view?.light.arrangement === "ring";
+              const Glyph = !own && chain ? Plugs : ring ? Fan : KIND_ICON[d.kind];
+              const tone = !own && chain ? "--a2" : KIND_TONE[d.kind];
+              const cells = (
+                <RowCells
+                  row={row}
+                  tone={tone}
+                  Glyph={Glyph}
+                  lamps={
+                    zone && (
+                      <LampWindow
+                        zone={zone}
+                        leds={zone.led_count}
+                        ring={ring}
+                        lit={d.connected}
+                        empty={chain?.state === "empty"}
+                        pulse={row.status === "blinking"}
                       />
-                    </Button>
-                  );
-                  const deviceLead = (
-                    <>
-                      <span className="device-kind" aria-hidden="true">
-                        <Glyph size={18} />
-                      </span>
-                      <span className="rd-dev-who">
-                        <span className="one-line rd-dev-name">{head.title}</span>
-                        <span className="row-sub fig one-line rd-dev-sub" title={head.sub}>
-                          {head.sub}
-                        </span>
-                      </span>
-                      {one ? <ZoneStrip zone={one} unlit={chainOne?.state === "empty"} /> : <span aria-hidden="true" />}
-                      {head.count !== null ? (
-                        <span className="zone-strip-count">
-                          <RowCount row={head} />
-                        </span>
-                      ) : (
-                        <span aria-hidden="true" />
-                      )}
-                      {balance}
-                    </>
-                  );
-                  const zoneLead = (z: ZoneInfo, row: DeviceRow) => (
-                    <>
-                      <span className="device-kind" aria-hidden="true">
-                        <Plugs size={18} />
-                      </span>
-                      <span className="rd-dev-who">
-                        <span className="one-line rd-dev-name">{row.title}</span>
-                        <span className="mute one-line rd-dev-sub">{row.sub}</span>
-                      </span>
-                      <ZoneStrip zone={z} unlit={chainOf(z.index)?.state === "empty"} />
-                      {row.count !== null ? (
-                        <span className="zone-strip-count">
-                          <RowCount row={row} />
-                        </span>
-                      ) : (
-                        <span aria-hidden="true" />
-                      )}
-                      <span aria-hidden="true" />
-                    </>
-                  );
-                  return (
-                    <>
-                      {one && chainOne ? (
-                        <ChainRow
-                          chain={chainOne}
-                          lead={deviceLead}
-                          status={<RowState row={head} />}
-                          partStatus={partStatus}
-                          onFailed={onFailed}
+                    )
+                  }
+                />
+              );
+              const more = detailed ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className={s.more}
+                  aria-expanded={open}
+                  aria-label={`Details for ${row.name}`}
+                  data-details={row.key}
+                  onClick={(e) => toggle(row.key, e.currentTarget)}
+                >
+                  <span>Details</span>
+                  <CaretDown size={14} weight="bold" className={s.chevron} aria-hidden="true" />
+                </Button>
+              ) : (
+                <span className={s.more} />
+              );
+              const rowProps = {
+                className: `rd-dev-row ${s.row}`,
+                "data-row": row.key,
+                "data-depth": row.depth,
+                "data-open": open,
+                "data-lamps": zone ? "yes" : "none",
+                "data-act": d.zones.length === 0 ? "look" : undefined,
+                // The row body opens Details too, for a pointer; the key is the keyboard's way.
+                onClick: detailed
+                  ? (e: MouseEvent<HTMLElement>) => {
+                      const hit = (e.target as Element).closest("button, input, a, [role=slider], [role=switch]");
+                      if (!hit) toggle(row.key, e.currentTarget);
+                    }
+                  : undefined,
+              };
+              const panel = detailed && open && (
+                <div className={s.open} style={{ "--tone": `var(${tone})` } as CSSProperties} role="region" aria-label={`Details for ${row.name}`}>
+                  <div className={s.openInner}>
+                    {!d.connected && (
+                      <p className={s.facts}>
+                        Not answering. Check it is plugged in; the app looks again every {SLOW_POLL_MS / 1000} seconds.
+                      </p>
+                    )}
+                    {noBlinkReason(d.id) && <p className={s.facts}>{noBlinkReason(d.id)}</p>}
+                    {d.zones.length === 0 && (
+                      <p className={s.facts}>OpenRGB lists this device but no zones for it yet. Look again once it is lit.</p>
+                    )}
+                    <div className={s.grid}>
+                      {view && zone && (
+                        <LightDetails
+                          view={view}
+                          zone={zone}
+                          title={row.title}
+                          error={failed[view.light.id] ?? null}
+                          patch={patchLight}
+                          onClose={close}
+                          onBlinkFirst={(led) => blinkLed(view, led)}
+                          onFirstLed={(led, before) => {
+                            void patchLight(view.light.id, { first_led: led }).then((landed) => {
+                              if (!landed) return;
+                              // A press that moved nothing (Home at LED 1) is no step.
+                              if (led !== before) {
+                                onRecord({
+                                  kind: "led",
+                                  deviceId: d.id,
+                                  lightId: view.light.id,
+                                  name: view.label,
+                                  label: `LED 1 on ${view.label}`,
+                                  before,
+                                  after: led,
+                                });
+                              }
+                              blinkLed(view, led);
+                            });
+                          }}
                         />
-                      ) : (
-                        <div className="rd-dev-row">
-                          {deviceLead}
-                          <RowState row={head} />
-                          <span aria-hidden="true" />
-                        </div>
                       )}
-
-                      {one && !chainOne && lightOf(one.index) && (
-                        <LightControls view={lightOf(one.index)!} zone={one} onRecord={onRecord} onFailed={onFailed} />
+                      {own && (
+                        <WhiteBalanceBlock
+                          device={d}
+                          name={head.name}
+                          shown={wbShown}
+                          saved={whiteBalances?.devices[d.id] ?? NEUTRAL}
+                          known={whiteBalances !== null}
+                          allLights={allLights}
+                          onDraft={wbDraft}
+                          onLive={wbLive}
+                          onPut={wbPut}
+                          onRecord={onRecord}
+                          onReset={wbReset}
+                          onRetry={retryWb}
+                          blinks={blinks}
+                          onWhite={whiteTookOver}
+                          error={wbFailed[d.id] ?? (whiteBalances === null ? wbError : null)}
+                        />
                       )}
+                    </div>
+                    <p className={s.facts}>{factsOf(d, zone)}</p>
+                  </div>
+                </div>
+              );
 
-                      {d.zones.length === 0 && (
-                        <div className="zone-empty rd-zone-empty">
-                          <EmptyState
-                            icon={<Memory size={20} />}
-                            title={`${head.title} reports no zones`}
-                            action={
-                              <Button size="sm" icon={<ArrowClockwise size={16} />} busy={retrying} onClick={() => void retryDevices()}>
-                                Look again
-                              </Button>
-                            }
-                          >
-                            OpenRGB lists this device but no zones for it yet. Look again once it is lit.
-                          </EmptyState>
-                        </div>
-                      )}
-
-                      {d.zones.length > 1 &&
-                        d.zones.map((z) => {
-                          const row = rows.find((r) => r.depth === 1 && r.zoneIndex === z.index)!;
-                          const chain = chainOf(z.index);
-                          return (
-                            <Fragment key={z.index}>
-                              {chain ? (
-                                <ChainRow
-                                  chain={chain}
-                                  lead={zoneLead(z, row)}
-                                  status={<RowState row={row} />}
-                                  partStatus={partStatus}
-                                  onFailed={onFailed}
-                                />
-                              ) : (
-                                <div className="rd-zone">
-                                  {zoneLead(z, row)}
-                                  <RowState row={row} />
-                                  <span aria-hidden="true" />
-                                </div>
-                              )}
-                              {!chain && lightOf(z.index) && (
-                                <LightControls view={lightOf(z.index)!} zone={z} onRecord={onRecord} onFailed={onFailed} />
-                              )}
-                            </Fragment>
-                          );
-                        })}
-                    </>
-                  );
-                })()}
-
-                {wbOpen === d.id && (
-                  <WhiteBalanceSection
-                    device={d}
-                    name={head.name}
-                    shown={wbDrafts[d.id] ?? whiteBalances?.devices[d.id] ?? NEUTRAL}
-                    saved={whiteBalances?.devices[d.id] ?? NEUTRAL}
-                    known={whiteBalances !== null}
-                    allLights={allLights}
-                    onDraft={wbDraft}
-                    onLive={wbLive}
-                    onPut={wbPut}
-                    onRecord={onRecord}
-                    onReset={wbReset}
-                    onClose={() => setWbOpen(null)}
-                    onRetry={retryWb}
-                    error={wbError}
+              if (chain) {
+                return (
+                  <ChainRow
+                    chain={chain}
+                    row={rowProps}
+                    lead={cells}
+                    status={<RowState row={row} />}
+                    more={more}
+                    below={panel}
+                    partStatus={partStatus}
+                    onFailed={onFailed}
                   />
+                );
+              }
+              const lit = d.connected && zone !== null && zone.led_count > 0;
+              return (
+                <>
+                  <div {...rowProps}>
+                    {cells}
+                    <span className={s.status}>
+                      <RowState row={row} />
+                    </span>
+                    <span className={s.act}>
+                      {d.zones.length === 0 ? (
+                        <Button
+                          size="sm"
+                          icon={<ArrowClockwise size={14} />}
+                          busy={retrying}
+                          onClick={() => void retryDevices()}
+                        >
+                          Look again
+                        </Button>
+                      ) : view && zone ? (
+                        <Button
+                          size="sm"
+                          icon={<Lightbulb size={14} />}
+                          aria-label={`Blink ${row.name}`}
+                          disabled={!lit || view.led_count === 0 || noBlinkReason(d.id) !== null}
+                          onClick={() => blink(view)}
+                        >
+                          Blink
+                        </Button>
+                      ) : null}
+                    </span>
+                    {more}
+                  </div>
+                  {blinkFailed && blinkFailed.key === (view?.light.id ?? row.key) && (
+                    <ErrorState compact error={blinkFailed.error} context="The light did not blink:" />
+                  )}
+                  {panel}
+                </>
+              );
+            };
+
+            return (
+              <section key={d.id} className="rd-dev" aria-label={head.name} data-testid="device-card">
+                {only ? (
+                  rowOf(head, only)
+                ) : (
+                  <>
+                    {rowOf(head, null)}
+                    {d.zones.map((z) => (
+                      <Fragment key={z.index}>
+                        {rowOf(rows.find((r) => r.depth === 1 && r.zoneIndex === z.index)!, z)}
+                      </Fragment>
+                    ))}
+                  </>
                 )}
               </section>
             );

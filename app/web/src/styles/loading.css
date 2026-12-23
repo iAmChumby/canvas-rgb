@@ -222,16 +222,6 @@
   min-height: 32px;
 }
 
-/* A white-balance swatch whose gains have not been read: the skeleton tone, not a neutral white. */
-.rd-devices .wb-swatch[data-unknown="true"] {
-  background-color: var(--skeleton);
-}
-
-.rd-devices .rd-wb-row > .inline-skel {
-  flex: 1 1 80px;
-  min-width: 64px;
-}
-
 /* A preview that will not come: the sunk tone and a dashed edge, still. */
 .preview-canvas[data-wait="failed"] {
   background: var(--sunk);
@@ -254,16 +244,6 @@
   color: var(--mute);
   background: color-mix(in srgb, var(--panel) 88%, transparent);
   pointer-events: none;
-}
-
-/* A white-balance read that failed: an empty dashed swatch, and the error with a way to ask again. */
-.rd-devices .wb-swatch[data-unknown="failed"] {
-  background-color: transparent;
-  border-style: dashed;
-}
-
-.rd-devices .rd-wb-failed {
-  grid-column: 1 / -1;
 }
 
 /* ---------- the peripheral keys, while the list is read ---------- */

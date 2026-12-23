@@ -236,12 +236,23 @@ describe("every toast is the one toast (#366)", () => {
     expect(offenders, "A message that comes and goes is a toast (notify); a Banner waits for the person").toEqual([]);
   });
 
+  /**
+   * Timers that look like a dismissal and are not: what they clear is no message. Each is named
+   * by its file and the whole call, with why.
+   */
+  const NOT_A_MESSAGE = [
+    // The Devices row's "Blinking" mirrors the daemon's identify watchdog (BLINK_MS): the status
+    // goes when the lights do, however long the person reads it.
+    { file: "views/DevicesView.tsx", call: "() => setBlinking(null), BLINK_MS" },
+  ];
+
   it("no component gives a message its own dismissal clock", () => {
     const offenders: string[] = [];
     for (const file of sources(ROOT)) {
       const rel = nameOf(file);
       if (rel === WRAPPER) continue;
       for (const clock of noticeClocks(readFileSync(file, "utf8"))) {
+        if (NOT_A_MESSAGE.some((n) => n.file === rel && n.call === clock.trim())) continue;
         offenders.push(`${rel}: ${clock.trim().replace(/\s+/g, " ")}`);
       }
     }

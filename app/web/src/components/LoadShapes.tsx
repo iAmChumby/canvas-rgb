@@ -2,6 +2,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import { Skeleton } from "@/components/Skeleton";
+import devices from "@/views/devices/devices.module.css";
 
 /**
  * The shapes the loading frame holds, one per kind of content. Each is drawn from the same
@@ -379,48 +380,35 @@ const ZONE_RHYTHM = [1, 1, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1] as const;
  * with no LEDs yet, in the neutral skeleton tone (the device's accent would read as a selected
  * control).
  */
-function SkelLedStrip() {
-  return (
-    <svg
-      className="zone-strip-svg skel-led-strip"
-      viewBox="0 0 200 22"
-      preserveAspectRatio="xMidYMid meet"
-      style={{ height: 22 }}
-      aria-hidden="true"
-    >
-      <line x1="40" y1="11" x2="160" y2="11" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 4" />
-    </svg>
-  );
-}
-
 export function DeviceListShape({ cards = 3 }: { cards?: number }) {
   // The shape of the list that is coming: a row per device, and a row for each zone of a device
   // that has more than one.
+  const row = (depth: 0 | 1, key: number) => (
+    <div className={devices.row} data-depth={depth} data-lamps="yes" key={key}>
+      <span className={devices.mark}>
+        <Skeleton className="skeleton-icon" />
+      </span>
+      <span className={devices.who}>
+        <Skeleton height={14} width="60%" />
+        <Skeleton height={12} width="45%" />
+      </span>
+      <span className={devices.lampCell}>
+        <Skeleton height={30} />
+      </span>
+      <span className={devices.count}>
+        <Skeleton height={14} width={64} />
+      </span>
+    </div>
+  );
   return (
-    <div className="rd-dev-list">
+    <div className={`rd-dev-list panel ${devices.list}`}>
       {Array.from({ length: cards }, (_, i) => {
         const zones = ZONE_RHYTHM[i % ZONE_RHYTHM.length] ?? 1;
         return (
-        <section className="rd-dev device-skeleton" key={i} data-testid="device-card">
-          <div className="rd-dev-row">
-            <Skeleton className="skeleton-icon" />
-            <Skeleton height={14} width="200px" />
-            <Skeleton height={12} width="180px" />
-            <span className="zone-strip-count">
-              <Skeleton height={14} width={64} />
-            </span>
-          </div>
-          {zones > 1 &&
-            Array.from({ length: zones }, (_, z) => (
-              <div className="rd-zone" key={z}>
-                <Skeleton height={14} width="100px" />
-                <SkelLedStrip />
-                <span className="zone-strip-count">
-                  <Skeleton height={14} width={64} />
-                </span>
-              </div>
-            ))}
-        </section>
+          <section className="rd-dev device-skeleton" key={i} data-testid="device-card">
+            {row(0, -1)}
+            {zones > 1 && Array.from({ length: zones }, (_, z) => row(1, z))}
+          </section>
         );
       })}
     </div>

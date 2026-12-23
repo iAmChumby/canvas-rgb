@@ -263,6 +263,9 @@ pub async fn identify(
             request.led, request.zone, zone.led_count
         )));
     }
+    if let Some(why) = crate::identify::refusal(&device, app.identify.holds_lights()) {
+        return Err(ApiFailure::conflict(why));
+    }
     let start = app.identify.start(
         device_id,
         request.zone,

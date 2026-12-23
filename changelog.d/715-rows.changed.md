@@ -1,0 +1,1 @@
+- Devices is one line per light: a Details key on each row holds the name, the layout, the direction, where the light starts and white balance, and each lit row has a Blink key. (#715)

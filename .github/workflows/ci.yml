@@ -319,12 +319,11 @@ jobs:
         run: node tools/font-check.mjs
 
       # Nothing runs past its box or the window, and a view fits a desktop window (#263, #294). A
-      # pane that is honestly taller than a short window is declared in the script. The Devices
-      # rows are left out until its one row model fits its list (#715): take `--skip devices` away then.
+      # pane that is honestly taller than a short window is declared in the script.
       - name: Check for overflow (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         if: success() || failure()
         timeout-minutes: 10
-        run: node tools/overflow-check.mjs --skip devices --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: node tools/overflow-check.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       # The rail never scrolls sideways (#467, #478): its tooltips and labels are measured against
       # the rail box at every size.
