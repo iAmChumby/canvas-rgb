@@ -59,6 +59,8 @@ struct WriteGateInner {
 struct WriteGateState {
     held: bool,
     released: bool,
+    /// One parked write may go on; the gate stays held for the next ([`WriteGate::step`]).
+    step: bool,
     /// The next write that passes the gate fails with an injected I/O error instead of writing.
     fail_next: bool,
     /// Writes that passed the gate since this counter was reset ([`WriteGate::fail_write_at`]).
@@ -203,6 +205,14 @@ impl WriteGate {
         self.inner.changed.notify_all();
     }
 
+    /// Lets one parked write finish and parks the one after it, so a test can settle writes one
+    /// at a time.
+    pub fn step(&self) {
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.step = true;
+        self.inner.changed.notify_all();
+    }
+
     /// How many writes are parked in the gate right now.
     pub fn parked(&self) -> usize {
         self.inner.entered.load(std::sync::atomic::Ordering::SeqCst)
@@ -225,12 +235,14 @@ impl WriteGate {
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.held && !state.released {
             self.inner.entered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            while state.held && !state.released {
+            while state.held && !state.released && !state.step {
                 state = self.inner.changed.wait(state).unwrap_or_else(|e| e.into_inner());
             }
             self.inner.entered.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            state.held = false;
-            state.released = false;
+            if !std::mem::take(&mut state.step) {
+                state.held = false;
+                state.released = false;
+            }
         }
         state.writes += 1;
         if state.fail_write_at == Some(state.writes) {

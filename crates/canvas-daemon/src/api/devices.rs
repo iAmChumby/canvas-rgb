@@ -193,13 +193,17 @@ async fn resize_the_zone(
         }
         Err(e) => {
             // The header goes back to the length that is saved (#473).
+            let mut said = crate::api::unwritten("save the zone size");
             if let Some(leds) = before {
                 let mut adapter = app.adapter.lock().await;
                 if let Err(back) = adapter.set_zone_size(&DeviceId(id.clone()), zone, leds).await {
                     tracing::warn!(device = %id, zone, leds, error = %back, "the zone could not be resized back");
+                    said = format!(
+                        "{said} The header still has {led_count} LEDs: it could not be put back to {leds}."
+                    );
                 }
             }
-            Err(ApiFailure::internal(crate::api::unwritten("save the zone size")).logged(e))
+            Err(ApiFailure::internal(said).logged(e))
         }
     };
     app.zone_holds.write().await.remove(&key);

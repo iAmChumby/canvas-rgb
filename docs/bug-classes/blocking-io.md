@@ -231,9 +231,12 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
      `store_save_rolled` is for a route that needs the old value to undo itself; a `GET` that lands
      during its write sees the new state, and a failed write takes it back. A value that must be
      on the lights at once (an output PATCH, so a drag is seen while the disk is slow) goes to the
-     engine first, and the saved value goes back on when the write fails. A zone resize goes back
+     engine first; each time a PATCH settles, the stored value goes on for every field no newer
+     PATCH is waiting on. A state the daemon observed rather than was asked for (a dismissed note
+     whose fault cleared, the first run having had its attempt) stays in memory when its write
+     fails, so the thing it stops does not repeat. A zone resize goes back
      to the saved length. An import left half done is read back from the files before it answers.
-     The fan service follows the same rule (`FanService::commit`). Until #473, `store_save` changed
+     The fan service follows the same rule (`FanController::commit`). Until #473, `store_save` changed
      the live store first and never took it back, so settings, output, the audio source, effect
      defaults, favourites and the first-run flags showed a change the file did not hold.
   Each route's own rollback text and its 5xx or 503 are unchanged. `GET /api/v1/settings` and the

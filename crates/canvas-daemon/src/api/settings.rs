@@ -488,7 +488,10 @@ pub async fn config_import(
         // Some files hold the imported values now: memory and the lights take them, so a later
         // save does not write the old values back over them (#473).
         if half.load(std::sync::atomic::Ordering::SeqCst) {
-            take_the_files(&app, &home, &known).await?;
+            // The person hears that the import is half done, whether or not the files read back.
+            if let Err(e) = take_the_files(&app, &home, &known).await {
+                tracing::warn!(error = %e.message, "a half-done import's files could not be read back");
+            }
             crate::api::fans::reload_fans_copy(&app).await;
             crate::api::fans::spawn_boot_color_sync(&app);
         }

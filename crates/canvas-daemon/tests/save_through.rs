@@ -383,3 +383,43 @@ async fn a_failed_save_leaves_memory_disk_and_the_lights_as_they_were() {
     }
     assert!(wrong.is_empty(), "after a failed save (#473):\n{}", wrong.join("\n"));
 }
+
+/// A zone save that failed and could not put the old length back says so.
+#[tokio::test]
+async fn a_zone_that_could_not_be_resized_back_is_said() {
+    let home = std::env::temp_dir().join(format!("canvas-rgb-resize-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("the temp home");
+    let mut device = common::device("a", DeviceKind::Motherboard, 8);
+    device.zones[0].resizable = true;
+    device.zones[0].max_leds = 16;
+    let adapter = FakeAdapter::default();
+    *adapter.devices.lock().unwrap() = vec![device.clone()];
+    adapter.fail_zone_sizes.lock().unwrap().push((device.id.clone(), 0, 8));
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        Store::at(&home),
+        Arc::new(FakeEngine::default()),
+        Box::new(adapter),
+        TOKEN.into(),
+        "0.0.0-test".into(),
+        tx,
+    ));
+    *app.devices.write().await = vec![device];
+    let router = api::router(app);
+    write_gate_in(&home).fail_next();
+    let request = Request::builder()
+        .method("PATCH")
+        .uri("/api/v1/devices/fake:a/zones/0")
+        .header("Host", "127.0.0.1:9430")
+        .header("Authorization", format!("Bearer {TOKEN}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(r#"{"led_count":12}"#))
+        .expect("the request builds");
+    let response = router.oneshot(request).await.expect("the router answers");
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.expect("the body reads");
+    let _ = std::fs::remove_dir_all(&home);
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let message = answer["message"].as_str().unwrap_or_default();
+    assert!(message.contains("still has 12 LEDs"), "{message}");
+}
