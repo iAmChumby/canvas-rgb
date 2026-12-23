@@ -135,7 +135,7 @@
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     background-color var(--release, 240ms) var(--ease),
     border-color var(--release, 240ms) var(--ease),

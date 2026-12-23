@@ -1152,7 +1152,7 @@
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--dur) var(--ease);
 }
 
@@ -1167,6 +1167,10 @@
 
 .pickRow[aria-pressed="true"] {
   background: var(--live-soft);
+}
+
+.pickRow:active:not(:disabled) {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .pickRow[data-blocked="true"] {
@@ -1567,12 +1571,16 @@
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--dur) var(--ease);
 }
 
 .addPick:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.addPick:active:not(:disabled) {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .addPick:focus-visible {

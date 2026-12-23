@@ -471,12 +471,16 @@
   color: var(--dim);
   font: inherit;
   font-size: var(--t14);
-  cursor: pointer;
+  cursor: default;
   transition: color var(--dur-fast) var(--ease);
 }
 
 .foldHead:hover {
   color: var(--ink);
+}
+
+.foldHead:active {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .foldCaret {
@@ -602,7 +606,11 @@
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
+}
+
+.fixedName:active {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .fixedCheck {
@@ -812,7 +820,7 @@
   color: var(--dim);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     border-color var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease),
@@ -828,6 +836,11 @@
   border-color: var(--live);
   background: var(--live-soft);
   color: var(--ink);
+}
+
+.tile:active {
+  background-image: linear-gradient(var(--press), var(--press));
+  border-color: var(--ink);
 }
 
 .tileText {
@@ -885,7 +898,7 @@
   font: inherit;
   font-size: var(--t15);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     background var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
@@ -900,6 +913,10 @@
   border-left-color: var(--live);
   background: var(--live-soft);
   color: var(--ink);
+}
+
+.chainRow:active {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .chainName {
