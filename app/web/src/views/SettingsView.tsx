@@ -1,4 +1,5 @@
 "use client";
+import { scrollFocus } from "@/lib/scrollFocus";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
@@ -234,7 +235,7 @@ export function SettingsView() {
       </p>
 
       {/* The pane the panels scroll in when the window is too short for them (R1). */}
-      <div className="rd-settings-scroll">
+      <div className="rd-settings-scroll" ref={scrollFocus} role="region" aria-label="Settings panels">
       <div className="rd-settings-grid">
           <Panel title="Rendering">
             <Field
