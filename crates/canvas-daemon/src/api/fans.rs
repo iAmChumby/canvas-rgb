@@ -540,7 +540,10 @@ async fn send_under_fans_lock(
 ) -> Result<canvas_proto::pipe::PipeResponse, ApiFailure> {
     match tokio::time::timeout(app.fans_pipe_limit, crate::pipe_client::send(app, request)).await {
         Ok(Ok(response)) => Ok(response),
-        Ok(Err(e)) => Err(ApiFailure::service_unavailable(format!("the fan service is not reachable: {e}"))),
+        Ok(Err(e)) => Err(ApiFailure::service_unavailable(
+            "The fan service is not reachable. Check that it is running, then try again.",
+        )
+        .logged(e)),
         Err(_) => {
             tracing::warn!(limit = ?app.fans_pipe_limit, "the fan service did not answer in time; the fans lock is released");
             Err(ApiFailure::service_unavailable("the fan service did not answer in time"))

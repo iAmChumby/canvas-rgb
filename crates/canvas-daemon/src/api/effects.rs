@@ -1193,11 +1193,11 @@ pub async fn delete_effect(
         },
         |before, store, e, _| {
             store.effects = before;
-            ApiFailure::internal(format!(
-                "The effect file is gone, but its saved values and presets could not be removed. \
-                 {} Then import the effect and delete it again.",
-                crate::api::WRITE_NEXT_STEP
-            ))
+            ApiFailure::internal(
+                "The effect was deleted, but canvas-rgb could not remove its saved values and \
+                 presets from its settings. You do not need to do anything: they are used again only \
+                 if you add an effect with the same file name.",
+            )
             .logged(e)
         },
     )

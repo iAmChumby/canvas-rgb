@@ -13,6 +13,8 @@ operating-system sentence or an error code.
   - `ApiFailure::logged` (`crates/canvas-daemon/src/api/mod.rs`) sends the raw error to the log, and
     `unwritten` there writes the sentence and next step of a failed save.
   - `no_new_answer_pastes_a_raw_error` (`crates/canvas-daemon/tests/save_errors.rs`) fails when a line
-    in `crates/canvas-daemon/src/api/` puts `{e}`, `{error}`, `{err}` or `{message}` into a string and
-    is not on its list of answers that are not a failed write. It reads one line at a time: an error
-    turned into text another way (`e.to_string()`), or built outside `api/`, passes it.
+    in `crates/canvas-daemon/src/api/` puts `{e}`, `{error}`, `{err}`, `{message}` (or `{e:?}`, or
+    `("{}", e)`) into a string, or gives `e.to_string()` to a 500 or 503, and is not on its list of
+    answers that are not a failed write. Its limits: it reads one line at a time, knows only the
+    names `e`, `error`, `err` and `message`, skips everything after a file's first `#[cfg(test)]`,
+    lets an allowed phrase excuse its whole line, and sees nothing built outside `api/`.
