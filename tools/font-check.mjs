@@ -99,6 +99,10 @@ const EXTRA = [
   // A browser with nothing stored: the welcome.
   { name: "onboarding", url: "/", fresh: true, see: "text=Continue to setup" },
   { name: "conflict", url: "/?state=conflict", see: "text=SignalRGB is running" },
+  // The app's own screens for a crash and an unknown address (#886).
+  { name: "page-crash", url: "/displays/?state=page-crash", see: "text=This page stopped working." },
+  { name: "app-crash", url: "/?state=app-crash", see: "text=The editor stopped working.", bare: true },
+  { name: "not-found", url: "/no-such-page/", see: "text=There is no page at this address." },
   { name: "patterns-full", url: "/patterns/?state=patterns", see: "text=Intake" },
 ];
 
@@ -115,8 +119,11 @@ const server = http.createServer((req, res) => {
   let file = path.join(out, decodeURIComponent((req.url ?? "/").split("?")[0]));
   if (fs.existsSync(path.join(file, "index.html"))) file = path.join(file, "index.html");
   if (!file.startsWith(out) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    res.writeHead(404);
-    res.end("not found");
+    // An unknown address gets the export's 404 page, so its row measures the real screen.
+    const missing = path.join(out, "404.html");
+    const page = fs.existsSync(missing);
+    res.writeHead(404, { "content-type": page ? MIME[".html"] : "text/plain" });
+    res.end(page ? fs.readFileSync(missing) : "not found");
     return;
   }
   res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" });
@@ -200,7 +207,8 @@ async function main() {
           await page.goto(base + row.url, { waitUntil: "load" });
           await page.evaluate(() => document.fonts.ready);
           // The exported HTML draws the shell by itself; only React's script makes it the editor.
-          await page.waitForFunction(
+          // global-error replaces the frame, so there is no `.app` to ask.
+          if (!row.bare) await page.waitForFunction(
             () => Object.keys(document.querySelector(".app") ?? {}).some((k) => k.startsWith("__reactFiber")),
             undefined,
             { timeout: T },

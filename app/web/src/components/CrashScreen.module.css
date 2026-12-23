@@ -1,0 +1,19 @@
+/* The crash and unknown-address screens (#886): one error card in a readable column. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  width: 100%;
+  max-width: 640px;
+  margin: var(--s5) auto;
+}
+
+/* The whole window, when there is no frame left to stand in. */
+.window {
+  min-height: 100vh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: auto;
+  padding: var(--s4);
+}
