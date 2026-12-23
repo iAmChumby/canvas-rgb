@@ -11,10 +11,38 @@
 }
 
 /* devices-B/F6 + devices-C/F12: the white-balance key needs the wider of the two columns beside
-   it, and the connection state fits the narrower one ("disconnected" and its dot are ~100 px).
-   The same seven columns, with the last two widths swapped back to front: nothing else moves. */
+   it. The status column takes "Not answering" on one line (#715). */
 .list {
-  --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 104px 96px;
+  --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 128px 96px;
+}
+
+/* A page with the room takes the longest status ("Nothing plugged in") on one line; a narrower
+   one wraps it, so the names keep their column. From 1500 px the list is two columns (app.css),
+   each too narrow for more than the status column had. */
+@container page (min-width: 1100px) {
+  .list {
+    --row-cols: 28px minmax(140px, 210px) minmax(100px, 1fr) 110px 140px 176px 96px;
+  }
+}
+
+@container page (min-width: 1500px) {
+  .list {
+    --row-cols: 28px 178px minmax(60px, 1fr) 104px 120px 128px 96px;
+  }
+
+  /* Room for a name over a two-line second line, so a device that stops answering changes its
+     words without changing its row's height. */
+  .devices .list :global(.rd-dev-row) {
+    min-height: 64px;
+  }
+}
+
+/* A name or second line too long for its column wraps; a cut one hides what tells rows apart. */
+.devices :global(.rd-dev-who) :global(.one-line) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 /* devices-C/F12: the tint mark is a round dot, on the key and in the panel, so it cannot read as
@@ -34,25 +62,24 @@
   transform: rotate(180deg);
 }
 
-/* devices-A/F3: a device that dropped off (or just answered again) gets one full-width line
-   under its row, lined up with the device name. The status cell keeps the one word: a sentence
-   in that column wrapped into a tower that made the row three times as tall as its neighbours. */
-.notice {
-  grid-column: 2 / -1;
-  min-width: 0;
-  font-size: var(--t14);
-  line-height: 1.25;
-  color: var(--mute);
-  overflow-wrap: anywhere;
+/* On a narrow page a row is a wrapping line: the name block keeps its own width, and the controls
+   move down before a header's second line is squeezed into slivers. */
+@container page (max-width: 760px) {
+  .devices .list :global(.rd-dev) :global(.rd-dev-who) {
+    flex-basis: auto;
+  }
+}
+
+/* A status longer than its column takes a second line, never the next column. */
+.devices .list :global(.rd-dev) :global(.state) {
   white-space: normal;
 }
 
-/* A narrow page turns the row into a wrapping flex line: the notice takes a line of its own,
-   after every control, and keeps the name's left edge (the kind mark and the gap before it). */
-@container page (max-width: 760px) {
-  .notice {
-    flex: 0 0 100%;
-    order: 9;
-    padding-left: calc(24px + var(--s1));
+/* The LED 1 readout and its keys lie at the right of their cell, the drag handle at the left
+   (#715). The cell reaches into the room "Runs the other way" leaves free, so the keys never cover
+   the handle. Narrower pages and the two-column list give the control a line of its own. */
+@container page (min-width: 761px) and (max-width: 1499px) {
+  .devices :global(.rd-led-order) {
+    width: calc(100% + 36px);
   }
 }

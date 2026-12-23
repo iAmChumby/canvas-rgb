@@ -122,14 +122,14 @@ describe("DevicesView white balance (#50)", () => {
     await page();
 
     // Neutral at first: no Reset anywhere.
-    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset white balance" })).toBeNull();
 
     // Pull Red down, then Reset appears and puts the device back to neutral.
     fireEvent.keyDown(screen.getByRole("slider", { name: `Red gain for ${STRIP.name}` }), { key: "ArrowDown" });
-    await screen.findByRole("button", { name: "Reset" });
-    expect(screen.getAllByRole("button", { name: "Reset" }).length).toBeGreaterThanOrEqual(1);
-    fireEvent.click(screen.getAllByRole("button", { name: "Reset" })[0]!);
+    await screen.findByRole("button", { name: "Reset white balance" });
+    expect(screen.getAllByRole("button", { name: "Reset white balance" }).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getAllByRole("button", { name: "Reset white balance" })[0]!);
     await waitFor(() => expect(del).toHaveBeenCalledWith(STRIP.id));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset white balance" })).toBeNull());
   });
 });

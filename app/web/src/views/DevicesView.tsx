@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import {
   ArrowClockwise,
   ArrowUUpLeft,
@@ -34,6 +34,7 @@ import { Slider } from "@/components/Slider";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { DeviceListShape } from "@/components/LoadShapes";
 import { api } from "@/lib/endpoints";
+import { ROW_STATUS, deviceRows, holdOrder, inOrder, type DeviceRow } from "@/lib/deviceRows";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure, toastText } from "@/lib/errors";
 import { ledWord } from "@/lib/format";
@@ -65,69 +66,38 @@ const KIND_ICON: Record<DeviceKind, Icon> = {
   other: Plugs,
 };
 
-const KIND_LABEL: Record<DeviceKind, string> = {
-  motherboard: "Motherboard",
-  dram: "DRAM",
-  keyboard: "Keyboard",
-  mouse: "Mouse",
-  microphone: "Microphone",
-  headset: "Headset",
-  led_strip: "LED strip",
-  gpu: "GPU",
-  other: "Other",
-};
-
 const ACCENTS = ["--a1", "--a2", "--a3", "--a4", "--a5"] as const;
 
-/**
- * The order the list is in: the devices that are not there first, then by kind - the board
- * first, then the memory, the card, the fans, the strips and the peripherals. Inside a group
- * the daemon's own order stands.
- */
-const KIND_RANK: Record<DeviceKind, number> = {
-  motherboard: 0,
-  dram: 1,
-  gpu: 2,
-  other: 3,
-  led_strip: 4,
-  keyboard: 5,
-  mouse: 5,
-  microphone: 5,
-  headset: 5,
-};
-
-function zoneShape(z: ZoneInfo): string {
-  if (z.kind.type === "matrix") return `matrix ${z.kind.width} × ${z.kind.height}`;
-  if (z.kind.type === "linear") return "linear";
-  return "single";
-}
-
-/** The count cell, in the same place on every row: a zone with no LEDs says the size is unknown, never "0 LEDs". */
-function ZoneCount({ zone }: { zone: ZoneInfo }) {
-  if (zone.led_count === 0) return <span className="mute">Size unknown</span>;
+/** The count cell, in the same place on every row. */
+function RowCount({ row }: { row: DeviceRow }) {
+  if (row.leds === null) return <span className="mute">{row.count}</span>;
   return (
     <>
-      <AnimatedNumber value={zone.led_count} /> {ledWord(zone.led_count)}
-      {zone.resizable && <span className="mute"> · {zone.min_leds}–{zone.max_leds}</span>}
+      <AnimatedNumber value={row.leds} /> {ledWord(row.leds)}
     </>
   );
 }
 
-/**
- * The one detail that tells two devices apart when the daemon gives them the same name: the
- * address in their location. Two ENE DRAM sticks both answer to "ENE DRAM"; their SMBus
- * addresses do not.
- */
-function deviceTag(d: DeviceInfo): string | null {
-  const hex = d.location.match(/0x[0-9a-fA-F]+/g)?.pop();
-  return hex ?? null;
+/** The one status a row shows. */
+function RowState({ row }: { row: DeviceRow }) {
+  if (!row.status) return <span aria-hidden="true" />;
+  const { words, tone } = ROW_STATUS[row.status];
+  return <StateDot tone={tone}>{words}</StateDot>;
 }
 
 /**
  * A zone drawn as its LEDs: a row of lamps for a short strip, a lit bar for a long one, and the
  * matrix grid with filled cells where the map has an LED. Coloured by the device's accent.
  */
-function ZoneStrip({ zone }: { zone: ZoneInfo }) {
+function ZoneStrip({ zone, unlit = false }: { zone: ZoneInfo; unlit?: boolean }) {
+  // Nothing is plugged in: the bar's empty track, with no light in it.
+  if (unlit) {
+    return (
+      <svg className={`zone-strip-svg ${s.strip}`} viewBox="0 0 200 22" preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${zone.name}: nothing plugged in`} data-unlit="true">
+        <rect x="0" y="4" width="200" height="14" rx="5" fill="currentColor" opacity="0.16" />
+      </svg>
+    );
+  }
   if (zone.kind.type === "matrix") {
     const { width: cols, height: rows, map } = zone.kind;
     const cells: ReactElement[] = [];
@@ -333,12 +303,11 @@ function WhiteBalanceSection({
         />
         <span className="rd-wb-title">White balance</span>
         <span className="mute rd-wb-hint">
-          Show white on the lights, then lower the channel this light has too much of until it
-          matches. Changing a track saves it at once.
+          If white looks tinted here, lower the color there is too much of. Saved as you move.
         </span>
         {known && !isNeutral(saved) && (
           <Button size="sm" variant="ghost" onClick={() => void onReset(device.id)}>
-            Reset
+            Reset white balance
           </Button>
         )}
         <Button
@@ -348,7 +317,7 @@ function WhiteBalanceSection({
           disabled={allLights.length === 0}
           onClick={toggleWhite}
         >
-          Show white on the lights
+          Show white on all lights
         </Button>
         <Button size="sm" onClick={onClose}>
           Close
@@ -402,9 +371,12 @@ function LightControls({
   view,
   zone,
   onRecord,
+  onFailed,
 }: {
   view: LightView;
   zone: ZoneInfo;
+  /** Whether the last edit to this light failed: its row says so. */
+  onFailed: (lightId: string, failed: boolean) => void;
   /** A landed change, for the page's undo (#715). */
   onRecord: (step: UndoStep) => void;
 }) {
@@ -422,11 +394,13 @@ function LightControls({
   const patch = async (body: LightPatch) => {
     setBusy(true);
     setError(null);
+    onFailed(light.id, false);
     try {
       await api.lights.patch(light.id, body);
       await refreshLights();
     } catch (e) {
       setError(caught(e));
+      onFailed(light.id, true);
       throw e;
     } finally {
       setBusy(false);
@@ -739,6 +713,17 @@ export function DevicesView() {
     }
   };
 
+  // Lights whose last edit failed.
+  const [notSaved, setNotSaved] = useState<ReadonlySet<string>>(new Set());
+  const onFailed = useCallback((lightId: string, failed: boolean) => {
+    setNotSaved((cur) => {
+      if (cur.has(lightId) === failed) return cur;
+      const next = new Set(cur);
+      if (failed) next.add(lightId);
+      else next.delete(lightId);
+      return next;
+    });
+  }, []);
   // One undo at a time: a held Ctrl+Z repeats faster than a write lands, and a second press must
   // not pop the next step while the first is still applying.
   const undoing = useRef(false);
@@ -763,7 +748,13 @@ export function DevicesView() {
           notify(`Undo skipped: ${step.label} was changed elsewhere.`, "warn");
           return;
         }
-        await api.lights.patch(step.lightId, { first_led: step.before });
+        try {
+          await api.lights.patch(step.lightId, { first_led: step.before });
+        } catch (e) {
+          onFailed(step.lightId, true);
+          throw e;
+        }
+        onFailed(step.lightId, false);
         await refreshLights();
         return;
       }
@@ -784,7 +775,7 @@ export function DevicesView() {
     } finally {
       undoing.current = false;
     }
-  }, [history, lights, whiteBalances, devices]);
+  }, [history, lights, whiteBalances, devices, onFailed]);
 
   // Ctrl+Z on the page takes back the last step. A field that edits text or a number keeps its own
   // undo: the page yields while the event starts inside one.
@@ -827,11 +818,15 @@ export function DevicesView() {
     });
   }, [devices]);
 
-  // The list in the order it is read: what is not there first, then by kind.
-  const sorted = [...(devices ?? [])].sort((a, b) => {
-    if (a.connected !== b.connected) return a.connected ? 1 : -1;
-    return KIND_RANK[a.kind] - KIND_RANK[b.kind];
-  });
+  // The order is held while the page is open (#715): a device that drops off or reconnects changes
+  // its words where it stands.
+  const [held, setHeld] = useState<readonly string[]>([]);
+  const order = holdOrder(held, devices ?? []);
+  if (order !== held) setHeld(order);
+  const groups = useMemo(
+    () => deviceRows({ devices: inOrder(order, devices ?? []), lights, chains, notSaved, cameBack }),
+    [order, devices, lights, chains, notSaved, cameBack],
+  );
 
   // How many devices are there, and how many of them are lit: the strip says it in one line.
   const connectedCount = devices?.filter((d) => d.connected).length ?? 0;
@@ -951,17 +946,14 @@ export function DevicesView() {
         }
       >
         <div className={`rd-dev-list panel ${s.list}`}>
-          {sorted.map((d) => {
+          {groups.map(({ device: d, rows }, index) => {
             const Glyph = KIND_ICON[d.kind];
-            const accent = ACCENTS[sorted.indexOf(d) % ACCENTS.length];
-            const tag = deviceTag(d);
-            const sameName = (devices ?? []).filter((x) => x.name === d.name).length > 1;
-            // The name the row shows, so two devices of one model get two different labels.
-            const shownName = `${d.name}${sameName && tag ? ` ${tag}` : ""}`;
-            // The kind and the vendor are what a person can match to the hardware in the case;
-            // the adapter's id and index are the app's own bookkeeping. The address stays in the
-            // tooltip, and in the name above when two devices answer to the same name.
-            const sub = `${KIND_LABEL[d.kind]} · ${d.vendor}`;
+            const accent = ACCENTS[index % ACCENTS.length];
+            const head = rows[0]!;
+            const partStatus = (lightId: string) => {
+              const row = rows.find((r) => r.type === "part" && r.lightId === lightId);
+              return row?.status ? <RowState row={row} /> : null;
+            };
             // The zones of a device that has one are the device's own row; a device with
             // several gets a row of its own and a row for each of its zones.
             const one = d.zones.length === 1 ? d.zones[0] : null;
@@ -976,7 +968,7 @@ export function DevicesView() {
                 key={d.id}
                 className="rd-dev"
                 style={{ "--tone": `var(${accent})` } as CSSProperties}
-                aria-label={d.name}
+                aria-label={head.name}
                 data-testid="device-card"
               >
                 {(() => {
@@ -994,7 +986,7 @@ export function DevicesView() {
                       className="wb-key"
                       variant={open ? "primary" : "default"}
                       aria-expanded={open}
-                      aria-label={`White balance for ${shownName}${wbKnown && !isNeutral(wb) ? " (set)" : ""}`}
+                      aria-label={`White balance for ${head.name}${wbKnown && !isNeutral(wb) ? " (set)" : ""}`}
                       icon={
                         <span
                           className="wb-swatch"
@@ -1016,35 +1008,21 @@ export function DevicesView() {
                       />
                     </Button>
                   );
-                  const connected = (
-                    <StateDot tone={d.connected ? "ok" : "down"}>
-                      {d.connected ? "connected" : "disconnected"}
-                    </StateDot>
-                  );
-                  // The one-poll marks sit on their own full-width line under the row, lined up
-                  // with the name, so the status column stays one word wide.
-                  const notice = !d.connected ? (
-                    <span className={s.notice}>
-                      Not answering. Check it is plugged in; the app looks again every {SLOW_POLL_MS / 1000} seconds.
-                    </span>
-                  ) : cameBack[d.id] ? (
-                    <span className={s.notice}>Back just now</span>
-                  ) : null;
                   const deviceLead = (
                     <>
                       <span className="device-kind" aria-hidden="true">
                         <Glyph size={18} />
                       </span>
                       <span className="rd-dev-who">
-                        <span className="one-line rd-dev-name">{shownName}</span>
-                        <span className="row-sub fig one-line rd-dev-sub" title={sameName && tag ? `${sub} · ${tag}` : sub}>
-                          {sub}
+                        <span className="one-line rd-dev-name">{head.title}</span>
+                        <span className="row-sub fig one-line rd-dev-sub" title={head.sub}>
+                          {head.sub}
                         </span>
                       </span>
-                      {one ? <ZoneStrip zone={one} /> : <span aria-hidden="true" />}
-                      {one ? (
+                      {one ? <ZoneStrip zone={one} unlit={chainOne?.state === "empty"} /> : <span aria-hidden="true" />}
+                      {head.count !== null ? (
                         <span className="zone-strip-count">
-                          <ZoneCount zone={one} />
+                          <RowCount row={head} />
                         </span>
                       ) : (
                         <span aria-hidden="true" />
@@ -1052,73 +1030,91 @@ export function DevicesView() {
                       {balance}
                     </>
                   );
-                  const zoneLead = (z: ZoneInfo) => (
+                  const zoneLead = (z: ZoneInfo, row: DeviceRow) => (
                     <>
                       <span className="device-kind" aria-hidden="true">
                         <Plugs size={18} />
                       </span>
                       <span className="rd-dev-who">
-                        <span className="one-line rd-dev-name">{z.name}</span>
-                        <span className="mute one-line rd-dev-sub">ARGB header · {zoneShape(z)}</span>
+                        <span className="one-line rd-dev-name">{row.title}</span>
+                        <span className="mute one-line rd-dev-sub">{row.sub}</span>
                       </span>
-                      <ZoneStrip zone={z} />
-                      <span className="zone-strip-count">
-                        <ZoneCount zone={z} />
-                      </span>
+                      <ZoneStrip zone={z} unlit={chainOf(z.index)?.state === "empty"} />
+                      {row.count !== null ? (
+                        <span className="zone-strip-count">
+                          <RowCount row={row} />
+                        </span>
+                      ) : (
+                        <span aria-hidden="true" />
+                      )}
                       <span aria-hidden="true" />
                     </>
                   );
                   return (
                     <>
                       {one && chainOne ? (
-                        <ChainRow chain={chainOne} lead={deviceLead} deviceState={connected} />
+                        <ChainRow
+                          chain={chainOne}
+                          lead={deviceLead}
+                          status={<RowState row={head} />}
+                          partStatus={partStatus}
+                          onFailed={onFailed}
+                        />
                       ) : (
                         <div className="rd-dev-row">
                           {deviceLead}
-                          {connected}
+                          <RowState row={head} />
                           <span aria-hidden="true" />
-                          {notice}
                         </div>
                       )}
 
                       {one && !chainOne && lightOf(one.index) && (
-                        <LightControls view={lightOf(one.index)!} zone={one} onRecord={onRecord} />
+                        <LightControls view={lightOf(one.index)!} zone={one} onRecord={onRecord} onFailed={onFailed} />
                       )}
 
                       {d.zones.length === 0 && (
                         <div className="zone-empty rd-zone-empty">
                           <EmptyState
                             icon={<Memory size={20} />}
-                            title={`${d.name} reports no zones`}
+                            title={`${head.title} reports no zones`}
                             action={
                               <Button size="sm" icon={<ArrowClockwise size={16} />} busy={retrying} onClick={() => void retryDevices()}>
-                                Try again
+                                Look again
                               </Button>
                             }
                           >
-                            OpenRGB lists this device but no zones for it yet. Try again once it is lit.
+                            OpenRGB lists this device but no zones for it yet. Look again once it is lit.
                           </EmptyState>
                         </div>
                       )}
 
                       {d.zones.length > 1 &&
-                        d.zones.map((z) => (
-                          <Fragment key={z.index}>
-                            {chainOf(z.index) ? (
-                              <ChainRow chain={chainOf(z.index)!} lead={zoneLead(z)} deviceState={connected} />
-                            ) : (
-                              <div className="rd-zone">
-                                {zoneLead(z)}
-                                {connected}
-                                <span aria-hidden="true" />
-                                {notice}
-                              </div>
-                            )}
-                            {!chainOf(z.index) && lightOf(z.index) && (
-                              <LightControls view={lightOf(z.index)!} zone={z} onRecord={onRecord} />
-                            )}
-                          </Fragment>
-                        ))}
+                        d.zones.map((z) => {
+                          const row = rows.find((r) => r.depth === 1 && r.zoneIndex === z.index)!;
+                          const chain = chainOf(z.index);
+                          return (
+                            <Fragment key={z.index}>
+                              {chain ? (
+                                <ChainRow
+                                  chain={chain}
+                                  lead={zoneLead(z, row)}
+                                  status={<RowState row={row} />}
+                                  partStatus={partStatus}
+                                  onFailed={onFailed}
+                                />
+                              ) : (
+                                <div className="rd-zone">
+                                  {zoneLead(z, row)}
+                                  <RowState row={row} />
+                                  <span aria-hidden="true" />
+                                </div>
+                              )}
+                              {!chain && lightOf(z.index) && (
+                                <LightControls view={lightOf(z.index)!} zone={z} onRecord={onRecord} onFailed={onFailed} />
+                              )}
+                            </Fragment>
+                          );
+                        })}
                     </>
                   );
                 })()}
@@ -1126,7 +1122,7 @@ export function DevicesView() {
                 {wbOpen === d.id && (
                   <WhiteBalanceSection
                     device={d}
-                    name={shownName}
+                    name={head.name}
                     shown={wbDrafts[d.id] ?? whiteBalances?.devices[d.id] ?? NEUTRAL}
                     saved={whiteBalances?.devices[d.id] ?? NEUTRAL}
                     known={whiteBalances !== null}
