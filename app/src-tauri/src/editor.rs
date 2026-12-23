@@ -16,7 +16,7 @@ use url::Url;
 use canvas_proto::tauri::{EditorChoice, NavigatePayload, EVT_NAVIGATE, EVT_STATE_CHANGED};
 
 use crate::state_file::Loaded;
-use crate::{log, state_file, update};
+use crate::{close, log, state_file, update};
 
 pub const EDITOR_LABEL: &str = "editor";
 
@@ -486,6 +486,7 @@ fn remember_window_place<R: Runtime>(
     let app = window.app_handle().clone();
     {
         let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+        close::reset();
         kept.can_save = can_save;
         kept.normal = if is_normal(window) {
             current_rect(window)
@@ -507,7 +508,13 @@ fn remember_window_place<R: Runtime>(
                     }
                 }
             }
-            tauri::WindowEvent::CloseRequested { .. } => save_kept_place(&window),
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                // Held until the page says nothing is lost (#889): destroying a WebView2 does not
+                // run its `beforeunload`.
+                api.prevent_close();
+                save_kept_place(&window);
+                close::request(&app, close::Then::Close);
+            }
             _ => {}
         }
     });

@@ -35,6 +35,11 @@ export function hasPendingNavigation(): boolean {
   return pending !== null;
 }
 
+/** True while `go` itself is the held change: its question is still up (#889). */
+export function isPendingNavigation(go: Pending): boolean {
+  return pending === go;
+}
+
 /**
  * Goes now when nothing guards the page or the guard allows it, and otherwise holds the
  * navigation until the guard's prompt says Discard or Save. Returns whether it went.

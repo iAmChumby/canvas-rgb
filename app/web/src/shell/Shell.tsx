@@ -28,6 +28,7 @@ import { PAGE_PATHS } from "@/shell/pagePaths";
 import { PreviewMarker } from "@/shell/PreviewMarker";
 import { keepPreviewInAddress } from "@/lib/previewMode";
 import { LoadFrame } from "@/components/Loading";
+import { listenForWindowClose } from "@/lib/windowClose";
 import {
   DeviceListShape,
   DisplayShape,
@@ -169,6 +170,20 @@ function Frame({ children }: { children: ReactNode }) {
       if (unlisten) unlisten();
     };
   }, [router]);
+
+  // The tray holds a window close until the page has had its say (#889).
+  useEffect(() => {
+    let stopped = false;
+    let unlisten: (() => void) | null = null;
+    void listenForWindowClose().then((u) => {
+      if (stopped) u();
+      else unlisten = u;
+    });
+    return () => {
+      stopped = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Ctrl+K opens the command palette.
   useEffect(() => {

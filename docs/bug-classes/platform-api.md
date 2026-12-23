@@ -79,3 +79,15 @@ APIs, so the tests pass.
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is
   discarded with `let _ =`; every one is logged, and every subscription logs its first event.
+- [#889](https://github.com/iAmChumby/canvas-rgb/issues/889): closing the installed app's window threw
+  unsaved work away. The only guard was the page's `beforeunload`, which a destroyed WebView2 does not
+  run (Microsoft's `ICoreWebView2Controller::Close` documentation), and the shell let the close go on.
+  Fixed: the shell holds the close (`prevent_close`, `app/src-tauri/src/close.rs`) and asks the page,
+  which answers through the one navigation guard (`app/web/src/lib/windowClose.ts`). A destroy runs no `pagehide`
+  either, so the page runs those handlers itself before it lets go (an open ARGB setup is ended). No answer within
+  2 s closes the window, so a dead page never traps the person. Tray Quit asks the same way, and the
+  update banner asks before it starts the installer. Windows sign-out and shutdown are not held: tao
+  0.37.2 exits on `WM_ENDSESSION`. The installer and uninstaller end the tray with `Stop-Process`, so
+  an edit made while an update installs is still lost. Every leave question has a way out with the daemon down
+  (`windowCloseDaemonDown.test.tsx`). Rule: a page event is no guard for a window the
+  shell destroys; hold the close in the shell.
