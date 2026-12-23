@@ -245,6 +245,9 @@ export function DevicesView() {
   const [closing, setClosing] = useState<string | null>(null);
   // Below this the top bar has no room for the page's keys, and they sit above the list.
   const narrow = useMediaQuery("(max-width: 1179px)");
+  // A longer Undo label than this pushes the page's context out of the bar, and the list with it.
+  const roomy = useMediaQuery("(min-width: 1440px)");
+  const wide = useMediaQuery("(min-width: 1600px)");
   // What this visit changed on the lights, for Undo (#715): LED 1 moves and white-balance commits,
   // newest last. The stack is the app's own history helper, so its 100-step cap applies here too.
   const [history, setHistory] = useState<History<UndoStep[]>>(() => historyOf<UndoStep[]>([]));
@@ -704,7 +707,7 @@ export function DevicesView() {
           aria-label={`Undo ${lastStep.label}`}
           onClick={() => void takeBack()}
         >
-          {narrow ? "Undo" : `Undo ${lastStep.label}`}
+          {!narrow && lastStep.label.length + 5 <= (wide ? 36 : roomy ? 24 : 0) ? `Undo ${lastStep.label}` : "Undo"}
         </Button>
       )}
       <MissingDeviceKey />
@@ -737,6 +740,8 @@ export function DevicesView() {
         </p>
       )}
 
+      {pageKeys && (narrow ? <div className={s.pageKeys}>{pageKeys}</div> : <PageActions>{pageKeys}</PageActions>)}
+
       {/* The list is on screen but the last read failed: the cards stay and the page says they
           may be old. */}
       <StaleNotice
@@ -744,6 +749,7 @@ export function DevicesView() {
         error={devices !== null ? devicesError : null}
         everyMs={SLOW_POLL_MS}
         onRetry={() => void retryDevices()}
+        direct
       />
       {openrgb === "down" && openrgbFault && !openrgbFault.dismissed && (
         <FaultNote
@@ -759,8 +765,6 @@ export function DevicesView() {
         <p className="rule rule-warn">OpenRGB is not connected.</p>
       )}
       {openrgb === "connecting" && <p className="rule rule-warn">Connecting to OpenRGB…</p>}
-
-      {pageKeys && (narrow ? <div className={s.pageKeys}>{pageKeys}</div> : <PageActions>{pageKeys}</PageActions>)}
 
       <LoadFrame
         className="load-list"
@@ -951,7 +955,7 @@ export function DevicesView() {
                                   deviceId: d.id,
                                   lightId: view.light.id,
                                   name: view.label,
-                                  label: `LED 1 on ${view.label}`,
+                                  label: `LED 1 on ${row.title}`,
                                   before,
                                   after: led,
                                 });

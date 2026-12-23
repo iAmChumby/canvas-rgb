@@ -124,6 +124,7 @@ describe("page states", () => {
     await page([device("a", "One")], "the request came back with an error");
     expect(screen.getByText("The list may be out of date: the last read failed.")).toBeTruthy();
     expect(screen.getByTestId("device-card")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 });
 
