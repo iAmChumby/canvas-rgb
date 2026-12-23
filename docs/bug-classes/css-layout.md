@@ -203,3 +203,15 @@ scroll, so the content was clipped and unreachable.
   Each failure names what it found: the element, the box and the pixels lost for a clip; both rows and the shared area for an overlap; and the phone check proves the page really scrolled before it judges the key.
   Proved against the bugs: with pre-#598 CSS, or the Credits pane made non-scrolling in a fixture that serves the real view a full notices asset, Credits reports thousands of px past the page box with no scroller to reach it; with the device rows pinned to 36 px, Devices reports `div.rd-dev-row paints 1030x21px over div.rd-light-row` at 1280x800; on origin/main's strip both Fans and Peripherals report "the primary action left the viewport when the page scrolled to its bottom" at 390x844 and 360x780 in both themes. On the fix the whole walk is 448 measurements with 0 failures.
   Left, and why: sideways overflow is the existing `docOverflow` check's job, not this one; a control's own words are laid out by the control (the overflow check owns them); tooltips and popovers are not counted as a row's ink; and only the states bar-check already drives are measured, not every dialog.
+
+- An eighth mechanism, same cause: a shared control gains a block child (a caption), and one of its
+  callers draws it in a one-line box of a fixed height.
+  [#816](https://github.com/iAmChumby/canvas-rgb/issues/816): the scene rename in the page bar drew
+  "Scene name" above the field, so the "Scenes" title moved up 16 px and the field's focus ring was
+  clipped by `.rd-context`. The check missed it: its clip rule skipped everything inside
+  `.rd-context` and compared widths only.
+- **Class fix, eighth mechanism:** done (#816). `tools/bar-check.mjs` fails when a key, field,
+  caption or heading in the bar (the focused field's ring included) passes the bar's row, the
+  window or a clipping ancestor on any side; when a caption is stacked above its field in the bar;
+  when the title leaves the keys' line on a one-row desktop bar; and when opening the scene rename
+  moves the title.

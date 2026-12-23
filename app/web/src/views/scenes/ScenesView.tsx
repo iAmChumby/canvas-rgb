@@ -480,16 +480,20 @@ export function ScenesView() {
         context={
           scene ? (
             renaming ? (
-              <NameField
-                value={sceneName}
-                label="The name of this scene"
-                caption="Scene name"
-                commitOnBlur
-                placeholder="Scene name"
-                onChange={setSceneName}
-                onEnter={() => commitSceneName(sceneName)}
-                onEscape={() => setRenaming(false)}
-              />
+              // #816: the bar is one line high, so here the caption sits beside the field. The
+              // body copy below keeps it above.
+              <span className={s.barRename}>
+                <NameField
+                  value={sceneName}
+                  label="The name of this scene"
+                  caption="Scene name"
+                  commitOnBlur
+                  placeholder="Scene name"
+                  onChange={setSceneName}
+                  onEnter={() => commitSceneName(sceneName)}
+                  onEscape={() => setRenaming(false)}
+                />
+              </span>
             ) : (
               <SceneLine groups={groups.length} leds={lightsState === "ready" ? totalLeds : null} />
             )

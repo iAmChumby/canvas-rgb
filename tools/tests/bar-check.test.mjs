@@ -235,3 +235,32 @@ test("the layout class check reports clipped content and overlapping rows", () =
   assert.ok(bad.some((b) => b.includes("clipped")));
   assert.ok(bad.some((b) => b.includes("overlap")));
 });
+
+test("#816: a caption stacked above its field in the bar is a failure", () => {
+  const m = measurement();
+  m.stackedCaptions = ["Scene name"];
+  assert.ok(judge(m, state("scenes", "renaming")).some((b) => b.includes('"Scene name" caption is stacked')));
+  assert.deepEqual(judge(measurement(), state()), []);
+});
+
+test("#816: on one row the title stays on the keys' line; two rows and phones are judged elsewhere", () => {
+  const m = measurement();
+  m.controlsOff = 16;
+  assert.ok(judge(m, state()).some((b) => b.includes("the title left the bar's line by 16px")));
+  const near = measurement();
+  near.controlsOff = 1;
+  assert.deepEqual(judge(near, state()), []);
+  const twoRows = measurement();
+  twoRows.controlsOff = 40;
+  twoRows.barRows = "2";
+  assert.deepEqual(judge(twoRows, state()), []);
+});
+
+test("#816: a part of the bar cut off on any side, and a title that moves with a rename, are failures", () => {
+  const m = measurement();
+  m.cutControls = ['"Scene name" label is cut off on the top'];
+  m.titleMoved = 16;
+  const bad = judge(m, state("scenes", "renaming"));
+  assert.ok(bad.some((b) => b.includes("label is cut off on the top")));
+  assert.ok(bad.some((b) => b.includes("the title moved 16px")));
+});

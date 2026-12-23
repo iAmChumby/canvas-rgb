@@ -129,6 +129,7 @@ const server = http.createServer((req, res) => {
 
 /** What the bar looks like now. Runs inside the page. */
 export const MEASURE = () => {
+  const BAR_PARTS = "a, button, label, input, select, textarea, h1, h2, h3, [role='combobox'], [role='radio'], [role='switch']";
   const norm = (s) => (s ?? "").replace(/\s+/g, " ").trim();
   const label = (el) => {
     const cls = String(el.getAttribute("class") ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 3).map((c) => `.${c}`).join("");
@@ -265,10 +266,48 @@ export const MEASURE = () => {
     present: true, visible: fullyVisible(userEl), full: fullName, fullWidth: Math.round(fullWidth),
     shown: norm(userEl.textContent), room: nameRoom(),
   } : { present: false, visible: false, full: "", fullWidth: 0, shown: "", room: 0 };
-  // The strip's keys are drawn whole, and no part of the row is drawn over another.
-  const cutControls = [...document.querySelectorAll(".strip-inner button, .strip-inner a")]
-    .filter((el) => drawn(el) && !fullyVisible(el))
-    .map((el) => el.getAttribute("aria-label") || norm(el.textContent) || label(el));
+  // The bar's keys, fields, captions and headings are drawn whole, inside the bar's row, and no
+  // part of the row is drawn over another. #816: every side counts, and every clipping ancestor up
+  // to the row, on the axis it clips. The focused field's ring is part of the field.
+  const sidesCut = (el) => {
+    let { left, right, top, bottom } = el.getBoundingClientRect();
+    const own = getComputedStyle(el);
+    if (el === document.activeElement && own.outlineStyle !== "none") {
+      const ring = Math.max(0, parseFloat(own.outlineOffset) + parseFloat(own.outlineWidth));
+      left -= ring; right += ring; top -= ring; bottom += ring;
+    }
+    const sides = new Set();
+    const within = (box, x, y) => {
+      if (x && left < box.left - 0.5) sides.add("left");
+      if (x && right > box.right + 0.5) sides.add("right");
+      if (y && top < box.top - 0.5) sides.add("top");
+      if (y && bottom > box.bottom + 0.5) sides.add("bottom");
+    };
+    const page = document.documentElement;
+    within({ left: 0, top: 0, right: page.clientWidth, bottom: page.clientHeight }, true, true);
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const bar = a.matches(".strip-inner");
+      const cs = getComputedStyle(a);
+      within(a.getBoundingClientRect(), bar || cs.overflowX !== "visible", bar || cs.overflowY !== "visible");
+      if (bar) break;
+    }
+    return [...sides];
+  };
+  const cutControls = [...document.querySelectorAll(`.strip-inner :is(${BAR_PARTS})`)]
+    .filter(drawn)
+    .map((el) => ({ el, sides: sidesCut(el) }))
+    .filter(({ sides }) => sides.length > 0)
+    .map(({ el, sides }) => `"${el.getAttribute("aria-label") || norm(el.textContent) || label(el)}" ${el.tagName.toLowerCase()} is cut off on the ${sides.join(", ")}`);
+  // #816: a caption in the bar sits beside its field. The bar's row is one line high, so a caption
+  // stacked above its field pushes both against the row's edges and drags the title off its line.
+  // Nothing clips and nothing leaves the row, so no other rule here sees it.
+  const stackedCaptions = [...document.querySelectorAll(".strip-inner label[for]")]
+    .filter(drawn)
+    .filter((el) => {
+      const field = document.getElementById(el.getAttribute("for"));
+      return !!field && drawn(field) && el.getBoundingClientRect().bottom <= field.getBoundingClientRect().top + 1;
+    })
+    .map((el) => norm(el.textContent));
   const parts = [...document.querySelectorAll(".strip-brand, .rd-title, .strip-now, .strip-mark, .rd-actions, .strip-controls")]
     .filter(drawn);
   /** Where a part is painted: its box, and any text that spills out of it unclipped. */
@@ -473,7 +512,7 @@ export const MEASURE = () => {
     userTitle, hasTitleSlot: document.querySelector(".rd-title") !== null,
     isBuilder: document.querySelector("[data-testid='stack-builder']") !== null,
     fixtureError: /The stack could not be read/.test(document.body.textContent ?? ""),
-    barActions, menuActions, cutControls, overlaps,
+    barActions, menuActions, cutControls, overlaps, stackedCaptions,
     pendingWords: [...document.querySelectorAll(".strip-inner .rd-peri-pending-text")].some(fullyVisible),
     statusLost: !!document.querySelector(".strip-mark-text") && !shown(".strip-mark-text") && !shown(".status-body-line"),
     dirty: primaryEl?.getAttribute("data-dirty") === "true",
@@ -546,6 +585,8 @@ const NO_SCROLL_AT_PHONE = new Set(["scenes", "displays"]);
 const OVERFLOW_ACTIONS = { effects: ["Import", "Back to"], builder: ["Revert", "Back to"], peripherals: ["Revert"] };
 const REGROW = { narrow: { width: 390, height: 844 }, wide: { width: 1920, height: 1040 } };
 
+/** How far the title's middle may sit from the keys' middle on one row: baseline alignment of two type sizes. */
+const TITLE_LINE_SLACK = 4;
 export function judge(m, state) {
   const bad = [];
   const where = `${state.name} ${state.state}`;
@@ -575,8 +616,12 @@ export function judge(m, state) {
       if (inBar && inMenu) bad.push(`${where}: ${action} is in the bar and in the overflow menu`);
     }
   }
-  for (const c of m.cutControls ?? []) bad.push(`${where}: the "${c}" key is cut off`);
+  for (const c of m.cutControls ?? []) bad.push(`${where}: in the bar, the ${c}`);
   for (const o of m.overlaps ?? []) bad.push(`${where}: ${o}`);
+  for (const c of m.stackedCaptions ?? []) bad.push(`${where}: the "${c}" caption is stacked above its field in the bar`);
+  if ((m.titleMoved ?? 0) > 1) bad.push(`${where}: the title moved ${m.titleMoved}px when the rename opened`);
+  // #816: on one row the title stays on the line of the keys, whatever the row holds beside it.
+  if (m.vw > 720 && m.barRows !== "2" && (m.controlsOff ?? 0) > TITLE_LINE_SLACK) bad.push(`${where}: the title left the bar's line by ${m.controlsOff}px`);
   // The `cause:css-layout` class check (#591, #596, #597): clipped with no way to reach it, or
   // two rows drawn over each other.
   for (const c of m.classIssues ?? []) bad.push(`${where}: ${c}`);
@@ -657,6 +702,13 @@ async function addLayer(page) {
   if ((await tile.count()) === 0) await tab.click({ timeout: 5000 });
   await tile.click({ timeout: 5000 });
 }
+
+/** Where the page's title sits in the bar, to see that opening a rename leaves it there (#816). */
+const titleAt = (page) => page.evaluate(() => {
+  const title = document.querySelector(".rd-title h1")?.getBoundingClientRect();
+  const strip = document.querySelector(".strip")?.getBoundingClientRect();
+  return title && strip ? { x: title.left - strip.left, y: title.top - strip.top } : null;
+});
 
 /** Back to the top: the bar is measured where it starts. */
 const scrollHome = (page) => page.evaluate(() => {
@@ -795,8 +847,16 @@ async function main() {
           note(await page.evaluate(MEASURE), state, size, scheme);
         }
         // B3: a state that cannot be driven is a failure, never a silent pass.
+        // The scene rename is the one typed in the bar. The builder's is a dialog, opened after a
+        // layer is added, and that adds keys to the bar.
+        const inlineRename = state.name === "scenes" && state.state === "renaming";
+        let before = null;
         try {
           await page.waitForFunction(() => document.querySelector('[data-live="on"]') !== null, { timeout: 10000 });
+          if (inlineRename) {
+            await page.waitForTimeout(350);
+            before = await titleAt(page);
+          }
           await driveState(page, state);
         } catch (e) {
           note(await page.evaluate(MEASURE), state, size, scheme, [`${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 120)}`]);
@@ -812,6 +872,11 @@ async function main() {
         }
         const m = await page.evaluate(MEASURE);
         const extra = [];
+        if (inlineRename) {
+          const after = await titleAt(page);
+          if (!before || !after) extra.push(`${state.name}/${state.state}: the title could not be measured`);
+          else m.titleMoved = Math.round(Math.max(Math.abs(after.x - before.x), Math.abs(after.y - before.y)));
+        }
         // (3) of the class check: at phone width the bar's primary key stays in the viewport
         // with the page at its bottom. Every view is walked; only pages that draw a primary
         // have one to lose.
