@@ -105,6 +105,21 @@ h3 {
   outline-offset: 3px;
 }
 
+/* The browser's own selection, placeholder and autofill colours, in the tokens (#714). */
+::selection {
+  background: color-mix(in srgb, var(--a1) 35%, transparent);
+}
+
+::placeholder {
+  color: var(--mute);
+  opacity: 1;
+}
+
+input:autofill {
+  -webkit-text-fill-color: var(--ink);
+  box-shadow: inset 0 0 0 100px var(--sunk);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -723,7 +738,7 @@ select,
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
   background: var(--panel);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.28);
+  box-shadow: var(--pop);
   color: var(--ink);
   animation: canvas-enter var(--dur) var(--ease) both;
   /* A panel that is taller than the window scrolls: it is never cut off by the edge. */
@@ -2495,7 +2510,14 @@ button.chip:active:not(:disabled) {
   border-radius: var(--r-sm);
   background: var(--raised);
   color: var(--ink);
+  /* A bubble hangs inside its control's row, and a row may be mono, spaced capitals: the
+     bubble says its own type, so every tooltip reads the same (#714). */
+  font-family: var(--fu);
   font-size: var(--t14);
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
   white-space: normal;
   opacity: 0;
   pointer-events: none;

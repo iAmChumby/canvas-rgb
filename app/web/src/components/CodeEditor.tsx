@@ -40,7 +40,7 @@ const theme = EditorView.theme({
     fontSize: "13px",
   },
   ".cm-scroller": {
-    fontFamily: "var(--mono)",
+    fontFamily: "var(--fm)",
     // The pane rounds its height to whole lines (app.css), so both read one length.
     lineHeight: "var(--code-line, 1.6)",
     overflow: "auto",
@@ -86,10 +86,23 @@ const theme = EditorView.theme({
     borderRadius: "var(--r-sm)",
     color: "var(--ink)",
     padding: "var(--s1) var(--s2)",
-    fontFamily: "var(--sans)",
+    fontFamily: "var(--fu)",
     maxWidth: "320px",
   },
   ".cm-diagnostic-error": { borderLeft: "2px solid var(--down)", paddingLeft: "var(--s2)" },
+  // The library's own colours and sizes, in the tokens (#714).
+  ".cm-diagnosticSource": { fontSize: "var(--t12)", color: "var(--mute)" },
+  ".cm-lint-marker-error": {
+    content: '""',
+    width: "0.7em",
+    height: "0.7em",
+    margin: "0.15em",
+    borderRadius: "50%",
+    backgroundColor: "var(--down)",
+  },
+  "&.cm-focused .cm-matchingBracket": { backgroundColor: "color-mix(in srgb, var(--a3) 28%, transparent)" },
+  "&.cm-focused .cm-nonmatchingBracket": { backgroundColor: "color-mix(in srgb, var(--down) 28%, transparent)" },
+  ".cm-specialChar": { color: "var(--down)" },
 });
 
 const highlight = HighlightStyle.define([

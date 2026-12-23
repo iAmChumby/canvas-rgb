@@ -30,6 +30,13 @@ const shots = flag("--shots");
 const T = 8000;
 const click = (page, name) => page.getByRole("button", { name, exact: true }).first().click({ timeout: T });
 
+// On a phone the code is behind its own key; a desktop draws it with the editor.
+const showCode = async (page) => {
+  await page.locator(".eff-editor").first().waitFor({ timeout: T });
+  const key = page.getByRole("button", { name: "Show code", exact: true });
+  if (await key.isVisible()) await key.click({ timeout: T });
+};
+
 // The states bar-check does not open: the overlays, the code editor and the daemon's bad days.
 const EXTRA = [
   { name: "toast-updated", url: "/?update=updated&state=complete", drive: (p) => p.waitForSelector("[data-sonner-toast]", { timeout: T }) },
@@ -39,6 +46,7 @@ const EXTRA = [
     drive: async (p) => {
       await click(p, "Sample HTML");
       await click(p, "Edit code");
+      await showCode(p);
       await p.waitForSelector(".cm-content", { timeout: T });
     },
   },
@@ -48,6 +56,7 @@ const EXTRA = [
     drive: async (p) => {
       await click(p, "Sample HTML");
       await click(p, "Edit code");
+      await showCode(p);
       await p.locator(".cm-lint-marker").first().hover({ timeout: 15000 });
       await p.waitForSelector(".cm-tooltip", { timeout: T });
     },
@@ -116,12 +125,15 @@ function measure() {
     const field = el.matches("input:not([type=hidden]), textarea, select");
     // Held to --fu whatever they sit in: a bubble or a toast is the app's voice, not its host's.
     const overlay = el.matches(".tip-bubble, [data-sonner-toaster]");
-    if ((!text && !field && !overlay) || el.closest("[hidden]")) continue;
+    const pane = el.matches(".cm-content");
+    if ((!text && !field && !overlay && !pane) || el.closest("[hidden]")) continue;
     read += 1;
     const cs = getComputedStyle(el);
     const family = cs.fontFamily;
-    const ok = overlay ? family === fu : family === fu || family === fm;
-    if (!ok) bad.push({ el: where(el), html: el.outerHTML.slice(0, 200), text: (text || el.getAttribute("placeholder") || "").slice(0, 30), family });
+    // Code is read in columns: the code pane and a preformatted block are the mono face.
+    const code = el.matches("pre, code, .cm-content, .cm-content *");
+    const ok = overlay ? family === fu : code ? family === fm : family === fu || family === fm;
+    if (!ok) bad.push({ el: where(el), text: (text || el.getAttribute("placeholder") || "").slice(0, 30), family });
     if (field && el.getAttribute("placeholder")) {
       const hint = getComputedStyle(el, "::placeholder").fontFamily;
       if (hint !== fu && hint !== fm) bad.push({ el: `${where(el)}::placeholder`, text: el.getAttribute("placeholder"), family: hint });
@@ -174,7 +186,7 @@ async function main() {
           states += 1;
           elements += m.read;
           const seen = new Map();
-          for (const b of m.bad) seen.set(`${b.el} -> ${b.family.slice(0, 60)}`, b.text || b.html);
+          for (const b of m.bad) seen.set(`${b.el} -> ${b.family.slice(0, 60)}`, b.text);
           console.log(`${seen.size ? "FAIL" : "ok  "} ${id}  [${m.read} elements]`);
           for (const [what, text] of seen) {
             console.log(`       - ${what} "${text}"`);
@@ -182,7 +194,7 @@ async function main() {
           }
         } catch (e) {
           // A state that cannot be opened was not measured: that is a failure, never a pass.
-          console.log(`FAIL ${id}: could not be driven: ${String(e).slice(0, 900)}`);
+          console.log(`FAIL ${id}: could not be driven: ${String(e).split("\n")[0].slice(0, 160)}`);
           failures.push(`${id}: not driven`);
         }
         await ctx.close();
