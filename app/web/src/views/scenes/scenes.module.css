@@ -362,7 +362,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--dim);
-  font: 400 var(--t14) / 1 var(--fm);
+  font: 400 var(--t14) / 0.93 var(--fm);
   white-space: nowrap;
 }
 
@@ -425,7 +425,7 @@
   padding-top: var(--s2);
   border-top: 1px solid var(--line);
   color: var(--down);
-  font: 400 var(--t14) / 1.2 var(--fm);
+  font: 400 var(--t14) / 1.11 var(--fm);
 }
 
 .failure {
@@ -906,7 +906,7 @@
 .sheetBlockTitle {
   margin: 0;
   color: var(--mute);
-  font: 500 var(--t14) / 1 var(--fm);
+  font: 500 var(--t14) / 0.93 var(--fm);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -1131,7 +1131,7 @@
 .pickerHeading {
   margin: 0;
   color: var(--mute);
-  font: 500 var(--t14) / 1 var(--fm);
+  font: 500 var(--t14) / 0.93 var(--fm);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -1272,7 +1272,7 @@
 
 .pickKind {
   color: var(--mute);
-  font: 400 var(--t14) / 1.2 var(--fm);
+  font: 400 var(--t14) / 1.11 var(--fm);
 }
 
 /* The fit: a small LED, then the words. Green when every device takes the pattern exactly, amber
@@ -1282,7 +1282,7 @@
   align-items: center;
   gap: 6px;
   color: var(--warn);
-  font: 400 var(--t14) / 1.2 var(--fm);
+  font: 400 var(--t14) / 1.11 var(--fm);
 }
 
 .pickFit[data-fits="true"] {
@@ -1301,7 +1301,7 @@
 /* The effect the group plays now. */
 .pickLive {
   color: var(--mute);
-  font: 500 var(--t14) / 1 var(--fm);
+  font: 500 var(--t14) / 0.93 var(--fm);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -1481,7 +1481,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--warn);
-  font: 400 var(--t14) / 1.2 var(--fm);
+  font: 400 var(--t14) / 1.11 var(--fm);
 }
 
 .memberFit[data-fit="exact"] {

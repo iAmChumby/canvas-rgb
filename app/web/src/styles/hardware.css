@@ -48,13 +48,13 @@
 
 /* Titles are printed on the case: mono, small capitals, spaced. */
 .panel-title {
-  /* The line box the 13 px titles had, so the 14 px ones move nothing (#883). */
+  /* The line box and the letter advance of the 13 px titles, so 14 px wraps and moves nothing (#883). */
   line-height: var(--s4);
   color: var(--mute);
   font-family: var(--fm);
   font-size: var(--t14);
   font-weight: 500;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
 }
 
