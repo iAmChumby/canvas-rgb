@@ -134,6 +134,8 @@ export function useLeaveGuard({
       }
       return;
     }
+    // Armed again after a leave that ended on this page: the next Back is caught like the first.
+    free.current = false;
     setNavigationGuard(() => {
       ask.current?.("navigation");
       return false;
