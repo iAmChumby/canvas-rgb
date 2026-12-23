@@ -8,7 +8,7 @@ once per connection or once per start and trusts it forever.
   (`crates/canvas-adapters/src/openrgb.rs`). Fix built, pending a real wake: the mode is sent again after every resume and every
   10 s while frames stream (`CUSTOM_MODE_KEEPALIVE`, a starting value to measure); the ROYUAN keyboard's
   direct-mode report is sent again after a resume (`crates/canvas-adapters/src/royuan.rs`). One call,
-  `canvas_adapters::note_resume()`, reaches both. The keepalive covers the RAM even if the resume never reaches the daemon; the keyboard re-sends its colours but nothing re-sends its direct mode on a timer, so it depends on the resume arriving.
+  `canvas_adapters::note_resume()`, reaches both. The keepalive covers the RAM even if the resume never reaches the daemon; the keyboard re-sends its colours, and since [#309](https://github.com/iAmChumby/canvas-rgb/issues/309) reads its light mode every 5 s (`MODE_POLL`) while it holds direct mode with live off, and sets it again when it changed, so a missed resume is covered there when the board answers.
 - [#29](https://github.com/iAmChumby/canvas-rgb/issues/29): the service's 1 Hz fan loop kept writing
   through the resume transition. A duty write landed while firmware still owned the fan controller,
   its readback failed for the full `READBACK_SETTLE`, and the safety handback (correct in itself) stayed
@@ -68,8 +68,8 @@ once per connection or once per start and trusts it forever.
   the app wrote, over a sleep (the app writes it on request and the mouse stores it; no re-send is
   built); (b) whether the 8BitDo pad keeps the stick and trigger ranges and the paddle map the app
   wrote (the app writes no LED state to this pad); (c) whether the resume reaches the daemon at all:
-  the RAM has the keepalive as a second path, but the keyboard has none, so its reset depends on the
-  resume arriving (`crates/canvas-daemon/src/power.rs:135`).
+  the RAM has the keepalive as a second path and the keyboard has the mode read-back (#309), which covers
+  direct mode with live off only, and only a board that answers it (`crates/canvas-daemon/src/power.rs:135`).
 - **Sibling search (#5, canvas-adapters and canvas-daemon):** OpenRGB (every controller, GPU and
   motherboard included): fixed. ROYUAN keyboard: fixed. CHIONE pump display: no mode state (every
   250 ms packet carries its mode bytes; the 0xFF query is firmware info). Attack Shark X6 mouse and

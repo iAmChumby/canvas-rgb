@@ -65,6 +65,10 @@ impl Transport for FakeKeyboard {
         self.sent.lock().expect("the fake keyboard's lock").push(data.to_vec());
         Ok(())
     }
+
+    fn get_feature(&mut self, _buf: &mut [u8]) -> Result<usize, String> {
+        Err("this fake answers no query".into())
+    }
 }
 
 /// A fake opener: it hands out the fake keyboard.
