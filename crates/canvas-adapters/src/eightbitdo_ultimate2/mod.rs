@@ -171,6 +171,19 @@ pub const GAMEPAD_USAGE_PAGE: u16 = 0x0001;
 /// The usage of the gamepad collection.
 pub const GAMEPAD_USAGE: u16 = 0x0005;
 
+/// The two gamepad ids above are Windows' own; they are typed here so the crate builds off
+/// Windows too, and this holds them to `windows-sys` (#878).
+#[cfg(all(test, windows))]
+mod windows_usage_tests {
+    use windows_sys::Win32::Devices::HumanInterfaceDevice::{HID_USAGE_GENERIC_GAMEPAD, HID_USAGE_PAGE_GENERIC};
+
+    #[test]
+    fn the_gamepad_usage_ids_are_windows_own() {
+        assert_eq!(super::GAMEPAD_USAGE_PAGE, HID_USAGE_PAGE_GENERIC);
+        assert_eq!(super::GAMEPAD_USAGE, HID_USAGE_GENERIC_GAMEPAD);
+    }
+}
+
 /// Which personality the pad (or its receiver) is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Personality {

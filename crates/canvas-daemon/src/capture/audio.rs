@@ -641,6 +641,20 @@ pub fn resolve_from(
     }
 }
 
+/// The saved pick with its `name_hint` repaired, or `None` when there is nothing to repair.
+///
+/// Before #878 an endpoint was named by its raw id, so that is what a pick saved then. The
+/// name replaces it once the device is listed with one.
+pub fn healed_pick(
+    requested: &canvas_proto::audio::AudioSource,
+    endpoints: &[canvas_proto::audio::AudioEndpoint],
+) -> Option<canvas_proto::audio::AudioSource> {
+    use canvas_proto::audio::AudioSource;
+    let AudioSource::Endpoint { id, flow, name_hint } = requested else { return None };
+    let ep = endpoints.iter().find(|e| &e.id == id && &e.name != id)?;
+    (name_hint == id).then(|| AudioSource::Endpoint { id: id.clone(), flow: *flow, name_hint: ep.name.clone() })
+}
+
 /// The endpoint ids the notification callbacks watch for a resolved source
 /// (N3): both the *requested* pick (so the pick's return posts an event and
 /// the capture can switch back from a fallback) and the endpoint it actually
@@ -863,6 +877,14 @@ impl Default for FakeBackend {
 pub mod wasapi {
     use super::*;
     use std::sync::atomic::Ordering;
+    use windows::Win32::Devices::FunctionDiscovery::{PKEY_Device_DeviceDesc, PKEY_Device_FriendlyName};
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::KernelStreaming::KSDATAFORMAT_SUBTYPE_PCM;
+    use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::STGM_READ;
+    use windows::Win32::System::Variant::{VT_BSTR, VT_LPWSTR};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
         AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -874,42 +896,38 @@ pub mod wasapi {
     };
 
     /// `WAVE_FORMAT_PCM`: integer samples.
-    const WAVE_FORMAT_PCM: u16 = 1;
+    const WAVE_FORMAT_PCM: u16 = windows::Win32::Media::Audio::WAVE_FORMAT_PCM as u16;
     /// `WAVE_FORMAT_IEEE_FLOAT`: float samples.
-    const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+    const WAVE_FORMAT_IEEE_FLOAT: u16 = windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT as u16;
     /// `WAVE_FORMAT_EXTENSIBLE`: the real format is in the extension.
-    const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
-    /// `KSDATAFORMAT_SUBTYPE_PCM`.
-    const KSDATAFORMAT_SUBTYPE_PCM: windows::core::GUID =
-        windows::core::GUID::from_u128(0x0000_0001_0000_0010_8000_00aa_0038_9b71);
-    /// `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT`.
-    const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: windows::core::GUID =
-        windows::core::GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
-    /// The endpoint's friendly name, as Windows shows it ("Speakers (Realtek Audio)").
-    ///
-    /// The name comes from the device's property store. An endpoint without one has no
-    /// name to give.
-    fn friendly_name(device: &IMMDevice) -> Option<String> {
-        use windows::Win32::Foundation::PROPERTYKEY;
-        use windows::Win32::System::Com::STGM_READ;
-        use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-        // `PKEY_Device_FriendlyName`: the device's name as the user sees it.
-        let key = PROPERTYKEY {
-            fmtid: windows::core::GUID::from_u128(0xa45c_255e_fd1c_4efd_8020_67d1_46a8_50e0),
-            pid: 14,
-        };
-        // SAFETY: the property store is opened for reading only, and the value it gives
-        // is read before it is dropped.
-        unsafe {
-            let store: IPropertyStore = device.OpenPropertyStore(STGM_READ).ok()?;
-            let value = store.GetValue(&key).ok()?;
-            let name = value.to_string();
-            if name.is_empty() {
-                None
-            } else {
-                Some(name)
-            }
+    const WAVE_FORMAT_EXTENSIBLE: u16 = windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE as u16;
+
+    /// The properties that name an endpoint, best first: the name Windows shows
+    /// ("Speakers (Realtek Audio)"), then the bare description ("Speakers").
+    const NAME_KEYS: [PROPERTYKEY; 2] = [PKEY_Device_FriendlyName, PKEY_Device_DeviceDesc];
+
+    /// A property's text. A missing property reads as empty and a property of another type
+    /// would stringify as something that is no name, so both give `None`.
+    fn name_from_property(value: &PROPVARIANT) -> Option<String> {
+        if value.vt() != VT_LPWSTR && value.vt() != VT_BSTR {
+            return None;
         }
+        Some(value.to_string()).filter(|name| !name.trim().is_empty())
+    }
+
+    /// The first of [`NAME_KEYS`] that `read` answers with a name.
+    fn name_from_properties(read: impl Fn(&PROPERTYKEY) -> Option<PROPVARIANT>) -> Option<String> {
+        NAME_KEYS.iter().find_map(|key| read(key).as_ref().and_then(name_from_property))
+    }
+
+    /// The endpoint's name from its property store, or its id when it has none.
+    fn endpoint_name(device: &IMMDevice) -> String {
+        // SAFETY: the property store is opened for reading only, and each value is read
+        // before it is dropped.
+        let store: Option<IPropertyStore> = unsafe { device.OpenPropertyStore(STGM_READ).ok() };
+        store
+            .and_then(|store| name_from_properties(|key| unsafe { store.GetValue(key).ok() }))
+            .unwrap_or_else(|| device_id(device))
     }
 
     /// The endpoint's id, as Windows names it.
@@ -1018,25 +1036,6 @@ pub mod wasapi {
             }
         }
 
-        fn device_desc(device: &IMMDevice) -> Option<String> {
-            use windows::Win32::Foundation::PROPERTYKEY;
-            use windows::Win32::System::Com::STGM_READ;
-            use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-            let key = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c_255e_fd1c_4efd_8020_67d1_46a8_50e0), pid: 2 };
-            unsafe {
-                let store: IPropertyStore = device.OpenPropertyStore(STGM_READ).ok()?;
-                let value = store.GetValue(&key).ok()?;
-                if value.vt() == windows::Win32::System::Variant::VT_EMPTY { return None; }
-                let name = value.to_string();
-                if name.is_empty() { None } else { Some(name) }
-            }
-        }
-
-        fn endpoint_name(device: &IMMDevice) -> String {
-            let id = device_id(device);
-            friendly_name(device).or_else(|| Self::device_desc(device)).unwrap_or_else(|| id.clone())
-        }
-
         fn enumerator() -> Result<IMMDeviceEnumerator, String> {
             let _hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             unsafe {
@@ -1064,7 +1063,7 @@ pub mod wasapi {
                 for i in 0..count {
                     let Ok(device) = (unsafe { collection.Item(i) }) else { continue };
                     let id = device_id(&device);
-                    endpoints.push(AudioEndpoint { id: id.clone(), flow, name: Self::endpoint_name(&device), is_default: default_id.as_deref() == Some(id.as_str()), state: AudioEndpointState::Active });
+                    endpoints.push(AudioEndpoint { id: id.clone(), flow, name: endpoint_name(&device), is_default: default_id.as_deref() == Some(id.as_str()), state: AudioEndpointState::Active });
                 }
             }
             *self.inner.cached.lock().unwrap_or_else(|e| e.into_inner()) = endpoints.clone();
@@ -1422,6 +1421,50 @@ pub mod wasapi {
         }
         fn OnPropertyValueChanged(&self, _pwstrdeviceid: &windows::core::PCWSTR, _key: &windows::Win32::Foundation::PROPERTYKEY) -> windows::core::Result<()> {
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod name_tests {
+        use super::*;
+
+        fn store<'a>(props: &'a [(PROPERTYKEY, PROPVARIANT)]) -> impl Fn(&PROPERTYKEY) -> Option<PROPVARIANT> + 'a {
+            // Like Windows, a key the store does not hold reads as an empty value.
+            |key| Some(props.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default())
+        }
+
+        #[test]
+        fn a_device_is_named_by_the_properties_windows_stores() {
+            let both = [
+                (PKEY_Device_DeviceDesc, PROPVARIANT::from("Speakers")),
+                (PKEY_Device_FriendlyName, PROPVARIANT::from("Speakers (Some Audio)")),
+            ];
+            assert_eq!(name_from_properties(store(&both)).as_deref(), Some("Speakers (Some Audio)"));
+            assert_eq!(name_from_properties(store(&both[..1])).as_deref(), Some("Speakers"));
+            assert_eq!(name_from_properties(store(&[])), None);
+        }
+
+        #[test]
+        fn an_empty_or_non_text_property_falls_through() {
+            for unusable in [PROPVARIANT::from(""), PROPVARIANT::from("  "), PROPVARIANT::from(7u32), PROPVARIANT::default()] {
+                let props = [
+                    (PKEY_Device_FriendlyName, unusable),
+                    (PKEY_Device_DeviceDesc, PROPVARIANT::from("Speakers")),
+                ];
+                assert_eq!(name_from_properties(store(&props)).as_deref(), Some("Speakers"));
+                assert_eq!(name_from_properties(store(&props[..1])), None);
+            }
+        }
+
+        /// Reads this PC's sound device list and nothing else: no capture, no change.
+        #[test]
+        #[ignore = "reads the real device list; run by hand"]
+        fn every_device_on_this_pc_has_a_name() {
+            let endpoints = WasapiBackend::new().enumerate();
+            let raw = endpoints.iter().filter(|e| e.name == e.id || e.name.is_empty()).count();
+            println!("{} endpoints, {raw} named by id", endpoints.len());
+            assert!(!endpoints.is_empty());
+            assert_eq!(raw, 0);
         }
     }
 

@@ -314,6 +314,15 @@ impl DaemonInputs {
         self.reopen_audio();
     }
 
+    /// Replaces the saved pick's words without reopening anything: the same endpoint under a
+    /// repaired `name_hint`. A pick that changed meanwhile is left alone.
+    pub fn rename_requested(&self, from: &AudioSource, to: AudioSource) {
+        let mut requested = self.requested.lock().unwrap_or_else(|e| e.into_inner());
+        if *requested == *from {
+            *requested = to;
+        }
+    }
+
     /// Starts and stops the captures so they match what the active effect needs,
     /// counting live test leases as well as the effect (#166).
     pub fn apply_needs(&self, needs: InputNeeds) {

@@ -5820,3 +5820,50 @@ impl canvas_daemon::pipe_client::PipeLink for PushFailsPipe {
         })
     }
 }
+
+/// #878: a pick saved while devices were named by their raw id takes the device's name the next
+/// time the device is listed, in memory and on disk. A name the person's pick already had stays.
+#[tokio::test]
+async fn a_saved_raw_id_takes_the_device_name_when_the_device_is_listed() {
+    use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioFlow, AudioSource};
+    for (saved_hint, healed_hint) in [("{raw}.{id}", "Speakers (Some Audio)"), ("Old name", "Old name")] {
+        let home = TempHome::new();
+        let mut store = canvas_daemon::storage::Store::at(&home.path);
+        let pick = |name_hint: &str| AudioSource::Endpoint {
+            id: "{raw}.{id}".to_string(),
+            flow: AudioFlow::Render,
+            name_hint: name_hint.to_string(),
+        };
+        store.config.audio_source = pick(saved_hint);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            store,
+            Arc::new(FakeEngine::default()),
+            Box::new(FakeAdapter::default()),
+            TOKEN.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        );
+        let backend = canvas_daemon::capture::audio::FakeBackend::with_endpoints(vec![AudioEndpoint {
+            id: "{raw}.{id}".to_string(),
+            flow: AudioFlow::Render,
+            name: "Speakers (Some Audio)".to_string(),
+            is_default: true,
+            state: AudioEndpointState::Active,
+        }]);
+        app.inputs = Arc::new(canvas_daemon::capture::DaemonInputs::with_backend(Arc::new(backend)));
+        app.inputs.set_requested(pick(saved_hint));
+        let app = Arc::new(app);
+
+        let response = api::router(app.clone())
+            .oneshot(request("GET", routes::AUDIO_SOURCES))
+            .await
+            .expect("the router answers");
+        assert_eq!(response.status(), StatusCode::OK);
+        let answer = json(response).await;
+        assert_eq!(answer["current"]["requested"]["name_hint"], healed_hint);
+        assert_eq!(app.store.read().await.config.audio_source, pick(healed_hint));
+        let saved = std::fs::read_to_string(home.path.join("config.toml")).unwrap_or_default();
+        assert_eq!(saved.contains("Speakers (Some Audio)"), saved_hint != healed_hint, "{saved}");
+    }
+}

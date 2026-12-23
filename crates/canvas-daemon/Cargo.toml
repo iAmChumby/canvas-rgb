@@ -50,6 +50,7 @@ png = "0.18"
 # The client of the live previews (#831). The version axum already puts in Cargo.lock.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 windows = { version = "0.62", features = [
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
