@@ -278,14 +278,31 @@ function DisplayCard({
     setError(null);
   };
 
-  const save = async () => {
+  // The draft on screen now, and the write that is out: the leave prompt asks both.
+  const latest = useRef(draft);
+  useEffect(() => {
+    latest.current = draft;
+  });
+  const writing = useRef<Promise<boolean> | null>(null);
+  // True when what is on screen is saved. A write already out is waited for, not sent again.
+  const save = () => {
+    if (writing.current) return writing.current;
+    const sent = write().finally(() => {
+      writing.current = null;
+    });
+    writing.current = sent;
+    return sent;
+  };
+
+  const write = async () => {
     setDoing("save");
     setFailed("save");
     setError(null);
     try {
       await api.putDisplay(row.info.id, draft);
       await refreshDisplays();
-      return true;
+      // An edit made while the write was out is not saved.
+      return latest.current === draft;
     } catch (e) {
       setError(caught(e));
       return false;

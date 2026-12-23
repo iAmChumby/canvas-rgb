@@ -579,6 +579,14 @@ export function PeripheralsView() {
     setDeviceSaveError(selectedId, null);
   };
 
+  // The edits of a refused write that was part of a leave stay through the next read of the
+  // device: the person has not seen them refused yet, and a read would take them off (#473).
+  const holdEdits = (id: string) => {
+    editsAtFailure.current[id] = 0;
+  };
+  // The Apply that is out: a leave waits for it and does not send its values again.
+  const applying = useRef<{ id: string; sent: Props; done: Promise<boolean> } | null>(null);
+
   // Sends one device's edits. False when the write failed: the edits stay, with the reason.
   const send = async (id: string, sent: Props) => {
     setDeviceSaveError(id, null);
@@ -606,7 +614,11 @@ export function PeripheralsView() {
     if (!detail) return;
     setSaving(true);
     const id = detail.info.id;
-    if (!(await send(id, changed))) {
+    const done = send(id, changed);
+    applying.current = { id, sent: changed, done };
+    const landed = await done;
+    applying.current = null;
+    if (!landed) {
       setSaving(false);
       return;
     }
@@ -658,17 +670,29 @@ export function PeripheralsView() {
     sentinel: "canvasRgbPeripheralsGuard",
     subject: "peripheral",
     save: async () => {
+      const edits = () => Object.values(editCount.current).reduce((sum, n) => sum + n, 0);
+      const before = edits();
       setSaving(true);
-      for (const [id, sent] of unsent) {
-        if (!(await send(id, sent))) {
+      for (const [id, staged] of unsent) {
+        let sent = staged;
+        let landed = true;
+        const out = applying.current;
+        if (out?.id === id) {
+          landed = await out.done;
+          sent = Object.fromEntries(Object.entries(staged).filter(([key, value]) => !sameValue(out.sent[key], value)));
+        }
+        if (landed && Object.keys(sent).length > 0) landed = await send(id, sent);
+        if (!landed) {
+          holdEdits(id);
           // The device that refused is the one on screen, so its message is read.
+          setDetailError(null);
           setSelectedId(id);
           setSaving(false);
           return false;
         }
       }
       setSaving(false);
-      return true;
+      return edits() === before;
     },
     discard: () => setStagedBy({}),
   });

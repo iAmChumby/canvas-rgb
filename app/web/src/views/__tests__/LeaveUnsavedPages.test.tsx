@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "@/lib/errors";
-import { requestNavigation } from "@/lib/navigationGuard";
+import { continueNavigation, requestNavigation } from "@/lib/navigationGuard";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
 import { DisplaysView } from "@/views/DisplaysView";
 import { PeripheralsView } from "@/views/PeripheralsView";
+import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
 // Flow F8 of #473: Displays and Peripherals hold edits until Save, and leaving them dropped the
 // edits without asking. `requestNavigation` is what a rail link and the palette call.
@@ -138,6 +139,14 @@ const pages = [
   },
 ];
 
+/** The page with the strip its own keys (Apply) are drawn into. */
+const framed = (view: React.ReactNode) =>
+  render(
+    <StripSlotsProvider>
+      <StripSlot kind="actions" />
+      {view}
+    </StripSlotsProvider>,
+  );
 const prompt = () => screen.queryByRole("alertdialog", { name: "Unsaved changes" });
 const key = (name: string) => within(prompt()!).getByRole("button", { name: new RegExp(`^${name}`) });
 const warns = () => {
@@ -226,5 +235,174 @@ describe.each(pages)("$name with an edit that is not saved", ({ view, saved, edi
     expect(warns()).toBe(false);
     expect(leave()).toHaveBeenCalledTimes(1);
     expect(prompt()).toBeNull();
+  });
+});
+
+/** A write that answers when the test says. */
+function slow(fn: ReturnType<typeof vi.fn>) {
+  let ok!: (v: unknown) => void;
+  let refuse!: (e: unknown) => void;
+  fn.mockImplementation(
+    () =>
+      new Promise((resolve, reject) => {
+        ok = resolve;
+        refuse = reject;
+      }),
+  );
+  return {
+    land: () => act(async () => ok({})),
+    fail: () => act(async () => refuse(new ApiFailure(422, "invalid", "the device did not take it"))),
+  };
+}
+
+const click = async (target: HTMLElement | Promise<HTMLElement>) => {
+  const found = await target;
+  await act(async () => {
+    fireEvent.click(found);
+  });
+};
+const radio = (name: string) => screen.findByRole("radio", { name });
+const checked = async (name: string) => (await radio(name)).getAttribute("aria-checked");
+const ask = () => {
+  const go = vi.fn();
+  act(() => {
+    requestNavigation(go);
+  });
+  return go;
+};
+/** The history moves a tick later than the call. */
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+describe.each(pages)("$name: the Save of the leave prompt is slow", ({ view, saved, edited, write }) => {
+  const start = async () => {
+    const answer = slow(write());
+    const page = render(view);
+    await click(radio(edited));
+    const go = ask();
+    await click(key("Save"));
+    return { answer, page, go };
+  };
+
+  it("keeps the prompt up and busy until the write answers", async () => {
+    const { answer, go } = await start();
+    expect(prompt()).toBeTruthy();
+    expect((key("Discard") as HTMLButtonElement).disabled).toBe(true);
+    expect(go).not.toHaveBeenCalled();
+    await answer.land();
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(prompt()).toBeNull();
+  });
+
+  it("does not leave over an edit made while the write was out", async () => {
+    const { answer, go } = await start();
+    await click(radio(saved));
+    await answer.land();
+    await settle();
+    expect(go).not.toHaveBeenCalled();
+    expect(await checked(saved)).toBe("true");
+  });
+
+  it("asks once and follows the page change asked for last", async () => {
+    const { answer, go } = await start();
+    const later = ask();
+    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+    await answer.land();
+    await waitFor(() => expect(later).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(go).not.toHaveBeenCalled();
+    expect(prompt()).toBeNull();
+  });
+
+  it("does not go back after a page was chosen over the Back", async () => {
+    const answer = slow(write());
+    render(view);
+    await click(radio(edited));
+    act(() => window.history.back());
+    await waitFor(() => expect(prompt()).toBeTruthy());
+    await click(key("Save"));
+    const later = ask();
+    const back = vi.spyOn(window.history, "back");
+    await answer.land();
+    await waitFor(() => expect(later).toHaveBeenCalledTimes(1));
+    await settle();
+    // One move: the guard's own entry is taken back, and nothing moves the person further.
+    expect(back).toHaveBeenCalledTimes(1);
+    back.mockRestore();
+  });
+
+  it("drops the held page change when the page goes away", async () => {
+    const { answer, page, go } = await start();
+    page.unmount();
+    await answer.land();
+    await settle();
+    continueNavigation();
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it("stays when Keep editing is pressed while the write is out", async () => {
+    const { answer, go } = await start();
+    await click(key("Keep editing"));
+    await answer.land();
+    await settle();
+    expect(go).not.toHaveBeenCalled();
+    expect(prompt()).toBeNull();
+  });
+
+  it("does not send the edit a second time when the page's own key is still writing", async () => {
+    const answer = slow(write());
+    framed(view);
+    await click(radio(edited));
+    await click(screen.findByRole("button", { name: view.type === DisplaysView ? "Save" : "Apply" }));
+    const go = ask();
+    await click(key("Save"));
+    expect(write()).toHaveBeenCalledTimes(1);
+    await answer.land();
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(write()).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Peripherals: the refused device is not the one on screen", () => {
+  const pad = { ...mouse, id: "pad:one", name: "Test Pad" };
+
+  beforeEach(() => {
+    api.peripherals.mockResolvedValue({ peripherals: [mouse, pad] });
+    api.peripheral.mockImplementation(async (id: string) => (id === pad.id ? { ...held, info: pad } : held));
+  });
+
+  const pick = async (name: string) => {
+    await click(screen.findByRole("button", { name: new RegExp(name) }));
+    await screen.findByRole("heading", { level: 2, name });
+  };
+
+  const stillThere = async () => {
+    await screen.findByRole("heading", { level: 2, name: mouse.name });
+    await settle();
+    expect(await checked("1000")).toBe("true");
+    expect(screen.getAllByText(/the device did not take it/).length).toBeGreaterThan(0);
+    ask();
+    expect(prompt()).toBeTruthy();
+  };
+
+  it("keeps the edit and its error on the way back to it, and asks again", async () => {
+    api.patchPeripheral.mockRejectedValue(new ApiFailure(422, "invalid", "the device did not take it"));
+    render(<PeripheralsView />);
+    await click(radio("1000"));
+    await pick(pad.name);
+    ask();
+    await click(key("Save"));
+    await stillThere();
+  });
+
+  it("keeps it too when the refused write was the page's own Apply", async () => {
+    const answer = slow(api.patchPeripheral);
+    framed(<PeripheralsView />);
+    await click(radio("1000"));
+    await click(screen.findByRole("button", { name: "Apply" }));
+    await pick(pad.name);
+    ask();
+    await click(key("Save"));
+    await answer.fail();
+    await stillThere();
   });
 });

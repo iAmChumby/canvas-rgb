@@ -24,37 +24,72 @@ export function useUnsavedPage({
   sentinel: string;
   /** What the work is, as the prompt's sentence names it. */
   subject: string;
-  /** Saves every edit. False keeps the person on the page: the page shows why. */
+  /**
+   * Saves every edit. True only when nothing is left unsaved: false keeps the person on the page,
+   * after a refused write (the page shows why) or an edit made while the write was out.
+   */
   save: () => Promise<boolean>;
   /** Puts every control back to what is saved. */
   discard: () => void;
 }): ReactNode {
   const [leaving, setLeaving] = useState<LeaveReason | false>(false);
+  const [saving, setSaving] = useState(false);
   const promptRef = useRef<HTMLDivElement | null>(null);
   const pendingLeave = useRef(false);
+  // The way out asked for last: a rail link pressed over a Back is where the person is going.
+  const asked = useRef<LeaveReason>("navigation");
+  // Keep editing and a page that goes away both end the leave a save in flight was for.
+  const attempt = useRef(0);
   useEffect(() => {
     if (dirty) pendingLeave.current = false;
   }, [dirty]);
 
   const { allowBack, dropSentinel } = useLeaveGuard({
-    dirty,
+    // Armed until the save settles, even once the page reads clean: a page change asked for
+    // meanwhile is held for the prompt, not carried out under the write.
+    dirty: dirty || saving,
     sentinel,
-    onAsk: setLeaving,
+    onAsk: (reason) => {
+      asked.current = reason;
+      setLeaving(reason);
+    },
     isLeaving: () => pendingLeave.current,
     strictEntry: true,
   });
 
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+      cancelNavigation();
+    },
+    [],
+  );
+
   /** The guard's entry goes first; then the page change that was asked for happens. */
-  const leave = (reason: LeaveReason) => {
+  const leave = () => {
+    const reason = asked.current;
     pendingLeave.current = true;
     allowBack();
     dropSentinel(() => (reason === "back" ? window.history.back() : continueNavigation()));
   };
 
   const keepEditing = useCallback(() => {
+    attempt.current += 1;
+    setSaving(false);
     setLeaving(false);
     cancelNavigation();
   }, []);
+
+  const saveAndLeave = async () => {
+    const mine = ++attempt.current;
+    setSaving(true);
+    const clean = await save();
+    if (mine !== attempt.current) return;
+    if (clean) leave();
+    else cancelNavigation();
+    setSaving(false);
+    setLeaving(false);
+  };
 
   useFocusTrap({ panelRef: promptRef, onEscape: keepEditing, capture: false, enabled: leaving !== false });
 
@@ -62,24 +97,16 @@ export function useUnsavedPage({
   return (
     <LeavePrompt
       promptRef={promptRef}
-      saveState="idle"
+      saveState={saving ? "saving" : "idle"}
       subject={subject}
       onKeepEditing={keepEditing}
       onDiscard={() => {
         setLeaving(false);
         discard();
-        leave(leaving);
+        leave();
       }}
       onSave={() => {
-        setLeaving(false);
-        pendingLeave.current = true;
-        void save().then((landed) => {
-          if (landed) leave(leaving);
-          else {
-            pendingLeave.current = false;
-            cancelNavigation();
-          }
-        });
+        if (!saving) void saveAndLeave();
       }}
     />
   );
