@@ -406,3 +406,99 @@ describe("Peripherals: the refused device is not the one on screen", () => {
     await stillThere();
   });
 });
+
+describe("Displays: a second edit while the card's Save is out", () => {
+  it("stays on screen, marked unsaved, when the saved config arrives", async () => {
+    const answer = slow(api.putDisplay);
+    const page = render(<DisplaysView />);
+    await click(radio("°F"));
+    await click(screen.findByRole("button", { name: "Save" }));
+    await click(radio("1"));
+    // The daemon now holds what was sent; the list read after the write brings it.
+    world.state.displays = [{ ...row, config: { ...row.config, unit: "fahrenheit" } }];
+    await answer.land();
+    page.rerender(<DisplaysView />);
+    expect(await checked("1")).toBe("true");
+    expect(await checked("°F")).toBe("true");
+    expect(warns()).toBe(true);
+  });
+
+  it("follows the daemon's config when nothing was edited since", async () => {
+    const page = render(<DisplaysView />);
+    await radio("°C");
+    world.state.displays = [{ ...row, config: { ...row.config, unit: "fahrenheit" } }];
+    page.rerender(<DisplaysView />);
+    expect(await checked("°F")).toBe("true");
+    expect(warns()).toBe(false);
+  });
+});
+
+// A number is committed on Enter or blur; Back and closing the window do neither.
+describe("a typed number that is not committed yet", () => {
+  const fixed = { ...row, config: { ...row.config, source: { kind: "fixed" as const, value: 5 } } };
+  const sized = {
+    ...held,
+    schema: {
+      ...held.schema,
+      sections: [
+        {
+          id: "s",
+          title: "Sensor",
+          properties: [{ key: "dpi", label: "Sensitivity", kind: { type: "number", min: 100, max: 3200, step: 100, default: 800 } }],
+        },
+      ],
+    } as unknown as PeripheralDetail["schema"],
+    values: { dpi: { type: "number" as const, value: 800 } },
+  };
+
+  const cases = [
+    {
+      name: "Displays",
+      view: <DisplaysView />,
+      field: async () => (await screen.findByRole("textbox", { name: "The fixed number" })) as HTMLInputElement,
+      write: () => api.putDisplay,
+    },
+    {
+      name: "Peripherals",
+      view: <PeripheralsView />,
+      field: async () => {
+        const readout = screen.queryByRole("button", { name: /^Edit Sensitivity/ });
+        if (readout) fireEvent.click(readout);
+        return (await screen.findByRole("textbox", { name: /^Sensitivity/ })) as HTMLInputElement;
+      },
+      write: () => api.patchPeripheral,
+    },
+  ];
+
+  beforeEach(() => {
+    world.state.displays = [fixed];
+    api.peripheral.mockResolvedValue(sized);
+  });
+
+  const type = async (field: () => Promise<HTMLInputElement>) => {
+    await screen.findByText(/Polling|Source|Sensor/);
+    const input = await field();
+    await act(async () => {
+      input.focus();
+      fireEvent.change(input, { target: { value: "900" } });
+    });
+  };
+
+  it.each(cases)("$name: closing the window warns", async ({ view, field }) => {
+    render(view);
+    await type(field);
+    expect(warns()).toBe(true);
+  });
+
+  it.each(cases)("$name: Back asks, and Save writes the number", async ({ view, field, write }) => {
+    write().mockResolvedValue({});
+    render(view);
+    await type(field);
+    act(() => window.history.back());
+    await waitFor(() => expect(prompt()).toBeTruthy());
+    await settle();
+    await click(key("Save"));
+    await waitFor(() => expect(write()).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(write().mock.calls[0])).toContain("900");
+  });
+});

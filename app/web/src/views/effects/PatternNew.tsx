@@ -82,13 +82,17 @@ export function PatternNew({
    * overwrite that pattern and rename nothing. A refused name changes nothing, and the editor
    * stays open with the work in it.
    */
+  /** The name this editor has saved under: a second Save of it is not a taken name. */
+  const mine = useRef<string | null>(null);
   const save = async (document: Pattern) => {
-    if (fresh && takenNames.has(trimmed.toLowerCase())) {
+    if (fresh && trimmed !== mine.current && takenNames.has(trimmed.toLowerCase())) {
       throw new Error(`${trimmed} is already another pattern's name, ignoring case`);
     }
     let saved: Pattern;
     try {
-      saved = await api.putPattern(id, { ...document, id }, rev.current);
+      // A new name is a new pattern, which names no revision.
+      const renamed = mine.current !== null && mine.current !== trimmed;
+      saved = await api.putPattern(id, { ...document, id }, renamed ? undefined : rev.current);
     } catch (e) {
       const stale = staleWriteOf<Pattern>(e);
       if (!stale) throw e;
@@ -103,9 +107,10 @@ export function PatternNew({
       throw new ApiFailure(409, "stale", message);
     }
     rev.current = saved.rev;
+    mine.current = trimmed;
     // The library's own list gains the pattern, and the inspector shows the saved document.
     await refreshAll();
-    onSaved(saved);
+    return () => onSaved(saved);
   };
 
   /** Enter finishes the name; Save, the editor's own key under the head, keeps the work. */

@@ -148,8 +148,12 @@ export function useLeaveGuard({
       pushed.current = true;
       ask.current?.("back");
     };
-    window.history.pushState({ ...(window.history.state ?? {}), [sentinel]: true }, "", window.location.href);
-    pushed.current = true;
+    // An entry kept through a leave that ended on this page is still up: a second one would take
+    // two Backs.
+    if (!pushed.current) {
+      window.history.pushState({ ...(window.history.state ?? {}), [sentinel]: true }, "", window.location.href);
+      pushed.current = true;
+    }
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("popstate", onPop);

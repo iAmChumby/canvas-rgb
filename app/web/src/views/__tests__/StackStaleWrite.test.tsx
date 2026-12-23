@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -147,5 +147,39 @@ describe("the stack builder and a document another window saved (#473)", () => {
 
     expect(await screen.findByText(/already exists\. Replace it with this stack\?/)).toBeTruthy();
     expect(screen.queryByText(CONFLICT_MESSAGE)).toBeNull();
+  });
+});
+
+// #473: an edit made while the write is out stays in the draft, unsaved.
+describe("editing the stack while its save is out", () => {
+  it.each(["the Save key", "Save and leave"])("keeps the later edit after %s", async (how) => {
+    await openBuilder();
+    const real = api.putStack;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const write = vi.spyOn(api, "putStack").mockImplementationOnce(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    const before = layerNames();
+    if (how === "the Save key") fireEvent.click(saveKey());
+    else {
+      // Something to lose, so that leaving asks.
+      fireEvent.click(screen.getByRole("button", { name: /^Duplicate/ }));
+      await waitFor(() => expect(layerNames().length).toBe(before.length + 1));
+      fireEvent.click(screen.getByRole("button", { name: "Back to the effects" }));
+      const dialog = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Save/ }));
+    }
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    const sent = layerNames();
+    fireEvent.click(screen.getByRole("button", { name: /^Duplicate/ }));
+    await waitFor(() => expect(layerNames().length).toBe(sent.length + 1));
+    const later = layerNames();
+    await act(async () => go());
+    await act(() => new Promise<void>((r) => setTimeout(r, 100)));
+    expect(screen.getByTestId("stack-builder")).toBeTruthy();
+    expect(layerNames()).toEqual(later);
+    expect(screen.getByText("Unsaved")).toBeTruthy();
   });
 });

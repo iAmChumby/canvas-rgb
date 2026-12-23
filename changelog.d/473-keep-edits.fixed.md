@@ -1,0 +1,1 @@
+- Edits made while a save is still running are no longer lost: they stay on screen and marked unsaved. Back and closing the window now ask about a typed number that is not entered yet. (#473)

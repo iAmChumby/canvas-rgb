@@ -18,6 +18,7 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, detailsOf, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
+import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
@@ -258,6 +259,15 @@ function DisplayCard({
   );
 
   const savedKey = JSON.stringify(row.config);
+  // The draft follows the daemon's config, from here or from the CLI, only while nothing was
+  // edited since the config it started from, or since it was sent: a later edit stays (#473).
+  const [seen, setSeen] = useState(savedKey);
+  const [sent, setSent] = useState<string | null>(null);
+  if (savedKey !== seen) {
+    setSeen(savedKey);
+    setSent(null);
+    if (JSON.stringify(draft) === (sent ?? seen)) setDraft(row.config);
+  }
   // A display that has never been written to is not driven yet, so its source is not saved either.
   const driven = row.shown !== null;
   // An edit is what leaving would lose; a display that was never driven is "Unsaved" without one.
@@ -298,12 +308,15 @@ function DisplayCard({
     setDoing("save");
     setFailed("save");
     setError(null);
+    setSent(JSON.stringify(draft));
     try {
       await api.putDisplay(row.info.id, draft);
       await refreshDisplays();
       // An edit made while the write was out is not saved.
       return latest.current === draft;
     } catch (e) {
+      // Nothing was saved, so nothing counts as sent.
+      setSent(null);
       setError(caught(e));
       return false;
     } finally {
@@ -585,8 +598,9 @@ export function DisplaysView() {
     else edits.current.delete(id);
     setDirty(edits.current.size > 0);
   }, []);
+  const typing = useAnyTyped();
   const prompt = useUnsavedPage({
-    dirty,
+    dirty: dirty || typing,
     sentinel: "canvasRgbDisplaysGuard",
     subject: "display",
     save: async () => {
@@ -657,10 +671,8 @@ export function DisplaysView() {
         }
       >
         {(displays ?? []).map((row) => (
-          // The key carries the saved config, so the card's draft starts from the daemon's config
-          // and follows it when it is saved, from here or from the CLI.
           <DisplayCard
-            key={`${row.info.id}:${JSON.stringify(row.config)}`}
+            key={row.info.id}
             row={row}
             fans={fans}
             fansLoading={fansLoading}

@@ -75,7 +75,11 @@ export function PatternEditor({
   /** A sentence to show beside the device, from the page that opened the editor. */
   note?: string | null;
   /** The document to save: the loaded pattern with this frame's colours replaced. */
-  onSave?: (pattern: Pattern) => void | Promise<void>;
+  /**
+   * Writes the document. It may answer with what follows a save that leaves nothing unsaved (the
+   * panel closing): not run when the person has edited since the document was sent.
+   */
+  onSave?: (pattern: Pattern) => void | (() => void) | Promise<void | (() => void)>;
   onCancel?: () => void;
   /**
    * True when the editor is a page of its own, so its history entry is the editor and nothing
@@ -439,14 +443,20 @@ export function PatternEditor({
     try {
       // The light's writes land first: the document saved is the one the light shows.
       await order.settle();
-      const document = editor.patternNow();
-      await onSave(document);
+      const sent = editor.savePoint();
+      const after = await onSave(sent.document);
       setSaveProblem(null);
-      editor.markSaved();
+      sent.mark();
       // Only what the saved document holds is settled. The first LED and direction are light
       // properties it does not carry, so a record that changed them stays, and stays unsaved.
-      await order.clear(document.built_on.arrangement);
-      landed = true;
+      await order.clear(sent.document.built_on.arrangement);
+      // An edit made while the write was out stays here, unsaved, and nothing closes over it.
+      landed = !sent.changed();
+      if (landed) after?.();
+      else {
+        pendingLeave.current = false;
+        cancelNavigation();
+      }
     } catch (error) {
       // The save failed, so the editor is not leaving after all.
       pendingLeave.current = false;

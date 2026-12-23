@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { api } from "@/lib/endpoints";
@@ -196,5 +196,30 @@ describe("a new pattern", () => {
     );
     const left = (await api.patterns()).patterns.map((pattern) => pattern.id);
     expect(left).not.toContain("pattern:Intake");
+  });
+});
+
+// #473: the panel closes on a save; a stroke made while the write was out must keep it open.
+describe("painting while a new pattern's save is out", () => {
+  it("keeps the editor open with the later stroke, and the next Save takes it", async () => {
+    const editor = await editorOn();
+    const real = api.putPattern;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const write = vi.spyOn(api, "putPattern").mockImplementationOnce(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(editor).getByRole("button", { name: "Fill all" }));
+    await act(async () => go());
+    await act(() => new Promise<void>((r) => setTimeout(r, 100)));
+    expect(screen.getByLabelText(/, a pattern$/)).toBeTruthy();
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
+    write.mockRestore();
   });
 });

@@ -219,8 +219,10 @@ export function EffectEditor({
   // The library this editor already holds, for the free file name a new effect derives (#731).
   const library = useSnap((s) => s.effects);
   const takenIds = (library ?? []).map((effect) => effect.id);
+  // The file a new effect was written to, when the editor stayed open after its first Save.
+  const [ownFile, setOwnFile] = useState<string | null>(null);
   const derivedFileName = isNew
-    ? fileNameForName(shownName || fileStem(target.fileName), takenIds)
+    ? (ownFile ?? fileNameForName(shownName || fileStem(target.fileName), takenIds))
     : fileName;
   const sceneName = scenes?.scenes.find((scene) => scene.id === scenes.active)?.name ?? null;
   const saveScope = sceneName
@@ -258,6 +260,8 @@ export function EffectEditor({
   // The file name this editor has already written. A retry of its own save replaces that file
   // without asking: the prompt is for somebody else's file.
   const written = useRef<string | null>(null);
+  /** What the last Save sent. */
+  const sent = useRef({ source: target.source, values: target.props });
   const previewRef = useRef<(retried?: boolean) => Promise<void>>(async () => {});
   // Alt+letter access keys (#723, AK-25): the letters underline while Alt is held. Each
   // surface owns its own keys, and only the open one answers: a prompt over the toolbar stops
@@ -583,8 +587,7 @@ export function EffectEditor({
       const saved = pendingSaved.current;
       if (saved) {
         pendingSaved.current = null;
-        goAfterLeave();
-        onSaved(saved);
+        finish(saved);
       }
     } catch (e) {
       if (!mounted.current) return;
@@ -733,7 +736,7 @@ export function EffectEditor({
         setSource(filled);
         sourceRef.current = filled;
       }
-      wanted = (fileOverride ?? fileNameForName(effectiveName, takenIds)).trim();
+      wanted = (fileOverride ?? ownFile ?? fileNameForName(effectiveName, takenIds)).trim();
     }
     // An effect that is already on disk is saved over itself. A new file is written without
     // asking to replace: the route answers a clash when another window got the name first,
@@ -742,6 +745,7 @@ export function EffectEditor({
     // The values the Effect settings panel shows are the values the effect runs with: they are
     // written as its starting values, so a save keeps the tuning and not just the code.
     const tuned = { ...valuesRef.current };
+    sent.current = { source: toSave, values: tuned };
     setSaving(true);
     let savedId: string | null = null;
     let savedName = name;
@@ -764,9 +768,11 @@ export function EffectEditor({
     // The file is written: the code on disk is this code, whatever happens to the values next,
     // so Revert and Discard can no longer claim to take it back.
     written.current = wanted;
+    if (isNew) setOwnFile(wanted);
     setSavedSource(toSave);
-    // The file on disk is this code now: there is no draft left to recover.
-    removeLocal(draftKey);
+    // The file on disk is this code now: there is no draft left to recover, unless more was
+    // typed while it was written.
+    if (sourceRef.current === toSave) removeLocal(draftKey);
     // The values go with it. A failure here leaves the file saved with the old values, which
     // the line says, and the editor stays open so the save can be tried again.
     try {
@@ -808,9 +814,7 @@ export function EffectEditor({
       }
       setSaving(false);
       setClash(null);
-      // A page change that waited on this Save may go now.
-      goAfterLeave();
-      onSaved({ id: savedId, name: savedName, startError: null });
+      finish({ id: savedId, name: savedName, startError: null });
       return;
     }
 
@@ -848,9 +852,22 @@ export function EffectEditor({
     }
     setSaving(false);
     setClash(null);
-    // A page change that waited on this Save may go now.
+    finish({ id: savedId, name: savedName, startError });
+  };
+
+  /**
+   * Closes the editor over a save, and lets a page change that waited on it go. Code or a value
+   * edited while the write was out is not on disk: the editor stays open with it (#473).
+   */
+  const finish = (saved: SavedEffect) => {
+    if (sourceRef.current !== sent.current.source || !sameValues(valuesRef.current, sent.current.values)) {
+      setLeaving(false);
+      backAsked.current = false;
+      cancelNavigation();
+      return;
+    }
     goAfterLeave();
-    onSaved({ id: savedId, name: savedName, startError });
+    onSaved(saved);
   };
 
   const revert = () => {
