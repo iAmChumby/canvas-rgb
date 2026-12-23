@@ -64,6 +64,8 @@ export function WhiteBalanceBlock({
   onReset,
   onRetry,
   error,
+  blinks,
+  onWhite,
 }: {
   device: DeviceInfo;
   name: string;
@@ -85,6 +87,10 @@ export function WhiteBalanceBlock({
   /** Reads the white balances again, when the first read failed. */
   onRetry: () => void;
   error: Failure | null;
+  /** Counts the Blinks pressed on the page: a newer one takes the lights from white. */
+  blinks: number;
+  /** White was asked for: it takes the lights from a running Blink. */
+  onWhite: () => void;
 }) {
   // The read failed and nothing is known: an error and a way to ask again, never a skeleton for ever.
   const readFailed = !known && error !== null;
@@ -101,6 +107,15 @@ export function WhiteBalanceBlock({
   // when the key goes off would otherwise reach the daemon after the stop and turn white back on.
   // With nothing on its way, a request goes out at once.
   const flashQueue = useRef<Promise<unknown> | null>(null);
+  // A Blink replaced white on the lights, so white must not send the stop that would end it.
+  const taken = useRef(false);
+  const seen = useRef(blinks);
+  useEffect(() => {
+    if (seen.current === blinks) return;
+    seen.current = blinks;
+    taken.current = true;
+    setWhite(false);
+  }, [blinks]);
   const sendFlash = useCallback((stop: boolean) => {
     const send = () => api.lights.flash({ lights: lightIds.current, stop });
     const sent = flashQueue.current ? flashQueue.current.then(send) : send();
@@ -118,13 +133,15 @@ export function WhiteBalanceBlock({
     return () => {
       clearInterval(every);
       // Off, closed or unmounted: white ends here instead of with the watchdog.
-      void sendFlash(true).catch(() => undefined);
+      if (!taken.current) void sendFlash(true).catch(() => undefined);
     };
   }, [white, sendFlash]);
   const toggleWhite = () => {
     const next = !white;
     setWhite(next);
     if (next) {
+      taken.current = false;
+      onWhite();
       void sendFlash(false).catch(() => {
         // The lights did not change: the key goes back, and the tracks still work.
         setWhite(false);

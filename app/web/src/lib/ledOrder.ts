@@ -75,6 +75,14 @@ export function directionPatch(
  * light, which for a chain part or a placed slice starts at `leds.start` of the zone. Position 0
  * is the first LED in either direction, so `reversed` changes nothing here.
  */
+/**
+ * Why identify cannot light this device's LEDs, or null when it can. The daemon gives the
+ * controller's stick rings no identify frame (a flash would write the pad's memory, #376).
+ */
+export function noBlinkReason(deviceId: string): string | null {
+  return deviceId.startsWith("ring:") ? "Blink is off here: canvas-rgb does not flash the controller's stick rings." : null;
+}
+
 export function identifyLed(slice: { start: number } | null | undefined, firstLed: number): number {
   return (slice?.start ?? 0) + firstLed;
 }

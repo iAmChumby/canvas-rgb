@@ -95,6 +95,7 @@ export function LedOrderControl({
   disabled = false,
   onFirstLed,
   onIdentify,
+  identifyOff = false,
   panel = false,
 }: {
   ledCount: number;
@@ -111,6 +112,8 @@ export function LedOrderControl({
   onFirstLed: (led: number) => void;
   /** Offered as a standard Blink key beside the readout (Devices); omitted elsewhere. */
   onIdentify?: () => void;
+  /** Blink LED 1 is drawn but cannot work here; the caller says why. */
+  identifyOff?: boolean;
   /** Drawn as a block of its own: the picture in a well, the keys in a row under it. */
   panel?: boolean;
 }) {
@@ -288,7 +291,7 @@ export function LedOrderControl({
             icon={<Crosshair size={14} />}
             aria-label="Blink LED 1"
             data-testid="led-order-identify"
-            disabled={disabled}
+            disabled={disabled || identifyOff}
             onClick={onIdentify}
           >
             Blink LED 1

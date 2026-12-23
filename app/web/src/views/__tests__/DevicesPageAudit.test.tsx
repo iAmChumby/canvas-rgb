@@ -261,7 +261,39 @@ describe("a Devices row", () => {
     });
 
     expect(patch).toHaveBeenCalledWith(l.light.id, { name: "Intake fan" });
-    expect((field as HTMLInputElement).value).toBeTruthy();
+    expect((field as HTMLInputElement).value).toBe(l.light.name ?? d.name);
+  });
+
+  it("puts the old name back when the write fails", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    openDetails();
+    vi.spyOn(api.lights, "patch").mockRejectedValue(new Error("The daemon is away."));
+    const field = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const before = field.value;
+    fireEvent.change(field, { target: { value: "Intake fan" } });
+    await act(async () => {
+      fireEvent.blur(field);
+    });
+    expect(field.value).toBe(before);
+  });
+
+  it("Escape cancels a typed name, writes nothing and leaves Details open", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    openDetails();
+    const patch = vi.spyOn(api.lights, "patch");
+    const field = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const before = field.value;
+    fireEvent.change(field, { target: { value: "Intake fan" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Escape" });
+      fireEvent.blur(field);
+    });
+    expect(field.value).toBe(before);
+    expect(patch).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: /^Details for / })).toBeTruthy();
   });
 
   it("opens the checklist itself from the empty state, not the help home", async () => {

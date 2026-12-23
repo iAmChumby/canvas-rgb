@@ -918,18 +918,19 @@ pub async fn flash_lights(
                 }
                 None => (0, zone.led_count),
             };
-            if count > 0 {
-                runs.push(crate::identify::Run {
-                    device: device.id.clone(),
-                    zone: zone.index,
-                    led: start,
-                    count,
-                });
+            let run = crate::identify::Run { device: device.id.clone(), zone: zone.index, led: start, count };
+            // A light that cannot be lit (a stick ring, an empty zone) is left out: a flash of
+            // only such lights would black out the others for nothing.
+            if count > 0 && crate::identify::can_light(&run, &devices) {
+                runs.push(run);
             }
         }
     }
+    if app.identify.holds_lights() {
+        return Err(ApiFailure::conflict("A header is being set up: finish or close that first. Nothing was changed."));
+    }
     if runs.is_empty() {
-        return Err(ApiFailure::conflict("none of these lights is connected"));
+        return Err(ApiFailure::conflict("none of these lights is connected, or none can be flashed"));
     }
     tracing::info!(lights = request.lights.len(), runs = runs.len(), "light flash request");
     let start = app.identify.start_runs(runs, std::time::Instant::now());

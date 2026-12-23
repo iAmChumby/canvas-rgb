@@ -11,7 +11,7 @@ import { NameField } from "@/components/NameField";
 import { ShapePicker, shapesFor } from "@/components/ShapePicker";
 import { Toggle } from "@/components/Toggle";
 import type { Failure } from "@/lib/errors";
-import { directionPatch, effectiveFirstLed } from "@/lib/ledOrder";
+import { directionPatch, effectiveFirstLed, noBlinkReason } from "@/lib/ledOrder";
 import type { Arrangement } from "@/proto/Arrangement";
 import type { LightPatch } from "@/proto/LightPatch";
 import type { LightView } from "@/proto/LightView";
@@ -138,6 +138,7 @@ export function LightDetails({
             label={`LED order of ${view.label}`}
             onFirstLed={(led) => onFirstLed(led, first)}
             onIdentify={() => onBlinkFirst(first)}
+            identifyOff={noBlinkReason(light.device_id) !== null}
           />
           <p>
             Drag the {ring ? "ring" : "marker"}, or use the arrows, until LED 1 is where the light should begin.
