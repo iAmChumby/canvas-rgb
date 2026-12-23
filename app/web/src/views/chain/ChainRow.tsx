@@ -21,7 +21,6 @@ import { PencilSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
 import { KindIcon } from "@/components/KindIcon";
 import { NameField } from "@/components/NameField";
-import { StateDot } from "@/components/Panel";
 import { Segmented, type SegOption } from "@/components/Segmented";
 import { Toggle } from "@/components/Toggle";
 import { api } from "@/lib/endpoints";
@@ -161,12 +160,10 @@ function PartRow({ view, index }: { view: LightView; index: number }) {
 }
 
 /**
- * One resizable ARGB header's row. The state words carry the meaning (never set up, empty, or its
- * devices); the dot agrees. The key is the only thing that opens a setup session. `deviceState` is
- * the device's real connection state (from `DeviceInfo.connected`) so a header the daemon still
- * lists for an unplugged board reads "disconnected", the same way every other device row does.
+ * One resizable ARGB header's row. `status` is the one status the row shows (`lib/deviceRows.ts`);
+ * the key is the only thing that opens a setup session.
  */
-export function ChainRow({ chain, lead, deviceState }: { chain: ChainView; lead?: ReactNode; deviceState?: ReactNode }) {
+export function ChainRow({ chain, lead, status }: { chain: ChainView; lead?: ReactNode; status?: ReactNode }) {
   const [open, setOpen] = useState(false);
   /** One callback for the overlay's life: Escape's listener depends on it and must not re-subscribe. */
   const close = useCallback(() => setOpen(false), []);
@@ -174,20 +171,6 @@ export function ChainRow({ chain, lead, deviceState }: { chain: ChainView; lead?
   const count = chain.parts.length;
   /** How many times a header shows its one run: 8 for Luke's splitter, 1 for a series. */
   const repeats = chain.parts.length === 1 ? (chain.parts[0]?.light.copies ?? 1) : 1;
-  const leds = `${chain.leds} ${chain.leds === 1 ? "LED" : "LEDs"}`;
-  // A size without a chain record is unverified: the daemon may have re-applied a saved size at
-  // start-up. The count cell already shows the LEDs; the state cell says the one thing that is
-  // unknown, in the same words as a header with no size at all, so the reader is not asked to
-  // decode two app words side by side (#470, UN20). The Set up key beside it is the action.
-  const words =
-    state === "set_up"
-      ? repeats > 1
-        ? `${leds} · shown ${repeats} times`
-        : `${count} ${count === 1 ? "device" : "devices"} · ${leds}`
-      : state === "empty"
-        ? "Empty"
-        : "Not set up";
-  const tone = state === "set_up" ? "ok" : state === "empty" ? "mute" : "warn";
   const key = state === "set_up" ? "Set up again" : "Set up";
 
   return (
@@ -200,16 +183,13 @@ export function ChainRow({ chain, lead, deviceState }: { chain: ChainView; lead?
     >
       <div className={lead ? `${s.head} ${s.gridHead}` : s.head}>
         {/* Devices passes the header's own identity, LED bar and count so this is one row, not a
-            zone row followed by a second "ARGB header" row (#471). The state and the key stay here:
+            zone row followed by a second "ARGB header" row (#471). The status and the key stay here:
             the key is a row action, so it carries the secondary weight the other pages use. */}
         {lead}
         {!lead && <span className={s.kicker}>ARGB header</span>}
         {/* Under a zone's own strip the name is already on the page: it is said once. */}
         {!lead && <span className={s.zone}>{chain.zone_name}</span>}
-        <span className={s.stateCell}>
-          <StateDot tone={tone}>{words}</StateDot>
-          {deviceState}
-        </span>
+        <span className={s.stateCell}>{status}</span>
         <span className={s.key}>
           <Button
             size="sm"
@@ -223,8 +203,6 @@ export function ChainRow({ chain, lead, deviceState }: { chain: ChainView; lead?
         </span>
       </div>
 
-      {state === "empty" && <p className={s.empty}>Nothing is plugged into this ARGB header.</p>}
-
       {state === "set_up" && count > 0 && (
         <ul className={s.parts} aria-label={`Devices on ${chain.zone_name}`}>
           {chain.parts.map((view, i) => (
@@ -232,7 +210,7 @@ export function ChainRow({ chain, lead, deviceState }: { chain: ChainView; lead?
           ))}
         </ul>
       )}
-      {state === "set_up" && repeats > 1 && <p className={s.empty}>You cannot set one on its own.</p>}
+      {state === "set_up" && repeats > 1 && <p className={s.empty}>They all show the same. You cannot set one on its own.</p>}
 
       {open && <Overlay chain={chain} onClose={close} />}
     </div>

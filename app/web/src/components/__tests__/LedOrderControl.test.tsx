@@ -98,20 +98,20 @@ describe("the LED 1 marker after the #715 redesign", () => {
     const notch = screen.getByTestId("first-led-notch");
     expect(notch.getAttribute("aria-valuetext")).toBe("LED 5 of 16");
 
-    fireEvent.click(screen.getByRole("button", { name: "Next LED" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move the start on one LED" }));
     expect(onFirstLed).toHaveBeenLastCalledWith(5);
     onFirstLed.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Previous LED" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move the start back one LED" }));
     expect(onFirstLed).toHaveBeenLastCalledWith(3);
     // Wrapping is the arrow keys' own rule: from LED 1, back goes to the last one.
     onFirstLed.mockClear();
     cleanup();
     render(<LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={onFirstLed} />);
-    fireEvent.click(screen.getByRole("button", { name: "Previous LED" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move the start back one LED" }));
     expect(onFirstLed).toHaveBeenLastCalledWith(15);
   });
 
-  it("offers Identify as an ordinary key, and draws no direction key in the picture", () => {
+  it("offers Blink as an ordinary key, and draws no direction key in the picture", () => {
     const onIdentify = vi.fn();
     render(
       <LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={vi.fn()} onIdentify={onIdentify} />,

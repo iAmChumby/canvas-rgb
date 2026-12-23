@@ -261,7 +261,7 @@ describe("undo, round 2 (#715 review)", () => {
 
     // The one Reset on the page is the white-balance Reset of the device whose panel is open.
     fireEvent.click(wbKey(DEVICE.name));
-    fireEvent.click(await screen.findByRole("button", { name: "Reset" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset white balance" }));
     await waitFor(() => expect(api.deleteWhiteBalance).toHaveBeenCalledWith(DEVICE.id));
     await act(async () => {});
 
