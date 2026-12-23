@@ -12,8 +12,9 @@ loads no stylesheet, so no unit test of a component sees any of this.
   code was drawn in the proportional face; a tooltip inherited the mono, spaced capitals of the row
   it hung in; the report preview named `"JetBrains Mono"`, not the face the app loads.
 - [#886](https://github.com/iAmChumby/canvas-rgb/issues/886): Next.js drew its own crash and 404
-  screens, in a system face and its own colours. The app draws its own (`app/error.tsx`,
-  `app/global-error.tsx`, `app/not-found.tsx`), and `tools/font-check.mjs` opens all three.
+  screens, in a system face and its own colours. The app draws its own
+  (`app/web/src/app/error.tsx`, `app/web/src/app/global-error.tsx`,
+  `app/web/src/app/not-found.tsx`), and `tools/font-check.mjs` opens all three.
 - **Class fix:** done for fonts (#714). `tools/font-check.mjs` (the `editor-layout` CI job) walks the
   views and overlays of the built editor in headless Chromium and fails when text, a field or a
   placeholder computes a face other than `--fu` or `--fm`, when code is not in `--fm`, or when a
