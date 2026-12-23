@@ -389,6 +389,14 @@
     --indent: 52px;
   }
 
+  .row[data-depth="2"] .who,
+  .row[data-depth="2"] .status,
+  .row[data-depth="2"] .count {
+    align-self: center;
+    min-height: 24px;
+    align-content: center;
+  }
+
   .mark,
   .chip {
     align-self: start;
@@ -431,13 +439,15 @@
   /* A device on a header has no status of its own most of the time: its count takes that line. */
   .row[data-depth="2"] {
     grid-template-areas:
-      "ico who who count"
+      "ico who count count"
       "ico lamps act more";
   }
 
-  .row[data-depth="2"] .status:not(:empty) {
-    grid-column: 2 / -1;
-    grid-row: 3;
+  /* Its status shares the count's line, across both key columns, so one that comes and goes
+     changes no column and no row height. */
+  .row[data-depth="2"] .status {
+    grid-area: count;
+    justify-self: start;
   }
 
   .row[data-lamps="none"] {
