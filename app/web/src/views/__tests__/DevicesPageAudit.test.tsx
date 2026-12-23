@@ -250,18 +250,36 @@ describe("a Devices row", () => {
     const d = device();
     const l = lightOf(d);
     await show([d], [l]);
-    const patch = vi.spyOn(api.lights, "patch").mockResolvedValue(l);
+    // As the daemon answers: the patch returns the renamed light, and the next read has it.
+    const renamed: LightView = { ...l, light: { ...l.light, name: "Intake fan" } };
+    let land!: () => void;
+    let read!: () => void;
+    const patch = vi
+      .spyOn(api.lights, "patch")
+      .mockImplementation(() => new Promise((resolve) => (land = () => resolve(renamed))));
+    const list = vi
+      .spyOn(api.lights, "list")
+      .mockImplementation(() => new Promise((resolve) => (read = () => resolve({ lights: [renamed] }))));
 
-    const card = screen.getByTestId("device-card");
-    fireEvent.click(within(card).getByRole("button", { name: /^Details for / }));
-    const field = within(card).getByRole("textbox", { name: "Name" });
+    openDetails();
+    const field = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const shown: string[] = [];
+    const watch = () => shown.push(field.value);
     fireEvent.change(field, { target: { value: "Intake fan" } });
     await act(async () => {
       fireEvent.blur(field);
     });
-
+    watch();
     expect(patch).toHaveBeenCalledWith(l.light.id, { name: "Intake fan" });
-    expect((field as HTMLInputElement).value).toBe(l.light.name ?? d.name);
+
+    await act(async () => land());
+    watch();
+    expect(list).toHaveBeenCalled();
+    await act(async () => read());
+    watch();
+
+    // Never the old name: not while the write is out, not before or after the list is back.
+    expect(shown).toEqual(["Intake fan", "Intake fan", "Intake fan"]);
   });
 
   it("puts the old name back when the write fails", async () => {
