@@ -180,14 +180,14 @@ async function fansCurve(page) {
 
 /** Effects: the first user effect (Sample HTML, from `?state=html`), then its code editor. */
 async function effectEditor(page) {
-  await page.getByRole("button", { name: "Open Sample HTML", exact: true }).click();
+  await page.getByRole("button", { name: "Sample HTML", exact: true }).click();
   await page.getByRole("button", { name: "Edit code", exact: true }).click();
   await page.waitForSelector(".eff-editor", { timeout: T });
 }
 
 /** Effects: the HTML effect's Play on popover, or the sheet's on a phone. */
 async function playOn(page) {
-  await page.getByRole("button", { name: "Open Sample HTML", exact: true }).click();
+  await page.getByRole("button", { name: "Sample HTML", exact: true }).click();
   await page.getByRole("button", { name: /^Play on/ }).first().click();
   await page.waitForSelector(".play-on-list", { timeout: T });
 }
