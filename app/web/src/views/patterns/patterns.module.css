@@ -281,7 +281,7 @@
   border-radius: var(--r-sm);
   background: var(--panel, transparent);
   color: var(--dim);
-  cursor: pointer;
+  cursor: default;
   touch-action: pan-x;
   user-select: none;
   transition:
@@ -296,6 +296,11 @@
 .frameKey[aria-pressed="true"] {
   border-color: var(--live);
   background: var(--live-soft);
+}
+
+.frameKey:active {
+  background-image: linear-gradient(var(--press), var(--press));
+  border-color: var(--ink);
 }
 
 /* The key that is lifted stays where it was, dimmed: the copy follows the pointer. */
@@ -359,7 +364,7 @@
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--mute);
-  cursor: pointer;
+  cursor: default;
   transition:
     color var(--dur-fast, 120ms) var(--ease),
     background-color var(--dur-fast, 120ms) var(--ease),
@@ -369,6 +374,11 @@
 .connectorKey:hover {
   background: var(--hover);
   color: var(--ink);
+}
+
+.connectorKey:active {
+  background-image: linear-gradient(var(--press), var(--press));
+  border-color: var(--ink);
 }
 
 /* A fade is the lit kind: the ramp carries the live colour, a cut stays muted. */

@@ -28,12 +28,6 @@ export function StackStage({
   pickedLayer,
   parts,
   onParts,
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
-  undoLabel,
-  redoLabel,
   onSelect,
   onAreaChange,
   onAreaChangeEnd,
@@ -70,12 +64,6 @@ export function StackStage({
   pickedLayer: StackLayer | null;
   parts: boolean;
   onParts: (next: boolean) => void;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
-  undoLabel?: string;
-  redoLabel?: string;
   onSelect: (id: string | null) => void;
   onAreaChange: (area: LayerArea, run: string, hold: boolean) => void;
   onAreaChangeEnd: () => void;
@@ -117,12 +105,6 @@ export function StackStage({
       title={canvas && canvas.id !== "all" ? `Preview · ${canvas.name}` : "Preview"}
       actions={
         <StageTools
-          canUndo={canUndo}
-          canRedo={canRedo}
-          onUndo={onUndo}
-          onRedo={onRedo}
-          undoLabel={undoLabel}
-          redoLabel={redoLabel}
           parts={parts}
           onParts={onParts}
           paused={paused}

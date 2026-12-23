@@ -949,7 +949,7 @@
   font: inherit;
   font-size: var(--t15);
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     background var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
@@ -963,6 +963,10 @@
 
 .cmdk-item[data-active="true"] {
   background: var(--live-soft);
+}
+
+.cmdk-item:active {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .cmdk-item-label {
@@ -1140,8 +1144,12 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background var(--dur-fast) var(--ease);
+}
+
+.effect-card-open:active {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 /* The keyboard's focus on a tile (#718): the tile's open button fills the card, and the card
@@ -1525,7 +1533,7 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition:
     border-color var(--dur-fast) var(--ease),
     background var(--dur-fast) var(--ease);
@@ -1534,6 +1542,11 @@
 .fan-card[data-selected="true"] {
   border-color: var(--live);
   background: var(--live-soft);
+}
+
+.fan-card:active {
+  background-image: linear-gradient(var(--press), var(--press));
+  border-color: var(--ink);
 }
 
 .fan-card-head {
@@ -1651,7 +1664,7 @@
   border: 0;
   background: transparent;
   color: var(--on-accent);
-  cursor: pointer;
+  cursor: default;
 }
 
 .tick-box {
@@ -1668,6 +1681,11 @@
   transition:
     background var(--dur-fast) var(--ease),
     border-color var(--dur-fast) var(--ease);
+}
+
+.tick:active .tick-box {
+  border-color: var(--ink);
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .tick:hover .tick-box {

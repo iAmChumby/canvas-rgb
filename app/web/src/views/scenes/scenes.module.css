@@ -391,8 +391,12 @@
 
 .pct {
   /* A fixed column, right-aligned: "5%", "80%" and "100%" leave the slider track the same
-     length, so the tracks line up down the list (#754). */
-  min-width: 4.5ch;
+     length, so the tracks line up down the list (#754). Its word sits above the figure. */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 6ch;
+  line-height: 16px;
   color: var(--dim);
   font-size: var(--t14);
   text-align: right;
@@ -581,9 +585,15 @@
     gap: var(--s1);
   }
 
+  /* The fader's cell takes 8 px from the two gaps beside it, so the slider keeps its travel
+     beside the word and the effect's name keeps its room. */
   .controls {
-    grid-template-columns: minmax(0, 1fr) 110px auto;
-    column-gap: var(--s3);
+    grid-template-columns: minmax(0, 1fr) 118px auto;
+    column-gap: var(--s2);
+  }
+
+  .fader {
+    gap: var(--s1);
   }
 }
 
@@ -1152,7 +1162,7 @@
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--dur) var(--ease);
 }
 
@@ -1167,6 +1177,10 @@
 
 .pickRow[aria-pressed="true"] {
   background: var(--live-soft);
+}
+
+.pickRow:active:not(:disabled) {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .pickRow[data-blocked="true"] {
@@ -1567,12 +1581,16 @@
   color: var(--ink);
   font: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--dur) var(--ease);
 }
 
 .addPick:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.addPick:active:not(:disabled) {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 .addPick:focus-visible {

@@ -12,15 +12,22 @@
 // Leaving is the hook's business: Later ends the session, so the header goes back to the length
 // it had, and then this screen closes. Close closes it after the commit has already ended the
 // session.
+//
+// Once the owner has answered something, every way out asks first (#473): Later, Escape, a page
+// change, the browser's Back and closing the window. A half-finished setup cannot be saved, so the
+// question has two keys, stay and leave.
 
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CaretLeft, CaretRight, Check, CheckCircle } from "@phosphor-icons/react";
 
 import { Button } from "@/components/Button";
+import { LeavePrompt } from "@/components/LeavePrompt";
 import { Mnemonic } from "@/components/Mnemonic";
+import { cancelNavigation, continueNavigation } from "@/lib/navigationGuard";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
+import { useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import type { ChainView } from "@/proto/ChainView";
 import { ConfirmStep } from "@/views/chain/ConfirmStep";
@@ -103,14 +110,38 @@ export function ChainSetup({
   // screen carries its own letter (S Start and Save, N Next, T Try again, R Retry, C Close).
   // The letters underline only while Alt is held, and only this flow's keys answer while open.
   const alt = useAltHeld();
-  useAccessKeys(root);
+  // Leaving halfway (#473): an answer that is not saved yet is lost, so ask.
+  const losing = setup.answered && setup.step !== "done";
+  const [asking, setAsking] = useState<"later" | LeaveReason | null>(null);
+  // The flow's own letters are dead behind the question.
+  useAccessKeys(root, { enabled: asking === null });
+  const prompt = useRef<HTMLDivElement>(null);
+  const leavingNow = useRef(false);
+  const { allowBack, dropSentinel } = useLeaveGuard({
+    dirty: losing,
+    sentinel: "canvasRgbChainSetup",
+    onAsk: setAsking,
+    isLeaving: () => leavingNow.current,
+    strictEntry: true,
+  });
+  // A save that lands while the question is up leaves nothing to ask about.
+  if (asking !== null && !losing) setAsking(null);
+  useEffect(() => {
+    if (!losing && !leavingNow.current) cancelNavigation();
+  }, [losing]);
+  const stay = useCallback(() => {
+    setAsking(null);
+    cancelNavigation();
+  }, []);
+  useFocusTrap({ panelRef: prompt, onEscape: stay, capture: false, enabled: asking !== null });
+  const escape = useCallback(() => (losing ? setAsking("close") : onClose()), [losing, onClose]);
   // The flow is the window's while it is open (#722): the keyboard goes in on open, Tab stays
   // inside, Escape leaves it, and closing it gives the keyboard back to the key that opened it.
   // Escape is the flow's own here, so the owners' listeners behind it never see it twice.
   useFocusTrap({
     panelRef: root,
     capture: false,
-    onEscape: onClose,
+    onEscape: escape,
     initialFocus: () => root.current?.querySelector<HTMLElement>("[data-setup-primary] button") ?? null,
   });
   const [finishing, setFinishing] = useState(false);
@@ -189,9 +220,25 @@ export function ChainSetup({
    * Later puts the header back and closes. The header was marked as offered when this screen came
    * up; the headers the visit has not shown yet are the takeover's to put off.
    */
-  const later = () => {
+  const putBack = () => {
     setup.later();
     (onLater ?? onClose)();
+  };
+  const later = () => (losing ? setAsking("later") : putBack());
+
+  /** The owner chose to leave: the lights go back, then what they asked for happens. */
+  const leave = () => {
+    const why = asking;
+    setAsking(null);
+    leavingNow.current = true;
+    allowBack();
+    setup.later();
+    dropSentinel(() => {
+      // Escape closes as it always has; every other way out puts setup off, as Later does.
+      (why === "close" ? onClose : (onLater ?? onClose))();
+      if (why === "back") window.history.back();
+      else if (why === "navigation") continueNavigation();
+    });
   };
 
   /** Back keeps what was entered; the first question has no Back (Later is the way out). */
@@ -388,85 +435,106 @@ export function ChainSetup({
   const showBack = setup.step === "length" || setup.step === "count" || setup.step === "check";
 
   return (
-    <div
-      className={s.root}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Light setup"
-      ref={root}
-      tabIndex={-1}
-    >
-      <div className={s.frame}>
-        <header className={s.bar}>
-          <div className={s.barBack}>
-            {showBack ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<CaretLeft size={16} aria-hidden="true" />}
-                data-access-key="b"
-                aria-keyshortcuts="Alt+B"
-                onClick={back}
-              >
-                {alt ? <Mnemonic text="Back" letter="b" /> : "Back"}
-              </Button>
+    <>
+      <div
+        className={s.root}
+        role="dialog"
+        aria-modal={asking === null ? "true" : undefined}
+        aria-label="Light setup"
+        ref={root}
+        tabIndex={-1}
+      >
+        <div className={s.frame}>
+          <header className={s.bar}>
+            <div className={s.barBack}>
+              {showBack ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<CaretLeft size={16} aria-hidden="true" />}
+                  data-access-key="b"
+                  aria-keyshortcuts="Alt+B"
+                  onClick={back}
+                >
+                  {alt ? <Mnemonic text="Back" letter="b" /> : "Back"}
+                </Button>
+              ) : null}
+            </div>
+            <div className={s.who}>
+              <span className={s.kicker}>Light setup</span>
+              <span className={s.zone}>
+                {chain.device_name} · {zone}
+              </span>
+            </div>
+          </header>
+          <ol className={s.steps} aria-label="Steps">
+            {STEPS.map((label, i) => {
+              const state = states[i] ?? "next";
+              const done = state === "done";
+              const now = state === "now";
+              const skipped = state === "skipped";
+              return (
+                <li
+                  key={label}
+                  className={s.stepLabel}
+                  data-on={done || now ? "true" : "false"}
+                  data-now={now ? "true" : "false"}
+                  data-done={done ? "true" : "false"}
+                  data-skip={skipped ? "true" : "false"}
+                  aria-current={now ? "step" : undefined}
+                >
+                  {done ? (
+                    <Check size={11} weight="bold" className={s.stepCheck} aria-hidden="true" />
+                  ) : (
+                    <span className={s.stepDot} aria-hidden="true" />
+                  )}
+                  {label}
+                  {skipped ? <span className={s.stepSkipWord}>{" (skipped)"}</span> : null}
+                </li>
+              );
+            })}
+          </ol>
+          <p className={s.why}>The app cannot see what is plugged into this ARGB header.</p>
+          <div className={s.chainStage}>
+            {setup.error !== null && setup.step !== "error" ? (
+              <ErrorState
+                className={s.error}
+                message={setup.failureKind === "commit" ? "Couldn't save these devices." : undefined}
+                error={setup.error}
+                onRetry={setup.failureKind === "commit" ? undefined : () => void retry()}
+                retryLabel="Retry"
+                busy={retrying}
+              />
             ) : null}
+            {screen()}
           </div>
-          <div className={s.who}>
-            <span className={s.kicker}>Light setup</span>
-            <span className={s.zone}>
-              {chain.device_name} · {zone}
-            </span>
-          </div>
-        </header>
-        <ol className={s.steps} aria-label="Steps">
-          {STEPS.map((label, i) => {
-            const state = states[i] ?? "next";
-            const done = state === "done";
-            const now = state === "now";
-            const skipped = state === "skipped";
-            return (
-              <li
-                key={label}
-                className={s.stepLabel}
-                data-on={done || now ? "true" : "false"}
-                data-now={now ? "true" : "false"}
-                data-done={done ? "true" : "false"}
-                data-skip={skipped ? "true" : "false"}
-                aria-current={now ? "step" : undefined}
-              >
-                {done ? (
-                  <Check size={11} weight="bold" className={s.stepCheck} aria-hidden="true" />
-                ) : (
-                  <span className={s.stepDot} aria-hidden="true" />
-                )}
-                {label}
-                {skipped ? <span className={s.stepSkipWord}>{" (skipped)"}</span> : null}
-              </li>
-            );
-          })}
-        </ol>
-        <p className={s.why}>The app cannot see what is plugged into this ARGB header.</p>
-        <div className={s.chainStage}>
-          {setup.error !== null && setup.step !== "error" ? (
-            <ErrorState
-              className={s.error}
-              message={setup.failureKind === "commit" ? "Couldn't save these devices." : undefined}
-              error={setup.error}
-              onRetry={setup.failureKind === "commit" ? undefined : () => void retry()}
-              retryLabel="Retry"
-              busy={retrying}
-            />
-          ) : null}
-          {screen()}
+          <footer className={s.foot}>
+            <div className={s.footLater}>{keys.later}</div>
+            <div className={s.footPrimary} data-setup-primary>
+              {keys.primary}
+            </div>
+          </footer>
         </div>
-        <footer className={s.foot}>
-          <div className={s.footLater}>{keys.later}</div>
-          <div className={s.footPrimary} data-setup-primary>
-            {keys.primary}
-          </div>
-        </footer>
       </div>
-    </div>
+      {asking !== null ? (
+        <LeavePrompt
+          promptRef={prompt}
+          words={{
+            name: "Leave the setup",
+            title: setup.saving ? "Leave while saving?" : "Leave the light setup?",
+            body: setup.saving
+              ? `The save for ${zone} was sent and may still finish after you leave.`
+              : // On the error screen the session is gone, so the lights are back already.
+                `Your answers for ${zone} are not saved, and a half-finished setup cannot be saved. Leaving loses them${
+                  setup.step === "error" ? "." : ", and the lights go back to how they were."
+                }`,
+            discard: { label: "Leave setup", letter: "l" },
+            keep: { label: "Stay in setup", letter: "s" },
+          }}
+          onKeepEditing={stay}
+          onDiscard={leave}
+        />
+      ) : null}
+    </>
   );
 }

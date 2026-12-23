@@ -63,9 +63,9 @@ describe("the mask chip separates its picture from its remove key (#757)", () =>
 describe("the narrow layer row keeps a visible verb on its mask key (#743)", () => {
   it("shortens the text to Mask instead of dropping it", () => {
     expect(css).toMatch(
-      /\.rd-layers \.layer-row > \.btn \.rd-btn-text::after \{\n\s*content: attr\(data-short\);\n\s*font-size: var\(--t14\);/,
+      /\.rd-layers \.layer-keys > \.btn \.rd-btn-text::after \{\n\s*content: attr\(data-short\);\n\s*font-size: var\(--t14\);/,
     );
-    expect(css).not.toMatch(/\.rd-layers \.layer-row > \.btn \.rd-btn-text \{\n\s*display: none;/);
+    expect(css).not.toMatch(/\.rd-layers \.layer-keys > \.btn \.rd-btn-text \{\n\s*display: none;/);
   });
 });
 

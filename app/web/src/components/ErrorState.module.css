@@ -74,7 +74,11 @@
   font: inherit;
   color: var(--ink);
   text-decoration: underline;
-  cursor: pointer;
+  cursor: default;
+}
+
+.link:active {
+  background-image: linear-gradient(var(--press), var(--press));
 }
 
 /* The stale note's row (#576, K1): as tall empty as full, so a poll that fails and recovers
