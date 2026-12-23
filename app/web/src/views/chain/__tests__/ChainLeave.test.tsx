@@ -462,3 +462,49 @@ describe("closing the app's window during the header setup", () => {
     expect(goes()).toHaveLength(0);
   });
 });
+
+describe("closing the app's window while the setup is saving", () => {
+  it("goes on closing once the save has landed", async () => {
+    vi.useFakeTimers();
+    for (const fn of Object.values(api.chains)) fn.mockReset();
+    api.chains.start.mockResolvedValue({ session: "s1", restore_to: 120, raised_to: 300 });
+    api.chains.light.mockResolvedValue({ ok: true });
+    api.chains.cancel.mockResolvedValue({ ok: true });
+    api.chains.list.mockResolvedValue({ chains: [] });
+    api.lights.list.mockResolvedValue({ lights: [] });
+    let land: (v: unknown) => void = () => {};
+    api.chains.commit.mockReturnValue(new Promise((r) => (land = r)));
+    window.localStorage.clear();
+    let ask: () => void = () => {};
+    const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>) => null);
+    window.__TAURI__ = {
+      core: { invoke },
+      event: {
+        listen: async (_event, handler) => {
+          ask = () => handler({ payload: { ask: 1 } });
+          return () => undefined;
+        },
+      },
+    };
+    await listenForWindowClose();
+    const goes = () => invoke.mock.calls.filter((c) => c[1]?.held === false);
+
+    await answer();
+    for (let i = 0; i < 6 && screen.queryByRole("button", { name: /^Save/ }) === null; i++) await press("Next");
+    await press("Save");
+    await act(async () => {
+      ask();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(screen.getByRole("alertdialog", { name: "Leave the setup" })).toBeTruthy();
+    expect(goes()).toHaveLength(0);
+    await act(async () => {
+      land({ lights: [], final_leds: 1 });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(goes()).toHaveLength(1);
+    cleanup();
+    delete window.__TAURI__;
+    vi.useRealTimers();
+  });
+});

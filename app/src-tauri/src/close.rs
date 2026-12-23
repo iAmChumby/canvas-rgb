@@ -61,9 +61,20 @@ impl Asks {
         Some(self.last)
     }
 
+    /// A second press over a question already up (`again`, the page's word) keeps its Quit. The
+    /// page says so only while that question stands: after Keep editing the Quit is gone.
+    fn keep_quit(&mut self, again: bool) {
+        if again && self.held.is_some_and(|(_, then)| then == Then::Quit) {
+            if let Some((_, waiting)) = &mut self.waiting {
+                *waiting = Then::Quit;
+            }
+        }
+    }
+
     /// The page's prompt is up for `ask`: no deadline any more. False for a stale answer.
-    fn hold(&mut self, ask: u64) -> bool {
+    fn hold(&mut self, ask: u64, again: bool) -> bool {
         if self.waiting.is_some_and(|(id, _)| id == ask) {
+            self.keep_quit(again);
             self.held = self.waiting.take();
             return true;
         }
@@ -71,7 +82,10 @@ impl Asks {
     }
 
     /// The page lets go of `ask`, at once or after its prompt's Save or Discard.
-    fn leave(&mut self, ask: u64) -> Option<Then> {
+    fn leave(&mut self, ask: u64, again: bool) -> Option<Then> {
+        if self.waiting.is_some_and(|(id, _)| id == ask) {
+            self.keep_quit(again);
+        }
         let then = [self.waiting, self.held].into_iter().flatten().find(|(id, _)| *id == ask)?.1;
         self.waiting = None;
         self.held = None;
@@ -174,19 +188,19 @@ fn close_window<R: Runtime>(app: &AppHandle<R>) {
 
 /// The page's answer. `held`: its prompt is up. Otherwise it lets the window go.
 #[tauri::command]
-pub fn editor_close_answer<R: Runtime>(window: WebviewWindow<R>, ask: u64, held: bool) {
+pub fn editor_close_answer<R: Runtime>(window: WebviewWindow<R>, ask: u64, held: bool, again: bool) {
     if window.label() != editor::EDITOR_LABEL {
         return;
     }
     if held {
-        if asks().hold(ask) {
+        if asks().hold(ask, again) {
             // The question comes forward, whether this was the first press or a later one.
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
         }
     } else {
-        let then = asks().leave(ask);
+        let then = asks().leave(ask, again);
         if let Some(then) = then {
             finish(window.app_handle(), then);
         }
@@ -201,7 +215,7 @@ mod tests {
     fn a_page_with_nothing_to_lose_lets_the_window_go_at_once() {
         let mut asks = Asks::default();
         let id = asks.ask(Then::Close).unwrap();
-        assert_eq!(asks.leave(id), Some(Then::Close));
+        assert_eq!(asks.leave(id, false), Some(Then::Close));
         assert_eq!(asks.expire(id), None, "the deadline finds nothing left");
     }
 
@@ -210,16 +224,16 @@ mod tests {
         let mut asks = Asks::default();
         let id = asks.ask(Then::Close).unwrap();
         assert_eq!(asks.expire(id), Some(Then::Close));
-        assert_eq!(asks.leave(id), None, "a late answer does nothing");
+        assert_eq!(asks.leave(id, false), None, "a late answer does nothing");
     }
 
     #[test]
     fn a_page_holding_its_question_has_no_deadline_and_can_let_go_later() {
         let mut asks = Asks::default();
         let id = asks.ask(Then::Close).unwrap();
-        assert!(asks.hold(id));
+        assert!(asks.hold(id, false));
         assert_eq!(asks.expire(id), None);
-        assert_eq!(asks.leave(id), Some(Then::Close));
+        assert_eq!(asks.leave(id, false), Some(Then::Close));
     }
 
     #[test]
@@ -236,7 +250,7 @@ mod tests {
     fn a_second_press_asks_again_so_a_page_that_died_with_its_question_up_still_closes() {
         let mut asks = Asks::default();
         let first = asks.ask(Then::Close).unwrap();
-        asks.hold(first);
+        asks.hold(first, false);
         let second = asks.ask(Then::Close).unwrap();
         assert_eq!(asks.expire(second), Some(Then::Close));
     }
@@ -246,14 +260,14 @@ mod tests {
         let mut asks = Asks::default();
         let id = asks.ask(Then::Close).unwrap();
         assert_eq!(asks.ask(Then::Quit), None);
-        assert_eq!(asks.leave(id), Some(Then::Quit));
+        assert_eq!(asks.leave(id, false), Some(Then::Quit));
 
         let quit = asks.ask(Then::Quit).unwrap();
-        asks.hold(quit);
+        asks.hold(quit, false);
         // Keep editing sends nothing. The next X is its own question.
         let close = asks.ask(Then::Close).unwrap();
-        asks.hold(close);
-        assert_eq!(asks.leave(close), Some(Then::Close));
+        asks.hold(close, false);
+        assert_eq!(asks.leave(close, false), Some(Then::Close));
     }
 
     #[test]
@@ -263,8 +277,29 @@ mod tests {
         asks.reset();
         let new = asks.ask(Then::Close).unwrap();
         assert_ne!(old, new);
-        assert_eq!(asks.leave(old), None);
-        assert!(!asks.hold(old));
+        assert_eq!(asks.leave(old, false), None);
+        assert!(!asks.hold(old, false));
+    }
+
+    #[test]
+    fn a_second_press_over_a_quit_question_still_quits() {
+        let mut asks = Asks::default();
+        let quit = asks.ask(Then::Quit).unwrap();
+        asks.hold(quit, false);
+        let close = asks.ask(Then::Close).unwrap();
+        asks.hold(close, true);
+        let third = asks.ask(Then::Close).unwrap();
+        // The page became clean with its question up: it lets go at once.
+        assert_eq!(asks.leave(third, true), Some(Then::Quit));
+    }
+
+    #[test]
+    fn the_names_are_the_ones_the_page_uses_and_the_shell_mounts_its_listener() {
+        let page = include_str!("../../web/src/lib/windowClose.ts");
+        assert!(page.contains(&format!("\"{EVT_CLOSE_ASK}\"")), "the event name drifted");
+        assert!(page.contains("\"editor_close_answer\""), "the command name drifted");
+        assert!(page.contains("{ ask, held, again }"), "the argument names drifted");
+        assert!(include_str!("../../web/src/shell/Shell.tsx").contains("listenForWindowClose()"));
     }
 
     /// The close is worth holding only while every path goes through here: a source check, because

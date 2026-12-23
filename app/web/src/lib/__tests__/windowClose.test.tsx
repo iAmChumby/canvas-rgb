@@ -5,7 +5,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUnsavedPage, type SaveResult } from "@/lib/useUnsavedPage";
-import { listenForWindowClose } from "@/lib/windowClose";
+import { requestNavigation } from "@/lib/navigationGuard";
+import { closeAfter, listenForWindowClose } from "@/lib/windowClose";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,7 +64,7 @@ describe("a window close asked by the shell", () => {
   it("goes at once when nothing is unsaved", async () => {
     render(<Page save={saved} edited={false} />);
     await askAndSettle(1);
-    expect(answers()).toEqual([{ ask: 1, held: false }]);
+    expect(answers()).toEqual([{ ask: 1, held: false, again: false }]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
@@ -71,7 +72,7 @@ describe("a window close asked by the shell", () => {
     render(<Page save={saved} />);
     await askAndSettle(1);
     expect(screen.getByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
-    expect(answers()).toEqual([{ ask: 1, held: true }]);
+    expect(answers()).toEqual([{ ask: 1, held: true, again: false }]);
   });
 
   it("stays on Keep editing", async () => {
@@ -79,7 +80,7 @@ describe("a window close asked by the shell", () => {
     await askAndSettle(1);
     await press("Keep editing");
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(answers()).toEqual([{ ask: 1, held: true }]);
+    expect(answers()).toEqual([{ ask: 1, held: true, again: false }]);
   });
 
   it("closes on Discard", async () => {
@@ -87,8 +88,8 @@ describe("a window close asked by the shell", () => {
     await askAndSettle(1);
     await press("Discard");
     expect(answers()).toEqual([
-      { ask: 1, held: true },
-      { ask: 1, held: false },
+      { ask: 1, held: true, again: false },
+      { ask: 1, held: false, again: false },
     ]);
   });
 
@@ -96,14 +97,14 @@ describe("a window close asked by the shell", () => {
     render(<Page save={saved} />);
     await askAndSettle(1);
     await press("Save");
-    expect(answers().at(-1)).toEqual({ ask: 1, held: false });
+    expect(answers().at(-1)).toEqual({ ask: 1, held: false, again: false });
   });
 
   it("stays open after a Save that failed", async () => {
     render(<Page save={async () => "failed"} />);
     await askAndSettle(1);
     await press("Save");
-    expect(answers()).toEqual([{ ask: 1, held: true }]);
+    expect(answers()).toEqual([{ ask: 1, held: true, again: false }]);
   });
 
   it("answers a second press with the same one question, and closes under that press", async () => {
@@ -112,6 +113,43 @@ describe("a window close asked by the shell", () => {
     await askAndSettle(2);
     expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
     await press("Discard");
-    expect(answers().at(-1)).toEqual({ ask: 2, held: false });
+    expect(answers().at(-1)).toEqual({ ask: 2, held: false, again: true });
+  });
+});
+
+// Which press the shell is hearing about (#889): a question a close put up and nobody answered
+// keeps what it was asked for (a Quit stays a Quit), and one that was kept from does not.
+describe("whether the close's question was already up", () => {
+  const again = () => (answers().at(-1) as { again: boolean }).again;
+
+  it("is told on a second press over the question, and not after Keep editing", async () => {
+    render(<Page save={saved} />);
+    await askAndSettle(1);
+    expect(again()).toBe(false);
+    await askAndSettle(2);
+    expect(again()).toBe(true);
+    await press("Keep editing");
+    await askAndSettle(3);
+    expect(again()).toBe(false);
+  });
+
+  it("is not told for a question a page change put up", async () => {
+    render(<Page save={saved} />);
+    await askAndSettle(1);
+    await press("Keep editing");
+    act(() => void requestNavigation(() => undefined));
+    await askAndSettle(2);
+    expect(again()).toBe(false);
+  });
+
+  it("waits for work the page is still doing before it lets the window go", async () => {
+    render(<Page save={saved} edited={false} />);
+    let done: () => void = () => {};
+    closeAfter(new Promise<void>((r) => (done = r)));
+    await askAndSettle(1);
+    expect(answers()).toEqual([]);
+    done();
+    await settle();
+    expect(answers()).toEqual([{ ask: 1, held: false, again: false }]);
   });
 });

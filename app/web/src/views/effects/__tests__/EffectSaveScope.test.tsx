@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { getSnap, refreshAll } from "@/lib/store";
+import { listenForWindowClose } from "@/lib/windowClose";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { editorContent, editorSource } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
@@ -194,5 +195,43 @@ describe("saving an effect from the code editor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Revert" }));
     await act(async () => undefined);
     expect(await editorSource()).toContain("an edit");
+  });
+});
+
+// #889: past the file write nothing is left to ask about, but "Save and play" is still on its
+// way to the lights: a window close waits for it.
+describe("closing the app's window during Save", () => {
+  it("lets the window go only once the effect was started", async () => {
+    setState("html");
+    await openEditor();
+    await setSpeed(33);
+    let start: () => void = () => {};
+    const held = new Promise<void>((r) => (start = r));
+    const activate = api.activateEffect;
+    vi.spyOn(api, "activateEffect").mockImplementation(async (...args) => {
+      await held;
+      return activate(...args);
+    });
+    const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>) => null);
+    let ask: () => void = () => {};
+    window.__TAURI__ = {
+      core: { invoke },
+      event: {
+        listen: async (_event, handler) => {
+          ask = () => handler({ payload: { ask: 1 } });
+          return () => undefined;
+        },
+      },
+    };
+    await listenForWindowClose();
+    delete window.__TAURI__; // The listener keeps the host; the editor stays on the demo backend.
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.activateEffect).toHaveBeenCalled());
+    await act(async () => ask());
+    expect(invoke).not.toHaveBeenCalled();
+    await act(async () => start());
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("editor_close_answer", { ask: 1, held: false, again: false }),
+    );
   });
 });

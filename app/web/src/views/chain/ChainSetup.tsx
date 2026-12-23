@@ -28,6 +28,7 @@ import { cancelNavigation, continueNavigation } from "@/lib/navigationGuard";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
+import { closePending } from "@/lib/windowClose";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import type { ChainView } from "@/proto/ChainView";
 import { ConfirmStep } from "@/views/chain/ConfirmStep";
@@ -127,8 +128,11 @@ export function ChainSetup({
   // A save that lands while the question is up leaves nothing to ask about.
   if (asking !== null && !losing) setAsking(null);
   useEffect(() => {
-    if (!losing && !leavingNow.current) cancelNavigation();
-  }, [losing]);
+    if (losing || leavingNow.current) return;
+    // A window close asked while the save was out goes on once it lands (#889).
+    if (setup.step === "done" && closePending()) continueNavigation();
+    else cancelNavigation();
+  }, [losing, setup.step]);
   const stay = useCallback(() => {
     setAsking(null);
     cancelNavigation();

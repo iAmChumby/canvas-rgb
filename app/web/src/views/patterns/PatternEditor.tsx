@@ -466,6 +466,8 @@ export function PatternEditor({
     } catch (error) {
       // The save failed, so the editor is not leaving after all.
       pendingLeave.current = false;
+      // The prompt's Save failed: what it would have left for is dropped with the prompt.
+      if (then) cancelNavigation();
       setSaveProblem(caught(error));
     }
     setSaving(false);
@@ -522,7 +524,8 @@ export function PatternEditor({
   /**
    * Puts the light back, then carries out the leave (#740). Cancel, Discard, Back and a rail link
    * all run this one restore; the editor going away runs the record's own. A restore that failed
-   * keeps the editor open with its reason in the note row and a retry; a field another window
+   * keeps the editor open with its reason in the note row, a retry and a way to leave anyway
+   * (#889: otherwise a window could not close while the daemon is down); a field another window
    * changed is named there too, and the leave can go on.
    */
   const goAfterLeave = (reason: LeaveReason) => {
@@ -550,7 +553,7 @@ export function PatternEditor({
 
   /** The retry of a restore that failed: the same leave again. */
   const retryLeave = () => goAfterLeave(stayedLeave.current ?? "close");
-  /** A field another window changed is not ours to put back: leave with it as it is. */
+  /** Leave with the light as it is: a field another window changed, or a restore that failed. */
   const leaveAnyway = () => leaveNow(stayedLeave.current ?? "close");
 
   /** Keep editing: the prompt closes, the held page change is dropped, and the strokes stay. */
@@ -692,9 +695,14 @@ export function PatternEditor({
           </>
         )}
         {order.problem !== null && failure === order.problem && (
-          <Chip label="Try putting the light back again" testId="led-order-retry" onClick={retryLeave}>
-            <span className={s.keyWord}>Try again</span>
-          </Chip>
+          <>
+            <Chip label="Try putting the light back again" testId="led-order-retry" onClick={retryLeave}>
+              <span className={s.keyWord}>Try again</span>
+            </Chip>
+            <Chip label="Leave anyway" testId="led-order-leave-anyway" onClick={leaveAnyway}>
+              <span className={s.keyWord}>Leave anyway</span>
+            </Chip>
+          </>
         )}
         {order.offer.length > 0 && (
           <>
