@@ -1,6 +1,7 @@
 // Fails a change that damages bytes a diff does not show well (#695): line endings that differ from
 // .gitattributes or from the file's base version, a change that is only line endings, a text file that
-// is not valid UTF-8, and double-encoded UTF-8 that the base version did not have.
+// is not valid UTF-8, double-encoded UTF-8 that the base version did not have, and a NUL byte in a
+// source file.
 //
 // It reads committed git blobs only. The working tree is never read: with core.autocrlf on Windows its
 // line endings say nothing about what is committed.
@@ -9,7 +10,8 @@
 //   node tools/check-line-endings.mjs --pre-push                     the refs git hands a pre-push hook
 //
 // --base defaults to origin/main, --head to HEAD. Binary files (a NUL byte, or `binary` in
-// .gitattributes), symlinks and submodules are skipped. Exit code 1 when something is found.
+// .gitattributes) other than source files, symlinks and submodules are skipped. Exit code 1 when
+// something is found.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -35,6 +37,8 @@ const endings = (s) => ({
   cr: count(s, /\r(?!\n)/g),
 });
 const isBinary = (bytes) => bytes.subarray(0, 8000).includes(0);
+// Files that are text by their name: a raw NUL byte in one makes git hide its diff.
+const SOURCE = /\.(rs|ts|tsx|js|jsx|mjs|cjs|css|html|json|toml|ya?ml|md|ps1|py|sh|txt)$/;
 const blob = (sha) => git(["cat-file", "blob", sha]);
 
 /** `text`, `eol` and `diff` as .gitattributes at `head` sets them, per path. */
@@ -81,7 +85,13 @@ function endingOnlyHunk(oldSha, newSha) {
 function judge({ path, oldSha, newSha }, attr) {
   if (oldSha === newSha) return [];
   const bytes = blob(newSha);
-  if (attr.diff === "unset" || isBinary(bytes)) return [];
+  if (attr.diff === "unset") return [];
+  const nul = SOURCE.test(path) ? bytes.indexOf(0) : -1;
+  if (nul >= 0) {
+    const line = bytes.subarray(0, nul).toString("latin1").split("\n").length;
+    return [`${path}: a NUL byte on line ${line}; write it as an escape, or git hides the file's diff`];
+  }
+  if (isBinary(bytes)) return [];
   const oldBytes = oldSha ? blob(oldSha) : null;
   const found = [];
   const now = bytes.toString("latin1");
