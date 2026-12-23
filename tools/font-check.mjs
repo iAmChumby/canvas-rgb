@@ -43,6 +43,7 @@ const showCode = async (page) => {
 // What each of bar-check's rows must show. A route is its own title in the bar.
 const title = (words) => `.rd-title h1:text-is("${words}")`;
 const SEE = {
+  "devices/undo": 'button[aria-label^="Undo LED 1"]',
   "scenes/loaded": title("Scenes"), "effects/loaded": title("Effects"), "devices/loaded": title("Devices"),
   "displays/loaded": title("Displays"), "peripherals/loaded": title("Peripherals"), "fans/loaded": title("Fans"),
   "settings/loaded": title("Settings"), "help/loaded": title("Help and About"), "updates/loaded": title("Updates"),

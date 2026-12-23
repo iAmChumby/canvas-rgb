@@ -1999,6 +1999,7 @@ export function EffectsView() {
       {/* The list is on screen but the last refresh failed: the cards may be old, and the count
           is a dash until the list is read again. */}
       <StaleNotice
+        area="effects"
         message="The effect list may be out of date."
         error={listStale ? effectsError : null}
         everyMs={SLOW_POLL_MS}

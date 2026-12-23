@@ -12,6 +12,7 @@ import type { LightView } from "@/proto/LightView";
 import type { WhiteBalance } from "@/proto/WhiteBalance";
 import type { WhiteBalances } from "@/proto/WhiteBalances";
 import { DevicesView } from "@/views/DevicesView";
+import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, prefetch: () => {} }),
@@ -144,7 +145,10 @@ async function page(devices: DeviceInfo[] = [DEVICE]) {
   patchSnap({ devices, devicesTotal: devices.length, lights: [...views] });
   render(
     <>
-      <DevicesView />
+      <StripSlotsProvider>
+        <StripSlot kind="actions" />
+        <DevicesView />
+      </StripSlotsProvider>
       <NotifyHost />
     </>,
   );
@@ -300,7 +304,7 @@ describe("undo, round 2 (#715 review)", () => {
     });
 
     expect(patch.mock.calls.length).toBe(writes);
-    expect(await screen.findByText(/Undo skipped: Undo Strip · Strip is no longer on this page/)).toBeTruthy();
+    expect(await screen.findByText(/Undo skipped: Undo Strip is no longer on this page/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
   });
 

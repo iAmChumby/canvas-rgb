@@ -93,6 +93,8 @@ export const STATES = [
   { name: "peripherals", url: "/peripherals/?state=reads-on", state: "overflow" },
   { name: "command-palette", url: "/fans/", state: "palette" },
   { name: "status-popover", url: "/fans/", state: "popover" },
+  // #715: a change to take back, so the Devices bar holds both its keys, at their longest.
+  { name: "devices", url: "/devices/?state=complete", state: "undo" },
 ];
 /** The size and theme pairs to walk: all of them, or the i-th of n shares for `--shard i/n`. */
 export function walks(sizes, shard = null) {
@@ -742,7 +744,14 @@ export async function driveState(page, state) {
   if (mutation === "mutate-state") {
     await page.getByRole("button", { name: "No such control" }).click({ timeout: 500 });
   }
-  if (state.name === "builder" && state.state === "dirty") {
+  if (state.name === "devices" && state.state === "undo") {
+    await page.getByRole("button", { name: "Details for Front fan", exact: true }).click({ timeout: 5000 });
+    await page.getByRole("button", { name: "Move the start on one LED" }).click({ timeout: 5000 });
+    // From 1180 px the keys are in the bar; narrower, above the list.
+    const home = page.viewportSize().width >= 1180 ? ".strip-inner" : ".rd-devices";
+    await page.locator(`${home} button[aria-label^="Undo LED 1"]`).waitFor({ timeout: 5000 });
+    await scrollHome(page);
+  } else if (state.name === "builder" && state.state === "dirty") {
     await addLayer(page);
     await page.waitForSelector("[data-bar-primary][data-dirty='true']", { timeout: 5000 });
   } else if (state.name === "builder" && state.state === "renaming") {

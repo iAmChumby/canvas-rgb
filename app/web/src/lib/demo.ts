@@ -901,8 +901,9 @@ function statusNow(): Status {
     frame_time_ms: Math.round((1000 / fps) * 100) / 100,
     frames_rendered: Math.round((elapsed / 1000) * fps),
     parked: false,
-    devices_connected: connected,
-    devices_total: total,
+    // An emptied device list is a machine with none: the status says so too.
+    devices_connected: emptyArea("devices") ? 0 : connected,
+    devices_total: emptyArea("devices") ? 0 : total,
     preview_subscribers: 1,
     active_scene: activeSceneOf(s) ? { id: s.activeScene, name: activeSceneOf(s)?.name ?? "" } : null,
     active_effects: activeSceneOf(s)
@@ -1980,6 +1981,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     if (failsArea(area) || (area === "thumbnail" && failsArea("effects"))) fail(500, "internal", `could not read the ${area}: the request came back with an error`);
     if (emptyArea(area)) {
       if (area === "peripherals") return { peripherals: [] };
+      if (area === "devices") return { devices: [] };
       if (area === "displays") return [];
       if (area === "effects") return { effects: [], active: null, failed: [] };
     }

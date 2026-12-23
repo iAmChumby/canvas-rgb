@@ -69,7 +69,7 @@ interface Page {
 
 const PAGES: Page[] = [
   { name: "Fans", View: FansView, read: () => refreshFans(), area: "fansError", message: "The fan readings may be out of date.", beat: "Retrying every second." },
-  { name: "Devices", View: DevicesView, read: () => refreshDevices(), area: "devicesError", message: "The device list may be out of date.", beat: "Retrying every 4 s." },
+  { name: "Devices", View: DevicesView, read: () => refreshDevices(), area: "devicesError", message: "The list may be out of date: the last read failed.", beat: "Retrying every 4 s." },
   { name: "Displays", View: DisplaysView, read: () => refreshDisplays(), area: "displaysError", message: "The displays may be out of date.", beat: "Retrying every 4 s." },
   { name: "Settings", View: SettingsView, read: () => refreshSettings(), area: "settingsError", message: "The settings may be out of date.", beat: "Retrying every 4 s." },
   { name: "Effects", View: EffectsView, read: () => refreshEffects(), area: "effectsError", message: "The effect list may be out of date.", beat: "Retrying every 4 s." },

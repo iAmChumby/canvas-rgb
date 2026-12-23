@@ -10,6 +10,7 @@ import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { Popover } from "@/components/Popover";
 import { ErrorState } from "@/components/ErrorState";
 import { api } from "@/lib/endpoints";
+import { deviceRows } from "@/lib/deviceRows";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
@@ -64,6 +65,8 @@ export function StatusStrip({
   const statusFault = useSnap((s) => s.statusFault);
   const effects = useSnap((s) => s.effects);
   const devices = useSnap((s) => s.devices);
+  const lights = useSnap((s) => s.lights);
+  const chains = useSnap((s) => s.chains);
   const scenesAnswer = useSnap((s) => s.scenes);
   const scenesError = useSnap((s) => s.scenesError);
   const [busy, setBusy] = useState(false);
@@ -193,7 +196,10 @@ export function StatusStrip({
   const shownProblems = warnings > 0 ? list : list.slice(1);
   // #741: the away entry is the mark's own words, and the popover names the devices behind
   // the count when the device list has arrived.
-  const awayNames = (devices ?? []).filter((d) => !d.connected).map((d) => d.name);
+  // The names are the Devices rows' own, so a renamed light reads the same in both places.
+  const awayNames = deviceRows({ devices: devices ?? [], lights, chains })
+    .filter((g) => !g.device.connected)
+    .map((g) => g.rows[0]!.name);
   const popoverProblems = [...shownProblems, ...(list[0]?.devices ? [list[0]] : [])].filter(
     (p, i, all) => all.indexOf(p) === i,
   );

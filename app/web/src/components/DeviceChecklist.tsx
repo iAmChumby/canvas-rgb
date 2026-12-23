@@ -121,7 +121,7 @@ export function DeviceChecklist() {
     void openExternal(href).catch(() => setLinkFailed(true));
   };
 
-  // A link from another page ("Open the checklist" on Devices) lands on this panel by its hash.
+  // A link from another page ("Why isn't my device here?" on Devices) lands on this panel by its hash.
   // The page is drawn by the time this runs, so the scroll is done here rather than by the
   // browser, which would have looked for the element before it existed.
   useEffect(() => {
