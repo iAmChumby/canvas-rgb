@@ -244,7 +244,7 @@ export function Popover({
   // control inside carries its own `data-access-key`, and only this panel's keys answer while
   // it is open. A plain menu carries none, so nothing answers there.
   useAccessKeys(panelRef, { enabled: open && !closing });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;

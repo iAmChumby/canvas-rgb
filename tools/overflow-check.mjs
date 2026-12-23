@@ -204,7 +204,7 @@ async function sourceList(page) {
 
 /** Settings: a microphone picked in Audio source (a Select, its list drawn into body), the Listen toggle drawn. */
 async function settingsMic(page) {
-  await page.getByRole("combobox", { name: "Audio source", exact: true }).click();
+  await page.getByRole("combobox", { name: /^Audio source/ }).click();
   await page.waitForSelector(".listbox", { timeout: T });
   await page.getByRole("option", { name: "Microphone", exact: true }).click();
   await page.getByRole("switch", { name: "Listen to this input", exact: true }).waitFor({ timeout: T });

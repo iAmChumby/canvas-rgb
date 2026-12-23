@@ -1,0 +1,23 @@
+/* The crash and unknown-address screens (#886): one error card in a readable column. */
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  width: 100%;
+  max-width: 640px;
+  margin: var(--s5) auto;
+}
+
+/* The whole window, when there is no frame left to stand in. */
+.window {
+  height: 100vh;
+  display: flex;
+  overflow: auto;
+  padding: var(--s4);
+}
+
+/* The middle of the window. Auto margins, unlike alignment, never push the card's top out of
+   reach when the window is shorter than the card: they fall to zero and the window scrolls. */
+.window > .screen {
+  margin: auto;
+}

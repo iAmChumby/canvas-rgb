@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useMediaQuery } from "@/components/MediaQuery";
 import { PHONE_QUERY } from "@/lib/MediaQuery";
@@ -128,7 +128,7 @@ export function CommandPalette({
   const closePalette = useCallback(() => onClose(), [onClose]);
   useFocusTrap({ panelRef, onEscape: closePalette });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "ArrowDown") {
         e.preventDefault();

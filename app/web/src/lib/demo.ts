@@ -18,6 +18,7 @@ import {
   answerDelayMs,
   applyChainScenarios,
   applyDeviceScenarios,
+  applyDisplayScenarios,
   applyFanScenarios,
   applyPatternScenarios,
   applySceneScenarios,
@@ -2849,7 +2850,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
   }
 
   if (head === "displays") {
-    if (seg.length === 1 && method === "GET") return displayList();
+    if (seg.length === 1 && method === "GET") return applyDisplayScenarios(displayList());
     const id = seg[1] ?? "";
     if (seg.length === 2 && method === "PUT") {
       const config = body as DisplayConfig;

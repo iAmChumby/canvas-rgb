@@ -76,7 +76,7 @@ export function BuilderSide({
       className={narrow ? "effect-sheet rd-layer-sheet" : "rd-stack-side"}
       data-open={narrow ? (sheetOpen ? "true" : "false") : undefined}
       role={narrow ? "dialog" : undefined}
-      aria-modal={narrow ? true : undefined}
+      aria-modal={narrow && sheetOpen ? true : undefined}
       aria-label={narrow && pickedLayer ? `Tune ${pickedLayer.name}` : undefined}
       tabIndex={narrow ? -1 : undefined}
       hidden={narrow ? !sheetOpen : undefined}

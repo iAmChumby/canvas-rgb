@@ -1,0 +1,1 @@
+- A menu or prompt that has just appeared answers a click outside it and Escape at once. (#886)

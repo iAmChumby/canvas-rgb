@@ -11,7 +11,7 @@
 // the palette owns). A sheet keeps its legacy placement, bubble on document, behind the
 // `capture: false` flag, so its behaviour over the page behind it is unchanged.
 
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /** What Tab reaches inside a dialog, in document order. */
 const FOCUSABLE =
@@ -104,7 +104,7 @@ export function useFocusTrap({
   }, [enabled, panelRef, autoFocus, restoreFocus]);
 
   const token = useRef<object>({});
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
     const mine = { token: token.current, capture };
     openTraps.push(mine);
@@ -114,7 +114,7 @@ export function useFocusTrap({
     };
   }, [enabled, capture]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Tab" && event.key !== "Escape") return;

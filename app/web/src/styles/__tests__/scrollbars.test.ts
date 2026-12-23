@@ -125,6 +125,7 @@ const SCROLL_PANES = [
   ".sheetScroll",
   ".chainStage",
   ".takeover",
+  ".window",
   ".frameScroll",
   ".disclosureBody", // the Credits page's licence text pane (#578)
   ".rd-help .help-scroll",
