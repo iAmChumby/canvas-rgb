@@ -3,13 +3,15 @@
 //! - Suspend and shutdown: write black, then park. On resume the active effect comes
 //!   back (the OpenRGB connection is made first).
 //! - Lock and monitors-off: leave the lighting as it is, unless the
-//!   "go black on lock / monitors off" setting is on (it is off by default).
+//!   "black on lock and monitors off" setting is on (it is off by default). Then the lights
+//!   are held black until the unlock, or until the monitors are on again.
 //!
 //! The Windows notifications arrive on their own thread, because the message loop must
 //! run on the thread that created the window.
 
 use std::sync::Arc;
 
+use crate::api::output::Hold;
 use crate::state::App;
 
 /// What the daemon should do for a power event.
@@ -38,8 +40,6 @@ pub enum PowerAction {
     None,
     /// The lighting went black and the render loop parked.
     BlackAndPark,
-    /// The lighting went black but the render loop kept its place.
-    Black,
     /// The previous power state was restored.
     Restored,
 }
@@ -80,12 +80,46 @@ pub const PBT_APMRESUMESUSPEND: u32 = 0x7;
 /// `PBT_APMRESUMEAUTOMATIC`: sent on every resume.
 pub const PBT_APMRESUMEAUTOMATIC: u32 = 0x12;
 
+/// `PBT_POWERSETTINGCHANGE`: a registered power setting changed.
+pub const PBT_POWERSETTINGCHANGE: u32 = 0x8013;
+/// `GUID_CONSOLE_DISPLAY_STATE`: its data is a `DWORD`, 0 off, 1 on, 2 dimmed.
+pub const CONSOLE_DISPLAY_STATE: u128 = 0x6fe69556_704a_47a0_8f24_c28d936fda47;
+
+/// Turns the display-state notifications into events.
+#[derive(Debug, Default)]
+pub struct DisplayState {
+    /// Whether the value Windows sends on registering has been taken.
+    seen: bool,
+}
+
+impl DisplayState {
+    pub const fn new() -> Self {
+        Self { seen: false }
+    }
+
+    /// The event for one `PBT_POWERSETTINGCHANGE`. The first value is what the display was
+    /// doing when the daemon started, not a change, so it is no event: a daemon that starts
+    /// with the display off holds nothing. A dimmed display is on.
+    pub fn event(&mut self, setting: u128, data: &[u8]) -> Option<PowerEvent> {
+        if setting != CONSOLE_DISPLAY_STATE {
+            return None;
+        }
+        let state = u32::from_le_bytes(data.try_into().ok()?);
+        if !std::mem::replace(&mut self.seen, true) {
+            return None;
+        }
+        match state {
+            0 => Some(PowerEvent::MonitorsOff),
+            1 | 2 => Some(PowerEvent::MonitorsOn),
+            _ => None,
+        }
+    }
+}
+
 /// Turns one suspend or resume notification into the event the daemon acts on. Pure, so it is
 /// tested on any platform.
 ///
-/// Display-state changes (`PBT_POWERSETTINGCHANGE`) are registered and logged but not acted on:
-/// TODO(follow-up to #5): monitors-off with "go black" on must pause the engine like Suspend
-/// does and resume on monitors-on, with a test; until then the engine would overwrite the black.
+/// Display-state changes carry data, so [`DisplayState`] reads them.
 pub fn classify_power_notification(kind: u32) -> Option<PowerEvent> {
     match kind {
         PBT_APMSUSPEND => Some(PowerEvent::Suspend),
@@ -98,19 +132,11 @@ pub fn classify_power_notification(kind: u32) -> Option<PowerEvent> {
 ///
 /// Returns what the daemon did, so the caller can log it.
 pub async fn handle(app: &Arc<App>, watcher: &mut PowerWatcher, event: PowerEvent) -> PowerAction {
-    let black_on_lock = app.store.read().await.config.settings.black_on_lock;
-
     match event {
-        PowerEvent::Suspend => {
+        PowerEvent::Suspend | PowerEvent::Shutdown => {
             watcher.suspended = true;
-            crate::api::output::park(app);
-            tracing::info!(reason = "suspend", "wrote black and parked");
-            PowerAction::BlackAndPark
-        }
-        PowerEvent::Shutdown => {
-            watcher.suspended = true;
-            crate::api::output::park(app);
-            tracing::info!(reason = "shutdown", "wrote black and parked");
+            crate::api::output::park(app, Hold::Suspend);
+            tracing::info!(reason = ?event, "wrote black and parked");
             PowerAction::BlackAndPark
         }
         PowerEvent::Resume => {
@@ -121,25 +147,34 @@ pub async fn handle(app: &Arc<App>, watcher: &mut PowerWatcher, event: PowerEven
             // built-in rainbow), so each one is switched to custom mode again on its next frame (#5).
             let adapters = on_resume();
             tracing::info!(adapters, "the OpenRGB controllers will re-enter custom mode");
-            let stored = app.effective_output(&app.store.read().await.config.settings).0;
-            crate::api::output::unpark(app, stored);
-            PowerAction::Restored
+            end(app, event, Hold::Suspend).await
         }
         PowerEvent::Lock | PowerEvent::MonitorsOff => {
-            if black_on_lock {
-                app.identify.stop();
-                app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
-                tracing::info!(reason = ?event, "wrote black because the setting is on");
-                PowerAction::Black
+            // Held across the park, so a save that turns the setting off cannot land between.
+            let store = app.store.read().await;
+            if store.config.settings.black_on_lock {
+                let hold = if event == PowerEvent::Lock { Hold::Lock } else { Hold::MonitorsOff };
+                crate::api::output::park(app, hold);
+                tracing::info!(reason = ?event, "holding the lights black because the setting is on");
+                PowerAction::BlackAndPark
             } else {
                 tracing::info!(reason = ?event, "left the lighting as it is");
                 PowerAction::None
             }
         }
-        PowerEvent::Unlock | PowerEvent::MonitorsOn => {
-            tracing::info!(reason = ?event, "nothing to do");
-            PowerAction::None
-        }
+        PowerEvent::Unlock => end(app, event, Hold::Lock).await,
+        PowerEvent::MonitorsOn => end(app, event, Hold::MonitorsOff).await,
+    }
+}
+
+/// Ends one hold on the lights.
+async fn end(app: &Arc<App>, event: PowerEvent, hold: Hold) -> PowerAction {
+    let stored = app.effective_output(&app.store.read().await.config.settings).0;
+    if crate::api::output::unpark(app, hold, stored) {
+        PowerAction::Restored
+    } else {
+        tracing::info!(reason = ?event, "nothing to restore, or another reason still holds the lights");
+        PowerAction::None
     }
 }
 
@@ -153,11 +188,12 @@ pub mod windows_watcher {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::Sender;
+    use std::sync::Mutex;
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Power::{
         RegisterPowerSettingNotification, RegisterSuspendResumeNotification,
-        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS,
+        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, POWERBROADCAST_SETTING,
     };
     use windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -255,10 +291,8 @@ pub mod windows_watcher {
     /// Whether the first power notification has been logged.
     static FIRST_NOTIFICATION: AtomicBool = AtomicBool::new(false);
 
-    const CONSOLE_DISPLAY_STATE: windows::core::GUID =
-        windows::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_f84a1d60628a);
-    const MONITOR_POWER_ON: windows::core::GUID =
-        windows::core::GUID::from_u128(0x02731015_4510_4526_99e6_e57a32befdd1);
+    /// What the display-state notifications have said so far.
+    static DISPLAY: Mutex<DisplayState> = Mutex::new(DisplayState::new());
 
     /// Registers for sleep, wake and display-state notifications with
     /// `DEVICE_NOTIFY_CALLBACK`: Windows calls a function on one of its own threads, so no
@@ -285,11 +319,10 @@ pub mod windows_watcher {
                 Ok(handle) => tracing::info!(registration_null = handle.0 == 0, "registered for suspend and resume notifications"),
                 Err(e) => tracing::warn!(error = %e, "RegisterSuspendResumeNotification failed; sleep and wake will not reach the daemon"),
             }
-            for (name, guid) in [("console display state", CONSOLE_DISPLAY_STATE), ("monitor power", MONITOR_POWER_ON)] {
-                match RegisterPowerSettingNotification(recipient, &guid, DEVICE_NOTIFY_CALLBACK) {
-                    Ok(handle) => tracing::info!(setting = name, registration_null = handle.0 == 0, "registered for a power setting"),
-                    Err(e) => tracing::warn!(setting = name, error = %e, "RegisterPowerSettingNotification failed"),
-                }
+            let guid = windows::core::GUID::from_u128(CONSOLE_DISPLAY_STATE);
+            match RegisterPowerSettingNotification(recipient, &guid, DEVICE_NOTIFY_CALLBACK) {
+                Ok(handle) => tracing::info!(registration_null = handle.0 == 0, "registered for the display state"),
+                Err(e) => tracing::warn!(error = %e, "RegisterPowerSettingNotification failed; monitors off will not reach the daemon"),
             }
         }
     }
@@ -298,12 +331,16 @@ pub mod windows_watcher {
     unsafe extern "system" fn power_callback(
         context: *const core::ffi::c_void,
         kind: u32,
-        _setting: *const core::ffi::c_void,
+        setting: *const core::ffi::c_void,
     ) -> u32 {
         if !FIRST_NOTIFICATION.swap(true, Ordering::SeqCst) {
             tracing::info!(kind, "the first power notification arrived");
         }
-        let event = classify_power_notification(kind);
+        let event = if kind == PBT_POWERSETTINGCHANGE {
+            display_event(setting)
+        } else {
+            classify_power_notification(kind)
+        };
         tracing::debug!(kind, ?event, "a power notification");
         if let (Some(event), false) = (event, context.is_null()) {
             let sender = &*(context as *const Sender<PowerEvent>);
@@ -312,6 +349,21 @@ pub mod windows_watcher {
             }
         }
         0
+    }
+
+    /// Reads the `POWERBROADCAST_SETTING` of a `PBT_POWERSETTINGCHANGE`.
+    unsafe fn display_event(setting: *const core::ffi::c_void) -> Option<PowerEvent> {
+        if setting.is_null() {
+            return None;
+        }
+        let setting = setting.cast::<POWERBROADCAST_SETTING>();
+        let data = std::slice::from_raw_parts(
+            std::ptr::addr_of!((*setting).Data).cast::<u8>(),
+            (*setting).DataLength as usize,
+        );
+        let id = (*setting).PowerSetting.to_u128();
+        tracing::info!(?data, "a display-state notification");
+        DISPLAY.lock().unwrap_or_else(|e| e.into_inner()).event(id, data)
     }
 
     /// Reads the sender back out of the window's properties.
@@ -397,6 +449,31 @@ mod tests {
         assert_eq!(classify_power_notification(PBT_APMRESUMEAUTOMATIC), Some(PowerEvent::Resume));
         assert_eq!(classify_power_notification(PBT_APMRESUMESUSPEND), Some(PowerEvent::Resume));
         assert_eq!(classify_power_notification(0xA), None);
-        assert_eq!(classify_power_notification(0x8013), None, "display state is not acted on yet");
+        assert_eq!(classify_power_notification(PBT_POWERSETTINGCHANGE), None);
+    }
+
+    /// A wrong GUID registers without an error and never notifies (#875).
+    #[cfg(windows)]
+    #[test]
+    fn the_display_state_guid_is_windows_own() {
+        use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+        assert_eq!(CONSOLE_DISPLAY_STATE, GUID_CONSOLE_DISPLAY_STATE.to_u128());
+    }
+
+    #[test]
+    fn display_state_changes_are_events_and_the_first_value_is_not() {
+        let value = |v: u32| v.to_le_bytes();
+        for first in [0, 1, 2] {
+            let mut display = DisplayState::new();
+            assert_eq!(display.event(CONSOLE_DISPLAY_STATE, &value(first)), None, "first value {first}");
+            assert_eq!(display.event(CONSOLE_DISPLAY_STATE, &value(0)), Some(PowerEvent::MonitorsOff));
+            assert_eq!(display.event(CONSOLE_DISPLAY_STATE, &value(2)), Some(PowerEvent::MonitorsOn), "dimmed is on");
+            assert_eq!(display.event(CONSOLE_DISPLAY_STATE, &value(1)), Some(PowerEvent::MonitorsOn));
+        }
+        let mut display = DisplayState::new();
+        assert_eq!(display.event(1, &value(0)), None, "another setting");
+        assert_eq!(display.event(CONSOLE_DISPLAY_STATE, &[0]), None, "short data");
+        assert_eq!(display.event(CONSOLE_DISPLAY_STATE, &value(1)), None, "neither counted as the first");
+        assert_eq!(display.event(CONSOLE_DISPLAY_STATE, &value(9)), None);
     }
 }

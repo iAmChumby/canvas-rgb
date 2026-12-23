@@ -225,6 +225,31 @@ async fn a_failed_start_during_a_suspend_resumes_paused() {
     suspend_over_a_power_write(106, canvas_proto::api::Power::Paused, true).await;
 }
 
+/// A save that fails under a lock hold leaves the hold, and the unlock gives what is stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_pause_under_a_lock_stays_black_and_unlocks_running() {
+    use canvas_daemon::power::{self, PowerEvent, PowerWatcher};
+    use canvas_proto::api::Power;
+    let rig = rig(108).await;
+    rig.app.store.write().await.config.settings.black_on_lock = true;
+    let gate = write_gate_in(&rig.home);
+    gate.hold();
+    let _open = OpenGate(gate.clone());
+    let patch = send(&rig, serde_json::json!({ "power": "paused" }));
+    until("the write is parked", || gate.parked() > 0).await;
+
+    let mut watcher = PowerWatcher::new();
+    power::handle(&rig.app, &mut watcher, PowerEvent::Lock).await;
+    gate.fail_next();
+    gate.step();
+    assert!(patch.await.expect("the request ends").is_server_error());
+    assert_eq!(*rig.engine.power.lock().unwrap(), Power::Paused, "the settle turned the lights on over the lock");
+
+    gate.release();
+    power::handle(&rig.app, &mut watcher, PowerEvent::Unlock).await;
+    assert_eq!(*rig.engine.power.lock().unwrap(), Power::Running);
+}
+
 /// A pause writes black once: the settle of a saved PATCH does not pause a second time.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_saved_power_patch_applies_the_power_once() {

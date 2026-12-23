@@ -87,6 +87,9 @@ pub async fn put_settings(
     app.engine.set_warmth(settings.warmth);
     // The HTML budget a stack's layers are held to follows the frame rate.
     app.stacks.set_fps(settings.fps);
+    if !settings.black_on_lock {
+        crate::api::output::release_screen_holds(&app, app.effective_output(&settings).0);
+    }
     if settings.power != stored.power {
         crate::api::output::apply_power(&app, settings.power);
     }
@@ -593,7 +596,10 @@ async fn take_the_files(
         app.engine.set_fps(settings.fps);
         app.engine.set_brightness(brightness);
         app.engine.set_warmth(settings.warmth);
-        crate::api::output::apply_power(app, power);
+        if !settings.black_on_lock {
+            crate::api::output::release_screen_holds(app, power);
+        }
+        crate::api::output::follow_power(app, power);
         let balances = crate::api::devices::white_balance_map(&app.store.read().await.config);
         app.engine.set_white_balance(balances);
         app.stacks.set_fps(settings.fps);
