@@ -1896,7 +1896,8 @@ fn press_update_now(h: &Harness) -> UpdateState {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let phase = h.ctl.state().phase;
-        if !matches!(phase, UpdatePhase::Checking | UpdatePhase::Downloading { .. } | UpdatePhase::Verifying | UpdatePhase::WaitingForUac) {
+        // `Available` is passed on the way from the check to the download: not an end.
+        if matches!(phase, UpdatePhase::CheckFailed { .. } | UpdatePhase::Installing | UpdatePhase::InstallFailed { .. }) {
             return first;
         }
         assert!(Instant::now() < deadline, "Update now never ended: {phase:?}");
@@ -1930,6 +1931,29 @@ fn update_now_installs_nothing_when_its_check_fails() {
     assert!(matches!(h.ctl.state().phase, UpdatePhase::CheckFailed { .. }), "{:?}", h.ctl.state().phase);
     assert_eq!(h.server.hits("/setup.exe"), 0, "nothing was downloaded");
     assert!(h.seen.calls.lock().unwrap().is_empty());
+}
+
+/// Skip or Later pressed while Update now checks calls the install off (#902); one pressed before
+/// does not: Update now on a skipped version installs it.
+#[test]
+fn skip_or_later_during_the_check_calls_the_install_off() {
+    type Choice = fn(&Controller) -> UpdateState;
+    for (name, choose) in [("skip", Controller::skip as Choice), ("later", Controller::later as Choice)] {
+        let h = harness("0.1.0", "test.key.pub", Launch::NoHandle);
+        good_release(&h);
+        h.check(false);
+        assert!(h.ctl.begin(UpdatePhase::Checking));
+        choose(&h.ctl);
+        let s = tauri::async_runtime::block_on(h.ctl.run_check_and_install(&h.handle, h.ctl.offered()));
+        assert_eq!(s.phase, UpdatePhase::Available, "{name}");
+        assert_eq!(h.server.hits("/setup.exe"), 0, "{name}: nothing was downloaded");
+        assert!(h.seen.calls.lock().unwrap().is_empty(), "{name}: no installer started");
+        assert_eq!((s.skipped_version.is_some(), s.snoozed), (name == "skip", name == "later"), "the choice stands");
+
+        // The choice was made before this press, so it installs.
+        tauri::async_runtime::block_on(h.ctl.check_and_install(&h.handle));
+        assert_eq!(h.seen.calls.lock().unwrap().len(), 1, "{name}: a new press installs");
+    }
 }
 
 #[test]

@@ -228,6 +228,9 @@ struct Inner {
     /// Set by Cancel download while a download runs. The install task reads it under the same
     /// lock it changes the phase with, so a cancel can never land on a verify or a launch.
     cancel_requested: bool,
+    /// Set by Later and Skip, cleared when a check begins: one pressed while Update now checks
+    /// calls off the install that would follow (#902).
+    put_off: bool,
 }
 
 pub struct Controller {
@@ -265,6 +268,7 @@ impl Controller {
                 install_seq: 0,
                 install_gen: 0,
                 cancel_requested: false,
+                put_off: false,
             }),
             launcher,
             service: Arc::new(|_: &Path, _: &str| ServiceAnswer::Unavailable),
@@ -400,6 +404,7 @@ impl Controller {
         self.change(|i| {
             if !in_flight(&i.phase) {
                 i.phase = phase;
+                i.put_off = false;
                 began = true;
             }
         });
@@ -586,12 +591,16 @@ impl Controller {
     // ---- the person's choices ----
 
     pub fn later(&self) -> UpdateState {
-        self.change(|i| i.stored.snoozed_at = Some(state::rfc3339(OffsetDateTime::now_utc())))
+        self.change(|i| {
+            i.put_off = true;
+            i.stored.snoozed_at = Some(state::rfc3339(OffsetDateTime::now_utc()));
+        })
     }
 
     pub fn skip(&self) -> UpdateState {
         self.change(|i| {
             if let Some(a) = &i.available {
+                i.put_off = true;
                 i.stored.skipped_version = Some(a.version.clone());
             }
         })
@@ -745,7 +754,10 @@ impl Controller {
                 i.stored.last_check = Some(now.clone());
                 i.stored.last_result = Some(state::LastResult::Available { version: info.version.clone() });
                 // The next automatic check ends Later; so does a Check now that finds a version.
-                i.stored.snoozed_at = None;
+                // A Later pressed while this check ran stands.
+                if !i.put_off {
+                    i.stored.snoozed_at = None;
+                }
                 i.available = Some(info);
                 i.update = Some(update);
                 i.phase = UpdatePhase::Available;
@@ -931,10 +943,13 @@ impl Controller {
     /// Reads the feed, then installs what it offers: the offer on screen can be a day old, and a
     /// newer release may be out (#902). Installs only a release at least as new as `wanted`, the one
     /// that was on offer. A check that finds nothing or fails leaves its own honest phase; nothing
-    /// is silently dropped.
+    /// is silently dropped. Skip or Later pressed while it checks calls the install off.
     async fn run_check_and_install<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>, wanted: Option<Version>) -> UpdateState {
         let state = self.run_check(app, true).await;
         if state.phase != UpdatePhase::Available {
+            return state;
+        }
+        if self.lock().put_off {
             return state;
         }
         let found = state.available.as_ref().and_then(|a| a.version.parse::<Version>().ok());

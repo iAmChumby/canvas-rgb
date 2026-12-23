@@ -275,7 +275,8 @@ export function UpdatesView() {
     notesOf ? { version: notesOf.version, date: notesOf.pub_date ?? null, notes: notesOf.notes } : null,
   );
   const acts = canUpdate();
-  const busy = isWorking(u);
+  // Skip works during a check: it calls off the install Update now would start (#902).
+  const busy = isInstalling(u);
 
   return (
     <div className="rd-page rd-updates">

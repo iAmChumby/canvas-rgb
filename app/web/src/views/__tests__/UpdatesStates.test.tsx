@@ -90,7 +90,8 @@ describe("the Updates card", () => {
     const key = screen.getByRole("button", { name: "Checking" });
     expect(key.getAttribute("aria-busy")).toBe("true");
     expect(screen.getByRole("status").textContent).toContain("Checking for updates");
-    expect((screen.getByRole("button", { name: "Skip this version" }) as HTMLButtonElement).disabled).toBe(true);
+    // Skip still works here: it calls the install off.
+    expect((screen.getByRole("button", { name: "Skip this version" }) as HTMLButtonElement).disabled).toBe(false);
     key.focus();
     act(() =>
       patchSnap({
