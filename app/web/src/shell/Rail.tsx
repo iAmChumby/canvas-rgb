@@ -1,5 +1,6 @@
 "use client";
 
+import { cutBySize } from "@/components/AppTooltip";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -265,8 +266,10 @@ function RailValue({ value, className, children }: { value: string; className?: 
     // B15: a value the row hides is also the focusable row's description: the span itself has no
     // role and is hidden from the accessibility tree.
     const link = el.closest<HTMLElement>(".rail-link");
+    // The tooltip names the page too: the icon rail draws no name beside it.
+    el.dataset.tip = `${link?.dataset.label ?? ""} ${value}`.trim();
     const measure = () => {
-      const next = el.scrollWidth <= el.clientWidth;
+      const next = !cutBySize(el);
       setFits(next);
       if (next) link?.removeAttribute("aria-description");
       else link?.setAttribute("aria-description", value);
@@ -285,7 +288,6 @@ function RailValue({ value, className, children }: { value: string; className?: 
       ref={ref}
       className={className ? `rail-value ${className}` : "rail-value"}
       data-fits={fits ? "true" : "false"}
-      data-tip={value}
       data-tip-cut=""
       aria-hidden={fits ? undefined : "true"}
     >

@@ -74,11 +74,15 @@
 //                                                        not report one. `--mutate-overflow
 //                                                        box,doc` plants only those.
 //   node tools/overflow-check.mjs --hover-tips           hover every control that draws a tooltip
-//                                                        and FAIL when a shown bubble passes the
-//                                                        window by more than 1 px, or is cut off
-//                                                        by an ancestor that clips it (#271). It
-//                                                        replaces the edge measure above for the
-//                                                        run; combine with --views and --sizes.
+//                                                        (`.tip` and `data-tip`) and FAIL when a
+//                                                        shown bubble passes the window by more
+//                                                        than 1 px, is cut off by an ancestor
+//                                                        that clips it (#271), or a control is
+//                                                        covered by anything not named in COVERS.
+//                                                        One under a named cover is listed and
+//                                                        counted as not measured. It replaces the
+//                                                        edge measure above for the run; combine
+//                                                        with --views and --sizes.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -951,7 +955,7 @@ async function hoverEveryTip(page) {
   for (const tip of tips) {
     const over = await coveredBy(page.locator(".tip").nth(tip.index));
     if (over) {
-      covered.push(`"${tip.text}": covered by ${over}`);
+      cover(over, tip.text, hits, covered);
       continue;
     }
     try {
@@ -988,17 +992,34 @@ async function hoverEveryTip(page) {
 
 const HOVER_MS = 2000;
 
+/**
+ * What may lie over a control: a layer that is meant to. Anything else over a control is a
+ * failure. A new entry needs its reason.
+ */
+const COVERS = [
+  // An open sheet, popover, menu or list, and the sheet's scrim.
+  "[role=dialog], [role=listbox], [role=menu], [data-testid=sheet-scrim]",
+  // The phone's effect sheet: fixed over the whole gallery, with a back key (seen at 390x844).
+  ".effect-sheet",
+];
+
 /** What lies over a control's middle (an open sheet, a picker), or null when the pointer can reach it. */
 const coveredBy = (control) =>
-  control.evaluate((el) => {
+  control.evaluate((el, covers) => {
     el.scrollIntoView({ block: "center", inline: "nearest" });
     const r = el.getBoundingClientRect();
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     // An ancestor at that point is no cover: the control itself takes no pointer, and the hover says so.
     if (!top || el.contains(top) || top.contains(el)) return null;
     const cls = String(top.getAttribute("class") ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".");
-    return `${top.tagName.toLowerCase()}${cls ? `.${cls}` : ""}`;
-  });
+    return { name: `${top.tagName.toLowerCase()}${cls ? `.${cls}` : ""}`, meant: covers.some((c) => top.closest(c) !== null) };
+  }, COVERS);
+
+/** Files a covered control: under a meant cover it is not measured, under any other it fails. */
+function cover(over, words, hits, covered) {
+  if (over.meant) covered.push(`"${words}": covered by ${over.name}`);
+  else hits.push(`"${words}": covered by ${over.name}, which is not meant to cover it`);
+}
 
 /** The same for `data-tip` (AppTooltip.tsx): one bubble, fixed to the window, so only the window can cut it. */
 async function hoverEveryMark(page, hits, covered) {
@@ -1012,7 +1033,7 @@ async function hoverEveryMark(page, hits, covered) {
     const onlyCut = (await mark.getAttribute("data-tip-cut")) !== null;
     const over = await coveredBy(mark);
     if (over) {
-      covered.push(`"${words}": covered by ${over}`);
+      cover(over, words, hits, covered);
       continue;
     }
     tips++;

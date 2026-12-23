@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { DRAG_THRESHOLD } from "@/lib/pressDrag";
 import { boundsOf, placeTooltip } from "@/lib/tooltipPlacement";
 
 /**
@@ -10,7 +11,9 @@ import { boundsOf, placeTooltip } from "@/lib/tooltipPlacement";
  * window, so it never makes a pane scroll, and it takes no pointer events, so it swallows no press.
  *
  * - `data-tip-cut` (empty, or a selector inside the element): the words show only while that text
- *   is cut or not drawn. Focus or hover on the control around it finds it too.
+ *   is cut or not drawn. Focus or hover on the control around it finds it too. Inside a button that
+ *   has words of its own, those win everywhere on it and the cut text is said above them.
+ * - Nothing opens while a button is held, nor after a drop until the pointer is on another control.
  * - A tooltip is not an accessible name or description. Where the words say more than the control's
  *   name, give the element `aria-description` as well.
  *
@@ -28,13 +31,19 @@ export function TooltipLayer() {
     /** The last input was a press: the focus it gives opens nothing. */
     let byPointer = false;
     let open: Element | null = null;
+    let pressAt: { x: number; y: number } | null = null;
+    /** Where a drag was let go: what lies there is not asked for. */
+    let droppedAt: { x: number; y: number } | null = null;
+    const near = (a: { x: number; y: number }, e: PointerEvent) =>
+      Math.hypot(e.clientX - a.x, e.clientY - a.y) <= DRAG_THRESHOLD;
 
     const place = () => {
       if (!open) return;
       const found = tipIn(open);
       if (!open.isConnected || !found) return hide();
       // Written only when it changes: the write is itself a change the watcher below hears.
-      if (bubble.textContent !== found.dataset.tip) bubble.textContent = found.dataset.tip!;
+      const words = wordsOf(found);
+      if (bubble.textContent !== words) bubble.textContent = words;
       // Text that is not drawn has no box to hang from: the control around it has one.
       const trigger = (drawn(found) ? found : open).getBoundingClientRect();
       const size = bubble.getBoundingClientRect();
@@ -75,8 +84,11 @@ export function TooltipLayer() {
 
     const over = (e: PointerEvent) => {
       // A finger has no hover: its press must not leave a bubble behind.
-      if (e.pointerType === "touch") return;
+      // A held button is a press or a drag: capture moves the target to other marks (#384).
+      if (e.pointerType === "touch" || e.buttons !== 0) return;
       hovered = e.target instanceof Element ? hostOf(e.target) : null;
+      if (droppedAt && near(droppedAt, e)) dismissed = hovered;
+      else droppedAt = null;
       update();
     };
     const out = (e: PointerEvent) => {
@@ -92,11 +104,17 @@ export function TooltipLayer() {
       focused = null;
       update();
     };
-    const press = () => {
+    const press = (e: PointerEvent) => {
+      pressAt = { x: e.clientX, y: e.clientY };
+      droppedAt = null;
       byPointer = true;
       dismissed = hovered;
       focused = null;
       update();
+    };
+    const release = (e: PointerEvent) => {
+      if (pressAt && !near(pressAt, e)) droppedAt = { x: e.clientX, y: e.clientY };
+      pressAt = null;
     };
     const key = (e: KeyboardEvent) => {
       byPointer = false;
@@ -112,6 +130,8 @@ export function TooltipLayer() {
       ["focusin", focusIn],
       ["focusout", focusOut],
       ["pointerdown", press],
+      ["pointerup", release],
+      ["pointercancel", release],
       ["keydown", key],
     ] as [string, EventListener][];
     for (const [name, on] of events) document.addEventListener(name, on, true);
@@ -127,7 +147,13 @@ export function TooltipLayer() {
 /** The element whose words a pointer or the focus on `target` asks for. */
 function hostOf(target: Element): Element | null {
   const marked = target.closest("[data-tip]");
-  if (marked) return tipIn(marked) ? marked : null;
+  if (marked) {
+    const owner = marked.matches("[data-tip-cut]")
+      ? marked.parentElement?.closest("button[data-tip]:not([data-tip-cut])")
+      : null;
+    if (owner) return owner;
+    return tipIn(marked) ? marked : null;
+  }
   const control = target.closest("a, button, [tabindex], [role=option], [role=checkbox]");
   return control && tipIn(control) ? control : null;
 }
@@ -136,6 +162,12 @@ function hostOf(target: Element): Element | null {
 function tipIn(host: Element): HTMLElement | null {
   if (host.matches("[data-tip]")) return says(host as HTMLElement) ? (host as HTMLElement) : null;
   return [...host.querySelectorAll<HTMLElement>("[data-tip][data-tip-cut]")].find(says) ?? null;
+}
+
+/** An element's words, under those of any cut text it holds. */
+function wordsOf(el: HTMLElement): string {
+  const inside = el.matches("[data-tip-cut]") ? [] : [...el.querySelectorAll<HTMLElement>("[data-tip][data-tip-cut]")];
+  return [...inside.filter(says), el].map((n) => n.dataset.tip).join("\n");
 }
 
 function says(el: HTMLElement): boolean {
@@ -153,7 +185,15 @@ function drawn(el: Element): boolean {
 
 /** Cut with an ellipsis or a line clamp, or not drawn at all. */
 function isCut(el: Element): boolean {
-  if (!drawn(el)) return true;
+  return !drawn(el) || cutBySize(el);
+}
+
+/**
+ * The same by size alone: what the rail asks of a value it hides itself (`visibility: hidden`
+ * keeps the box, so the answer can turn back).
+ */
+export function cutBySize(el: Element): boolean {
+  if (getComputedStyle(el).display === "none") return true;
   return [el, ...el.querySelectorAll("*")].some((n) => {
     if (n.clientWidth === 0 || getComputedStyle(n).overflow === "visible") return false;
     return n.scrollWidth > n.clientWidth || n.scrollHeight > n.clientHeight + 1;

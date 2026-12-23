@@ -17,6 +17,7 @@ vi.mock("@/lib/endpoints", () => ({ api }));
 import { patchSnap } from "@/lib/store";
 import { DEMO_LIGHTS } from "@/lib/fixtures";
 import { NewGroup } from "@/views/scenes/NewGroup";
+import { TooltipLayer } from "@/components/AppTooltip";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { LightView } from "@/proto/LightView";
 import type { Scene } from "@/proto/Scene";
@@ -382,6 +383,24 @@ describe("the one-page New group (#751)", () => {
     const asked = api.stacks.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(api.stacks.mock.calls.length).toBe(asked + 1));
+  });
+
+  it("a blocked row gives its reason from anywhere on it, with the name too when that is cut (#882)", () => {
+    withEffects([{ id: "html:a", name: "A" }, { id: "html:glow", name: "Glow" }]);
+    mount({ activeEffectId: "html:glow" }, atHtmlLimit());
+    render(<TooltipLayer />);
+    const name = screen.getByText("Glow", { selector: "[data-tip-cut]" });
+    const bubble = () => document.querySelector<HTMLElement>(".tip-layer")!;
+    const why = "A scene runs 2 HTML effects at a time.";
+    fireEvent.pointerOver(name);
+    expect(bubble().dataset.shown).toBe("true");
+    expect(bubble().textContent).toBe(why);
+    fireEvent.pointerOver(document.body);
+    name.style.overflow = "hidden";
+    Object.defineProperty(name, "scrollWidth", { configurable: true, value: 200 });
+    Object.defineProperty(name, "clientWidth", { configurable: true, value: 100 });
+    fireEvent.pointerOver(name);
+    expect(bubble().textContent).toBe(`Glow\n${why}`);
   });
 
   it("a second Enter while a create is running creates nothing more (#751 round 4)", async () => {

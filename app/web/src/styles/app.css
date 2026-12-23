@@ -2556,6 +2556,11 @@ button.chip:active:not(:disabled) {
   visibility: visible;
 }
 
+/* One bubble at a time: the `data-tip` one is the newer, over a focused key's (`Tooltip.tsx`). */
+body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
+  opacity: 0;
+}
+
 /* ---------- state dot, sparkline ---------- */
 
 .state {
@@ -7637,7 +7642,7 @@ button.chip:active:not(:disabled) {
 /* The value at the end of a row: the page's own state, in figures. */
 .rail-value {
   /* #586 R5: a user-named value is shown whole or not at all. RailValue measures it in JS and
-     hides it when it does not fit; title and the accessible name keep the full value. */
+     hides it when it does not fit; the row's tooltip and description keep the full value. */
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;

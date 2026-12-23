@@ -116,3 +116,31 @@ describe("the app's tooltip for a marked element (#882)", () => {
     narrow.mockRestore();
   });
 });
+
+describe("the tooltip stays off a drag (#882, the #384 class)", () => {
+  const at = (el: Element, type: "pointerOver" | "pointerDown" | "pointerUp", x: number, buttons = 0) =>
+    fireEvent[type](el, { pointerType: "mouse", clientX: x, clientY: 10, buttons });
+
+  it("opens nothing while a button is held, nor on the drop until another control", () => {
+    const { shown, getByText } = page(
+      <>
+        <button data-tip="Gaming moves with the arrows">
+          <span data-tip="Drag to reorder">grip</span>Gaming
+        </button>
+        <button data-tip="Focus moves with the arrows">Focus</button>
+      </>,
+    );
+    const chip = getByText("Gaming");
+    at(getByText("grip"), "pointerOver", 10);
+    at(getByText("grip"), "pointerDown", 10, 1);
+    // Pointer capture moves the target to the chip, which has its own words.
+    at(chip, "pointerOver", 11, 1);
+    expect(shown()).toBeNull();
+    at(chip, "pointerOver", 90, 1);
+    at(chip, "pointerUp", 90);
+    at(chip, "pointerOver", 90);
+    expect(shown()).toBeNull();
+    at(getByText("Focus"), "pointerOver", 140);
+    expect(shown()).toBe("Focus moves with the arrows");
+  });
+});
