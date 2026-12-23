@@ -199,8 +199,10 @@ export function StatusStrip({
   );
 
   const [againError, setAgainError] = useState<Failure | null>(null);
-  // The failed press, with the power and page it failed on: a change of either clears it.
-  const [powerError, setPowerError] = useState<{ error: Failure; paused: boolean; at: string } | null>(null);
+  // The failed press, with the power and page it failed on: a change of either clears it. `resume`
+  // is the key that was pressed, which the line names whatever the power did meanwhile.
+  const [powerError, setPowerError] = useState<{ error: Failure; resume: boolean; paused: boolean; at: string } | null>(null);
+  const powerKey = useRef<HTMLButtonElement>(null);
   const here = useRef({ paused, at: pathname });
   useEffect(() => {
     here.current = { paused, at: pathname };
@@ -233,7 +235,7 @@ export function StatusStrip({
       // The pause is saved in the settings too: this window must hold their new `rev` (#473).
       await refreshAfterOutput();
     } catch (e) {
-      setPowerError({ error: caught(e), ...here.current });
+      setPowerError({ error: caught(e), resume: paused, ...here.current });
     } finally {
       setBusy(false);
     }
@@ -306,6 +308,7 @@ export function StatusStrip({
         <span className="strip-controls">
           {known ? (
             <Button
+              ref={powerKey}
               size="sm"
               variant={paused ? "primary" : "default"}
               busy={busy}
@@ -340,8 +343,12 @@ export function StatusStrip({
           {powerError && (
             <FailedKey
               error={powerError.error}
-              context={paused ? "The lights were not resumed:" : "The lights were not paused:"}
+              context={powerError.resume ? "The lights were not resumed:" : "The lights were not paused:"}
               onClose={() => setPowerError(null)}
+              onCloseKey={() => {
+                setPowerError(null);
+                powerKey.current?.focus();
+              }}
             />
           )}
         </span>
@@ -402,7 +409,18 @@ export function StatusStrip({
  * where there is free room, else under them over the page. It goes on its close key, on Escape and
  * on a press anywhere else.
  */
-function FailedKey({ error, context, onClose }: { error: Failure; context: string; onClose: () => void }) {
+function FailedKey({
+  error,
+  context,
+  onClose,
+  onCloseKey,
+}: {
+  error: Failure;
+  context: string;
+  onClose: () => void;
+  /** Its own close key, which hands the keyboard back. */
+  onCloseKey: () => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
@@ -432,7 +450,8 @@ function FailedKey({ error, context, onClose }: { error: Failure; context: strin
   // A layout effect: the line must not be on screen before Escape and a press outside close it.
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      // An open list took this Escape to close itself: the line stays.
+      if (event.key === "Escape" && !event.defaultPrevented) onClose();
     };
     const onPress = (event: PointerEvent) => {
       if (event.target instanceof Node && !box.current?.contains(event.target)) onClose();
@@ -447,7 +466,7 @@ function FailedKey({ error, context, onClose }: { error: Failure; context: strin
   return (
     <div className={styles.failed} ref={box}>
       <ErrorState compact error={error} context={context} next="Press the key again." />
-      <IconButton label="Dismiss" tip={false} size="sm" icon={<X size={14} weight="bold" />} onClick={onClose} />
+      <IconButton label="Dismiss" tip={false} size="sm" icon={<X size={14} weight="bold" />} onClick={onCloseKey} />
     </div>
   );
 }
