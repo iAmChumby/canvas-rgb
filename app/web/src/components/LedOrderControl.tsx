@@ -8,11 +8,12 @@
 //
 // Redesigned for #715: the marker is a visible thumb ring, its hit circle is measured from what is
 // on screen so it is never under 24 CSS px across, and an "LED 1" readout with minus and plus keys
-// sits beside it so both the drag and an explicit step are obvious. Blink is an ordinary key
-// under the readout, not a glyph inside the picture; the direction belongs to the row's own switch.
+// sits beside it so both the drag and an explicit step are obvious. In the Devices panel the picture
+// has a well of its own with the keys under it; over the pattern editor's stage they float. Blink is
+// an ordinary key, not a glyph inside the picture; the direction belongs to the switch beside it.
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { CaretLeft, CaretRight } from "@phosphor-icons/react";
+import { CaretLeft, CaretRight, Crosshair } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { cancelPress } from "@/lib/pressDrag";
 import { clientToView, nearestLed, notchDot, stepFirstLed } from "@/lib/ledOrder";
@@ -65,18 +66,20 @@ function miniDots(count: number, ring: boolean, width: number, height: number): 
   const n = Math.max(1, count);
   if (ring) {
     const r = Math.max(6, Math.min(width, height) / 2 - 16);
+    // Small enough that a long run stays a ring of separate LEDs.
+    const led = Math.min(4, Math.max(1.4, (2 * Math.PI * r * 0.38) / n));
     const cx = width / 2;
     const cy = height / 2;
     return Array.from({ length: n }, (_, j) => {
       const theta = ((-90 + (360 * j) / n) * Math.PI) / 180;
-      return { index: j, x: cx + r * Math.cos(theta), y: cy + r * Math.sin(theta), r: 4 };
+      return { index: j, x: cx + r * Math.cos(theta), y: cy + r * Math.sin(theta), r: led };
     });
   }
   return Array.from({ length: n }, (_, j) => ({
     index: j,
     x: ((j + 0.5) * width) / n,
     y: height / 2 + 6,
-    r: 4,
+    r: Math.min(4, Math.max(1.2, (width * 0.38) / n)),
   }));
 }
 
@@ -92,6 +95,7 @@ export function LedOrderControl({
   disabled = false,
   onFirstLed,
   onIdentify,
+  panel = false,
 }: {
   ledCount: number;
   firstLed: number;
@@ -105,8 +109,10 @@ export function LedOrderControl({
   /** The notch and keys take no press while a restore owns the light (#740): focus leaves too. */
   disabled?: boolean;
   onFirstLed: (led: number) => void;
-  /** Offered as a standard Blink key under the readout (the Devices row); omitted elsewhere. */
+  /** Offered as a standard Blink key beside the readout (Devices); omitted elsewhere. */
   onIdentify?: () => void;
+  /** Drawn as a block of its own: the picture in a well, the keys in a row under it. */
+  panel?: boolean;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const w = width ?? (ring ? 132 : 220);
@@ -185,96 +191,101 @@ export function LedOrderControl({
     if (next !== null && next !== shown) onFirstLed(next);
   };
 
+  const picture = (
+    <svg
+      ref={svg}
+      className={s.view}
+      viewBox={`0 0 ${w} ${h}`}
+      width="100%"
+      height="100%"
+      role="group"
+      aria-label={`${label}: LED 1 is ${shown + 1}, running ${reversed ? "backwards" : "forwards"}`}
+      data-testid="led-order"
+      data-first-led={shown}
+      data-reversed={reversed ? "true" : "false"}
+    >
+      {!dots &&
+        placed.map((d) => (
+          <circle key={d.index} cx={d.x} cy={d.y} r={d.r} className={s.led} />
+        ))}
+      {marker && dot && (
+        <>
+          <polygon
+            className={s.notch}
+            points={`${marker.tip.join(",")} ${marker.baseA.join(",")} ${marker.baseB.join(",")}`}
+          />
+          <line
+            className={s.arrow}
+            x1={marker.arrowFrom[0]}
+            y1={marker.arrowFrom[1]}
+            x2={marker.arrowTo[0]}
+            y2={marker.arrowTo[1]}
+            markerEnd="url(#led-order-tip)"
+          />
+          <defs>
+            <marker id="led-order-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+              <path d="M0,0 L6,3 L0,6 Z" className={s.arrow} />
+            </marker>
+          </defs>
+          <g className={s.grip}>
+            <circle className={s.thumb} cx={dot.x} cy={dot.y} r={gripR} data-testid="first-led-thumb" />
+            <circle
+              className={s.handle}
+              cx={dot.x}
+              cy={dot.y}
+              r={hitR}
+              role="slider"
+              tabIndex={disabled ? -1 : 0}
+              aria-disabled={disabled || undefined}
+              aria-label={`${label}: first LED`}
+              aria-valuemin={1}
+              aria-valuemax={ledCount}
+              aria-valuenow={shown + 1}
+              aria-valuetext={`LED ${shown + 1} of ${ledCount}`}
+              data-testid="first-led-notch"
+              onPointerDown={(event) => {
+                if (disabled) return;
+                cancelPress(event, { focus: true });
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+              }}
+              onPointerMove={move}
+              onPointerUp={settle}
+              onPointerCancel={() => drag(null)}
+              onKeyDown={key}
+            />
+          </g>
+        </>
+      )}
+    </svg>
+  );
+
   return (
     <>
-      <svg
-        ref={svg}
-        className={s.view}
-        viewBox={`0 0 ${w} ${h}`}
-        width="100%"
-        height="100%"
-        role="group"
-        aria-label={`${label}: LED 1 is ${shown + 1}, running ${reversed ? "backwards" : "forwards"}`}
-        data-testid="led-order"
-        data-first-led={shown}
-        data-reversed={reversed ? "true" : "false"}
-      >
-        {!dots &&
-          placed.map((d) => (
-            <circle key={d.index} cx={d.x} cy={d.y} r={d.r} className={s.led} />
-          ))}
-        {marker && dot && (
-          <>
-            <polygon
-              className={s.notch}
-              points={`${marker.tip.join(",")} ${marker.baseA.join(",")} ${marker.baseB.join(",")}`}
-            />
-            <line
-              className={s.arrow}
-              x1={marker.arrowFrom[0]}
-              y1={marker.arrowFrom[1]}
-              x2={marker.arrowTo[0]}
-              y2={marker.arrowTo[1]}
-              markerEnd="url(#led-order-tip)"
-            />
-            <defs>
-              <marker id="led-order-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-                <path d="M0,0 L6,3 L0,6 Z" className={s.arrow} />
-              </marker>
-            </defs>
-            <g className={s.grip}>
-              <circle className={s.thumb} cx={dot.x} cy={dot.y} r={gripR} data-testid="first-led-thumb" />
-              <circle
-                className={s.handle}
-                cx={dot.x}
-                cy={dot.y}
-                r={hitR}
-                role="slider"
-                tabIndex={disabled ? -1 : 0}
-                aria-disabled={disabled || undefined}
-                aria-label={`${label}: first LED`}
-                aria-valuemin={1}
-                aria-valuemax={ledCount}
-                aria-valuenow={shown + 1}
-                aria-valuetext={`LED ${shown + 1} of ${ledCount}`}
-                data-testid="first-led-notch"
-                onPointerDown={(event) => {
-                  if (disabled) return;
-                  cancelPress(event, { focus: true });
-                  event.currentTarget.setPointerCapture?.(event.pointerId);
-                }}
-                onPointerMove={move}
-                onPointerUp={settle}
-                onPointerCancel={() => drag(null)}
-                onKeyDown={key}
-              />
-            </g>
-          </>
-        )}
-      </svg>
-      <div className={s.bar} role="group" aria-label={`${label}: change the first LED`}>
-        <IconButton
-          size="sm"
-          label="Move the start back one LED"
-          icon={<CaretLeft size={14} weight="bold" />}
-          disabled={disabled}
-          onClick={() => step(-1)}
-        />
-        <span className={s.readout} aria-live="polite">
-          LED {shown + 1}
+      {panel ? <div className={s.well}>{picture}</div> : picture}
+      <div className={panel ? s.panelBar : s.bar} role="group" aria-label={`${label}: change the first LED`}>
+        <span className={s.stepper}>
+          <IconButton
+            size="sm"
+            label="Move the start back one LED"
+            icon={<CaretLeft size={14} weight="bold" />}
+            disabled={disabled}
+            onClick={() => step(-1)}
+          />
+          <span className={s.readout} aria-live="polite">
+            LED {shown + 1}
+          </span>
+          <IconButton
+            size="sm"
+            label="Move the start on one LED"
+            icon={<CaretRight size={14} weight="bold" />}
+            disabled={disabled}
+            onClick={() => step(1)}
+          />
         </span>
-        <IconButton
-          size="sm"
-          label="Move the start on one LED"
-          icon={<CaretRight size={14} weight="bold" />}
-          disabled={disabled}
-          onClick={() => step(1)}
-        />
         {onIdentify && (
           <Button
             size="sm"
-            variant="ghost"
-            className={s.identify}
+            icon={<Crosshair size={14} />}
             aria-label="Blink LED 1"
             data-testid="led-order-identify"
             disabled={disabled}

@@ -17,7 +17,7 @@ const read = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8").repl
 
 const css = read("src/styles/app.css").replace(/\/\*[\s\S]*?\*\//g, "");
 const tokens = read("src/styles/tokens.css");
-const wiring = read("src/views/chain/wiring.module.css").replace(/\/\*[\s\S]*?\*\//g, "");
+const list = read("src/views/devices/devices.module.css");
 
 describe("the rail's rows reach the window edge (#754)", () => {
   it("takes the rail's left padding away and puts it inside each row", () => {
@@ -117,30 +117,13 @@ describe("the tray library wraps in the one vertical scroll (#755)", () => {
 });
 
 describe("the narrow device rows keep their gaps (#754 note)", () => {
-  function narrowBlock(): string {
-    // Several 760px container blocks exist; the device rows live in the one that
-    // also carries the Balance key.
-    let at = css.indexOf("@container page (max-width: 760px)");
-    expect(at).toBeGreaterThan(-1);
-    while (at !== -1) {
-      const end = css.indexOf("\n}", at);
-      const block = css.slice(at, end);
-      if (block.includes(".wb-key")) return block;
-      at = css.indexOf("@container page (max-width: 760px)", at + 1);
-    }
-    throw new Error("no 760px block with the Balance key");
-  }
-
-  it("puts a full gap between the status word, the strip and the count", () => {
-    const block = narrowBlock();
-    expect(block).toMatch(/column-gap: var\(--s3\);/);
-    expect(block).not.toMatch(/\.rd-devices \.rd-dev-row \.state,\n\s*\.rd-devices \.rd-zone \.state \{\n\s*flex: 0 0 100px;/);
+  it("puts a gap between the parts of a row that has wrapped", () => {
+    expect(list).toMatch(/@container devs \(max-width: 860px\) \{[\s\S]*?gap: 6px var\(--s2\);/);
   });
 });
 
 describe("the header row keeps its Set up key on the row (#754 note)", () => {
-  it("puts the key right after the state, before the strip", () => {
-    expect(wiring).toMatch(/\.key \{\n\s*order: 3;/);
-    expect(wiring).not.toMatch(/\.key \{\n\s*order: 7;/);
+  it("keeps the action beside Details, in the row's own columns", () => {
+    for (const areas of ['"ico lamps count act more"', '"ico lamps act more"']) expect(list).toContain(areas);
   });
 });

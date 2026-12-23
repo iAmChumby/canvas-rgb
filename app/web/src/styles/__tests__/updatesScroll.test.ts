@@ -118,19 +118,11 @@ describe("Help & About's keys keep a gap between them (#596)", () => {
 });
 
 describe("Devices rows grow with their text (#597)", () => {
-  const ROWS = [".rd-devices .rd-dev-row", ".rd-devices .rd-zone"];
+  const list = rules(read("src/views/devices/devices.module.css").replace(/\/\*[\s\S]*?\*\//g, ""));
 
-  it.each(ROWS)("%s has a floor, never a fixed height, at any size", (sel) => {
-    const fixed = forSelector(sel).filter((r) => decl(r, "height") !== undefined && decl(r, "height") !== "auto");
-    expect(fixed.map((r) => `${r.at} ${r.selectors.join(", ")}`)).toEqual([]);
-    expect(hasDecl(forSelector(sel), "min-height", "44px", (a) => a === "")).toBe(true);
-  });
-
-  it("the header row's head has a floor, and its state words wrap", () => {
-    const wiring = rules(read("src/views/chain/wiring.module.css").replace(/\/\*[\s\S]*?\*\//g, ""));
-    const head = wiring.filter((r) => r.selectors.includes(".gridHead"));
-    expect(head.filter((r) => decl(r, "height") !== undefined && decl(r, "height") !== "auto")).toEqual([]);
-    const state = wiring.filter((r) => r.selectors.includes(".stateCell > :global(.state)"));
-    expect(hasDecl(state, "white-space", "normal")).toBe(true);
+  it("a row has a floor and never a fixed height", () => {
+    const rows = list.filter((r) => r.selectors.some((s) => /^\.row(\[[^\]]*\])*$/.test(s)));
+    expect(rows.filter((r) => decl(r, "height") !== undefined)).toEqual([]);
+    expect(hasDecl(rows, "min-height", "52px", (a) => a === "")).toBe(true);
   });
 });

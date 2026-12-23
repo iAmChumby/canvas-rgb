@@ -309,7 +309,9 @@ describe("the devices list", () => {
     });
     render(<DevicesView />);
     const row = await screen.findByTestId("device-card");
-    expect(within(row).getByText("Mystery Hub reports no zones")).toBeTruthy();
+    expect(within(row).getByText("No lights listed")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: /^Details for / }));
+    expect(within(row).getByText(/OpenRGB lists this device but no zones for it yet/)).toBeTruthy();
     expect(within(row).getByRole("button", { name: "Look again" })).toBeTruthy();
     cleanup();
     patchSnap({ devices: null, devicesTotal: null, devicesError: null });

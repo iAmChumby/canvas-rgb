@@ -95,6 +95,32 @@
   color: var(--dim);
 }
 
-.identify {
-  margin-left: 2px;
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The Devices panel (#715): the picture at full size in a well, the keys in a row under it. */
+.well {
+  box-sizing: border-box;
+  height: 160px;
+  padding: 14px;
+  border-radius: var(--r-md);
+  background: var(--sunk);
+  box-shadow: var(--well);
+  /* A lit LED takes the light's own colour; over the pattern editor it stays unlit. */
+  --led-off: var(--tone, var(--dot));
+}
+
+.well > svg {
+  display: block;
+}
+
+.panelBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
 }

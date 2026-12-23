@@ -302,9 +302,22 @@ async function main() {
       const { ctx, page } = await newPage(browser, w, h, "dark");
       const base = `http://127.0.0.1:${server.address().port}`;
       await page.goto(`${base}/devices/?state=complete`, { waitUntil: "load" });
-      await page.locator('[data-testid="first-led-notch"]').first().waitFor();
+      // The LED 1 control is in a row's Details (#715): open each in turn, then probe.
+      await page.locator("[data-details]").first().waitFor();
       await page.waitForTimeout(400);
-      handles += await probeHandles(page, `${w}x${h} devices`, handleFailures);
+      const rows = await page.locator("[data-details]").count();
+      let probed = 0;
+      for (let i = 0; i < rows; i++) {
+        const key = page.locator("[data-details]").nth(i);
+        await key.click();
+        await page.waitForTimeout(400);
+        if (await page.locator('[data-testid="first-led-notch"]').count()) {
+          probed += await probeHandles(page, `${w}x${h} devices`, handleFailures);
+        }
+        await key.click();
+      }
+      if (probed === 0) handleFailures.push(`${w}x${h} devices: no LED 1 handle in any Details`);
+      handles += probed;
       await page.goto(`${base}/patterns/?state=pattern-fits,complete`, { waitUntil: "load" });
       await page.getByText("Front fans").first().click();
       await page.locator('[data-testid="first-led-notch"]').first().waitFor();

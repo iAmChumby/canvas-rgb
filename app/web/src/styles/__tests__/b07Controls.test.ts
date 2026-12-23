@@ -40,11 +40,12 @@ function rules(text: string): Rule[] {
 const cssRaw = read("src/styles/app.css");
 const css = cssRaw.replace(/\/\*[\s\S]*?\*\//g, "");
 const app = rules(css);
-const tokens = read("src/styles/tokens.css");
 
 function ruleFor(selector: string): Rule | undefined {
   return app.find((rule) => rule.selectors.includes(selector));
 }
+
+const list = read("src/views/devices/devices.module.css");
 
 describe("the hand cursor is for links only (#749)", () => {
   it("puts cursor: pointer on anchor rules and nowhere else in app.css", () => {
@@ -126,28 +127,10 @@ describe("a stale preview does not play live (#741)", () => {
 });
 
 describe("narrow device rows keep their alignment and words (#715 comment)", () => {
-  function narrowBlock(): string {
-    // Several 760px container blocks exist; the device rows live in the one that
-    // also carries the Balance key.
-    let at = css.indexOf("@container page (max-width: 760px)");
-    expect(at).toBeGreaterThan(-1);
-    while (at !== -1) {
-      const end = css.indexOf("\n}", at);
-      const block = css.slice(at, end);
-      if (block.includes(".wb-key")) return block;
-      at = css.indexOf("@container page (max-width: 760px)", at + 1);
-    }
-    throw new Error("no 760px block with the Balance key");
-  }
-
-  it("left-aligns the name column in the row direction", () => {
-    expect(narrowBlock()).toMatch(/\.rd-devices \.rd-dev-who \{[^}]*justify-content: flex-start;/);
-  });
-
-  it("keeps the Balance word on the key and hides the glyph instead", () => {
-    const block = narrowBlock();
-    expect(block).not.toMatch(/\.wb-key-text \{[^}]*display: none;/);
-    expect(block).toMatch(/\.wb-key-glyph \{[^}]*display: none;/);
+  it("left-aligns the name column", () => {
+    const who = /\.who \{[^}]*\}/.exec(list)?.[0] ?? "";
+    expect(who).toContain("flex-direction: column;");
+    expect(who).not.toContain("justify-content");
   });
 });
 
@@ -178,8 +161,8 @@ describe("small targets meet their floors (#725)", () => {
     expect(height).toBeGreaterThanOrEqual(24);
   });
 
-  it("gives the LED count column room for the range it names (#715 comment)", () => {
-    expect(tokens).toContain("minmax(110px, max-content)");
-    expect(tokens).not.toContain("110px 104px");
+  it("never wraps the LED count, in a column that holds it (#715 comment)", () => {
+    expect(list).toContain("104px 148px 92px 96px");
+    expect(/\.count \{[^}]*\}/.exec(list)?.[0]).toContain("white-space: nowrap;");
   });
 });

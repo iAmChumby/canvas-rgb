@@ -148,7 +148,11 @@ async function page(devices: DeviceInfo[] = [DEVICE]) {
       <NotifyHost />
     </>,
   );
-  return screen.findAllByTestId("device-card");
+  const cards = await screen.findAllByTestId("device-card");
+  // The light's controls and the white balance are in the row's Details (#715).
+  const details = screen.queryByRole("button", { name: /^Details for Undo Strip/ });
+  if (details) fireEvent.click(details);
+  return cards;
 }
 
 const notch = () => screen.getByTestId("first-led-notch");
@@ -192,8 +196,7 @@ describe("undo on Devices (#715)", () => {
     const patch = vi.mocked(api.lights.patch);
     const before = patch.mock.calls.length;
 
-    fireEvent.click(screen.getByRole("button", { name: /^Rename / }));
-    const field = screen.getByRole("textbox", { name: /^Name for / });
+    const field = screen.getByRole("textbox", { name: "Name" });
     await act(async () => {
       fireEvent.keyDown(field, { key: "z", ctrlKey: true });
     });
@@ -219,7 +222,6 @@ describe("undo on Devices (#715)", () => {
 
   it("takes back a white-balance change too", async () => {
     await page();
-    fireEvent.click(screen.getByRole("button", { name: `White balance for ${DEVICE.name}` }));
     const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
     fireEvent.keyDown(red, { key: "Home" });
     await waitFor(() =>
@@ -239,28 +241,33 @@ describe("undo on Devices (#715)", () => {
 
 const OTHER: DeviceInfo = { ...DEVICE, id: "openrgb:undo-2", name: "Other Strip", serial: "undo-2" };
 
-/** The device's white-balance key; its name gains "(set)" once the device is not neutral. */
+/** The key of the device's Details, where its white balance is. */
 const wbKey = (name: string) =>
-  screen.getByRole("button", { name: new RegExp(`^White balance for ${name}`) });
+  screen.getByRole("button", { name: new RegExp(`^Details for ${name}`) });
+
+const openWb = (name: string) => {
+  const key = wbKey(name);
+  if (key.getAttribute("aria-expanded") !== "true") fireEvent.click(key);
+};
 
 describe("undo, round 2 (#715 review)", () => {
   it("Reset on one device leaves another device's step undoable", async () => {
     balances = { devices: { [DEVICE.id]: NEUTRAL, [OTHER.id]: NEUTRAL } };
     await page([DEVICE, OTHER]);
 
-    fireEvent.click(wbKey(DEVICE.name));
+    openWb(DEVICE.name);
     let red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
     fireEvent.keyDown(red, { key: "Home" });
     await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, { red: 0, green: 1, blue: 1 }));
 
-    fireEvent.click(wbKey(OTHER.name));
+    openWb(OTHER.name);
     red = await screen.findByRole("slider", { name: `Red gain for ${OTHER.name}` });
     fireEvent.keyDown(red, { key: "Home" });
     await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(OTHER.id, { red: 0, green: 1, blue: 1 }));
     await act(async () => {});
 
     // The one Reset on the page is the white-balance Reset of the device whose panel is open.
-    fireEvent.click(wbKey(DEVICE.name));
+    openWb(DEVICE.name);
     fireEvent.click(await screen.findByRole("button", { name: "Reset white balance" }));
     await waitFor(() => expect(api.deleteWhiteBalance).toHaveBeenCalledWith(DEVICE.id));
     await act(async () => {});
@@ -299,7 +306,7 @@ describe("undo, round 2 (#715 review)", () => {
 
   it("writes nothing for a white-balance step whose device is gone", async () => {
     await page();
-    fireEvent.click(wbKey(DEVICE.name));
+    openWb(DEVICE.name);
     const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
     fireEvent.keyDown(red, { key: "Home" });
     await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, { red: 0, green: 1, blue: 1 }));
@@ -321,7 +328,7 @@ describe("undo, round 2 (#715 review)", () => {
     // A neutral white balance is no entry in the daemon's map, so the device is out of it while
     // it is neutral: that must not read as "gone".
     await page();
-    fireEvent.click(wbKey(DEVICE.name));
+    openWb(DEVICE.name);
     const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
 
     fireEvent.keyDown(red, { key: "Home" });
@@ -347,7 +354,7 @@ describe("undo, round 2 (#715 review)", () => {
 
   it("records no step for a white-balance release that changes nothing", async () => {
     await page();
-    fireEvent.click(wbKey(DEVICE.name));
+    openWb(DEVICE.name);
     const red = await screen.findByRole("slider", { name: `Red gain for ${DEVICE.name}` });
     // Already at 100 %: End commits the value it already has.
     fireEvent.keyDown(red, { key: "End" });
