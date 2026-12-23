@@ -24,7 +24,7 @@ loads no stylesheet, so no unit test of a component sees any of this.
 - [#882](https://github.com/iAmChumby/canvas-rgb/issues/882): DOM `title` tooltips are drawn by
   Windows. The app draws its own (`app/web/src/components/Tooltip.tsx` for icon keys, `data-tip` with
   `app/web/src/components/AppTooltip.tsx` for everything else), and `designTokenGuard.test.ts` fails
-  on a DOM `title` attribute. `DevicesView.tsx` keeps one until #715 rebuilds it (a named exception).
+  on a DOM `title` attribute.
 - **What neither sees:** a library's colors, radii, shadows and focus ring; named colors,
   `oklch()` and the other color functions, radii, shadows, spacing and durations in our own code;
   one color literal swapped for another. Sizes and the raw values are

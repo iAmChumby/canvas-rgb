@@ -94,9 +94,6 @@ describe("the design tokens (#714)", () => {
   });
 });
 
-/** DOM `title`s left, per file. DevicesView.tsx and views/chain/ wait for #715, which rebuilds them. */
-const NATIVE_TITLES: Record<string, number> = { "views/DevicesView.tsx": 1 };
-
 /** Lines of a source file that put a `title` on a DOM element, so Windows draws the tooltip. */
 function nativeTitles(name: string, text: string): number[] {
   const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -129,12 +126,12 @@ describe("tooltips are the app's own (#882)", () => {
     expect(nativeTitles("b.tsx", `const a = <iframe title="x" />; const b = <Panel title="x" />; document.title = "x";`)).toEqual([]);
   });
 
-  it("no DOM title attribute in the source, beyond the files waiting for #715", () => {
+  it("no DOM title attribute in the source", () => {
     const found: Record<string, number> = {};
     for (const { name } of files) {
       if (!/\.tsx?$/.test(name)) continue;
       const lines = nativeTitles(name, readFileSync(join(ROOT, name), "utf8"));
-      if (lines.length > (NATIVE_TITLES[name] ?? 0)) found[`${name}:${lines.join(",")}`] = lines.length;
+      if (lines.length > 0) found[`${name}:${lines.join(",")}`] = lines.length;
     }
     expect(found).toEqual({});
   });
