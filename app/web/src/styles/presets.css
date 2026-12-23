@@ -258,8 +258,7 @@ button.chip.chip-add:hover {
     order: -1;
   }
 
-  .preset-line .name-field,
-  .preset-save .layer-field {
+  .preset-line .name-field {
     max-width: none;
   }
 }
