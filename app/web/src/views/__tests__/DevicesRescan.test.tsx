@@ -98,7 +98,7 @@ describe("Try again on the Devices page", () => {
     const row = (await screen.findAllByTestId("device-card")).find((c) => c.getAttribute("aria-label") === "Mystery Hub");
     expect(row).toBeTruthy();
     await act(async () => {
-      fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Try again" }));
+      fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Look again" }));
     });
     expect(rescan).toHaveBeenCalledTimes(1);
   });

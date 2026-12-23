@@ -157,45 +157,37 @@ describe("a Devices row", () => {
   });
 
   it("names the kind and the vendor, and keeps the adapter's id out of the detail line", async () => {
-    // Two sticks of one model: the address tells them apart, and it lives in the name and the
-    // tooltip, not a second time in the line with an adapter index beside it.
+    // Two sticks of one model: the address tells them apart, in the second line and the
+    // accessible name (#715), with no adapter index beside it.
     const first = device({ id: "openrgb:i2c-1", name: "ENE DRAM", vendor: "ENE", kind: "dram", location: "I2C: address 0x75" });
     const second = device({ id: "openrgb:i2c-2", name: "ENE DRAM", vendor: "ENE", kind: "dram", location: "I2C: address 0x73" });
     await show([first, second]);
 
     const card = screen.getAllByTestId("device-card")[0] as HTMLElement;
     const sub = card.querySelector(".rd-dev-sub") as HTMLElement;
-    expect(sub.textContent).toBe("DRAM · ENE");
+    expect(sub.textContent).toMatch(/^Memory · ENE · 0x7[35]$/);
     expect(sub.textContent).not.toContain("openrgb");
     expect(sub.textContent).not.toContain("#9");
-    // The address still tells the two apart, in the tooltip.
-    expect(sub.getAttribute("title")).toMatch(/DRAM · ENE · 0x7[35]/);
-    expect(within(card).getByText(/ENE DRAM 0x7[35]/)).toBeTruthy();
+    expect(card.querySelector(".rd-dev-name")?.textContent).toBe("ENE DRAM");
+    expect(card.getAttribute("aria-label")).toMatch(/^ENE DRAM 0x7[35]$/);
   });
 
   it("says what to check when a device drops off, and marks its return once", async () => {
     const away = device({ connected: false });
     await show([away]);
 
-    expect(screen.getByText(/Check it is plugged in/)).toBeTruthy();
-    expect(screen.getByText(/looks again every 4 seconds/)).toBeTruthy();
-    // The status cell keeps the one word: the advice is its own line of the row, a sibling of
-    // the word, not a sentence wrapped inside the narrow status column.
-    const state = screen.getByText("disconnected").closest(".state") as HTMLElement;
-    const advice = screen.getByText(/Check it is plugged in/);
-    const row = state.closest(".rd-dev-row") as HTMLElement;
-    expect(row).toBeTruthy();
-    expect(state.parentElement).toBe(row);
-    expect(advice.parentElement).toBe(row);
+    // One status, and the advice is the row's second line.
+    const advice = screen.getByText("Check it is plugged in");
+    expect(advice.classList.contains("rd-dev-sub")).toBe(true);
+    const row = advice.closest(".rd-dev-row") as HTMLElement;
+    expect([...row.querySelectorAll(".state")].map((el) => el.textContent)).toEqual(["Not answering"]);
 
     await act(async () => {
       patchSnap({ devices: [{ ...away, connected: true }] });
     });
-    const back = await screen.findByText("Back just now");
-    const stateNow = screen.getByText("connected").closest(".state") as HTMLElement;
-    const rowNow = stateNow.closest(".rd-dev-row") as HTMLElement;
-    expect(stateNow.parentElement).toBe(rowNow);
-    expect(back.parentElement).toBe(rowNow);
+    await screen.findByText("Back just now");
+    expect([...row.querySelectorAll(".state")].map((el) => el.textContent)).toEqual(["Back just now"]);
+    expect(screen.queryByText("Check it is plugged in")).toBeNull();
   });
 
   it("gives a light one direction control, not a second one inside the LED diagram", async () => {
@@ -279,7 +271,7 @@ describe("the white balance panel", () => {
     await show([d], [lightOf(d)]);
     const panel = await openWhiteBalance(d);
 
-    expect(within(panel).getByText(/Changing a track saves it at once/)).toBeTruthy();
+    expect(within(panel).getByText(/Saved as you move/)).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: "Done" })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("group", { name: `White balance channels for ${d.name}` })).toBeNull();
@@ -292,7 +284,7 @@ describe("the white balance panel", () => {
     const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
     const panel = await openWhiteBalance(d);
 
-    const key = within(panel).getByRole("button", { name: "Show white on the lights" });
+    const key = within(panel).getByRole("button", { name: "Show white on all lights" });
     await act(async () => {
       fireEvent.click(key);
     });
@@ -343,7 +335,7 @@ describe("the white balance panel", () => {
     const panel = await openWhiteBalance(d);
     vi.useFakeTimers();
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Show white on the lights" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Show white on all lights" }));
     expect(flash).toHaveBeenCalledTimes(1);
     expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: false });
 
@@ -374,7 +366,7 @@ describe("the white balance panel", () => {
     const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
     const panel = await openWhiteBalance(d);
     vi.useFakeTimers();
-    fireEvent.click(within(panel).getByRole("button", { name: "Show white on the lights" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Show white on all lights" }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -459,5 +451,39 @@ describe("the white balance panel", () => {
     });
     // The drag's live value belonged to a panel that is gone: it is never written.
     expect(put).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Devices rows (#715)", () => {
+  const hub = (id: string, name: string) => {
+    const d = device({ id, name: "Lian Li UNI FAN", vendor: "Lian Li", kind: "other" });
+    return { ...d, zones: [{ ...d.zones[0]!, name }] };
+  };
+
+  it("lists hubs that share a name by zone, and keeps each row's place when one reconnects", async () => {
+    await show([hub("a", "Front fan"), { ...hub("b", "Floor fan"), connected: false }]);
+    const titles = () => screen.getAllByTestId("device-card").map((c) => c.querySelector(".rd-dev-name")?.textContent);
+    expect(titles()).toEqual(["Floor fan", "Front fan"]);
+    await act(async () => {
+      patchSnap({ devices: [{ ...hub("a", "Front fan"), connected: false }, hub("b", "Floor fan")] });
+    });
+    expect(titles()).toEqual(["Floor fan", "Front fan"]);
+  });
+});
+
+describe("a failed edit (#715)", () => {
+  it("shows Not saved as the row's status, until an edit lands", async () => {
+    const d = device({});
+    const l = lightOf(d);
+    vi.spyOn(api.lights, "patch").mockRejectedValueOnce(new Error("refused")).mockResolvedValue(l);
+    await show([d], [l]);
+    const card = screen.getByTestId("device-card");
+    const status = () => [...card.querySelectorAll(".state")].map((el) => el.textContent);
+    const toggle = within(card).getByRole("switch", { name: "Runs the other way" });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(status()).toEqual(["Not saved"]));
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(status()).toEqual(["Connected"]));
   });
 });

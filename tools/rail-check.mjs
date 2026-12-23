@@ -12,6 +12,11 @@
 // It also checks that a rail tall enough to scroll still scrolls vertically, so a fix cannot pass
 // by making the rail unscrollable.
 //
+// It also measures the LED 1 drag handle (#715), on the Devices rows and in the pattern editor: with
+// LED 1 on the first, the middle and the last LED, `elementFromPoint` over the whole of the handle's
+// circle must answer the handle. A key drawn over it takes the press that was meant to drag, and
+// writes to the light.
+//
 // Usage (after `npm --prefix app/web run build`; needs Playwright in tools/poison-compare/js, or
 // PLAYWRIGHT_DIR pointing at another checkout's copy, and a Chromium or Chrome/Edge to start):
 //   node tools/rail-check.mjs                          exit 1 on any sideways scroll
@@ -38,9 +43,10 @@ const flag = (name) => {
 const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
 const shotsDir = flag("--shots");
 const shotTag = shotsDir ? args[args.indexOf("--shots") + 2] : null;
-const SIZES = (flag("--sizes") ?? "1920x1040,1440x900,1280x800,1024x768,768x1024,390x844,1440x600,1280x500,1440x400")
-  .split(",")
-  .map((s) => s.split("x").map(Number));
+const sizesOf = (list) => list.split(",").map((s) => s.split("x").map(Number));
+const SIZES = sizesOf(flag("--sizes") ?? "1920x1040,1440x900,1280x800,1024x768,768x1024,390x844,1440x600,1280x500,1440x400");
+// The LED 1 handle's sizes: the six of the Devices redesign, and two between its column widths.
+const HANDLE_SIZES = sizesOf(flag("--sizes") ?? "1920x1040,1440x900,1280x800,1180x800,1100x800,1024x768,768x1024,390x844");
 const SCHEMES = ["dark", "light"];
 const doSweep = args.includes("--sweep");
 // The slack a scrollbar or a subpixel rounding can cost without being a real sideways scroll.
@@ -131,6 +137,68 @@ export function judge(m) {
     );
   }
   return bad;
+}
+
+/** What the handle check failed on: a handle any part of which another element covers. */
+export function judgeHandle(m) {
+  return m.lost > 0 ? [`${m.lost} of ${m.points} points of the LED 1 handle are under ${m.under}`] : [];
+}
+
+/** Runs in the page: samples the handle's circle and names what is on top where it is not the handle. */
+const PROBE = (handle) => {
+  handle.scrollIntoView({ block: "center", inline: "nearest" });
+  const box = handle.getBoundingClientRect();
+  const r = box.width / 2;
+  const at = [[0, 0]];
+  for (const ring of [0.5, 0.92]) {
+    for (let i = 0; i < 16; i++) at.push([Math.cos((i * Math.PI) / 8) * ring, Math.sin((i * Math.PI) / 8) * ring]);
+  }
+  let lost = 0;
+  let under = "";
+  for (const [x, y] of at) {
+    const top = document.elementFromPoint(box.left + r + x * r, box.top + r + y * r);
+    if (top !== handle) {
+      lost++;
+      under = top?.getAttribute("aria-label") || top?.getAttribute("class") || top?.tagName || "nothing";
+    }
+  }
+  return { points: at.length, lost, under };
+};
+
+/** Moves every LED 1 handle on the page to the first, middle and last LED, and probes each place. */
+async function probeHandles(page, where, failures) {
+  const handles = page.locator('[data-testid="first-led-notch"]');
+  const count = await handles.count();
+  if (count === 0) failures.push(`${where}: no LED 1 handle on the page`);
+  let checks = 0;
+  for (let i = 0; i < count; i++) {
+    const handle = handles.nth(i);
+    const name = await handle.getAttribute("aria-label");
+    const leds = Number(await handle.getAttribute("aria-valuemax"));
+    for (const led of [1, Math.ceil(leds / 2), leds]) {
+      await handle.focus();
+      // The shorter way round from where it is: the arrows wrap.
+      const now = Number(await handle.getAttribute("aria-valuenow"));
+      const up = (led - now + leds) % leds;
+      const [key, presses] = up <= leds - up ? ["ArrowRight", up] : ["ArrowLeft", leds - up];
+      for (let n = 0; n < presses; n++) {
+        const next = ((now - 1 + (key === "ArrowRight" ? n + 1 : leds - n - 1)) % leds) + 1;
+        await handle.press(key);
+        await page.waitForFunction(
+          ([index, value]) =>
+            document.querySelectorAll('[data-testid="first-led-notch"]')[index]?.getAttribute("aria-valuenow") === value,
+          [i, String(next)],
+        ).catch(async (e) => {
+          throw new Error(`${where} ${name}: LED ${next} of ${leds} never shown, ${await handle.getAttribute("aria-valuenow")} is. ${e.message}`);
+        }
+        );
+      }
+      const m = await handle.evaluate(PROBE);
+      checks++;
+      for (const b of judgeHandle(m)) failures.push(`${where} "${name}" at LED ${led} of ${leds}: ${b}`);
+    }
+  }
+  return checks;
 }
 
 async function newPage(browser, w, h, scheme) {
@@ -228,6 +296,25 @@ async function main() {
       }
     }
 
+    let handles = 0;
+    const handleFailures = [];
+    for (const [w, h] of HANDLE_SIZES) {
+      const { ctx, page } = await newPage(browser, w, h, "dark");
+      const base = `http://127.0.0.1:${server.address().port}`;
+      await page.goto(`${base}/devices/?state=complete`, { waitUntil: "load" });
+      await page.locator('[data-testid="first-led-notch"]').first().waitFor();
+      await page.waitForTimeout(400);
+      handles += await probeHandles(page, `${w}x${h} devices`, handleFailures);
+      await page.goto(`${base}/patterns/?state=pattern-fits,complete`, { waitUntil: "load" });
+      await page.getByText("Front fans").first().click();
+      await page.locator('[data-testid="first-led-notch"]').first().waitFor();
+      await page.waitForTimeout(400);
+      handles += await probeHandles(page, `${w}x${h} pattern editor`, handleFailures);
+      await ctx.close();
+    }
+    console.log(`LED 1 handle: ${handles} places probed, ${handleFailures.length} covered`);
+    failures.push(...handleFailures);
+
     if (doSweep) {
       for (const [lo, hi] of [
         [670, 830],
@@ -254,7 +341,7 @@ async function main() {
     await browser.close();
     server.close();
   }
-  console.log(`\n${checks} measurements, ${failures.length} sideways-scroll failures`);
+  console.log(`\n${checks} rail measurements, ${failures.length} failures`);
   for (const f of failures) console.log("  FAIL " + f);
   if (failures.length) process.exitCode = 1;
 }

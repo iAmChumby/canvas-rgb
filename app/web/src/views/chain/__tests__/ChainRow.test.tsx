@@ -234,7 +234,7 @@ describe("a header's row on Devices", () => {
     expect(rows).toHaveLength(3);
     const [jaf, jar, jarTwo] = rows as [HTMLElement, HTMLElement, HTMLElement];
     expect(jaf.textContent).toContain("Not set up");
-    expect(jar.textContent).toContain("Empty");
+    expect(jar.textContent).toContain("Nothing plugged in");
     expect(jarTwo.textContent).toContain("2 devices");
     expect(within(jarTwo).getByText("Fan 1")).toBeTruthy();
     expect(within(jarTwo).getByText("Fan 2")).toBeTruthy();
@@ -243,7 +243,7 @@ describe("a header's row on Devices", () => {
     expect(within(jarTwo).getByRole("button", { name: /^Set up again/ })).toBeTruthy();
   });
 
-  it("a disconnected board's header row reads disconnected, not a hard-coded connected", async () => {
+  it("a disconnected board's header row reads Not answering, not Connected", async () => {
     // The daemon lists chains for devices that are not connected, so the row must say so from
     // DeviceInfo.connected instead of appending a literal " · connected" to the sub-line.
     const offline = { ...BOARD, connected: false };
@@ -263,8 +263,8 @@ describe("a header's row on Devices", () => {
     render(<DevicesView />);
     await flush();
     const row = rowOf("JAF");
-    expect(row.textContent).toContain("disconnected");
-    expect(row.textContent).not.toContain(" · connected");
+    expect(row.textContent).toContain("Not answering");
+    expect(row.textContent).not.toMatch(/Connected|Not set up/);
   });
 
   it("Set up again starts the flow for that header", async () => {
@@ -375,15 +375,17 @@ describe("a header's row on Devices", () => {
 
     const row = rowOf("JARGB 2");
     expect(row.textContent).toContain("8 LEDs · shown 8 times");
-    expect(row.textContent).toContain("You cannot set one on its own.");
+    expect(row.textContent).toContain("They all show the same. You cannot set one on its own.");
     expect(row.textContent).toContain("ARGB header");
     expect(within(row).getByRole("list", { name: "Devices on JARGB 2" })).toBeTruthy();
     expect(row.textContent).not.toMatch(/parts?/i);
   });
 
-  it("an empty header says nothing is plugged into this ARGB header", async () => {
+  it("an empty header says Nothing plugged in, once, and counts no LEDs", async () => {
     await showDevices([chain(1, "JARGB 1", "empty")]);
-    expect(rowOf("JARGB 1").textContent).toContain("Nothing is plugged into this ARGB header.");
+    const text = rowOf("JARGB 1").textContent ?? "";
+    expect(text.match(/Nothing plugged in/g)).toHaveLength(1);
+    expect(text).not.toContain("120 LEDs");
   });
 
   it("a header sized outside the flow says it is not set up, without repeating the count", async () => {
@@ -596,5 +598,38 @@ describe("a part a re-setup adds", () => {
 
     const notice = screen.getByRole("region", { name: /Fan 2/ });
     expect(notice.textContent).not.toContain("Fan 1");
+  });
+});
+
+describe("a header's rows, review round 1 (#715)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  beforeEach(() => {
+    for (const fn of Object.values(api.lights)) fn.mockReset();
+    api.getWhiteBalance.mockReset();
+    api.getWhiteBalance.mockResolvedValue({ devices: {} });
+  });
+
+  it("draws an empty header's bar unlit", async () => {
+    vi.useFakeTimers();
+    await showDevices([chain(1, "JARGB 1", "empty")]);
+    expect(within(rowOf("JARGB 1")).getByRole("img", { name: "JARGB 1: nothing plugged in" }).getAttribute("data-unlit")).toBe("true");
+    vi.useRealTimers();
+  });
+
+  it("says Not saved on a part whose edit failed", async () => {
+    vi.useFakeTimers();
+    api.lights.patch.mockRejectedValue(new Error("refused"));
+    await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
+    const part = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0]!;
+    await act(async () => {
+      fireEvent.click(within(part).getByRole("switch"));
+    });
+    await flush();
+    expect(part.querySelector(".state")?.textContent).toBe("Not saved");
+    vi.useRealTimers();
   });
 });
