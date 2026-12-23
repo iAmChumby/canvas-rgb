@@ -159,6 +159,8 @@ export function AudioSourcePanel() {
   const leaseRef = useRef<string | null>(null);
   // Only the newest read of the list is shown: a slow one must not undo a pick.
   const readSeq = useRef(0);
+  // Reads still out: the timer waits for them, or a slow listing would never be shown.
+  const reading = useRef(0);
   const usePopover = useMediaQuery("(max-height: 899px), (max-width: 639px)");
 
   useEffect(() => {
@@ -182,11 +184,14 @@ export function AudioSourcePanel() {
   // capture also names the source it moved to in the test state, which reads it at once.
   const reread = useCallback(async () => {
     const seq = ++readSeq.current;
+    reading.current += 1;
     try {
       const next = await api.audioSources();
       if (seq === readSeq.current) setSources(next);
     } catch {
       // The list on screen stays; the next change or tick reads it again.
+    } finally {
+      reading.current -= 1;
     }
   }, []);
   const captured = state ? `${state.source.endpoint_id}|${state.source.fallback?.reason}` : null;
@@ -200,7 +205,9 @@ export function AudioSourcePanel() {
   const pinned = sources?.current.requested.kind === "endpoint";
   useEffect(() => {
     if (!pinned || !documentVisible) return;
-    const timer = setInterval(() => void reread(), LIST_POLL_MS);
+    const timer = setInterval(() => {
+      if (reading.current === 0) void reread();
+    }, LIST_POLL_MS);
     return () => clearInterval(timer);
   }, [pinned, documentVisible, reread]);
 

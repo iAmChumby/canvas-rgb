@@ -170,6 +170,18 @@ describe("a saved device that is away (#880)", () => {
     }
   });
 
+  it("shows a listing that takes longer than the poll interval", async () => {
+    vi.useFakeTimers();
+    mocks.audioSources.mockResolvedValue(picked(true));
+    render(<AudioSourcePanel />);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    mocks.audioSources.mockClear();
+    mocks.audioSources.mockImplementation(() => new Promise((done) => setTimeout(() => done(picked(false)), 5000)));
+    await act(() => vi.advanceTimersByTimeAsync(8000));
+    expect(screen.getByRole("combobox").getAttribute("aria-label")).toBe("Audio source: USB Headset (not connected)");
+    expect(mocks.audioSources).toHaveBeenCalledTimes(2);
+  });
+
   it("names the default output in the follow row, never the picked device", async () => {
     mocks.audioSources.mockResolvedValue(picked(true));
     render(<AudioSourcePanel />);

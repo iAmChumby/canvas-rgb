@@ -981,10 +981,14 @@ pub mod wasapi {
 
     /// The endpoint's id, as Windows names it.
     fn device_id(device: &IMMDevice) -> String {
-        // SAFETY: the id is a string the endpoint owns; it is copied out here.
+        // SAFETY: `GetId` allocates the string for the caller, who copies it out and frees it.
         unsafe {
             match device.GetId() {
-                Ok(id) => id.to_string().unwrap_or_default(),
+                Ok(id) => {
+                    let text = id.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(id.0 as *const std::ffi::c_void));
+                    text
+                }
                 Err(_) => String::new(),
             }
         }
@@ -1504,6 +1508,43 @@ pub mod wasapi {
                 assert_eq!(name_from_properties(store(&props)).as_deref(), Some("Speakers"));
                 assert_eq!(name_from_properties(store(&props[..1])), None);
             }
+        }
+
+        /// The process's private bytes.
+        fn private_bytes() -> usize {
+            use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+            use windows::Win32::System::Threading::GetCurrentProcess;
+            let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+            // SAFETY: the `_EX` struct starts with the plain one, and `cb` says how large it is.
+            unsafe {
+                GetProcessMemoryInfo(
+                    GetCurrentProcess(),
+                    (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+                    std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                )
+            }
+            .expect("the process reads its own memory");
+            counters.PrivateUsage
+        }
+
+        /// The editor lists every 2 s while a device is picked, so a listing must free what
+        /// Windows gives it. Read-only, like the test below.
+        #[test]
+        #[ignore = "lists the real devices thousands of times; run by hand"]
+        fn listing_devices_does_not_grow_the_process() {
+            const LISTINGS: usize = 5000;
+            let backend = WasapiBackend::new();
+            for _ in 0..200 {
+                backend.enumerate();
+            }
+            let before = private_bytes();
+            for _ in 0..LISTINGS {
+                backend.enumerate();
+            }
+            let after = private_bytes();
+            let grown = after.saturating_sub(before);
+            println!("{} endpoints, {LISTINGS} listings: private bytes {before} -> {after} (+{grown})", backend.enumerate().len());
+            assert!(grown < 4 * 1024 * 1024, "grew by {grown} bytes");
         }
 
         /// Reads this PC's sound device list and nothing else: no capture, no change.
