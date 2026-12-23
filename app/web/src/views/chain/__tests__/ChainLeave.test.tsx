@@ -14,6 +14,7 @@ const { api } = vi.hoisted(() => ({
 
 vi.mock("@/lib/endpoints", () => ({ api }));
 
+import { ApiFailure } from "@/lib/errors";
 import { requestNavigation } from "@/lib/navigationGuard";
 import type { ChainView } from "@/proto/ChainView";
 import { ChainSetup } from "@/views/chain/ChainSetup";
@@ -105,6 +106,97 @@ describe("leaving the header setup halfway", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  /** The page stops for `ms` (the browser's leave prompt is up): the clock moves, no timer runs. */
+  const hold = (ms: number) => act(() => void vi.setSystemTime(Date.now() + ms));
+  const gone = () => new ApiFailure(409, "conflict", "this chain setup session is not open any more");
+  const slider = () => screen.getByRole("slider").getAttribute("aria-valuenow");
+  const lastLight = () => api.chains.light.mock.calls.at(-1)?.[2] as { session: string; runs: unknown };
+  const toSeven = async () => {
+    await answer();
+    for (let i = 0; i < 6; i++) fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight" });
+    await flush(100);
+  };
+
+  it.each([7000, 15000])("a session lost to a %d ms hold is taken again at the same step", async (ms) => {
+    await toSeven();
+    const lit = lastLight().runs;
+    api.chains.light.mockRejectedValueOnce(gone());
+    api.chains.start.mockResolvedValueOnce({ session: "s2", restore_to: 120, raised_to: 300 });
+    hold(ms);
+    await flush(2500);
+    expect(screen.queryByText("JARGB 1 did not answer.")).toBeNull();
+    expect(slider()).toBe("7");
+    expect(api.chains.start).toHaveBeenCalledTimes(2);
+    expect(lastLight()).toEqual({ session: "s2", runs: lit });
+  });
+
+  it("a hold past the timeout does not take a session another editor holds", async () => {
+    await toSeven();
+    api.chains.light.mockRejectedValue(gone());
+    api.chains.start.mockRejectedValue(new ApiFailure(409, "conflict", "a chain setup is already open"));
+    hold(7000);
+    await flush(9000);
+    expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
+    expect(api.chains.start).toHaveBeenCalledTimes(2);
+    expect(api.chains.cancel).not.toHaveBeenCalled();
+  });
+
+  it("a 409 while the page was running is today's error, with no new session", async () => {
+    await toSeven();
+    api.chains.light.mockRejectedValue(gone());
+    await flush(2500);
+    expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
+    expect(api.chains.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("Save pressed straight after a hold saves on a new session", async () => {
+    await answer();
+    await press("Next");
+    await press("Next");
+    api.chains.commit.mockRejectedValueOnce(gone());
+    api.chains.start.mockResolvedValueOnce({ session: "s2", restore_to: 120, raised_to: 300 });
+    hold(7000);
+    await press("Save");
+    await flush(100);
+    expect(api.chains.commit).toHaveBeenLastCalledWith(DEVICE, 1, expect.objectContaining({ session: "s2" }));
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  });
+
+  it("on the error screen the question does not promise to put the lights back", async () => {
+    await toSeven();
+    api.chains.light.mockRejectedValue(gone());
+    await flush(2500);
+    await press("Later");
+    expect(question()?.textContent).toContain("are not saved");
+    expect(question()?.textContent).not.toContain("lights go back");
+  });
+
+  it("while the save is out the question does not say the answers are not saved", async () => {
+    await answer();
+    await press("Next");
+    await press("Next");
+    let land: (v: unknown) => void = () => {};
+    api.chains.commit.mockReturnValueOnce(new Promise((r) => (land = r)));
+    await press("Save");
+    await press("Later");
+    expect(question()?.textContent).toContain("may still finish");
+    expect(question()?.textContent).not.toContain("not saved");
+    await act(async () => land({ lights: [], final_leds: 1 }));
+    await flush(100);
+    expect(question()).toBeNull();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  });
+
+  it("the setup is not modal while the question is over it", async () => {
+    await answer();
+    const flow = screen.getByRole("dialog", { name: "Light setup" });
+    expect(flow.getAttribute("aria-modal")).toBe("true");
+    await press("Later");
+    expect(flow.getAttribute("aria-modal")).toBeNull();
+    await press("Stay in setup");
+    expect(flow.getAttribute("aria-modal")).toBe("true");
   });
 
   it.each([
@@ -205,6 +297,7 @@ describe("leaving the header setup halfway", () => {
     await flush(50);
     expect(go).toHaveBeenCalledTimes(1);
     expect(api.chains.cancel).toHaveBeenCalledTimes(1);
+    expect(onLater).toHaveBeenCalledTimes(1);
   });
 
   it("the browser's Back asks and keeps the flow", async () => {
@@ -218,7 +311,7 @@ describe("leaving the header setup halfway", () => {
     await press("Leave setup");
     await flush(50);
     expect(api.chains.cancel).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onLater).toHaveBeenCalledTimes(1);
   });
 
   it("closing the window warns, and the lights stay until the page really goes", async () => {

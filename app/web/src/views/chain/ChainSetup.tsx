@@ -234,9 +234,10 @@ export function ChainSetup({
     allowBack();
     setup.later();
     dropSentinel(() => {
+      // Escape closes as it always has; every other way out puts setup off, as Later does.
+      (why === "close" ? onClose : (onLater ?? onClose))();
       if (why === "back") window.history.back();
       else if (why === "navigation") continueNavigation();
-      (why === "later" ? (onLater ?? onClose) : onClose)();
     });
   };
 
@@ -438,7 +439,7 @@ export function ChainSetup({
       <div
         className={s.root}
         role="dialog"
-        aria-modal="true"
+        aria-modal={asking === null ? "true" : undefined}
         aria-label="Light setup"
         ref={root}
         tabIndex={-1}
@@ -520,8 +521,13 @@ export function ChainSetup({
           promptRef={prompt}
           words={{
             name: "Leave the setup",
-            title: "Leave the light setup?",
-            body: `Your answers for ${zone} are not saved, and a half-finished setup cannot be saved. Leaving loses them, and the lights go back to how they were.`,
+            title: setup.saving ? "Leave while saving?" : "Leave the light setup?",
+            body: setup.saving
+              ? `The save for ${zone} was sent and may still finish after you leave.`
+              : // On the error screen the session is gone, so the lights are back already.
+                `Your answers for ${zone} are not saved, and a half-finished setup cannot be saved. Leaving loses them${
+                  setup.step === "error" ? "." : ", and the lights go back to how they were."
+                }`,
             discard: { label: "Leave setup", letter: "l" },
             keep: { label: "Stay in setup", letter: "s" },
           }}
