@@ -509,6 +509,11 @@ impl DaemonInputs {
 
     /// What `GET /audio/test` reports for a live lease.
     pub fn test_state(&self) -> AudioTestState {
+        // A running capture may have moved to another device since it was opened (#880).
+        let switched = self.audio.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.take_switch());
+        if let Some(switched) = switched.filter(|s| *s != self.resolved()) {
+            self.record_resolved(&switched, true);
+        }
         let resolved = self.resolved();
         let snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let status = if !self.audio_needed() && snap.status == AudioTestStatus::Off {
@@ -832,4 +837,26 @@ mod tests {
         assert_eq!(state.source.endpoint_id, resolved.endpoint_id);
     }
 
+
+    /// #880: the capture thread moves to another device on its own; the test state follows.
+    #[test]
+    fn the_test_state_names_the_source_the_running_capture_moved_to() {
+        let speakers = canvas_proto::audio::AudioEndpoint {
+            id: "spk".into(),
+            flow: AudioFlow::Render,
+            name: "Speakers".into(),
+            is_default: true,
+            state: canvas_proto::audio::AudioEndpointState::Active,
+        };
+        let fake = Arc::new(audio::FakeBackend::with_endpoints(vec![speakers.clone()]));
+        let inputs = DaemonInputs::with_backend(fake.clone());
+        inputs.take_lease(false);
+        assert_eq!(inputs.test_state().source.endpoint_id.as_deref(), Some("spk"));
+        let moved = audio::resolve_from(
+            &[speakers],
+            &AudioSource::Endpoint { id: "gone".into(), flow: AudioFlow::Render, name_hint: "Gone".into() },
+        );
+        fake.switch_to(moved.clone());
+        assert_eq!(inputs.test_state().source, moved);
+    }
 }

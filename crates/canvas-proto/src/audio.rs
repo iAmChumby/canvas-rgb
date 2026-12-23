@@ -78,8 +78,9 @@ pub struct ResolvedAudioSource {
     pub fallback: Option<AudioFallback>,
 }
 
-/// `GET /api/v1/audio/sources`. Enumerated on demand (and after a device notification), never on
-/// a timer.
+/// `GET /api/v1/audio/sources`. Enumerated on demand (and after a device notification). The
+/// daemon never does so on a timer; the editor reads it again every few seconds while it shows a
+/// picked device, so that one going away or coming back is seen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AudioSources {

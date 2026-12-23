@@ -313,6 +313,8 @@ pub struct Inner {
     pub failed: std::sync::atomic::AtomicBool,
     /// Whether the first packet of this capture has been logged.
     pub first_packet: std::sync::atomic::AtomicBool,
+    /// The source the capture thread opened, until the daemon takes it (#880).
+    switched: std::sync::Mutex<Option<canvas_proto::audio::ResolvedAudioSource>>,
 }
 
 impl Shared {
@@ -323,6 +325,7 @@ impl Shared {
                 running: std::sync::atomic::AtomicBool::new(false),
                 failed: std::sync::atomic::AtomicBool::new(false),
                 first_packet: std::sync::atomic::AtomicBool::new(false),
+                switched: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -330,6 +333,17 @@ impl Shared {
     /// Whether the capture is running.
     pub fn running(&self) -> bool {
         self.inner.running.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The capture thread says which source it opened: it chooses again by itself when a
+    /// device goes, comes or stops being the default (#880).
+    pub fn publish_switch(&self, resolved: canvas_proto::audio::ResolvedAudioSource) {
+        *self.inner.switched.lock().unwrap_or_else(|e| e.into_inner()) = Some(resolved);
+    }
+
+    /// The source published since the last call.
+    pub fn take_switch(&self) -> Option<canvas_proto::audio::ResolvedAudioSource> {
+        self.inner.switched.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Whether the capture thread died after `open` returned `Ok` (B3: the
@@ -675,7 +689,8 @@ pub fn healed_pick(
 ) -> Option<canvas_proto::audio::AudioSource> {
     use canvas_proto::audio::AudioSource;
     let AudioSource::Endpoint { id, flow, name_hint } = requested else { return None };
-    let ep = endpoints.iter().find(|e| &e.id == id && &e.name != id)?;
+    // A device whose own name is our placeholder has nothing to repair (N5).
+    let ep = endpoints.iter().find(|e| &e.id == id && &e.name != id && &e.name != name_hint)?;
     is_unnamed(id, name_hint).then(|| AudioSource::Endpoint { id: id.clone(), flow: *flow, name_hint: ep.name.clone() })
 }
 
@@ -716,6 +731,8 @@ pub struct FakeBackend {
     /// `enumerate` (a `GET /audio/sources`) or `invalidate_cache` (a device
     /// event) refreshes it. `None` means no cache yet.
     cached: std::sync::Mutex<Option<Vec<canvas_proto::audio::AudioEndpoint>>>,
+    /// The handle of the last opened capture.
+    opened: std::sync::Mutex<Option<Shared>>,
 }
 
 #[derive(Debug, Clone)]
@@ -750,6 +767,7 @@ impl FakeBackend {
     pub fn new() -> Self {
         Self {
             cached: std::sync::Mutex::new(Some(Vec::new())),
+            opened: std::sync::Mutex::new(None),
             script: std::sync::Mutex::new(FakeScript {
                 endpoints: Vec::new(),
                 open: FakeOpen::Ok,
@@ -777,6 +795,12 @@ impl FakeBackend {
     /// `enumerate` or `invalidate_cache` runs (S5/N1).
     pub fn set_endpoints(&self, endpoints: Vec<canvas_proto::audio::AudioEndpoint>) {
         self.script.lock().unwrap_or_else(|e| e.into_inner()).endpoints = endpoints;
+    }
+    /// The running capture moves to `resolved` on its own, as the real thread does.
+    pub fn switch_to(&self, resolved: canvas_proto::audio::ResolvedAudioSource) {
+        if let Some(shared) = self.opened.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            shared.publish_switch(resolved);
+        }
     }
     pub fn set_open(&self, open: FakeOpen) { self.script.lock().unwrap_or_else(|e| e.into_inner()).open = open; }
     /// The open fails with `AUDCLNT_E_DEVICE_IN_USE`.
@@ -831,6 +855,7 @@ impl AudioBackend for FakeBackend {
         use canvas_proto::audio::AudioTestStatus;
         let script = self.script.lock().unwrap_or_else(|e| e.into_inner()).clone();
         shared.inner.running.store(true, std::sync::atomic::Ordering::SeqCst);
+        *self.opened.lock().unwrap_or_else(|e| e.into_inner()) = Some(shared.clone());
         let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
         snap.sample_rate = Some(script.format.sample_rate);
         snap.channels = Some(script.format.channels);
@@ -1288,6 +1313,7 @@ pub mod wasapi {
                     return Err(OpenError::OpenFailed { message: format!("could not start the audio client: {e}") });
                 }
                 shared.inner.running.store(true, Ordering::SeqCst);
+                shared.publish_switch(current_resolved.clone());
                 {
                     let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     snap.sample_rate = Some(mix.sample_rate);

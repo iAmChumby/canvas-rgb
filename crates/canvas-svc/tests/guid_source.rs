@@ -8,7 +8,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Ways to build a GUID from typed digits.
-const TYPED: &[&str] = &["GUID::from_u128(", "GUID::from_values(", "GUID {"];
+const TYPED: &[&str] =
+    &["GUID::from_u128(", "GUID::from_values(", "GUID::from(", "GUID::try_from(", "GUID {", "GUID{"];
 
 /// `(file, how many)`. Empty: every id the workspace uses is one Windows has.
 const ALLOWED: &[(&str, usize)] = &[];
@@ -62,5 +63,7 @@ fn no_new_hand_typed_guid() {
 fn the_scan_sees_a_typed_guid_and_skips_a_comment() {
     assert_eq!(typed_guids("let k = windows::core::GUID::from_u128(0x1);"), 1);
     assert_eq!(typed_guids("const G: GUID = GUID { data1: 1 };"), 1);
+    assert_eq!(typed_guids("const G: GUID = GUID{ data1: 1 };"), 1);
+    assert_eq!(typed_guids(r#"GUID::from("0"); GUID::try_from("0")"#), 2);
     assert_eq!(typed_guids("// GUID::from_u128(0x1)"), 0);
 }

@@ -3,7 +3,8 @@ import type { AudioEndpoint } from "./AudioEndpoint";
 import type { ResolvedAudioSource } from "./ResolvedAudioSource";
 
 /**
- * `GET /api/v1/audio/sources`. Enumerated on demand (and after a device notification), never on
- * a timer.
+ * `GET /api/v1/audio/sources`. Enumerated on demand (and after a device notification). The
+ * daemon never does so on a timer; the editor reads it again every few seconds while it shows a
+ * picked device, so that one going away or coming back is seen.
  */
 export type AudioSources = { endpoints: Array<AudioEndpoint>, current: ResolvedAudioSource, };

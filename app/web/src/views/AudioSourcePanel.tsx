@@ -18,8 +18,9 @@ import type { AudioTestState } from "@/proto/AudioTestState";
 const FOLLOW_VALUE = "follow-default";
 const LED_CELLS = 24;
 const BAND_CELLS = 32;
-/** How often the list is read again while the saved device is away (#880). */
-export const AWAY_POLL_MS = 2000;
+/** How often the list is read again while a device is picked (#880). One listing costs the
+ *  daemon about 8 ms (measured with 23 devices). */
+export const LIST_POLL_MS = 2000;
 /** S3: the disclosure the reviewer asked for — an input feeds the audio
  *  effects whenever one runs, not only while this panel is open. */
 const EFFECT_NOTE = "Audio effects read this input whenever an audio effect is active (not only while this panel is open).";
@@ -175,9 +176,10 @@ export function AudioSourcePanel() {
     };
   }, []);
 
-  // The list changes when the saved device goes or comes back (#880). The running capture
-  // says so through the test state; with none running (readings closed, or an input without
-  // Listen) only reading the list again can find the device.
+  // A picked device can go and come back while this panel is shown (#880). With none running
+  // (readings closed, or an input without Listen) only reading the list again finds that out,
+  // so it is read on a timer while a device is picked and the window is visible. A running
+  // capture also names the source it moved to in the test state, which reads it at once.
   const reread = useCallback(async () => {
     const seq = ++readSeq.current;
     try {
@@ -195,11 +197,12 @@ export function AudioSourcePanel() {
     if (previous !== null && captured !== null && previous !== captured) void reread();
   }, [captured, reread]);
   const away = sources?.current.fallback?.reason === "picked_missing";
+  const pinned = sources?.current.requested.kind === "endpoint";
   useEffect(() => {
-    if (!away || !documentVisible) return;
-    const timer = setInterval(() => void reread(), AWAY_POLL_MS);
+    if (!pinned || !documentVisible) return;
+    const timer = setInterval(() => void reread(), LIST_POLL_MS);
     return () => clearInterval(timer);
-  }, [away, documentVisible, reread]);
+  }, [pinned, documentVisible, reread]);
 
   // The readings are on screen: inline via IntersectionObserver, or the
   // popover open. Only then is a lease taken.
@@ -306,8 +309,10 @@ export function AudioSourcePanel() {
       value: e.id,
       label: e.state === "not_connected" ? `${e.name} (not connected)` : e.name,
     }));
-  // UI finding 3: the resolved name appears only once it is known.
-  const followLabel = resolvedName ? `Follow Windows default output: ${resolvedName}` : "Follow Windows default output";
+  // UI finding 3: the name appears only once it is known. It is the default output's, which
+  // with a device picked is another one than the resolved source.
+  const defaultName = sources?.endpoints.find((e) => e.flow === "render" && e.is_default && e.state === "active")?.name;
+  const followLabel = defaultName ? `Follow Windows default output: ${defaultName}` : "Follow Windows default output";
   const groups: SelectGroup[] = [
     { label: "", options: [{ value: FOLLOW_VALUE, label: followLabel }] },
     { label: "Outputs (loopback)", options: outputs },

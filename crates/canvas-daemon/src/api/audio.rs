@@ -42,7 +42,7 @@ async fn heal_name_hint(app: &Arc<App>, endpoints: &[AudioEndpoint]) {
 
 /// `GET /api/v1/audio/sources`: enumerates on demand (and after a device
 /// notification); the daemon never does so on a timer (the editor re-reads this list while a
-/// saved device is away). The saved device is listed even then (#880). COM work runs on a
+/// device is picked). The saved device is listed even when it is away (#880). COM work runs on a
 /// blocking thread.
 pub async fn get_sources(State(app): State<Arc<App>>) -> ApiResult<Json<AudioSources>> {
     let inputs = Arc::clone(&app.inputs);

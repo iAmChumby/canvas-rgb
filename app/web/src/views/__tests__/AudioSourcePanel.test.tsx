@@ -135,6 +135,53 @@ describe("a saved device that is away (#880)", () => {
     expect(screen.getByRole("status").textContent).toBe("Live");
   });
 
+  const USB = { id: "usb-id", flow: "render" as const, name: "USB Headset", is_default: false, state: "active" as const };
+  const picked = (there: boolean) =>
+    sources({
+      endpoints: [SPEAKERS, there ? USB : { ...USB, state: "not_connected" as const }],
+      current: {
+        requested: { kind: "endpoint", id: "usb-id", flow: "render", name_hint: "USB Headset" },
+        endpoint_id: there ? "usb-id" : "speakers-id",
+        name: there ? "USB Headset" : SPEAKERS.name,
+        flow: "render",
+        fallback: there ? null : { reason: "picked_missing" },
+      },
+    });
+
+  it.each([
+    ["closed", true],
+    ["open", false],
+  ])("notices a picked device going, returning and going again, readings %s", async (_, isCompact) => {
+    compact.value = isCompact;
+    vi.useFakeTimers();
+    mocks.audioSources.mockResolvedValue(picked(true));
+    // The test state never changes here: the list alone has to tell.
+    mocks.getAudioTest.mockResolvedValue(state({ source: picked(true).current }));
+    render(<AudioSourcePanel />);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(mocks.putAudioTest.mock.calls.length > 0).toBe(!isCompact);
+    const name = () => screen.getByRole("combobox").getAttribute("aria-label");
+    for (const there of [false, true, false]) {
+      mocks.audioSources.mockResolvedValue(picked(there));
+      await act(() => vi.advanceTimersByTimeAsync(2100));
+      expect(name()).toBe(there ? "Audio source: USB Headset" : "Audio source: USB Headset (not connected)");
+      const words = screen.getByRole("status").textContent;
+      expect(words === "Live" || words === "Live while this panel is open").toBe(there);
+    }
+  });
+
+  it("names the default output in the follow row, never the picked device", async () => {
+    mocks.audioSources.mockResolvedValue(picked(true));
+    render(<AudioSourcePanel />);
+    fireEvent.click(await screen.findByRole("combobox", { name: "Audio source: USB Headset" }));
+    expect(screen.getByRole("option", { name: `Follow Windows default output: ${SPEAKERS.name}` })).toBeTruthy();
+    cleanup();
+    mocks.audioSources.mockResolvedValue({ ...picked(true), endpoints: [USB] });
+    render(<AudioSourcePanel />);
+    fireEvent.click(await screen.findByRole("combobox", { name: "Audio source: USB Headset" }));
+    expect(screen.getByRole("option", { name: "Follow Windows default output" })).toBeTruthy();
+  });
+
   it("says so on the compact panel before any reading is taken", async () => {
     compact.value = true;
     mocks.audioSources.mockResolvedValue(away());
@@ -275,9 +322,10 @@ describe("AudioSourcePanel (#166)", () => {
     expect(screen.getByText(/Audio effects read this input whenever an audio effect is active/)).toBeTruthy();
   });
 
-  it("says 'Follow Windows default output' alone before the resolved name is known (UI 3)", async () => {
+  it("says 'Follow Windows default output' alone while no default output is known (UI 3)", async () => {
     mocks.audioSources.mockResolvedValue(
       sources({
+        endpoints: [MIC],
         current: { requested: { kind: "follow_default" }, endpoint_id: null, name: null, flow: null, fallback: null },
       }),
     );
