@@ -10,6 +10,10 @@ prints one document,
 failure also prints `error: <the sentence>` on stderr, and other commands under `--json` print
 the API's error body, whole.
 
+A failure can also carry the raw error behind the sentence: a second stderr line,
+`details: <raw error>`, and under `--json` a `details` key beside `error`. It is for a problem
+report. Do not read it out, and do not treat it as part of the sentence.
+
 Repeat the sentence to the person word for word. Then do the next step.
 
 ## The daemon

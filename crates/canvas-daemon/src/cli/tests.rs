@@ -4325,9 +4325,18 @@ fn a_config_import_says_whether_the_fan_profiles_were_restored() {
     assert_eq!(old, format!("imported {name}\n"));
 }
 
-/// #794: the raw error is a second line, so the first line a person or a script knows is unchanged.
+/// #794: a failing write under `--json` keeps `error` the sentence alone. The raw error is in
+/// `details`, and on a line of its own on stderr.
 #[test]
-fn the_raw_error_follows_the_api_line() {
-    let body = serde_json::json!({ "error": "internal", "message": "Couldn't save.", "details": "os error 5" });
-    assert_eq!(api_error_text(500, "Couldn't save.", &Some(body)), "the API returned 500: Couldn't save.\ndetails: os error 5");
+fn a_failing_write_keeps_the_sentence_and_the_raw_error_apart() {
+    let api = |body: serde_json::Value| CliError::Api { status: 500, message: "Couldn't save.".into(), body: Some(body) };
+    let command = Command::Scenes(ScenesCommand::Delete(DeleteArgs { scene: "s".into(), run: "r".into(), force: false, dry_run: false }));
+    let failed = api(serde_json::json!({ "error": "internal", "message": "Couldn't save.", "details": "os error 5" }));
+    let document = failure_document(&command, &failed).unwrap();
+    assert_eq!(document["error"], "the API returned 500: Couldn't save.");
+    assert_eq!(document["details"], "os error 5");
+    assert_eq!(failed.stderr_text(), "error: the API returned 500: Couldn't save.\ndetails: os error 5");
+    let plain = api(serde_json::json!({ "error": "internal", "message": "Couldn't save." }));
+    assert!(failure_document(&command, &plain).unwrap().get("details").is_none());
+    assert_eq!(plain.stderr_text(), "error: the API returned 500: Couldn't save.");
 }

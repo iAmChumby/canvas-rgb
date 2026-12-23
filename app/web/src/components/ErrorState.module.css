@@ -34,7 +34,7 @@
 .raw {
   margin: 6px 0 0;
   color: var(--mute);
-  font-size: var(--t12, 12px);
+  font-size: var(--t14);
   overflow-wrap: anywhere;
   user-select: text;
 }

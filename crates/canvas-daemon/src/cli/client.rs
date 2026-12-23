@@ -52,12 +52,6 @@ pub enum CliError {
 pub(super) fn api_error_text(status: u16, message: &str, body: &Option<serde_json::Value>) -> String {
     let mut text = format!("the API returned {status}: {message}");
     let Some(body) = body else { return text };
-    // The raw error goes on its own line, so the first line stays what it was (#794).
-    let details = body
-        .get("details")
-        .and_then(|v| v.as_str())
-        .map(|raw| format!("\ndetails: {raw}"))
-        .unwrap_or_default();
     if let Some(scene) = body.get("scene") {
         let id = scene.get("id").and_then(|v| v.as_str()).unwrap_or("?");
         if let Some(rev) = scene.get("rev").and_then(|v| v.as_u64()) {
@@ -86,11 +80,23 @@ pub(super) fn api_error_text(status: u16, message: &str, body: &Option<serde_jso
             }
         }
     }
-    text.push_str(&details);
     text
 }
 
 impl CliError {
+    /// The raw error behind the API's sentence (#794). It is never part of the sentence.
+    pub fn details(&self) -> Option<&str> {
+        self.json_body()?.get("details")?.as_str()
+    }
+
+    /// What stderr gets: the `error:` line, and the raw error on a line of its own.
+    pub fn stderr_text(&self) -> String {
+        match self.details() {
+            Some(details) => format!("error: {self}\ndetails: {details}"),
+            None => format!("error: {self}"),
+        }
+    }
+
     /// The error body the API sent, for `--json`: it goes to stdout while stderr gets the message.
     pub fn json_body(&self) -> Option<&serde_json::Value> {
         match self {

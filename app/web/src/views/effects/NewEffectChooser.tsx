@@ -17,7 +17,7 @@ import { Thumb } from "@/components/Thumb";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import { ErrorState } from "@/components/ErrorState";
-import type { Failure } from "@/lib/errors";
+import { detailsOf, type Failure } from "@/lib/errors";
 
 export function NewEffectChooser({
   effects,
@@ -96,7 +96,10 @@ export function NewEffectChooser({
           </div>
         )}
         {error && (
-          <ErrorState compact error={error} />
+          // The opened Details card hangs under this box. The raw error sits there (#794).
+          <div style={{ position: "relative" }}>
+            <ErrorState compact error={error} details={detailsOf(error) !== null} />
+          </div>
         )}
       </Panel>
 

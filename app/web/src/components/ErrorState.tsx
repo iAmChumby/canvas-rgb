@@ -180,7 +180,10 @@ export function ErrorState({
       className={[s.state, className].filter(Boolean).join(" ")}
       style={style}
       id={id}
-      role="alert"
+      // The card a Details key opened is not an alert: its line already said the error, and an
+      // alert would read the raw text out. It stays readable as a group (#794).
+      role={showRaw && raw ? "group" : "alert"}
+      aria-label={showRaw && raw ? "Error details" : undefined}
       data-anatomy="error-state"
     >
       <p className={s.title}>{title}</p>
