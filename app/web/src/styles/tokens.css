@@ -83,6 +83,9 @@
   /* Error text on a panel: at least 4.5:1 on --panel in both themes (U9). */
   --error-ink: #ff8085;
 
+  /* what a face is mixed with to press or shade it, in both themes */
+  --shade: #000000;
+
   /* spectrum: the RGB signature. Only the 2 px line across the top of the window uses it; never a
      button, a card or a background. */
   --rgb-1: #ff3b5c;
@@ -171,6 +174,10 @@
   --cap-w: 14px;
 
   /* radius: hardware-soft corners (design note, 2026-10-27: "rounded corners", a sleek piece of hardware) */
+  /* The two steps under a control's own corner, for what sits inside one or is drawn small:
+     LEDs, bars, handles and marks (--r-2xs), chips, frames and tags (--r-xs). */
+  --r-2xs: 3px;
+  --r-xs: 6px;
   --r-sm: 8px;
   --r-md: 10px;
   --r-lg: 16px;
@@ -184,6 +191,9 @@
   --dur: 180ms;
   --dur-slow: 240ms;
   --dur-enter: 220ms;
+  /* A key goes down fast and comes back slower (hardware.css). */
+  --press-in: 60ms;
+  --release: var(--dur-slow);
   /* The exit run: shorter than every entrance, on --ease-exit (issue #187). */
   --dur-exit: 90ms;
 

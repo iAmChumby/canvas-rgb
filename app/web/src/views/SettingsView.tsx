@@ -230,7 +230,7 @@ export function SettingsView() {
 
       {/* Every control here saves on change; the line says so, and flashes "Saved" when a
           save lands (#740). It always takes its line, so nothing moves when it changes. */}
-      <p className="mute" role="status" style={{ fontSize: 14, margin: "0 0 8px" }}>
+      <p className="mute" role="status" style={{ fontSize: "var(--t14)", margin: "0 0 8px" }}>
         {saved ? "Saved" : "Changes save automatically"}
       </p>
 
@@ -358,7 +358,7 @@ export function SettingsView() {
                   Clear
                 </Button>
                 {settings.boot_color === null && (
-                  <span className="mute" style={{ fontSize: 14 }}>
+                  <span className="mute" style={{ fontSize: "var(--t14)" }}>
                     No color set
                   </span>
                 )}
@@ -407,7 +407,7 @@ export function SettingsView() {
               >
                 Open logs folder
               </Button>
-              {!inTray && <span className="mute" style={{ fontSize: 14 }}>Tray app only</span>}
+              {!inTray && <span className="mute" style={{ fontSize: "var(--t14)" }}>Tray app only</span>}
             </div>
             {versionErr && <ErrorState compact error={versionErr} style={{ marginTop: 8 }} />}
           </Panel>

@@ -20,10 +20,13 @@ loads no stylesheet, so no unit test of a component sees any of this.
   placeholder computes a face other than `--fu` or `--fm`, when code is not in `--fm`, or when a
   tooltip or the toast lane is not in `--fu`. A state it does not open is not covered: add a row for
   a new overlay. `app/web/src/test/designTokenGuard.test.ts` reads the source and fails on a `var()`
-  nothing defines, a named face in a stylesheet, and a new color literal outside `tokens.css`.
-- **What neither sees:** a library's colors, radii, shadows and focus ring; named colors,
-  `oklch()` and the other color functions, radii, shadows, spacing and durations in our own code;
-  one color literal swapped for another; and Windows' own drawing, such as `title` tooltips
-  ([#882](https://github.com/iAmChumby/canvas-rgb/issues/882)). Sizes and the raw values are
-  [#883](https://github.com/iAmChumby/canvas-rgb/issues/883). When you add a
-  third-party component, read its stylesheet and override each of these in tokens.
+  nothing defines, a named face in a stylesheet, a new hex or rgb()/hsl() literal outside
+  `tokens.css`, and (#883) a raw type size, radius, duration or delay, a named color, or `oklch()`
+  and the other color functions. The raw values that stay (loops, hairlines, text in a drawing's own
+  units) are listed in the test with a reason each; circles (50%), pills (999px) and a step inside a
+  token (`calc(var(--r-md) - 3px)`) pass as they are.
+- **What neither sees:** a library's colors, radii, shadows and focus ring; shadows and spacing in
+  our own code; an SVG drawing's `rx`/`ry`; a time handed to a JavaScript timer; one color literal
+  swapped for another; and Windows' own drawing, such as `title` tooltips
+  ([#882](https://github.com/iAmChumby/canvas-rgb/issues/882)). When you add a third-party component,
+  read its stylesheet and override each of these in tokens.

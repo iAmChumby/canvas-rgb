@@ -12,5 +12,5 @@
   display: inline-block;
   min-width: 3em;
   color: var(--mute);
-  font-size: 14px;
+  font-size: var(--t14);
 }

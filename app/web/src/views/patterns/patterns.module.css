@@ -93,8 +93,8 @@
   border-radius: 50%;
   background: var(--led-off);
   transition:
-    background-color var(--release, 240ms) var(--ease),
-    box-shadow var(--release, 240ms) var(--ease);
+    background-color var(--release) var(--ease),
+    box-shadow var(--release) var(--ease);
 }
 
 .dirtyMark[data-on="true"] {
@@ -285,8 +285,8 @@
   touch-action: pan-x;
   user-select: none;
   transition:
-    border-color var(--dur-fast, 120ms) var(--ease),
-    background-color var(--dur-fast, 120ms) var(--ease);
+    border-color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
 }
 
 .frameKey:hover {
@@ -366,9 +366,9 @@
   color: var(--mute);
   cursor: default;
   transition:
-    color var(--dur-fast, 120ms) var(--ease),
-    background-color var(--dur-fast, 120ms) var(--ease),
-    border-color var(--dur-fast, 120ms) var(--ease);
+    color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
 }
 
 .connectorKey:hover {
@@ -480,7 +480,7 @@
   gap: var(--s2);
   color: var(--dim);
   font-size: var(--t14);
-  transition: opacity var(--dur, 180ms) var(--ease);
+  transition: opacity var(--dur) var(--ease);
 }
 
 /* The pace has four words: its label sits over them, so they never wrap onto a second line. */
@@ -677,7 +677,7 @@
   align-items: center;
   gap: var(--s2);
   color: var(--dim);
-  transition: opacity var(--dur, 180ms) var(--ease);
+  transition: opacity var(--dur) var(--ease);
 }
 
 /* Spin is off: the slider keeps its room and is dimmed, so turning it on moves nothing. */
@@ -716,7 +716,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  transition: opacity var(--dur, 180ms) var(--ease);
+  transition: opacity var(--dur) var(--ease);
 }
 
 .gradientKeys[data-live="false"] {
@@ -740,11 +740,11 @@
   cursor: grab;
   touch-action: none;
   border: 2px solid var(--knob-ring);
-  border-radius: 3px;
+  border-radius: var(--r-2xs);
   background: var(--stop);
   /* A dark rim outside the light one, so the key reads on any colour it holds. */
   box-shadow: 0 0 0 1px var(--knob-edge);
-  transition: transform var(--dur-fast, 120ms) var(--ease);
+  transition: transform var(--dur-fast) var(--ease);
 }
 
 /* The drawn square stays 16 px; the press area around it is 32, past the 24 px floor (#725):

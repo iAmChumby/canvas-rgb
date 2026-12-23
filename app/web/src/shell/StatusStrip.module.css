@@ -29,7 +29,7 @@
   padding: 6px var(--s2) 6px var(--s3);
   border: 1px solid var(--line-2);
   border-left: 3px solid var(--down);
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: var(--panel);
   white-space: normal;
 }

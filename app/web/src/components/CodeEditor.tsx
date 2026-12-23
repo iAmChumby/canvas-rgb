@@ -37,7 +37,7 @@ const theme = EditorView.theme({
     height: "100%",
     color: "var(--ink)",
     backgroundColor: "var(--code-bg)",
-    fontSize: "13px",
+    fontSize: "var(--t14)",
   },
   ".cm-scroller": {
     fontFamily: "var(--fm)",
