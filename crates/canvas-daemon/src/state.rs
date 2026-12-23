@@ -781,6 +781,7 @@ impl App {
         let inputs = Arc::new(crate::capture::DaemonInputs::production());
         inputs.set_requested(audio_source);
         let home = store.home.clone();
+        let thumbnails = crate::thumbnail::ThumbnailCache::default().with_disk(home.join(crate::tile_store::DIR));
         let (rescan_requests, rescan_inbox) = tokio::sync::mpsc::channel(4);
         // The frame lane comes from the adapter itself: the OpenRGB adapter and the composite
         // share one link, and the frame writers write through it (#233).
@@ -853,7 +854,7 @@ impl App {
             effect_writes: tokio::sync::Mutex::new(()),
             openrgb_child: Mutex::new(None),
             pipe: Arc::new(crate::pipe_client::ServicePipe),
-            thumbnails: crate::thumbnail::ThumbnailCache::default(),
+            thumbnails,
         }
     }
 

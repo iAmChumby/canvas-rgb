@@ -41,7 +41,7 @@ pub fn source_hash(source: &str) -> String {
 
 /// FNV-1a over raw bytes: the change-detection stamp hashes a file's bytes, so a same-length
 /// edit inside one tick of the file system's clock is still seen (issue #75).
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in bytes {
         hash ^= *byte as u64;
