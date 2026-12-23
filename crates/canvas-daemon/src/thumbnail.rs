@@ -776,6 +776,8 @@ pub struct ThumbnailCache {
     /// How long a render that ran past its budget is remembered before the tile is tried
     /// again.
     timeout_retry_after: std::time::Duration,
+    /// Where finished tiles outlive the daemon; `None` keeps them in memory only.
+    disk: Option<Arc<crate::tile_store::TileStore>>,
 }
 
 /// Thumbnails rendered at the same time, at most.
@@ -822,7 +824,19 @@ impl ThumbnailCache {
             gate: Arc::new(tokio::sync::Semaphore::new(CONCURRENT_RENDERS)),
             render_budget,
             timeout_retry_after,
+            disk: None,
         }
+    }
+
+    /// The same cache, with finished tiles also kept in `dir` for the next start (#716).
+    pub fn with_disk(mut self, dir: std::path::PathBuf) -> Self {
+        self.disk = crate::tile_store::TileStore::for_this_build(dir).map(Arc::new);
+        self
+    }
+
+    /// Where finished tiles are kept, if they are.
+    pub fn disk(&self) -> Option<&Arc<crate::tile_store::TileStore>> {
+        self.disk.as_ref()
     }
 
     /// The time one render may take.

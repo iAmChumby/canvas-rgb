@@ -43,6 +43,7 @@ pub mod stacks;
 pub mod storage;
 pub mod strip_read_guard;
 pub mod thumbnail;
+pub mod tile_store;
 pub mod transient;
 pub mod token;
 pub mod user_effects;

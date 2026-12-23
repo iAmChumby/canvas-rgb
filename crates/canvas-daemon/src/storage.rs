@@ -288,15 +288,14 @@ fn write_atomic_locked(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         path.file_name().and_then(|n| n.to_str()).unwrap_or("canvas-rgb")
     ));
     // Write then flush: rename must not expose a partially written file.
-    {
+    fill_temp(&tmp, |f| {
         use std::io::Write as _;
-        let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
         f.flush()?;
         // flush is not fsync: without sync_all a power loss after the rename can leave the
         // target empty. The service's store.rs does the same.
-        f.sync_all()?;
-    }
+        f.sync_all()
+    })?;
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
         Err(e) => {
@@ -304,6 +303,18 @@ fn write_atomic_locked(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             Err(e)
         }
     }
+}
+
+/// Creates the temp file `tmp` and fills it. A fill that fails (a full disk, say) takes the
+/// part-written file with it.
+fn fill_temp(tmp: &Path, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(tmp)?;
+    let filled = fill(&mut file);
+    drop(file);
+    if filled.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    filled
 }
 
 /// Writes a JSON document atomically, pretty-printed so the editor can diff it.
@@ -2315,6 +2326,19 @@ pub fn default_settings() -> Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_fill_leaves_no_temp_file() {
+        use std::io::Write as _;
+        let tmp = std::env::temp_dir().join(format!("canvas-rgb-fill-{}.tmp", std::process::id()));
+        let error = fill_temp(&tmp, |f| {
+            f.write_all(b"half")?;
+            Err(std::io::Error::other("disk full"))
+        })
+        .expect_err("the fill failed");
+        assert_eq!(error.to_string(), "disk full");
+        assert!(!tmp.exists(), "the part-written file stayed");
+    }
 
     #[test]
     fn only_a_held_file_is_blamed_on_another_program() {
