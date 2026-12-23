@@ -1,5 +1,6 @@
 "use client";
 
+import { scrollFocus } from "@/lib/scrollFocus";
 import { storeLocal } from "@/lib/storage";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
@@ -1159,7 +1160,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   const base = baseFloor(header.id, fans.floor_percent);
   // A short window flattens the curve (the same heights the short-window rules key on),
   // so the panel clears the window (#299).
-  const short = usePageShort(800);
+  const short = usePageShort(810);
   const shorter = usePageShort(720);
   const curveAspect = shorter ? 0.4 : short ? 0.5 : 0.62;
   const [err, setErr] = useState<Failure | null>(null);
@@ -1490,6 +1491,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
 
   return (
     <Panel
+      ref={scrollFocus}
       title={header.label}
       className={isUnavailable(header) ? "fan-unavailable" : undefined}
       actions={

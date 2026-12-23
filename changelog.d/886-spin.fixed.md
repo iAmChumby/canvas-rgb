@@ -1,0 +1,1 @@
+- The pattern editor's Spin slider no longer runs under its speed figure on a narrow window. (#886)

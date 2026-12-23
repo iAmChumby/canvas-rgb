@@ -3270,7 +3270,9 @@ button.chip:active:not(:disabled) {
    head, the presets and the properties all stand in the window (#299). A phone is left out (R1):
    its document scrolls. */
 @media (min-width: 721px) {
-  @container page (max-height: 720px) {
+  /* The same rhythm up to 1440x900 (a page of 845 px) and on a narrow desktop page, where the
+     inspector is as narrow as its tiles leave it (#886). */
+  @container page ((max-height: 860px) or (max-width: 999px)) {
     .rd-effects .rd-eff-inspector {
       gap: var(--s2);
     }
@@ -3280,9 +3282,10 @@ button.chip:active:not(:disabled) {
     }
 
     /* The starting-values line is one more row than the inspector had at this size; the property
-       rows give it the room back, so nothing scrolls at 1280x860. */
+       rows give it the room back, so nothing scrolls at 1280x860. A 32 px control keeps clear of
+       the one in the next row. */
     .rd-effects .rd-eff-inspector .panel-head {
-      margin-bottom: var(--s2);
+      margin-bottom: var(--s1);
     }
 
     .rd-effects .rd-eff-inspector .prop-item {
@@ -3291,27 +3294,62 @@ button.chip:active:not(:disabled) {
     }
 
     .rd-effects .preset-line {
-      margin-top: var(--s2);
+      margin-block: 0;
     }
 
     .rd-effects .preset-note {
       margin-top: 0;
     }
-  }
 
-  /* A short window (1024x768): one more notch, so the Properties panel ends inside the
-     inspector's height and the starting-values line costs no scroll. */
-  @container page (max-height: 700px) {
-    .rd-effects .rd-eff-inspector {
-      gap: var(--s1);
+    /* The panels sit in the loading frame's own stack, which keeps the page's 16 px (#886). */
+    .rd-effects .rd-eff-inspector .stack {
+      gap: var(--s2);
     }
 
+    .rd-effects .rd-eff-inspector .rd-eff-foot > * {
+      margin-top: var(--s1);
+    }
+
+    .rd-effects .rd-eff-head-row,
+    .rd-effects .rd-eff-head-text {
+      row-gap: var(--s1);
+    }
+  }
+
+  /* 1280x860 (a page box of 765 px): the one window that needs the tightest rows. */
+  @container page (min-height: 721px) and (max-height: 780px) {
     .rd-effects .rd-eff-inspector .panel {
       padding: var(--s1) var(--s2);
     }
 
     .rd-effects .rd-eff-inspector .prop-item {
-      min-height: 32px;
+      min-height: 34px;
+    }
+
+    /* The line under the preset keys holds text or a 32 px key: its 4 px to spare go to the
+       panels. */
+    .rd-effects .preset-line {
+      height: var(--control-h);
+    }
+  }
+
+  /* Room to spare: a tall narrow page (960x1032) fits the comfortable rows, and a window too short
+     for the inspector (1024x768) scrolls it anyway, so tightness would buy nothing there. */
+  @container page (((min-height: 861px) and (max-width: 999px)) or (max-height: 720px)) {
+    .rd-effects .rd-eff-inspector .panel {
+      padding: var(--s3);
+    }
+
+    .rd-effects .rd-eff-inspector .prop-item {
+      min-height: 40px;
+    }
+  }
+
+  /* Opened from a group (960x1032), the inspector is 16 px over with the full insets above and
+     below: those two give way, the sides do not. */
+  @container page (min-height: 861px) and (max-width: 999px) {
+    .rd-effects .rd-eff-inspector .panel {
+      padding-block: var(--s2);
     }
   }
 }
@@ -4898,7 +4936,7 @@ button.chip:active:not(:disabled) {
 
 /* A point in a row of two: the number and its unit keep their line. */
 .rd-fans .curve-rows .curve-row {
-  grid-template-columns: 20px minmax(84px, 1fr) minmax(84px, 1fr) auto;
+  grid-template-columns: 20px minmax(72px, 1fr) minmax(72px, 1fr) auto;
 }
 
 /* A point's temperature and percent show their whole value: the field never gets narrower than
@@ -4910,7 +4948,7 @@ button.chip:active:not(:disabled) {
 }
 
 /* A column too narrow for two points side by side holds one point to a row. */
-@container fans-editor (max-width: 559px) {
+@container fans-editor (max-width: 439px) {
   .rd-fans .curve-rows {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5872,6 +5910,19 @@ button.chip:active:not(:disabled) {
   white-space: normal;
 }
 
+/* A narrow desktop page (960x1032) is two tall columns, a few px over with the wide gap (#886). */
+@media (min-width: 721px) {
+  @container page (max-width: 999px) {
+    .rd-settings .rd-settings-grid > .panel {
+      margin-bottom: var(--s3);
+    }
+
+    .rd-settings .rd-settings-grid > .panel:last-child {
+      margin-bottom: 0;
+    }
+  }
+}
+
 /* The version figure sits in the panel's title row. */
 .rd-settings .rd-version {
   margin-left: auto;
@@ -5889,7 +5940,8 @@ button.chip:active:not(:disabled) {
    Settings block). The panel's inset, its head's gap and the field rows tighten and the
    chart's shape does, through the `aspect` prop the editor passes at the same heights. A phone is left out (R1): its document scrolls. */
 @media (min-width: 721px) {
-  @container page (max-height: 800px) {
+  /* 1280x860 is a page of 805 px and 1440x900 one of 845: both came out a few px over (#886). */
+  @container page (max-height: 860px) {
     .rd-fans .rd-fans-right > .panel {
       padding: var(--s3);
     }
@@ -5904,6 +5956,10 @@ button.chip:active:not(:disabled) {
     }
 
     .rd-fans .curve-rows {
+      gap: var(--s1);
+    }
+
+    .rd-fans .rd-fans-right > .panel > .stack {
       gap: var(--s1);
     }
   }
@@ -6914,6 +6970,15 @@ button.chip:active:not(:disabled) {
 .rd-peri-sections > .panel {
   break-inside: avoid;
   margin: 0 0 var(--s4);
+}
+
+/* A narrow desktop page (960x1032) ran 11 px past its pane with the wide gap (#886). */
+@media (min-width: 721px) {
+  @container page (max-width: 999px) {
+    .rd-peri-sections > .panel {
+      margin-bottom: var(--s2);
+    }
+  }
 }
 
 /* A field keeps its label on the left and its control on the right, in one row: the columns are

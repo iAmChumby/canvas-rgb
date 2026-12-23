@@ -501,7 +501,6 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                 // stacks answer: unknown is not zero.
                 const waiting = waitsForStacks(effect.id);
                 const blocked = waiting || htmlBlocked(effect.id);
-                /** The scene's count with this row chosen, or why it cannot be counted yet. */
                 const held = current === effect.id;
                 // A pattern says what it was built on and how it lands on this group; a canvas
                 // effect says neither.

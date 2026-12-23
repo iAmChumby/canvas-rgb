@@ -61,6 +61,8 @@
 //   node tools/overflow-check.mjs                        exit 1 on any hit
 //   node tools/overflow-check.mjs --sizes 1440x900       fewer sizes
 //   node tools/overflow-check.mjs --views fans,peripherals
+//   node tools/overflow-check.mjs --skip devices         leave rows out, by exact name
+//   node tools/overflow-check.mjs --shard 1/3            a third of the rows (CI)
 //   node tools/overflow-check.mjs --shots <dir> <tag>    save <dir>/<tag>-<view>-<WxH>-<scheme>.png of every row
 //   node tools/overflow-check.mjs --out <dir>            serve another export than app/web/out
 //   node tools/overflow-check.mjs --mutate-overflow      plant, in every row, one overflow per
@@ -127,6 +129,27 @@ const SCHEMES = ["dark", "light"];
  * length. The mutation plants its own pane under the first of these classes.
  */
 const FIT_PANES = ".rd-settings-scroll, .peripheral-detail, .rd-eff-inspector, .rd-fans-right > .panel";
+/**
+ * The panes that are honestly taller than a short window (#886): what they hold grows with the
+ * effect, the device or the header picked, and it does not fit with every control at its size.
+ * One entry per pane and size, naming the rows. A declared row passes only while the pane does
+ * scroll, a person can see that it does (something is cut at its foot) and the keyboard reaches it;
+ * once the content fits, the entry fails and is to be deleted.
+ */
+const TALL = [
+  { size: "1024x768", pane: ".rd-eff-inspector", views: ["effects", "effects-playon", "effects-from-group"],
+    why: "the head, the presets and one row per setting of the picked effect" },
+  { size: "1024x768", pane: ".rd-fans-right > .panel", views: ["fans", "fans-limit", "fans-idle-limit", "fans-curve", "fans-source"],
+    why: "the mode, the floor, the source, the curve and one row per point, one column wide" },
+  { size: "1024x768", pane: ".rd-settings-scroll", views: ["settings", "settings-mic", "settings-listen", "settings-update", "settings-dev", "settings-failed"],
+    why: "six panels in two columns" },
+  { size: "1024x768", pane: ".peripheral-detail", views: ["peripherals-read"],
+    why: "one panel per thing the device can do" },
+  { size: "1280x860", pane: ".peripheral-detail", views: ["peripherals-read"],
+    why: "one panel per thing the device can do, two columns of the slider's least width (#725)" },
+];
+/** A cut counts as seen when this much of what is cut still shows above the pane's foot. */
+const CUE_PX = 8;
 const SLACK_PX = 1;
 const T = 20000;
 const PHONE_MAX = 720;
@@ -304,8 +327,17 @@ const VIEWS = [
  */
 const NO_PANEL = (row, width) => row === "devices" || row.startsWith("scenes") || (row === "effects" && width <= PHONE_MAX);
 
+for (const t of TALL) for (const name of t.views) if (!VIEWS.some((v) => v.name === name)) throw new Error(`TALL names no row "${name}"`);
+
 const only = flag("--views")?.split(",");
-const rows = VIEWS.filter((v) => (!only || only.some((o) => v.name === o || v.name.startsWith(`${o}-`))) && !(hoverTips && v.overlay));
+const skip = flag("--skip")?.split(",") ?? [];
+// `--shard i/n` takes every n-th row from the i-th, so the shards add up to the whole run.
+const [shard, shards] = (flag("--shard") ?? "1/1").split("/").map(Number);
+if (!(shard >= 1 && shard <= shards)) throw new Error(`--shard ${flag("--shard")}: want i/n with 1 <= i <= n`);
+for (const name of skip) if (!VIEWS.some((v) => v.name === name)) throw new Error(`--skip names no row "${name}"`);
+const rows = VIEWS.filter((v) => (!only || only.some((o) => v.name === o || v.name.startsWith(`${o}-`))) && !(hoverTips && v.overlay))
+  .filter((v) => !skip.includes(v.name))
+  .filter((_, i) => i % shards === shard - 1);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -534,7 +566,7 @@ const EXPECT = {
 const KNOWN_CLIPPED = "canvas.stage-canvas";
 
 /** Runs in the page: everything wrong with the edges. */
-const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX }) => {
+const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, TALL_PANES, CUE_PX }) => {
   const BOX = [".panel", ".rule", extraBoxes].filter(Boolean).join(", ");
   const vw = document.documentElement.clientWidth;
   // A box that is in the page but not drawn (a skeleton kept for its height, `visibility: hidden`)
@@ -747,13 +779,18 @@ const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX }) => 
       if (!drawnBox(pane) || getComputedStyle(pane).overflowY === "visible") continue;
       const over = pane.scrollHeight - pane.clientHeight;
       if (over <= slack) continue;
-      hits.push({ kind: "scrolls-y", el: name(pane), text: text(pane.querySelector(".panel-head, h2, h3") ?? pane), over, shown: pane.clientHeight });
       const edge = pane.getBoundingClientRect().top + pane.clientTop + pane.clientHeight;
+      const cued = [...pane.querySelectorAll("*")].some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.height > 0 && r.top <= edge - CUE_PX && r.bottom > edge + slack;
+      });
+      const which = TALL_PANES.find((sel) => pane.matches(sel)) ?? null;
+      hits.push({ kind: "scrolls-y", el: name(pane), text: text(pane.querySelector(".panel-head, h2, h3") ?? pane), over, shown: pane.clientHeight, which, cued, keys: pane.tabIndex === 0 });
       for (const panel of pane.querySelectorAll(".panel")) {
         if (panel.parentElement?.closest(".panel") && pane.contains(panel.parentElement.closest(".panel"))) continue;
         if (!drawnBox(panel)) continue;
         const cut = panel.getBoundingClientRect().bottom - edge;
-        if (cut > slack) hits.push({ kind: "panel-cut", el: name(panel), text: text(panel.querySelector(".panel-head, h2, h3") ?? panel), pane: name(pane), over: round(cut) });
+        if (cut > slack) hits.push({ kind: "panel-cut", el: name(panel), text: text(panel.querySelector(".panel-head, h2, h3") ?? panel), pane: name(pane), which, over: round(cut) });
       }
     }
   }
@@ -1075,7 +1112,7 @@ async function main() {
               for (const b of h.hits) bad.push(b);
               if (h.tips === 0) bad.push("nothing was measured: the view draws no tooltip");
             } else {
-              const run = await page.evaluate(RUN, { slack: SLACK_PX, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, modes: rowModes });
+              const run = await page.evaluate(RUN, { slack: SLACK_PX, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, modes: rowModes, TALL_PANES: [...new Set(TALL.map((t) => t.pane))], CUE_PX });
               m = run.base;
               detail = `${m.panels} panels, ${m.boxes - m.panels} other boxes, ${m.portals} portals`;
               for (const u of m.unknowns) unknown.push(`UNKNOWN: ${u.el} "${u.text}" was not measured against its opening control's box (${u.why}); its window edges were`);
@@ -1103,7 +1140,18 @@ async function main() {
                 detail += `, ${m.hits.length} real hits (not counted)`;
                 mutantNote = `caught ${got.length} of ${rowModes.length}: ${got.join(", ") || "none"}${lost.length ? `; NOT caught: ${lost.join(", ")}` : ""}`;
               } else {
-                for (const x of m.hits) bad.push(describe(x));
+                const declared = TALL.filter((t) => t.size === `${w}x${h}` && t.views.includes(v.name));
+                for (const t of declared) {
+                  const hit = m.hits.find((x) => x.kind === "scrolls-y" && x.which === t.pane);
+                  if (!hit) bad.push(`${t.pane} is declared as scrolling here (${t.why}) and no longer does: delete the entry from TALL`);
+                  else if (!hit.cued) bad.push(`${t.pane} scrolls by ${hit.over}px and nothing is cut at its foot: a person cannot see that it scrolls`);
+                  else if (!hit.keys) bad.push(`${t.pane} scrolls by ${hit.over}px and takes no Tab stop: the keyboard cannot reach it`);
+                  else detail += `, ${t.pane} scrolls as declared (${hit.over}px)`;
+                }
+                for (const x of m.hits) {
+                  const excused = (x.kind === "scrolls-y" || x.kind === "panel-cut") && declared.some((t) => t.pane === x.which);
+                  if (!excused) bad.push(describe(x));
+                }
               }
             }
             if (shotsDir) {

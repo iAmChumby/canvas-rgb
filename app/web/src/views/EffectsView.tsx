@@ -1,5 +1,6 @@
 "use client";
 import { cutFocus } from "@/components/AppTooltip";
+import { scrollFocus } from "@/lib/scrollFocus";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
@@ -2078,6 +2079,7 @@ export function EffectsView() {
           <div
             className={`rd-eff-inspector ${styles.region}`}
             data-f6-region="inspector"
+            ref={scrollFocus}
             role="region"
             aria-label="Inspector"
           >
