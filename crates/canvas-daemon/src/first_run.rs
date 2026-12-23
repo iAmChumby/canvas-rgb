@@ -444,6 +444,14 @@ pub async fn size_headers(
     counts: &JargbCounts,
 ) -> Sizing {
     let mut sizes = jargb_zone_sizes(devices, counts);
+    // A header that has a saved size keeps it: a first run repeated because `first_run_done`
+    // was not saved (#473) must not overwrite what the person has set since.
+    {
+        let saved = app.zones.read().await;
+        for (device, zones) in sizes.iter_mut() {
+            zones.retain(|zone, _| !saved.get(device).is_some_and(|s| s.contains_key(zone)));
+        }
+    }
     // A header a chain setup holds is the setup's until it ends (#338): it is left alone here.
     let _step = app.chain_setup.lock().await;
     // Kept for the resize after the set: it applies the saved sizes with the holds overlaid,

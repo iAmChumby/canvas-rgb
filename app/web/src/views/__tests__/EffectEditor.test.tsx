@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
+import { api } from "@/lib/endpoints";
 import { refreshAll } from "@/lib/store";
 import { editorContent, editorSource, lintMarker } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
@@ -140,5 +141,52 @@ describe("the effect editor", () => {
     expect(shown).toBe(throwLine);
     expect(await lintMarker()).toBeTruthy();
     expect(row.textContent).toContain("threw where the runtime stopped");
+  });
+});
+
+// #473: code typed while the write is out is not on disk, so the editor stays open with it.
+describe("typing while the effect's save is out", () => {
+  it("keeps the editor open with the later code", async () => {
+    window.history.replaceState({}, "", "/effects/?state=html");
+    await mount();
+    const real = api.importEffect;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const write = vi.spyOn(api, "importEffect").mockImplementationOnce(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    await replaceSource(`${await source()}\n<script>// sent</script>\n`);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    fireEvent.click(within(ask).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await replaceSource(`${await source()}\n<!-- typed during the write -->\n`);
+    await act(async () => go());
+    await act(() => new Promise<void>((r) => setTimeout(r, 1500)));
+    expect(screen.queryByTestId("effect-editor")).toBeTruthy();
+    expect(await source()).toContain("typed during the write");
+    expect(screen.getByText("Saved. You made more changes since, so this page is still open.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    write.mockRestore();
+  });
+});
+
+describe("the effect's Save with a reply of the daemon's own (#473)", () => {
+  it("closes the editor when nothing was edited since", async () => {
+    window.history.replaceState({}, "", "/effects/?state=html");
+    await mount();
+    const real = api.importEffect;
+    const write = vi
+      .spyOn(api, "importEffect")
+      .mockImplementationOnce(async (...args) => structuredClone(await real(...args)));
+    await replaceSource(`${await source()}\n<script>// sent</script>\n`);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    fireEvent.click(within(ask).getByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull());
+    write.mockRestore();
   });
 });

@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { NotifyHost } from "@/components/Notify";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { layoutDots, type Dot } from "@/views/patterns/dotLayout";
 import type { Pattern } from "@/proto/Pattern";
@@ -360,5 +361,35 @@ describe("the pattern editor", () => {
     expect(api.putPatternDraft).toHaveBeenCalledTimes(1);
     // A beat renews the lease with a new sequence: it is not the stroke it repeats.
     expect(api.putPatternDraft.mock.calls[0]![0].seq).toBe(2);
+  });
+});
+
+// #473: a stroke made while the write is out is not saved by it.
+describe("painting while a save is out", () => {
+  const paint = (canvas: HTMLCanvasElement, dot: Dot) => {
+    fireEvent.pointerDown(canvas, at(dot));
+    fireEvent.pointerUp(canvas, { pointerId: 1 });
+  };
+
+  it("keeps the later stroke marked unsaved, and Save and leave does not leave", async () => {
+    let land!: () => void;
+    const onSave = vi.fn(() => new Promise<void>((resolve) => (land = resolve)));
+    const onCancel = vi.fn();
+    const { canvas, dots } = show(ring(), { onSave, onCancel });
+    render(<NotifyHost />);
+    await settle();
+    paint(canvas, dots[0]!);
+    await frames();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: /^Save/ }));
+    await settle();
+    paint(canvas, dots[5]!);
+    await frames();
+    await act(async () => land());
+    await settle();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(screen.getByText("Saved. You made more changes since, so this page is still open.")).toBeTruthy();
   });
 });

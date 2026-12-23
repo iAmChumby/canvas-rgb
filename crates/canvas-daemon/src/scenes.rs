@@ -755,7 +755,7 @@ pub async fn enter_safe(app: &Arc<App>, last_exit: canvas_proto::api::LastExit, 
         let settings = app.store.read().await.config.settings.clone();
         let (power, brightness) = app.raise_safe_output(&settings);
         app.engine.set_brightness(brightness);
-        app.engine.set_power(power);
+        crate::api::output::apply_power(app, power);
         // At start nothing is on yet: the first device list puts the safe scene on.
         if app.scene.is_on() || replace.ended_takeover() {
             apply_with(app, &lock, false).await;

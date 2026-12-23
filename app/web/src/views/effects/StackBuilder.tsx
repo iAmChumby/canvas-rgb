@@ -40,7 +40,7 @@ import { LeavePrompt } from "@/components/LeavePrompt";
 import { StackAreaPicker } from "@/views/effects/StackAreaPicker";
 import { closePopover } from "@/views/effects/popoverFocus";
 import { nameOf } from "@/views/effects/layerText";
-import {
+import { stableJson,
   htmlLayers,
   layersForServer,
   MAX_LAYERS,
@@ -261,8 +261,9 @@ export function StackBuilder({
   const name = isNew
     ? nameDraft.trim() || "New stack"
     : nameOf(load.base?.id ?? (initialName.startsWith("stack:") ? initialName : `stack:${initialName}`));
-  const savedKey = load.base ? JSON.stringify({ id: load.base.id, layers: load.base.layers }) : null;
-  const currentKey = JSON.stringify({ id: `stack:${name}`, layers: draft.layers });
+  // Compared by value: the daemon's answer may name a layer's fields in another order.
+  const savedKey = load.base ? stableJson({ id: load.base.id, layers: load.base.layers }) : null;
+  const currentKey = stableJson({ id: `stack:${name}`, layers: draft.layers });
   const dirty = load.base ? currentKey !== savedKey : draft.layers.length > 0 || nameDraft.length > 0;
   const pickedLayer = draft.layers.find((layer) => layer.id === picked) ?? null;
   const fpsTarget = status?.fps_target ?? 30;

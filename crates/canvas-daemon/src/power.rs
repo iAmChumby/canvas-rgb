@@ -8,7 +8,6 @@
 //! The Windows notifications arrive on their own thread, because the message loop must
 //! run on the thread that created the window.
 
-use canvas_proto::api::Power;
 use std::sync::Arc;
 
 use crate::state::App;
@@ -47,20 +46,13 @@ pub enum PowerAction {
 
 /// The state the daemon keeps across a power event.
 pub struct PowerWatcher {
-    /// The power state before the event, so a resume can restore it.
-    previous: Power,
     /// Whether the daemon is handling a suspend right now.
     suspended: bool,
 }
 
 impl PowerWatcher {
     pub fn new() -> Self {
-        Self { previous: Power::Running, suspended: false }
-    }
-
-    /// The power state before the last suspend.
-    pub fn previous(&self) -> Power {
-        self.previous
+        Self { suspended: false }
     }
 
     /// Whether a suspend is in progress.
@@ -110,19 +102,14 @@ pub async fn handle(app: &Arc<App>, watcher: &mut PowerWatcher, event: PowerEven
 
     match event {
         PowerEvent::Suspend => {
-            watcher.previous = app.effective_output(&app.store.read().await.config.settings).0;
             watcher.suspended = true;
-            app.identify.stop();
-            app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
-            app.engine.set_power(Power::Paused);
+            crate::api::output::park(app);
             tracing::info!(reason = "suspend", "wrote black and parked");
             PowerAction::BlackAndPark
         }
         PowerEvent::Shutdown => {
             watcher.suspended = true;
-            app.identify.stop();
-            app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
-            app.engine.set_power(Power::Paused);
+            crate::api::output::park(app);
             tracing::info!(reason = "shutdown", "wrote black and parked");
             PowerAction::BlackAndPark
         }
@@ -134,7 +121,8 @@ pub async fn handle(app: &Arc<App>, watcher: &mut PowerWatcher, event: PowerEven
             // built-in rainbow), so each one is switched to custom mode again on its next frame (#5).
             let adapters = on_resume();
             tracing::info!(adapters, "the OpenRGB controllers will re-enter custom mode");
-            app.engine.set_power(watcher.previous);
+            let stored = app.effective_output(&app.store.read().await.config.settings).0;
+            crate::api::output::unpark(app, stored);
             PowerAction::Restored
         }
         PowerEvent::Lock | PowerEvent::MonitorsOff => {
@@ -400,7 +388,6 @@ mod tests {
     #[test]
     fn the_watcher_starts_running() {
         let watcher = PowerWatcher::new();
-        assert_eq!(watcher.previous(), Power::Running);
         assert!(!watcher.suspended());
     }
 

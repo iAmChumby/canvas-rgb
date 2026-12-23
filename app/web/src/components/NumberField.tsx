@@ -6,6 +6,7 @@ import { ErrorState } from "@/components/ErrorState";
 import { useCounter } from "@/components/Motion";
 import { SpinnerGap } from "@phosphor-icons/react";
 import { useLoadDelay } from "@/lib/loadDelay";
+import { useTypedPending } from "@/lib/typedPending";
 
 /**
  * A mono number entry. The value is clamped to [min, max] when it is committed (Enter or blur),
@@ -55,6 +56,7 @@ export function NumberField({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
+  useTypedPending(draft !== null);
   /** The owner's screen refused the last commit: the draft stays and reads as invalid. */
   const [rejected, setRejected] = useState(false);
   // Out of focus the text counts to a new value; in focus it is exactly what the user typed or

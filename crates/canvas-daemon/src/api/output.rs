@@ -26,13 +26,18 @@ pub struct OutputPending {
     brightness: u32,
     warmth: u32,
     power: u32,
+    /// The power state the lights hold outside a blackout: the newest one asked for or settled.
+    wanted: Option<Power>,
+    /// A suspend or shutdown holds the lights black.
+    parked: bool,
 }
 
 /// One PATCH's values on the lights, until its write settles.
 ///
 /// The one rule (#473): when a PATCH settles, each of its values that no newer PATCH is waiting
 /// on goes on the lights as it is stored. So the last to settle leaves the lights and the store
-/// agreeing, whichever writes failed, and a drag never jumps back while one is waiting.
+/// agreeing, whichever writes failed, and a drag never jumps back while one is waiting. A settle
+/// never switches the lights on over a suspend or shutdown blackout.
 struct Pending {
     app: Arc<App>,
     brightness: bool,
@@ -43,7 +48,7 @@ struct Pending {
 }
 
 impl Pending {
-    fn put_on(app: &Arc<App>, patch: &PatchOutput) -> ApiResult<Self> {
+    fn put_on(app: &Arc<App>, patch: &PatchOutput) -> Self {
         let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
         let pending = Self {
             app: Arc::clone(app),
@@ -62,9 +67,9 @@ impl Pending {
         }
         if let Some(power) = patch.power {
             count.power += 1;
-            apply_power(app, power)?;
+            drive(app, &mut count, power);
         }
-        Ok(pending)
+        pending
     }
 }
 
@@ -81,9 +86,12 @@ impl Drop for Pending {
         if self.warmth && count.warmth == 0 {
             self.app.engine.set_warmth(warmth);
         }
-        if self.power && count.power == 0 {
-            if let Err(e) = apply_power(&self.app, power) {
-                tracing::warn!(error = %e.message, "the stored power state could not be put back");
+        if self.power && count.power == 0 && count.wanted != Some(power) {
+            if count.parked {
+                // The resume puts it on.
+                count.wanted = Some(power);
+            } else {
+                drive(&self.app, &mut count, power);
             }
         }
     }
@@ -111,7 +119,7 @@ pub async fn patch_output(
         validate_warmth(warmth)?;
     }
     // The lights change at once, so a drag is seen while the disk is slow (#473).
-    let mut pending = Pending::put_on(&app, &patch)?;
+    let mut pending = Pending::put_on(&app, &patch);
 
     // Persist. The memory change and the disk write move together off the runtime worker;
     // the store lock is free while the disk is busy (#241).
@@ -172,8 +180,16 @@ pub fn validate_warmth(warmth: u16) -> ApiResult<()> {
     Ok(())
 }
 
-/// Applies a power state to the engine and logs why.
-pub fn apply_power(app: &Arc<App>, power: Power) -> ApiResult<()> {
+/// Applies a power state to the engine and logs why. Someone asked for it, so it also ends a
+/// blackout: a shutdown that was cancelled sends no resume.
+pub fn apply_power(app: &Arc<App>, power: Power) {
+    let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
+    drive(app, &mut count, power);
+}
+
+fn drive(app: &Arc<App>, count: &mut OutputPending, power: Power) {
+    count.wanted = Some(power);
+    count.parked = false;
     match power {
         Power::Paused => {
             // Paused writes black once, then stops the render loop.
@@ -187,5 +203,21 @@ pub fn apply_power(app: &Arc<App>, power: Power) -> ApiResult<()> {
             tracing::info!(reason = "requested", "output resumed");
         }
     }
-    Ok(())
+}
+
+/// Black for a suspend or shutdown, and parked until [`unpark`] or someone asks for a state.
+pub(crate) fn park(app: &Arc<App>) {
+    let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
+    count.parked = true;
+    app.identify.stop();
+    app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
+    app.engine.set_power(Power::Paused);
+}
+
+/// The end of a blackout: the lights take what is wanted now, or `stored` when nothing has
+/// asked for a state since the start.
+pub(crate) fn unpark(app: &Arc<App>, stored: Power) {
+    let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
+    count.parked = false;
+    app.engine.set_power(count.wanted.unwrap_or(stored));
 }
