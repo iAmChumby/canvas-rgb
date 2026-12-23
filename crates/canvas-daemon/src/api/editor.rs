@@ -73,8 +73,6 @@ fn read_effect_source(path: &std::path::Path) -> ApiResult<String> {
             return Err(ApiFailure::validation(error.to_string()))
         }
         Err(crate::user_effects::EffectReadError::Io(error)) => {
-            // The raw error (an OS code, a path) is for the log, never the card.
-            tracing::warn!(path = %path.display(), error = %error, "an effect file could not be read");
             let name = path
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
@@ -83,12 +81,11 @@ fn read_effect_source(path: &std::path::Path) -> ApiResult<String> {
                 "The file for {name} could not be read: another program may be using it, or this \
                  app is not allowed to open it. Close any program that has the file open, then \
                  try again."
-            )));
+            ))
+            .logged(format!("{}: {}", path.display(), error)));
         }
     };
-    String::from_utf8(bytes).map_err(|_| {
-        // The bytes are not text the editor can show: the encoding detail is for the log.
-        tracing::warn!(path = %path.display(), "an effect file is not UTF-8 text");
+    String::from_utf8(bytes).map_err(|error| {
         let name = path
             .file_stem()
             .map(|stem| stem.to_string_lossy().into_owned())
@@ -97,6 +94,7 @@ fn read_effect_source(path: &std::path::Path) -> ApiResult<String> {
             "The file for {name} is not text, so the effect editor cannot open it. Open it in \
              another editor and save it as plain text, then try again."
         ))
+        .logged(format!("{}: {}", path.display(), error.utf8_error()))
     })
 }
 

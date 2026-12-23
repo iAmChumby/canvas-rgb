@@ -16,7 +16,7 @@ import { Segmented } from "@/components/Segmented";
 import { Select } from "@/components/Select";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
-import { ApiFailure, caught, type Failure } from "@/lib/errors";
+import { ApiFailure, caught, detailsOf, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
@@ -332,16 +332,21 @@ function DisplayCard({
         </p>
       )}
       {error && (
-        <ErrorState
-          compact
-          className={s.saveError}
-          context={failed === "stop" ? "Stop failed:" : "Save failed:"}
-          error={error}
-          onRetry={() => {
-            void (failed === "stop" ? stop() : save());
-          }}
-          busy={busy}
-        />
+        // The opened Details card hangs under this box, not under the page.
+        <div className={s.errorHost}>
+          <ErrorState
+            compact
+            className={s.saveError}
+            context={failed === "stop" ? "Stop failed:" : "Save failed:"}
+            error={error}
+            // The raw error sits behind Details, with Copy error and Try again (#794).
+            details={detailsOf(error) !== null}
+            onRetry={() => {
+              void (failed === "stop" ? stop() : save());
+            }}
+            busy={busy}
+          />
+        </div>
       )}
       {/* Stop forgets the saved setup, so it says what it will forget and asks once. */}
       {confirmingStop && (

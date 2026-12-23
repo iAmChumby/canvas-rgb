@@ -4324,3 +4324,10 @@ fn a_config_import_says_whether_the_fan_profiles_were_restored() {
     assert_eq!(kept, format!("imported {name}\nthe fan profiles were not restored: the service is down\n"));
     assert_eq!(old, format!("imported {name}\n"));
 }
+
+/// #794: the raw error is a second line, so the first line a person or a script knows is unchanged.
+#[test]
+fn the_raw_error_follows_the_api_line() {
+    let body = serde_json::json!({ "error": "internal", "message": "Couldn't save.", "details": "os error 5" });
+    assert_eq!(api_error_text(500, "Couldn't save.", &Some(body)), "the API returned 500: Couldn't save.\ndetails: os error 5");
+}

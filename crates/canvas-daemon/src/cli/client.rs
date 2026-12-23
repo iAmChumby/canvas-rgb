@@ -52,6 +52,12 @@ pub enum CliError {
 pub(super) fn api_error_text(status: u16, message: &str, body: &Option<serde_json::Value>) -> String {
     let mut text = format!("the API returned {status}: {message}");
     let Some(body) = body else { return text };
+    // The raw error goes on its own line, so the first line stays what it was (#794).
+    let details = body
+        .get("details")
+        .and_then(|v| v.as_str())
+        .map(|raw| format!("\ndetails: {raw}"))
+        .unwrap_or_default();
     if let Some(scene) = body.get("scene") {
         let id = scene.get("id").and_then(|v| v.as_str()).unwrap_or("?");
         if let Some(rev) = scene.get("rev").and_then(|v| v.as_u64()) {
@@ -80,6 +86,7 @@ pub(super) fn api_error_text(status: u16, message: &str, body: &Option<serde_jso
             }
         }
     }
+    text.push_str(&details);
     text
 }
 

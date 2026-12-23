@@ -194,7 +194,6 @@ const NOT_A_WRITE: &[&str] = &[
     "could not put the header back",
     // A refused import's own words: fan limits, settings and the like, never a write.
     "_ => ApiFailure::internal(e.to_string())",
-    "the service exchange broke",
     "the light was not removed: {e}",
     "{}: {error}",
 ];
@@ -222,4 +221,91 @@ fn no_new_answer_pastes_a_raw_error() {
         }
     }
     assert!(found.is_empty(), "a raw error in an answer (#801):\n{}", found.join("\n"));
+}
+
+/// One request's status and whole error body.
+async fn answer(router: &axum::Router, method: &str, path: &str, body: &str) -> (StatusCode, serde_json::Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("Host", "127.0.0.1:9430")
+        .header("Authorization", format!("Bearer {TOKEN}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("the request builds");
+    let response = router.clone().oneshot(request).await.expect("the router answers");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.expect("the body reads");
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+/// #794: a failed display save keeps its sentence, and the raw error that names the cause comes
+/// with it in `details`.
+#[tokio::test]
+async fn a_failed_display_save_carries_the_raw_error_in_details() {
+    let (home, router) = build("display-details", |_| {});
+    write_gate_in(&home).fail_next();
+    let config = r#"{"device":"display:x","source":{"kind":"api"},"unit":"celsius","decimals":0,"blink_above":null}"#;
+    let (status, body) = answer(&router, "PUT", "/api/v1/displays/display:x", config).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.starts_with("Couldn't save this display's settings."), "{body}");
+    assert!(!message.contains(OS_ERROR), "{body}");
+    assert!(body["details"].as_str().unwrap_or_default().contains(OS_ERROR), "{body}");
+    // An answer with no raw error behind it has no field at all.
+    let (_, body) = answer(&router, "DELETE", "/api/v1/displays/display:none", "").await;
+    assert!(body.get("details").is_none(), "{body}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// #794: the effect read's raw error holds a path. The person can paste it into a public issue, so
+/// the user name is out of it, by the daemon's one scrubber.
+#[tokio::test]
+async fn a_failed_effect_read_carries_details_without_the_user_name() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (home, router) = build("effect-details", |app| {
+        let profile = std::env::temp_dir().join(format!("canvas-rgb-save-errors-effect-details-{}", std::process::id()));
+        app.effects_dir = profile.join("effects");
+        app.scrubber = std::sync::Mutex::new(canvas_daemon::scrub::Scrubber::new(
+            Some(profile.to_string_lossy().into_owned()),
+            Some("Alice".to_string()),
+            None,
+        ));
+    });
+    let file = home.join("effects").join("Locked.html");
+    std::fs::create_dir_all(home.join("effects")).expect("the effects folder");
+    std::fs::write(&file, "<html></html>").expect("the effect file");
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).expect("the lock");
+    let (status, body) = answer(&router, "GET", "/api/v1/effects/html:Locked/source", "").await;
+    drop(lock);
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    let details = body["details"].as_str().unwrap_or_default();
+    assert!(details.contains("<profile>") && details.contains("Locked.html"), "{body}");
+    assert!(details.contains("os error 32"), "the cause is named: {body}");
+    assert!(!details.contains(&home.to_string_lossy().into_owned()), "{body}");
+    assert!(!body["message"].as_str().unwrap_or_default().contains("os error"), "{body}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A pipe that opened and then broke.
+struct BrokenPipe;
+
+#[async_trait::async_trait]
+impl PipeLink for BrokenPipe {
+    async fn exchange(&self, _request: &PipeRequest) -> Result<PipeResponse, PipeError> {
+        Err(PipeError::Io(std::io::Error::from_raw_os_error(109)))
+    }
+}
+
+#[tokio::test]
+async fn an_update_whose_exchange_broke_answers_in_plain_words() {
+    let (home, router) = build("update-broke", |app| app.pipe = Arc::new(BrokenPipe));
+    let installer = serde_json::json!({ "installer": home.join("setup.exe"), "signature": "c2ln" }).to_string();
+    let (status, body) = answer(&router, "POST", "/api/v1/update/install", &installer).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.starts_with("Couldn't tell whether the update started"), "{body}");
+    assert!(!message.contains("os error"), "{body}");
+    assert!(body["details"].as_str().unwrap_or_default().contains("os error 109"), "{body}");
+    let _ = std::fs::remove_dir_all(&home);
 }

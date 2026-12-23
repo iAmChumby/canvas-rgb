@@ -202,10 +202,10 @@ pub async fn put_peripheral_access(
         },
         |store, ()| {
             store.save_peripherals().map_err(|e| {
-                tracing::warn!(error = %e, "the peripheral access could not be saved");
                 ApiFailure::internal(
                     "The change could not be saved. In Settings, choose Open logs folder to see why.",
                 )
+                .logged(e)
             })
         },
     )

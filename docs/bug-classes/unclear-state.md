@@ -18,3 +18,6 @@ operating-system sentence or an error code.
     answers that are not a failed write. Its limits: it reads one line at a time, knows only the
     names `e`, `error`, `err` and `message`, skips everything after a file's first `#[cfg(test)]`,
     lets an allowed phrase excuse its whole line, and sees nothing built outside `api/`.
+- [#794](https://github.com/iAmChumby/canvas-rgb/issues/794): the raw error still reaches a problem report.
+  `ApiFailure::logged` also puts it in the answer's `details`, which the edge layer scrubs; the editor shows it
+  only behind Details and Copy error (`detailsOf` in `app/web/src/lib/errors.ts`), never in the message.

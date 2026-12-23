@@ -8,7 +8,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
-import { hintOf, messageOf } from "@/lib/errors";
+import { detailsOf, hintOf, messageOf } from "@/lib/errors";
 import { isDemo, openLogsFolder } from "@/lib/host";
 import s from "./ErrorState.module.css";
 
@@ -48,6 +48,7 @@ export function ErrorState({
   tooltip = false,
   next,
   details = false,
+  showRaw = false,
   className,
   style,
   id,
@@ -83,6 +84,8 @@ export function ErrorState({
   next?: string;
   /** Compact only: a Details key that opens the full card over what is below the line. */
   details?: boolean;
+  /** The card a Details key opened: it shows the raw error too. Copy error always carries it. */
+  showRaw?: boolean;
   className?: string;
   style?: CSSProperties;
   id?: string;
@@ -93,6 +96,7 @@ export function ErrorState({
   const words = detail ?? (message != null ? said : null);
   const lead = hint ?? (error !== undefined ? hintOf(error) : null);
   const under = words && words !== title && words !== lead ? words : null;
+  const raw = detailsOf(error);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [logsRefused, setLogsRefused] = useState<unknown>(null);
@@ -106,7 +110,7 @@ export function ErrorState({
     });
 
   const copy = async () => {
-    const text = [title, lead, under, version].filter(Boolean).join("\n");
+    const text = [title, lead, under, raw, version].filter(Boolean).join("\n");
     setCopyFailed(false);
     try {
       await navigator.clipboard.writeText(text);
@@ -163,6 +167,7 @@ export function ErrorState({
             hint={lead ?? next}
             onRetry={onRetry}
             busy={busy}
+            showRaw
             className={s.over}
           />
         ) : null}
@@ -181,6 +186,7 @@ export function ErrorState({
       <p className={s.title}>{title}</p>
       {lead ? <p className={s.lead}>{lead}</p> : null}
       {under ? <p className={s.detail}>{under}</p> : null}
+      {showRaw && raw ? <p className={s.raw}>{raw}</p> : null}
       <div className={s.keys}>
         {onRetry ? (
           <Button size="sm" icon={<ArrowClockwise size={15} />} onClick={onRetry} busy={busy}>

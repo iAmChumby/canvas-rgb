@@ -104,13 +104,12 @@ pub async fn put_display(
         |store, changed| {
             if *changed {
                 save(&store.home, &store.displays).map_err(|e| {
-                    // The raw error (an OS code, a path) is for the log, never the card.
-                    tracing::warn!(error = %e, "the display config could not be saved");
                     ApiFailure::internal(
                         "Couldn't save this display's settings. Windows would not let canvas-rgb \
                          write its settings file. Press Save to try again. If it keeps failing, \
                          report the problem.",
                     )
+                    .logged(e)
                 })
             } else {
                 Ok(())
@@ -150,13 +149,12 @@ pub async fn delete_display(
         },
         |store, ()| {
             save(&store.home, &store.displays).map_err(|e| {
-                // The raw error (an OS code, a path) is for the log, never the card.
-                tracing::warn!(error = %e, "the display config could not be removed");
                 ApiFailure::internal(
                     "Couldn't remove this display's settings. Windows would not let canvas-rgb \
                      write its settings file. Press Stop and forget to try again. If it keeps failing, \
                      report the problem.",
                 )
+                .logged(e)
             })
         },
     )

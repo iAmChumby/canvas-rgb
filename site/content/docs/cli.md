@@ -30,6 +30,7 @@ A `--run` record keeps, for every scene, effect, preset, stack, pattern and fan 
 - 0: The command succeeded.
 - 1: The API refused the request, or a local check failed, such as a file that cannot be read or parsed.
 - 2: The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. A wrong argument also exits with 2: the command prints how it is used and never asks the daemon.
+An error prints one `error:` line on stderr. When the daemon sent the raw error behind it, a second line, `details: ...`, follows for a problem report; with `--json` the same text is the body's `details` field on stdout.
 
 ## status
 

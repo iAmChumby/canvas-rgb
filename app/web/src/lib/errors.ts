@@ -190,7 +190,11 @@ export function presetFailure(e: unknown, doing: Doing): Failure {
   if (e instanceof ApiFailure && (e.status === 409 || e.status === 422)) return e;
   // "Couldn't save the preset. The file ..." -> "The file ...": the verb is said once, up front.
   const bare = messageOf(e).replace(/^couldn't [a-z ']+\. /i, "");
-  return inContext(`${NOT_DONE[doing]}:`, bare.charAt(0).toUpperCase() + bare.slice(1));
+  const text = `${NOT_DONE[doing]}: ${bare.charAt(0).toUpperCase()}${bare.slice(1)}`;
+  // The body goes along, so the raw error is still behind the new sentence (#794).
+  return e instanceof ApiFailure
+    ? new ApiFailure(e.status, e.code, text, undefined, undefined, e.body)
+    : new Error(text);
 }
 
 /**
@@ -198,6 +202,16 @@ export function presetFailure(e: unknown, doing: Doing): Failure {
  */
 export function hintOf(e: unknown): string | null {
   return e instanceof ApiFailure && e.hint ? e.hint : null;
+}
+
+/**
+ * The raw error behind a daemon's sentence (#794): for Copy error and an opened Details card,
+ * never the main text. Null when the daemon sent none.
+ */
+export function detailsOf(e: unknown): string | null {
+  if (!(e instanceof ApiFailure) || typeof e.body !== "object" || e.body === null) return null;
+  const raw = (e.body as { details?: unknown }).details;
+  return typeof raw === "string" && raw.length > 0 ? scrubDeviceIds(raw) : null;
 }
 
 /** True when the error came from the daemon or a scrubbed tray command, safe for the report. */
