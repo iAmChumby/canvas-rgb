@@ -211,7 +211,7 @@ describe("the stack builder on a phone", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Library" }));
     const add = screen.getByRole("button", { name: "Add Solid" });
     expect(add).toHaveProperty("disabled", true);
-    expect(add.getAttribute("title")).toContain("A stack holds 8 layers");
+    expect(add.getAttribute("aria-description")).toContain("A stack holds 8 layers");
   });
 
   it("runs a draft from the stage foot and stops it", async () => {

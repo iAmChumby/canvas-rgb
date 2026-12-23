@@ -101,7 +101,7 @@ describe("a user-named title", () => {
   it("uses the room there is, and keeps its full name for a reader", () => {
     mount(LONG, 300);
     expect(textWidth(drawn())).toBe(300);
-    expect(screen.getByRole("heading", { name: LONG }).getAttribute("title")).toBe(LONG);
+    expect(screen.getByRole("heading", { name: LONG }).getAttribute("data-tip")).toBe(LONG);
   });
 
   it("never drops below twelve characters", () => {

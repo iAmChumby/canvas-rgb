@@ -196,6 +196,14 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
     return slots > 0 && otherHtml + slots > SCENE_HTML_MAX;
   };
 
+  /** Why a row is blocked, in a whole sentence: the row's tooltip and description. */
+  const blockedWhy = (waiting: boolean) =>
+    !waiting
+      ? `A scene runs ${SCENE_HTML_MAX} HTML effects at a time.`
+      : stacks.state === "failed"
+        ? "The HTML use could not be checked."
+        : "Checking HTML use";
+
   const entries = useMemo(() => effects ?? [], [effects]);
 
   // What the group will play: the owner's choice, or the active effect while the library holds
@@ -395,7 +403,8 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
                   key={effect.id}
                   type="button"
                   className={s.pickRow}
-                  title={effect.name}
+                  data-tip={blocked ? blockedWhy(waiting) : undefined}
+                  aria-description={blocked ? blockedWhy(waiting) : undefined}
                   data-blocked={blocked || undefined}
                   aria-pressed={held}
                   aria-disabled={blocked || undefined}
@@ -415,18 +424,9 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
                     )}
                   </span>
                   <span className={s.pickText}>
-                    <span className={s.pickName}>{effect.name}</span>
+                    <span className={s.pickName} data-tip={effect.name} data-tip-cut="">{effect.name}</span>
                     {blocked && (
-                      <span
-                        className={s.pickNote}
-                        title={
-                          waiting
-                            ? stacks.state === "failed"
-                              ? "The HTML use could not be checked."
-                              : "Checking HTML use"
-                            : `A scene runs ${SCENE_HTML_MAX} HTML effects at a time.`
-                        }
-                      >
+                      <span className={s.pickNote}>
                         {waiting ? (
                           <>
                             {/* The words beside it are the label: the mark draws only the wait. */}

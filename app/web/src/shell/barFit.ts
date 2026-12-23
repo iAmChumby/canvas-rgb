@@ -82,7 +82,7 @@ export function fitBar(strip: HTMLElement, row: HTMLElement, pageActions = false
   apply();
   const name = row.querySelector<HTMLElement>("[data-bar-user-title]");
   const measure = name ? textMeasurer(name) : null;
-  const full = name?.getAttribute("title") ?? "";
+  const full = name?.getAttribute("aria-label") ?? "";
   const fits = (items: () => HTMLElement[], title = full) => {
     // The heading may be drawn cut right now: count the name the step asks about instead.
     const extra = name && measure ? Math.ceil(measure(title)) - name.offsetWidth : 0;

@@ -74,11 +74,15 @@
 //                                                        not report one. `--mutate-overflow
 //                                                        box,doc` plants only those.
 //   node tools/overflow-check.mjs --hover-tips           hover every control that draws a tooltip
-//                                                        and FAIL when a shown bubble passes the
-//                                                        window by more than 1 px, or is cut off
-//                                                        by an ancestor that clips it (#271). It
-//                                                        replaces the edge measure above for the
-//                                                        run; combine with --views and --sizes.
+//                                                        (`.tip` and `data-tip`) and FAIL when a
+//                                                        shown bubble passes the window by more
+//                                                        than 1 px, is cut off by an ancestor
+//                                                        that clips it (#271), or a control is
+//                                                        covered by anything not named in COVERS.
+//                                                        One under a named cover is listed and
+//                                                        counted as not measured. It replaces the
+//                                                        edge measure above for the run; combine
+//                                                        with --views and --sizes.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -947,9 +951,15 @@ async function hoverEveryTip(page) {
   const tips = await page.evaluate(TIPS);
   const hits = [];
   let hovered = 0;
+  const covered = [];
   for (const tip of tips) {
+    const over = await coveredBy(page.locator(".tip").nth(tip.index));
+    if (over) {
+      cover(over, tip.text, hits, covered);
+      continue;
+    }
     try {
-      await page.locator(".tip").nth(tip.index).hover({ timeout: 10000 });
+      await page.locator(".tip").nth(tip.index).hover({ timeout: HOVER_MS });
     } catch (e) {
       hits.push(`"${tip.text}": could not hover it (${String(e.message).split("\n")[0]})`);
       continue;
@@ -976,7 +986,82 @@ async function hoverEveryTip(page) {
     for (const h of m.hits) hits.push(describe(h));
   }
   const skipped = await page.evaluate(() => document.querySelectorAll(".tip").length);
-  return { tips: tips.length, skipped: skipped - tips.length, hovered, hits };
+  const marked = await hoverEveryMark(page, hits, covered);
+  return { tips: tips.length + marked.tips, skipped: skipped - tips.length, hovered: hovered + marked.hovered, hits, covered };
+}
+
+const HOVER_MS = 2000;
+
+/**
+ * What may lie over a control: a layer that is meant to. Anything else over a control is a
+ * failure. A new entry needs its reason.
+ */
+const COVERS = [
+  // An open sheet, popover, menu or list, and the sheet's scrim.
+  "[role=dialog], [role=listbox], [role=menu], [data-testid=sheet-scrim]",
+  // The phone's effect sheet: fixed over the whole gallery, with a back key (seen at 390x844).
+  ".effect-sheet",
+];
+
+/** What lies over a control's middle (an open sheet, a picker), or null when the pointer can reach it. */
+const coveredBy = (control) =>
+  control.evaluate((el, covers) => {
+    el.scrollIntoView({ block: "center", inline: "nearest" });
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    // An ancestor at that point is no cover: the control itself takes no pointer, and the hover says so.
+    if (!top || el.contains(top) || top.contains(el)) return null;
+    const cls = String(top.getAttribute("class") ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".");
+    return { name: `${top.tagName.toLowerCase()}${cls ? `.${cls}` : ""}`, meant: covers.some((c) => top.closest(c) !== null) };
+  }, COVERS);
+
+/** Files a covered control: under a meant cover it is not measured, under any other it fails. */
+function cover(over, words, hits, covered) {
+  if (over.meant) covered.push(`"${words}": covered by ${over.name}`);
+  else hits.push(`"${words}": covered by ${over.name}, which is not meant to cover it`);
+}
+
+/** The same for `data-tip` (AppTooltip.tsx): one bubble, fixed to the window, so only the window can cut it. */
+async function hoverEveryMark(page, hits, covered) {
+  let tips = 0;
+  let hovered = 0;
+  const marks = page.locator("[data-tip]:visible");
+  for (let i = 0; i < (await marks.count()); i++) {
+    const mark = marks.nth(i);
+    const words = (await mark.getAttribute("data-tip")).slice(0, 40);
+    // Words for cut text only: whole text rightly shows nothing.
+    const onlyCut = (await mark.getAttribute("data-tip-cut")) !== null;
+    const over = await coveredBy(mark);
+    if (over) {
+      cover(over, words, hits, covered);
+      continue;
+    }
+    tips++;
+    await page.mouse.move(0, 0);
+    try {
+      await mark.hover({ timeout: HOVER_MS });
+    } catch (e) {
+      hits.push(`"${words}": could not hover it (${String(e.message).split("\n")[0]})`);
+      continue;
+    }
+    const m = await page.evaluate((slack) => {
+      const b = document.querySelector(".tip-layer");
+      const r = b.getBoundingClientRect();
+      const { clientWidth: w, clientHeight: h } = document.documentElement;
+      return {
+        shown: b.dataset.shown === "true",
+        out: r.left < -slack || r.top < -slack || r.right > w + slack || r.bottom > h + slack,
+      };
+    }, SLACK_PX);
+    if (!m.shown) {
+      if (!onlyCut) hits.push(`"${words}": hovered but its tooltip did not show`);
+      continue;
+    }
+    hovered++;
+    if (m.out) hits.push(`"${words}": its tooltip reaches outside the window`);
+  }
+  await page.mouse.move(0, 0);
+  return { tips, hovered };
 }
 
 /** A busy machine can time a request out: up to three tries, from a blank page. */
@@ -1040,6 +1125,7 @@ async function main() {
   let unknownTotal = 0;
   let tipTotal = 0;
   let hoverTotal = 0;
+  let coveredTotal = 0;
   try {
     for (const [w, h] of SIZES) {
       for (const scheme of SCHEMES) {
@@ -1087,8 +1173,10 @@ async function main() {
               const h = await hoverEveryTip(page);
               tipTotal += h.tips;
               hoverTotal += h.hovered;
-              detail = `${h.tips} tips, ${h.hovered} hovered, ${h.skipped} not drawn`;
+              coveredTotal += h.covered.length;
+              detail = `${h.tips} tips, ${h.hovered} hovered, ${h.skipped} not drawn, ${h.covered.length} covered and not measured`;
               for (const b of h.hits) bad.push(b);
+              for (const c of h.covered) console.log(`     ${label}: ${c} (not measured)`);
               if (h.tips === 0) bad.push("nothing was measured: the view draws no tooltip");
             } else {
               const run = await page.evaluate(RUN, { slack: SLACK_PX, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, modes: rowModes, TALL_PANES: [...new Set(TALL.map((t) => t.pane))], CUE_PX });
@@ -1158,7 +1246,10 @@ async function main() {
     server.close();
   }
   console.log(`\n${checks} view checks, ${failures.length} hits, ${unknownTotal} unknown (not measured, so not a pass)`);
-  if (hoverTips) console.log(`${tipTotal} tooltips hovered (${hoverTotal} showed their bubble) over ${checks} rows`);
+  if (hoverTips) console.log(
+    `${tipTotal} tooltips hovered (${hoverTotal} showed their bubble) over ${checks} rows; ` +
+      `${coveredTotal} more under an open sheet or picker: covered, not measured`,
+  );
   if (mutate) {
     console.log("mutation, rows that reported the planted overflow:");
     for (const mode of mutateModes) console.log(`  ${mode.padEnd(13)} ${caught[mode]} of ${caught[mode] + missed[mode]} rows, missed in ${missed[mode]}`);

@@ -1,5 +1,6 @@
 "use client";
 
+import { cutFocus } from "@/components/AppTooltip";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowCounterClockwise,
@@ -271,7 +272,7 @@ export function PresetStrip({
   } else if (running?.modified) {
     line = (
       <>
-        <span className="preset-diff" title={`Changed from ${running.name}`}>
+        <span ref={cutFocus} className="preset-diff" data-tip={`Changed from ${running.name}`} data-tip-cut="">
           <span className="preset-diff-led" aria-hidden="true" />
           <span className="preset-status preset-changed">
             Changed from <span className="preset-status-name">{running.name}</span>
@@ -320,6 +321,7 @@ export function PresetStrip({
     );
   }
 
+  const changeList = changes.map((c) => `${c.label} ${c.from} to ${c.to}`).join("\n");
   const menuPreset = menu ? user.find((p) => p.name === menu.name) : undefined;
 
   return (
@@ -354,7 +356,9 @@ export function PresetStrip({
           <p
             className="preset-note"
             id={errorId}
-            title={changes.length > 0 ? changes.map((c) => `${c.label} ${c.from} to ${c.to}`).join("\n") : undefined}
+            data-tip={changes.length > 0 ? changeList : undefined}
+            aria-description={changes.length > 0 ? changeList : undefined}
+            tabIndex={changes.length > 0 ? 0 : undefined}
           >
             {naming ? "" : changeText}
           </p>

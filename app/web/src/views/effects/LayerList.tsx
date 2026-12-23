@@ -144,7 +144,8 @@ export function LayerList({
                 type="button"
                 className="layer-grip"
                 aria-label={`Reorder ${layer.name}`}
-                title="Drag to reorder, or press Space; Ctrl+↑/↓ on the keyboard"
+                data-tip="Drag to reorder, or press Space; Ctrl+↑/↓ on the keyboard"
+                aria-description="Drag to reorder, or press Space; Ctrl+↑/↓ on the keyboard"
                 onPointerDown={(event) => onGripDown(layer, event)}
                 onKeyDown={(event) => {
                   if (isLifted()) return;
@@ -213,7 +214,7 @@ export function LayerList({
                 ) : (
                   <span
                     className="layer-name"
-                    title="Double-click to rename"
+                    data-tip="Double-click to rename"
                     onDoubleClick={(event) => {
                       event.stopPropagation();
                       onBeginRename(layer);

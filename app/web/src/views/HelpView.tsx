@@ -416,7 +416,7 @@ function KeyRow({
       <Glyph size={18} className="help-key-icon" aria-hidden="true" />
       <span className="help-key-text">
         <span className="help-key-label">{label}</span>
-        <span className="help-key-address fig" title={href}>{address}</span>
+        <span className="help-key-address fig" data-tip={href} data-tip-cut="">{address}</span>
       </span>
       {external && <ArrowSquareOut size={14} className="help-key-arrow" aria-hidden="true" />}
     </ButtonLink>

@@ -1,5 +1,6 @@
 "use client";
 
+import { cutFocus } from "@/components/AppTooltip";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import {
   ArrowClockwise,
@@ -294,7 +295,9 @@ export function ErrorLine({
       className={["error-line", s.line, className].filter(Boolean).join(" ")}
       id={id}
       role={role}
-      title={title}
+      ref={title ? cutFocus : undefined}
+      data-tip={title}
+      data-tip-cut={title ? "" : undefined}
       style={style}
     >
       {children}

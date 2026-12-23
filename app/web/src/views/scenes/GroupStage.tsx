@@ -175,7 +175,12 @@ export function GroupStage({
             </div>
           )}
         </div>
-        <p className={s.stageCaption} title={STAGE_CAPTION_TITLE} aria-description={STAGE_CAPTION_TITLE}>
+        <p
+          className={s.stageCaption}
+          data-tip={STAGE_CAPTION_TITLE}
+          aria-description={STAGE_CAPTION_TITLE}
+          tabIndex={0}
+        >
           Group brightness only.
         </p>
       </div>

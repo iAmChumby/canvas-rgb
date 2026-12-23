@@ -124,7 +124,6 @@ export function NumberField({
         aria-label={label}
         aria-invalid={invalid}
         aria-describedby={rangeInvalid ? hintId : undefined}
-        title={rangeInvalid ? `${label} takes a number from ${range}.` : undefined}
         className={invalid ? "num num-invalid" : "num"}
         value={shown}
         placeholder={placeholder}

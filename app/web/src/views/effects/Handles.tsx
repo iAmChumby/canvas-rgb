@@ -223,7 +223,8 @@ export function FrameHandles({
           aria-valuemax={359}
           aria-valuenow={readout}
           aria-valuetext={`${readout}°, pointing ${word}`}
-          title="Drag to point the effect; Shift snaps to 15°. Arrow keys nudge."
+          data-tip="Drag to point the effect; Shift snaps to 15°. Arrow keys nudge."
+          aria-description="Drag to point the effect; Shift snaps to 15°. Arrow keys nudge."
           draggable={false}
           onPointerDown={onDown}
           onPointerMove={onMove}
@@ -316,7 +317,8 @@ export function FrameHandles({
       aria-valuemax={speed.max}
       aria-valuenow={raw}
       aria-valuetext={valueText}
-      title={`Scrub left and right to change the ${speed.label.toLowerCase()}; Left and Right step it.`}
+      data-tip={`Scrub left and right to change the ${speed.label.toLowerCase()}; Left and Right step it.`}
+      aria-description={`Scrub left and right to change the ${speed.label.toLowerCase()}; Left and Right step it.`}
       draggable={false}
       style={{ "--rd-speed-fill": `${Math.round(fraction * 100)}%` } as CSSProperties}
       onDragStart={refuseDragStart}

@@ -120,7 +120,6 @@ export function FigureField({
         type="button"
         className="fig-field"
         aria-label={`Edit ${label}, ${spoken}`}
-        title={`${label}: ${spoken}. Click to type a value.`}
         disabled={disabled}
         onClick={openField}
       >
@@ -138,7 +137,6 @@ export function FigureField({
         aria-label={`${label} value`}
         aria-invalid={invalid}
         aria-describedby={invalid ? hintId : undefined}
-        title={invalid ? `${label} takes a number from ${range}.` : undefined}
         className={invalid ? "num fig-field-input num-invalid" : "num fig-field-input"}
         value={draft}
         disabled={disabled}

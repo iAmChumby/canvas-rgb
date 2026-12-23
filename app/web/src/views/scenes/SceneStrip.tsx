@@ -224,7 +224,7 @@ export function SceneStrip({
               }}
             >
               {/* The grip the group rows carry: the strip can be dragged, and says so at rest. */}
-              <span className={s.sceneGrip} data-scene-grip="" title="Drag to reorder" aria-hidden="true">
+              <span className={s.sceneGrip} data-scene-grip="" data-tip="Drag to reorder" aria-hidden="true">
                 <DotsSixVertical size={14} />
               </span>
               <span className="one-line">{scene.name}</span>

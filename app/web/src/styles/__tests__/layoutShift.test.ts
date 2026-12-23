@@ -107,7 +107,7 @@ describe("the Scenes effect picker keeps one width (#367)", () => {
       expect(decl(r, "text-overflow")).toBe("ellipsis");
       expect(decl(r, "overflow")).toBe("hidden");
     }
-    expect(read("src/views/scenes/EffectPicker.tsx")).toContain("title={effect.name}");
+    expect(read("src/views/scenes/EffectPicker.tsx")).toContain("data-tip={effect.name}");
     // The line under the list names the effect, so a long name is what grows the menu instead.
     // Two lines are reserved and the rest is clamped, whatever the name.
     const hint = forSelector(scenesCss, ".pickerHint");
@@ -132,7 +132,7 @@ describe("the Scenes effect picker keeps one width (#367)", () => {
       expect(decl(r, "height")).toBeUndefined();
     }
     const picker = read("src/views/scenes/EffectPicker.tsx");
-    expect(picker).toContain("<span className={s.pickNote} title={why}>");
+    expect(picker).toContain("<span className={s.pickNote}>");
     expect(picker).toContain("<p className={s.pickerHint} data-why={asksWhy !== null || undefined}>");
   });
 

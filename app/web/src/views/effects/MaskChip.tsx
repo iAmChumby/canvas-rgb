@@ -40,7 +40,8 @@ export function MaskChip({
         type="button"
         className="rd-mask-chip-thumb"
         aria-label={`Change the mask of ${layerName}`}
-        title={`Mask: ${label}. Click to change it; Backspace removes it.`}
+        data-tip={`Mask: ${label}. Click to change it; Backspace removes it.`}
+        aria-description={`Mask: ${label}. Click to change it; Backspace removes it.`}
         onClick={(event) => onChange(event.currentTarget)}
       >
         <Thumb id={effect} size="sm" label={`Mask: ${label}`} />

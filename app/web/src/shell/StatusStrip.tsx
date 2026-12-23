@@ -269,7 +269,7 @@ export function StatusStrip({
             data-idle={known ? "false" : "true"}
             role="img"
             aria-label={swatchLabel}
-            title={swatchLabel}
+            data-tip={swatchLabel}
           />
           <span className="strip-now-text">
             <span className="strip-effect-name">
@@ -292,7 +292,7 @@ export function StatusStrip({
           data-tone={tone}
           data-dismissed={allDismissed ? "true" : undefined}
           aria-label={fullText}
-          title={fullText}
+          data-tip={fullText}
           aria-expanded={detailsOpen}
           onClick={() => onDetailsOpen(!detailsOpen)}
         >

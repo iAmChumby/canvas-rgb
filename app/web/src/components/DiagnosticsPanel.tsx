@@ -80,7 +80,7 @@ export function DiagnosticsPanel({ compact = false }: { compact?: boolean }) {
                 <Check size={15} weight="bold" aria-hidden="true" />
                 Saved. {saved.replaced} name{saved.replaced === 1 ? "" : "s"} and device ids replaced.
               </p>
-              <p className={`fig ${s.path}`} title={saved.path ?? undefined}>
+              <p className={`fig ${s.path}`}>
                 {saved.path ?? "Saved"}
               </p>
               {serviceLine(saved.service_logs) ? <p className={s.reason}>{serviceLine(saved.service_logs)}</p> : null}

@@ -1,5 +1,6 @@
 "use client";
 
+import { cutFocus } from "@/components/AppTooltip";
 import { scrollFocus } from "@/lib/scrollFocus";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
@@ -782,7 +783,9 @@ export function PeripheralsView() {
             <span
               className="warn-text fig rd-peri-pending"
               aria-label={`${changedCount} edit${changedCount === 1 ? "" : "s"} not sent`}
-              title={`${changedCount} edit${changedCount === 1 ? "" : "s"} not sent`}
+              ref={cutFocus}
+              data-tip={`${changedCount} edit${changedCount === 1 ? "" : "s"} not sent`}
+              data-tip-cut=".rd-peri-pending-text"
               data-count={changedCount}
             >
               <Warning size={14} weight="fill" aria-hidden="true" />
@@ -1036,7 +1039,12 @@ function PeripheralDetail({
           </span>
           <div className="peripheral-head-text">
             <h2 className="peripheral-head-name">{info.name}</h2>
-            <p className="peripheral-head-sub" title={`${kindWord(info.kind)} · ${info.vendor} · ${info.location}`}>
+            <p
+              ref={cutFocus}
+              className="peripheral-head-sub"
+              data-tip={`${kindWord(info.kind)} · ${info.vendor} · ${info.location}`}
+              data-tip-cut=""
+            >
               {kindWord(info.kind)} · {info.vendor} · <span className="fig">{info.location}</span>
             </p>
           </div>
@@ -1281,7 +1289,7 @@ function DpiPanel({
             data-active={active === String(s.n) ? "true" : "false"}
             aria-pressed={picked === s.n}
             aria-label={`DPI stage ${s.n}, ${s.dpi === null ? NOT_READ_WORDS : s.dpi}${active === String(s.n) ? ", the active stage" : ""}`}
-            title={s.dpi === null ? NOT_READ_WORDS : undefined}
+            data-tip={s.dpi === null ? NOT_READ_WORDS : undefined}
             onClick={() => onPick(picked === s.n ? null : s.n)}
           >
             <span

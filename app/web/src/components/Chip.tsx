@@ -42,7 +42,7 @@ export function Chip({
   /** The browser tried to drag the chip away: a chip is a control, not a picture. */
   onDragStart?: (event: DragEvent<HTMLButtonElement>) => void;
   label?: string;
-  /** The native tooltip. It explains the chip without changing its name. */
+  /** The tooltip. It explains the chip without changing its name. */
   title?: string;
   /** What this chip stands for, in the page's own words (the scene key's id). */
   dataScene?: string;
@@ -66,7 +66,8 @@ export function Chip({
         aria-describedby={describedBy}
         disabled={disabled || pending}
         aria-label={label}
-        title={title}
+        data-tip={title}
+        aria-description={title !== label ? title : undefined}
         data-scene={dataScene}
         data-testid={testId}
         onClick={onClick}

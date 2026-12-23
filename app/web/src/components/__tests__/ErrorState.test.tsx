@@ -42,14 +42,14 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
 
   it("repeats a cut line in the tooltip", () => {
     render(<ErrorState compact tooltip error={refusal} />);
-    expect(screen.getByRole("alert").getAttribute("title")).toBe("the daemon said no");
+    expect(screen.getByRole("alert").getAttribute("data-tip")).toBe("the daemon said no");
   });
 
   it("says the next step after the words of a compact line that has no key row (K2)", () => {
     render(<ErrorState compact tooltip error="unknown header" next="Press the key again to retry." />);
     const line = screen.getByRole("alert");
     expect(line.textContent).toBe("unknown header. Press the key again to retry.");
-    expect(line.getAttribute("title")).toBe("unknown header. Press the key again to retry.");
+    expect(line.getAttribute("data-tip")).toBe("unknown header. Press the key again to retry.");
     expect(screen.getByText("unknown header")).toBeTruthy();
   });
 
@@ -67,7 +67,7 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
     render(<ErrorState error={refusal} />);
     const logs = screen.getByRole("button", { name: "Open logs folder" }) as HTMLButtonElement;
     expect(logs.disabled).toBe(true);
-    expect(logs.getAttribute("title")).toBe("Tray app only");
+    expect(logs.getAttribute("data-tip")).toBe("Tray app only");
     expect(screen.getByText("Tray app only")).toBeTruthy();
   });
 });

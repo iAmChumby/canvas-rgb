@@ -1,5 +1,6 @@
 "use client";
 
+import { cutFocus } from "@/components/AppTooltip";
 import type { CSSProperties, DragEvent, KeyboardEvent, PointerEvent } from "react";
 import { useRef, useState } from "react";
 import { ArrowsHorizontal, CaretDown, CopySimple, DotsSixVertical, Moon, Sparkle, WarningCircle, X } from "@phosphor-icons/react";
@@ -65,7 +66,7 @@ function Summary({ lights, state }: { lights: LightView[]; state: LightsState })
   const { who, leds, away, shown } = memberSummary(lights);
   return (
     <span className={s.summary}>
-      <span className="one-line" title={who}>{who}</span>
+      <span ref={cutFocus} className="one-line" data-tip={who} data-tip-cut="">{who}</span>
       <span className={s.leds}>
         <AnimatedNumber value={leds} /> {leds === 1 ? "LED" : "LEDs"}
         {shown ? ` · ${shown}` : ""}
@@ -201,7 +202,9 @@ export function GroupRow({
         </Button>
         <span
           className={`${s.mode} fig`}
-          title={pattern ? undefined : MODE_WORDS[group.mode]}
+          data-tip={pattern ? undefined : MODE_WORDS[group.mode]}
+          aria-description={pattern ? undefined : MODE_WORDS[group.mode]}
+          tabIndex={pattern ? undefined : 0}
           aria-hidden={pattern || undefined}
           data-hidden={pattern ? "true" : undefined}
         >
@@ -252,7 +255,14 @@ export function GroupRow({
           <WarningCircle size={16} weight="fill" aria-hidden="true" />
           {/* A missing effect is said in the owner's words; the daemon's own sentence, which can
               carry the effect's id, is the tooltip. */}
-          <span className={s.failureText} title={failed}>
+          <span
+            ref={missing ? undefined : cutFocus}
+            className={s.failureText}
+            data-tip={failed}
+            data-tip-cut={missing ? undefined : ""}
+            aria-description={missing ? failed : undefined}
+            tabIndex={missing ? 0 : undefined}
+          >
             {missing ? FAILURE_GONE : failed}
           </span>
         </p>

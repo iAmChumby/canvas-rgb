@@ -18,7 +18,14 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 vi.mock("next/link", () => ({
-  default: ({ href, children }: { href: string; children?: React.ReactNode }) => <a href={href}>{children}</a>,
+  default: ({ href, children, prefetch, ...rest }: React.ComponentProps<"a"> & { prefetch?: boolean }) => {
+    void prefetch;
+    return (
+      <a href={href} {...rest}>
+        {children}
+      </a>
+    );
+  },
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -121,6 +128,23 @@ describe("the rail with a scene", () => {
     expect(row.textContent).toContain("Gaming");
     expect(row.textContent).toContain("4 groups");
     expect(row.textContent).not.toContain("Aurora");
+  });
+
+  it("describes a value the icon rail does not draw, and names the page in its tooltip (#882)", () => {
+    const narrow = document.createElement("style");
+    narrow.textContent = ".rail-value { display: none; }";
+    document.head.append(narrow);
+    patchSnap({
+      status: status(),
+      effects: EFFECTS,
+      scenes: { active: "gaming", scenes: structuredClone(DEMO_SCENES.scenes), group_states: [] },
+    });
+    mountRail();
+    const value = document.querySelector<HTMLElement>(".rail-link .rail-value")!;
+    const link = value.closest<HTMLElement>(".rail-link")!;
+    expect(link.getAttribute("aria-description")).toBe(value.textContent);
+    expect(value.dataset.tip).toBe(`${link.dataset.label} ${value.textContent}`);
+    narrow.remove();
   });
 
   it("does not show the playing effect on the Effects row", () => {

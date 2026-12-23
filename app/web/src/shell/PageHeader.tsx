@@ -163,7 +163,13 @@ export function UserTitle({ title }: { title: string }) {
     };
   }, [title]);
   return (
-    <h1 ref={ref} data-bar-user-title="" title={title} aria-label={title}>
+    <h1
+      ref={ref}
+      data-bar-user-title=""
+      data-tip={shown !== title ? title : undefined}
+      tabIndex={shown !== title ? 0 : undefined}
+      aria-label={title}
+    >
       {shown}
     </h1>
   );

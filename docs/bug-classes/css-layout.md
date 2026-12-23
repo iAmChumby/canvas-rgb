@@ -73,8 +73,10 @@ scroll, so the content was clipped and unreachable.
   stage canvas in a stage that does not clip, a sibling of a stage canvas past the window, a fit-window scroll pane that scrolls), fails
   when a row does not report the one planted, and prints per row which kinds it caught and which it
   did not. Since #271 `--hover-tips` replaces the edge measure with a hover pass over the rows
-  that have no popup open: it hovers every control that draws a tooltip and fails on a shown bubble
-  that passes the window by more than 1 px or that an ancestor cuts off. Run it after
+  that have no popup open: it hovers every control that draws a tooltip (the `Tooltip` wrapper and
+  `data-tip`) and fails on a shown bubble that passes the window by more than 1 px or that an
+  ancestor cuts off, and on a control something covers. A control under a layer named in the
+  script's `COVERS` (an open sheet, popover or list) is listed and counted as not measured. Run it after
   `npm --prefix app/web run build`. Not in CI yet (it needs
   Playwright's browser). When it finds an overflow, let the row wrap as groups (the browser decides
   from the control's own width) and keep every state of a row the same width, so a state change

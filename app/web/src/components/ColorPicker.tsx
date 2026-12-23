@@ -357,7 +357,7 @@ export function ColorPicker({
                 style={{ "--c": swHex } as CSSProperties}
                 aria-label={sw.label ? `${sw.label} ${swHex}` : swHex}
                 aria-current={current ? "true" : undefined}
-                title={sw.label ?? swHex}
+                data-tip={sw.label ?? swHex}
                 onClick={() => {
                   const next = hexToHsv(swHex, liveRef.current.h);
                   liveRef.current = next;

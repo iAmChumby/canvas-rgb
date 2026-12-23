@@ -102,7 +102,7 @@ describe("the stack builder after the audit (B14)", () => {
     await waitFor(() => expect(screen.getByText("On the lights: Sunset glow.")).toBeTruthy());
     expect(screen.queryByText("Preview only — nothing is on the lights.")).toBeNull();
     // The Save key says what it will do to the lights.
-    expect(screen.getByRole("button", { name: /^Save the stack/ }).getAttribute("title")).toBe(
+    expect(screen.getByRole("button", { name: /^Save the stack/ }).getAttribute("data-tip")).toBe(
       "Save the stack and show it on the lights",
     );
   });
@@ -197,7 +197,7 @@ describe("the stack builder after the audit (B14)", () => {
     await screen.findByTestId("stack-builder");
     expect(screen.getByText("A stack is a set of effect layers that play together.")).toBeTruthy();
     expect(
-      document.querySelector(".rd-stacks-context")?.getAttribute("title"),
+      document.querySelector(".rd-stacks-context")?.getAttribute("data-tip"),
     ).toBe("A stack is a set of effect layers that play together.");
   });
 

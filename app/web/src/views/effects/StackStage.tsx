@@ -164,7 +164,7 @@ export function StackStage({
           )}
           <span className="row-wrap">
             {fpsTarget > 50 && html > 0 && (
-              <span className="rd-budget-note" title="The per-layer budget above 50 fps">
+              <span className="rd-budget-note">
                 At {fpsTarget} fps an HTML layer&apos;s budget is {htmlBudget.toFixed(1)} ms; a heavy one will be
                 held.
               </span>

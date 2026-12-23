@@ -195,7 +195,7 @@ describe("the stack builder's states", () => {
     await waitFor(() => expect(screen.getByText("8 / 8")).toBeTruthy());
     const add = screen.getByRole("button", { name: "Add Solid" });
     expect(add).toHaveProperty("disabled", true);
-    expect(add.getAttribute("title")).toContain("A stack holds 8 layers");
+    expect(add.getAttribute("aria-description")).toContain("A stack holds 8 layers");
   });
 
   it("applies a preset to the draft and the preview, and saves only with Save", async () => {

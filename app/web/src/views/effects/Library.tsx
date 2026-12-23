@@ -20,6 +20,9 @@ import s from "@/views/effects/Library.module.css";
 export type LibraryMode = "rail" | "tray" | "tab";
 type LibraryTab = "effects" | "masks";
 
+const dragHint = (name: string, mask: boolean) =>
+  mask ? `Add ${name}; drag it onto a layer to use it as that layer's mask` : `Add ${name}; drag it onto the stage to place it`;
+
 export function Library({
   mode,
   effects,
@@ -127,12 +130,8 @@ export function Library({
                 data-lib-tile="true"
                 data-effect={effect.id}
                 aria-label={`Add ${effect.name}`}
-                title={
-                  refusal ??
-                  (tab === "masks"
-                    ? `Add ${effect.name}; drag it onto a layer to use it as that layer's mask`
-                    : `Add ${effect.name}; drag it onto the stage to place it`)
-                }
+                data-tip={refusal ? undefined : dragHint(effect.name, tab === "masks")}
+                aria-description={refusal ?? dragHint(effect.name, tab === "masks")}
                 disabled={refusal !== null}
                 onPointerDown={(event) => onLiftStart(effect, event, tab === "masks")}
                 onKeyDown={(event) => onLiftKey(effect, event, tab === "masks")}

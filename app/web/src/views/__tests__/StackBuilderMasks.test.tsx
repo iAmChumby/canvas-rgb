@@ -193,17 +193,17 @@ describe("a mask replace", () => {
   it("is one undo step: one Ctrl+Z brings the old mask back", async () => {
     await openBuilder("Warm flame");
     const chip = () => screen.getByRole("button", { name: "Change the mask of Warm white" });
-    expect(chip().getAttribute("title")).toMatch(/^Mask: Fire\./);
+    expect(chip().getAttribute("data-tip")).toMatch(/^Mask: Fire\./);
     masksTab();
     const tile = screen.getByRole("button", { name: "Add Rain" });
     act(() => void fireEvent.pointerDown(tile, { ...mouse, clientX: 10, clientY: 700 }));
     act(() => void fireEvent.pointerMove(window, { ...mouse, clientX: 16, clientY: 700 }));
     act(() => void fireEvent.pointerMove(window, { ...mouse, clientX: 850, clientY: rowTop(0) + 20 }));
     dropAt({ x: 850, y: rowTop(0) + 20 });
-    await waitFor(() => expect(chip().getAttribute("title")).toMatch(/^Mask: Rain\./));
+    await waitFor(() => expect(chip().getAttribute("data-tip")).toMatch(/^Mask: Rain\./));
 
     act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
-    await waitFor(() => expect(chip().getAttribute("title")).toMatch(/^Mask: Fire\./));
+    await waitFor(() => expect(chip().getAttribute("data-tip")).toMatch(/^Mask: Fire\./));
     expect(rows()).toHaveLength(1);
   });
 });

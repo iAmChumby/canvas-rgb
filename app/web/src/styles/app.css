@@ -2537,6 +2537,30 @@ button.chip:active:not(:disabled) {
   opacity: 0;
 }
 
+/* The one bubble of `data-tip` (AppTooltip.tsx): fixed to the window, so no pane scrolls for it. */
+.tip-bubble.tip-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: auto;
+  z-index: 90;
+  max-width: min(360px, calc(100vw - 16px));
+  transform: none;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+}
+
+.tip-layer[data-shown="true"] {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* One bubble at a time: the `data-tip` one is the newer, over a focused key's (`Tooltip.tsx`). */
+body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
+  opacity: 0;
+}
+
 /* ---------- state dot, sparkline ---------- */
 
 .state {
@@ -7618,7 +7642,7 @@ button.chip:active:not(:disabled) {
 /* The value at the end of a row: the page's own state, in figures. */
 .rail-value {
   /* #586 R5: a user-named value is shown whole or not at all. RailValue measures it in JS and
-     hides it when it does not fit; title and the accessible name keep the full value. */
+     hides it when it does not fit; the row's tooltip and description keep the full value. */
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;

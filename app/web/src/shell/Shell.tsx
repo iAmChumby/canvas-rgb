@@ -1,5 +1,6 @@
 "use client";
 
+import { TooltipLayer } from "@/components/AppTooltip";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { startSync, useSnap, getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
@@ -352,6 +353,7 @@ function Frame({ children }: { children: ReactNode }) {
     <div className="app" data-live={status ? "on" : "off"} data-takeover={takeover ? "on" : "off"}>
       {/* The first focusable thing on every page: past the rail, to the page's own work (#723). */}
       <RegionNav />
+      <TooltipLayer />
       {!takeover && (
         <div className="rail-col">
           <Rail pathname={current} />

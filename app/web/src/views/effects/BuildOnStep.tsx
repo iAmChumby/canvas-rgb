@@ -122,7 +122,6 @@ export function BuildOnStep({
               type="button"
               className={s.row}
               aria-label={`Build on ${kind.label}`}
-              title={kind.builtOn.led_count < 1 ? "This device reports no LEDs" : undefined}
               disabled={kind.builtOn.led_count < 1}
               data-kind={kind.key}
               data-unplugged={kind.builtOn.led_count > 0 && kind.connected === 0 ? "true" : undefined}
