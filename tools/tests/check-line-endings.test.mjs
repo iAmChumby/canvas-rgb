@@ -102,3 +102,9 @@ test("--pre-push reads the pushed refs from git's lines", (t) => {
   assert.equal(code, 1, out);
   assert.match(out, /a: 1 CRLF/);
 });
+
+test("a NUL byte in a source file fails, wherever it stands, and in an image it passes", (t) => {
+  // git takes such a file for binary and shows no diff of it.
+  fails(t, {}, { "a.tsx": `${"x\n".repeat(5000)}join("\u0000");\n` }, /a\.tsx: a NUL byte on line 5001/);
+  passes(t, {}, { "a.png": Buffer.from([137, 80, 0, 0]) });
+});

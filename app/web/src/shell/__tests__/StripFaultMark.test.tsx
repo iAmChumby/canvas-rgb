@@ -278,3 +278,51 @@ describe("a cleared Pause error stays cleared (#798)", () => {
     );
   });
 });
+
+// The leftovers of #798's last review.
+describe("the refused Pause line (#798 follow-up)", () => {
+  const LINE = "The lights were not paused: the daemon is busy";
+
+  it("stays when an open list already took the Escape", async () => {
+    vi.mocked(api.patchOutput).mockRejectedValueOnce(new Error("the daemon is busy"));
+    patchSnap({ status: status() });
+    openStrip();
+    fireEvent.click(screen.getByRole("button", { name: "Pause lights" }));
+    await screen.findByText(LINE);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    escape.preventDefault();
+    act(() => void window.dispatchEvent(escape));
+    expect(screen.getByText(LINE)).toBeTruthy();
+  });
+
+  it("names the key that was pressed when the power changed meanwhile", async () => {
+    let reject!: (e: Error) => void;
+    vi.mocked(api.patchOutput).mockImplementationOnce(() => new Promise<never>((_r, no) => (reject = no)));
+    patchSnap({ status: status() });
+    openStrip();
+    fireEvent.click(screen.getByRole("button", { name: "Pause lights" }));
+    act(() => patchSnap({ status: status({ power: "paused" }) }));
+    await act(async () => reject(new Error("the daemon is busy")));
+    expect(screen.getByText(LINE)).toBeTruthy();
+  });
+
+  it.each([
+    ["a press of its close key", (close: HTMLElement) => fireEvent.click(close)],
+    ["Escape on its close key", (close: HTMLElement) => fireEvent.keyDown(close, { key: "Escape" })],
+  ])("gives the focus back to the Pause key after %s", async (_how, leave) => {
+    vi.mocked(api.patchOutput).mockRejectedValueOnce(new Error("the daemon is busy"));
+    patchSnap({ status: status() });
+    // With the status popover shut: open, it takes Escape itself.
+    openStrip().rerender(
+      <StripSlotsProvider>
+        <StatusStrip detailsOpen={false} onDetailsOpen={() => undefined} />
+      </StripSlotsProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pause lights" }));
+    await screen.findByText(LINE);
+    const close = screen.getByRole("button", { name: "Dismiss" });
+    close.focus();
+    leave(close);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause lights" }));
+  });
+});

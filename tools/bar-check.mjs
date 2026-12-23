@@ -511,6 +511,7 @@ export const MEASURE = () => {
     names, primary: box("[data-bar-primary]"), primaryPresent: !!primaryEl && fullyVisible(primaryEl),
     userTitle, hasTitleSlot: document.querySelector(".rd-title") !== null,
     isBuilder: document.querySelector("[data-testid='stack-builder']") !== null,
+    canvasH: document.querySelector("[data-testid='stack-builder'] .rd-canvas")?.getBoundingClientRect().height ?? null,
     fixtureError: /The stack could not be read/.test(document.body.textContent ?? ""),
     barActions, menuActions, cutControls, overlaps, stackedCaptions,
     pendingWords: [...document.querySelectorAll(".strip-inner .rd-peri-pending-text")].some(fullyVisible),
@@ -646,6 +647,9 @@ export function judge(m, state) {
     bad.push(`${where}: user title did not grow back on a wide window: "${m.userTitle.shown}"`);
   }
   // B6: a fixture that cannot load is a failure, never a quiet error-panel capture.
+  // The builder's preview was 0 px high on a tall, narrow desktop window.
+  if (m.vw > 720 && m.canvasH !== null && m.canvasH < 100) bad.push(`${where}: the builder's preview is ${Math.round(m.canvasH)}px high`);
+  if ((m.keysMoved ?? 0) > 1) bad.push(`${where}: Undo, Redo or Save moved ${m.keysMoved}px on the first edit`);
   if (state.name === "builder" && m.fixtureError) bad.push(`${where}: the builder fixture did not load (error panel)`);
   // B2: a required primary must be drawn inside the window, not merely present in the DOM.
   if ((["fans", "effects", "builder"].includes(state.name) || state.state === "pending") && !m.primaryPresent) bad.push(`${where}: the primary action is not visible in the bar`);
@@ -709,6 +713,12 @@ const titleAt = (page) => page.evaluate(() => {
   const strip = document.querySelector(".strip")?.getBoundingClientRect();
   return title && strip ? { x: title.left - strip.left, y: title.top - strip.top } : null;
 });
+
+/** Where Undo, Redo and Save start, to see that the first edit leaves them there (#797). */
+const keysAt = (page) => page.evaluate(() =>
+  ["Undo", "Redo", "Save"].map((word) =>
+    [...document.querySelectorAll(".strip-inner .rd-actions button")]
+      .find((b) => b.offsetWidth > 0 && (b.getAttribute("aria-label") ?? "").startsWith(word))?.getBoundingClientRect().left ?? null));
 
 /** Back to the top: the bar is measured where it starts. */
 const scrollHome = (page) => page.evaluate(() => {
@@ -850,12 +860,18 @@ async function main() {
         // The scene rename is the one typed in the bar. The builder's is a dialog, opened after a
         // layer is added, and that adds keys to the bar.
         const inlineRename = state.name === "scenes" && state.state === "renaming";
+        const firstEdit = state.name === "builder" && state.state === "dirty";
         let before = null;
+        let keys = null;
         try {
           await page.waitForFunction(() => document.querySelector('[data-live="on"]') !== null, { timeout: 10000 });
           if (inlineRename) {
             await page.waitForTimeout(350);
             before = await titleAt(page);
+          }
+          if (firstEdit) {
+            await page.waitForTimeout(350);
+            keys = await keysAt(page);
           }
           await driveState(page, state);
         } catch (e) {
@@ -876,6 +892,11 @@ async function main() {
           const after = await titleAt(page);
           if (!before || !after) extra.push(`${state.name}/${state.state}: the title could not be measured`);
           else m.titleMoved = Math.round(Math.max(Math.abs(after.x - before.x), Math.abs(after.y - before.y)));
+        }
+        if (firstEdit) {
+          const after = await keysAt(page);
+          if (!keys || keys.includes(null) || after.includes(null)) extra.push(`${state.name}/${state.state}: Undo, Redo and Save could not be measured`);
+          else m.keysMoved = Math.round(Math.max(...after.map((x, i) => Math.abs(x - keys[i]))));
         }
         // (3) of the class check: at phone width the bar's primary key stays in the viewport
         // with the page at its bottom. Every view is walked; only pages that draw a primary
