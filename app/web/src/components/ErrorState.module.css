@@ -97,17 +97,6 @@
   line-height: inherit;
 }
 
-/* A note that carries its own key keeps the reserved row (nothing moves): the key stands a little
-   into the page's gaps, over whatever comes after. */
-.slot[data-direct] {
-  z-index: 5;
-}
-
-.slot[data-direct] :global(.error-line) button {
-  margin-left: var(--s2);
-  vertical-align: middle;
-}
-
 /* The full card a Details key opens lies over the page, so opening it moves nothing either. */
 .over {
   position: absolute;

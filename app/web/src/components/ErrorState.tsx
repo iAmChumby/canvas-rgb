@@ -163,7 +163,13 @@ export function ErrorState({
               {open ? "Hide details" : "Details"}
             </button>
           ) : null}
-          {onRetry && line !== null && (!details || lineRetry) ? (
+          {onRetry && line !== null && details && lineRetry ? (
+            // A link like Details: a full key is taller than the row a note has.
+            <button type="button" className={s.link} onClick={onRetry} disabled={busy}>
+              {retryLabel}
+            </button>
+          ) : null}
+          {onRetry && line !== null && !details ? (
             <Button size="sm" variant="ghost" icon={<ArrowClockwise size={15} />} onClick={onRetry} busy={busy}>
               {retryLabel}
             </Button>

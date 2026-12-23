@@ -28,7 +28,7 @@ export function StaleNotice({
   const away = useSnap((s) => s.statusError !== null);
   const beat = everyMs === 1000 ? "every second" : `every ${everyMs / 1000} s`;
   return (
-    <div className={s.slot} data-slot="stale-notice" data-direct={direct || undefined}>
+    <div className={s.slot} data-slot="stale-notice">
       {error !== null ? (
         <ErrorState
           compact
