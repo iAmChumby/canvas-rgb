@@ -128,7 +128,7 @@ describe("a stale preview does not play live (#741)", () => {
 
 describe("narrow device rows keep their alignment and words (#715 comment)", () => {
   it("left-aligns the name column", () => {
-    const who = /\.who \{[^}]*\}/.exec(list)?.[0] ?? "";
+    const who = /^\.who \{[^}]*\}/m.exec(list.replace(/\r/g, ""))?.[0] ?? "";
     expect(who).toContain("flex-direction: column;");
     expect(who).not.toContain("justify-content");
   });

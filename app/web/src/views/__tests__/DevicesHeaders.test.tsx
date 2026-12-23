@@ -1,5 +1,5 @@
-// One resizable header on the Devices page: what state it is in, the one key that starts or redoes
-// its setup, and every part's own controls once it is set up.
+// A resizable header and the devices on it, as rows of the Devices list: what state it is in, the
+// keys that start and redo its setup, and every device's own controls in its Details.
 //
 // The routes are the mocked lights and chain routes, so what is checked is the row against them:
 // what it says of a header in each state, that the flow opens for that header only, that a part's
@@ -20,6 +20,7 @@ const { api } = vi.hoisted(() => ({
       commit: vi.fn(),
     },
     lights: { list: vi.fn(), patch: vi.fn() },
+    identify: vi.fn(),
     getWhiteBalance: vi.fn(),
   },
 }));
@@ -49,7 +50,6 @@ import type { Scene } from "@/proto/Scene";
 import type { ZoneInfo } from "@/proto/ZoneInfo";
 import { SEEN_LIGHTS_KEY } from "@/views/scenes/newLights";
 import { ScenesView } from "@/views/scenes/ScenesView";
-import { ChainRow } from "@/views/chain/ChainRow";
 import { chainKey, offeredChains } from "@/views/chain/offered";
 import { DevicesView } from "@/views/DevicesView";
 import { useTakeover } from "@/views/editor/takeover";
@@ -162,6 +162,17 @@ function rowOf(zoneName: string): HTMLElement {
   return row;
 }
 
+/** Opens the Details of a header's or a device's row (#715). */
+const openDetails = (name: string) => fireEvent.click(screen.getByRole("button", { name: `Details for ${name}` }));
+
+/** A device on a header, with its Details open. */
+function openPart(name: string): HTMLElement {
+  openDetails(name);
+  const el = screen.getByRole("button", { name: `Details for ${name}` }).closest("li");
+  if (!el) throw new Error(`no device row for ${name}`);
+  return el;
+}
+
 /** Lets pending answers land and moves the clock by `ms`. */
 async function flush(ms = 0): Promise<void> {
   await act(async () => {
@@ -194,6 +205,8 @@ describe("a header's row on Devices", () => {
     for (const fn of Object.values(api.chains)) fn.mockReset();
     for (const fn of Object.values(api.lights)) fn.mockReset();
     api.getWhiteBalance.mockReset();
+    api.identify.mockReset();
+    api.identify.mockResolvedValue({ ok: true });
     api.chains.start.mockResolvedValue({ session: SESSION, restore_to: 120, raised_to: 300 });
     api.chains.light.mockResolvedValue({ ok: true });
     api.chains.cancel.mockResolvedValue({ ok: true });
@@ -240,6 +253,10 @@ describe("a header's row on Devices", () => {
     expect(within(jarTwo).getByText("Fan 2")).toBeTruthy();
     expect(within(jaf).getByRole("button", { name: /^Set up/ })).toBeTruthy();
     expect(within(jar).getByRole("button", { name: /^Set up/ })).toBeTruthy();
+    // A set-up header is blinked from its row, and set up again from its Details.
+    expect(within(jarTwo).getByRole("button", { name: "Blink JARGB 2" })).toBeTruthy();
+    expect(within(jarTwo).queryByRole("button", { name: /^Set up/ })).toBeNull();
+    openDetails("JARGB 2");
     expect(within(jarTwo).getByRole("button", { name: /^Set up again/ })).toBeTruthy();
   });
 
@@ -270,6 +287,7 @@ describe("a header's row on Devices", () => {
   it("Set up again starts the flow for that header", async () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
 
+    openDetails("JARGB 2");
     await act(async () => {
       fireEvent.click(within(rowOf("JARGB 2")).getByRole("button", { name: /^Set up again/ }));
       await vi.advanceTimersByTimeAsync(0);
@@ -374,11 +392,13 @@ describe("a header's row on Devices", () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [mirror], 8)]);
 
     const row = rowOf("JARGB 2");
-    expect(row.textContent).toContain("8 LEDs · shown 8 times");
-    expect(row.textContent).toContain("They all show the same. You cannot set one on its own.");
-    expect(row.textContent).toContain("ARGB header");
+    expect(row.textContent).toContain("ARGB header · 8 alike devices");
+    expect(row.textContent).toContain("Shown 8 times");
+    expect(row.textContent).toContain("8 LEDs");
     expect(within(row).getByRole("list", { name: "Devices on JARGB 2" })).toBeTruthy();
-    expect(row.textContent).not.toMatch(/parts?/i);
+    expect(row.textContent).not.toMatch(/\bparts?\b/i);
+    openPart(mirror.label);
+    expect(row.textContent).toContain("They all show the same. You cannot set one on its own.");
   });
 
   it("an empty header says Nothing plugged in, once, and counts no LEDs", async () => {
@@ -415,15 +435,16 @@ describe("a header's row on Devices", () => {
   it("a set up header lists every part with its own controls", async () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
 
-    const parts = within(rowOf("JARGB 2")).getAllByTestId("chain-part");
-    expect(parts).toHaveLength(2);
-    for (const [index, el] of parts.entries()) {
-      const at = within(el);
-      expect(at.getByRole("button", { name: `Rename ${index === 0 ? "Fan 1" : "Fan 2"}` })).toBeTruthy();
+    expect(within(rowOf("JARGB 2")).getAllByTestId("chain-part")).toHaveLength(2);
+    for (const name of ["Fan 1", "Fan 2"]) {
+      const at = within(openPart(name));
+      expect(at.getByRole("button", { name: `Blink ${name}` })).toBeTruthy();
+      expect(at.getByRole("textbox", { name: "Name" })).toBeTruthy();
       expect(at.getByRole("radio", { name: "Fan" })).toBeTruthy();
       expect(at.getByRole("radio", { name: "Strip" })).toBeTruthy();
       expect(at.getByRole("radio", { name: "Other" })).toBeTruthy();
-      expect(at.getByRole("switch", { name: /Runs the other way/ })).toBeTruthy();
+      expect(at.getByRole("switch", { name: `Runs the other way, ${name}` })).toBeTruthy();
+      expect(at.getByTestId("first-led-notch")).toBeTruthy();
       expect(at.queryByRole("radio", { name: "Ring" })).toBeNull();
     }
   });
@@ -431,11 +452,7 @@ describe("a header's row on Devices", () => {
   it("renaming a part calls the lights route without opening the flow", async () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
 
-    const first = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0] as HTMLElement;
-    await act(async () => {
-      fireEvent.click(within(first).getByRole("button", { name: "Rename Fan 1" }));
-    });
-    const field = within(first).getByRole("textbox", { name: "Name for Fan 1" }) as HTMLInputElement;
+    const field = within(openPart("Fan 1")).getByRole("textbox", { name: "Name" });
     await act(async () => {
       fireEvent.change(field, { target: { value: "Top intake" } });
       fireEvent.keyDown(field, { key: "Enter" });
@@ -450,11 +467,7 @@ describe("a header's row on Devices", () => {
   it("finishes a part's rename when the focus leaves the field", async () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
 
-    const first = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0] as HTMLElement;
-    await act(async () => {
-      fireEvent.click(within(first).getByRole("button", { name: "Rename Fan 1" }));
-    });
-    const field = within(first).getByRole("textbox", { name: "Name for Fan 1" }) as HTMLInputElement;
+    const field = within(openPart("Fan 1")).getByRole("textbox", { name: "Name" });
     await act(async () => {
       fireEvent.change(field, { target: { value: "Top intake" } });
       fireEvent.blur(field);
@@ -462,13 +475,12 @@ describe("a header's row on Devices", () => {
     });
 
     expect(api.lights.patch).toHaveBeenCalledWith(`${DEVICE}#z2p1`, { name: "Top intake" });
-    expect(within(first).queryByRole("textbox")).toBeNull();
   });
 
   it("a part with a kind shows Fan, Strip and Other and sends kind", async () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
 
-    const first = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0] as HTMLElement;
+    const first = openPart("Fan 1");
     await act(async () => {
       fireEvent.click(within(first).getByRole("radio", { name: "Strip" }));
       await vi.advanceTimersByTimeAsync(0);
@@ -476,6 +488,57 @@ describe("a header's row on Devices", () => {
 
     expect(api.lights.patch).toHaveBeenCalledWith(`${DEVICE}#z2p1`, { kind: "strip" });
     expect(api.chains.start).not.toHaveBeenCalled();
+  });
+
+  it("a part's direction writes to the part alone", async () => {
+    await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
+
+    const second = openPart("Fan 2");
+    await act(async () => {
+      fireEvent.click(within(second).getByRole("switch"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(api.lights.patch.mock.calls).toEqual([[`${DEVICE}#z2p2`, expect.objectContaining({ reversed: true })]]);
+  });
+
+  it("Blink lights only that part's LEDs, and a set-up header's Blink every LED on it", async () => {
+    await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Blink Fan 2" }));
+    });
+    expect(api.identify).toHaveBeenLastCalledWith(DEVICE, { zone: 2, led: 14, count: 82, stop: false });
+    expect(screen.getByText("Blinking")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Blink JARGB 2" }));
+    });
+    expect(api.identify).toHaveBeenLastCalledWith(DEVICE, { zone: 2, led: 0, count: 96, stop: false });
+    expect(rowOf("JARGB 2").querySelector(".rd-dev-row .state")?.textContent).toBe("Blinking");
+  });
+
+  it("closing the setup gives the focus back to the key that opened it, on the row or in Details", async () => {
+    await showDevices([chain(1, "JARGB 1", "not_set_up", [], 0), chain(2, "JARGB 2", "set_up", [FAN_ONE], 96)]);
+    openDetails("JARGB 2");
+
+    for (const name of ["Set up JARGB 1", "Set up again JARGB 2"]) {
+      const opener = screen.getByRole("button", { name });
+      opener.focus();
+      await act(async () => {
+        fireEvent.click(opener);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await flush();
+      await act(async () => {
+        fireEvent.keyDown(window, { key: "Escape" });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.queryByRole("dialog", SETUP)).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    }
+    // The setup's Escape was its own: the Details under it stayed open.
+    expect(screen.getByRole("region", { name: "Details for JARGB 2" })).toBeTruthy();
   });
 
   it("a setup opened from the row counts as that header's one offer", async () => {
@@ -533,7 +596,10 @@ describe("a part a re-setup adds", () => {
       chains: [chain(2, "JARGB 2", "set_up", after, 96)],
     });
 
-    const row = render(<ChainRow chain={chain(2, "JARGB 2", "set_up", [before], 96)} />);
+    api.chains.list.mockResolvedValueOnce({ chains: [chain(2, "JARGB 2", "set_up", [before], 96)] });
+    await showDevices([chain(2, "JARGB 2", "set_up", [before], 96)]);
+    api.chains.list.mockResolvedValue({ chains: [chain(2, "JARGB 2", "set_up", after, 96)] });
+    openDetails("JARGB 2");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /^Set up again/ }));
       await vi.advanceTimersByTimeAsync(0);
@@ -563,7 +629,7 @@ describe("a part a re-setup adds", () => {
     // The commit is followed by a read of the lights, so the new part is in the store at once.
     expect(api.lights.list).toHaveBeenCalled();
     expect(getSnap().lights?.map((l) => l.light.id)).toEqual(after.map((l) => l.light.id));
-    row.unmount();
+    cleanup();
 
     // Scenes holds the parts no group has, and its notice names the one it has not seen before.
     const group = {
@@ -624,7 +690,7 @@ describe("a header's rows, review round 1 (#715)", () => {
     vi.useFakeTimers();
     api.lights.patch.mockRejectedValue(new Error("refused"));
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
-    const part = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0]!;
+    const part = openPart("Fan 1");
     await act(async () => {
       fireEvent.click(within(part).getByRole("switch"));
     });

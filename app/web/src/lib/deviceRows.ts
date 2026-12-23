@@ -243,9 +243,12 @@ function zoneRow(device: DeviceInfo, zone: ZoneInfo, own: boolean, input: RowsIn
   }
 
   const leds = chain?.state === "empty" ? null : zone.led_count;
+  const key = own ? device.id : `${device.id}#${zone.index}`;
   const lightIds = setUp ? [] : lights.map((l) => l.light.id);
+  // A set-up header is blinked whole, under its row's own key.
+  if (setUp && input.blinking?.has(key)) lightIds.push(key);
   return {
-    key: own ? device.id : `${device.id}#${zone.index}`,
+    key,
     type: header ? "header" : "light",
     depth: own ? 0 : 1,
     deviceId: device.id,
