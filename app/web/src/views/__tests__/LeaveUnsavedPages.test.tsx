@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "@/lib/errors";
+import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { continueNavigation, requestNavigation } from "@/lib/navigationGuard";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
@@ -15,6 +16,7 @@ const world = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 const { api } = vi.hoisted(() => ({
   api: {
     putDisplay: vi.fn(),
+    deleteDisplay: vi.fn(),
     peripherals: vi.fn(),
     peripheral: vi.fn(),
     patchPeripheral: vi.fn(),
@@ -54,6 +56,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   cleanup();
+  act(() => dismissNotifications());
   // A guard entry taken back on the way out moves the history a tick later.
   await new Promise((r) => setTimeout(r, 20));
 });
@@ -147,6 +150,7 @@ const framed = (view: React.ReactNode) =>
       {view}
     </StripSlotsProvider>,
   );
+const STAYED = "Saved. You made more changes since, so this page is still open.";
 const prompt = () => screen.queryByRole("alertdialog", { name: "Unsaved changes" });
 const key = (name: string) => within(prompt()!).getByRole("button", { name: new RegExp(`^${name}`) });
 const warns = () => {
@@ -302,6 +306,22 @@ describe.each(pages)("$name: the Save of the leave prompt is slow", ({ view, sav
     expect(await checked(saved)).toBe("true");
   });
 
+  it("says why it stayed", async () => {
+    const answer = slow(write());
+    render(
+      <>
+        <NotifyHost />
+        {view}
+      </>,
+    );
+    await click(radio(edited));
+    ask();
+    await click(key("Save"));
+    await click(radio(saved));
+    await answer.land();
+    expect(await screen.findByText(STAYED)).toBeTruthy();
+  });
+
   it("asks once and follows the page change asked for last", async () => {
     const { answer, go } = await start();
     const later = ask();
@@ -408,6 +428,21 @@ describe("Peripherals: the refused device is not the one on screen", () => {
 });
 
 describe("Displays: a second edit while the card's Save is out", () => {
+  it("drops the note about nothing to forget once the card is saved", async () => {
+    world.state.displays = [{ ...row, shown: null }];
+    api.deleteDisplay.mockRejectedValue(new ApiFailure(404, "not_found", "nothing saved"));
+    api.putDisplay.mockResolvedValue({});
+    const page = render(<DisplaysView />);
+    await click(screen.findByRole("button", { name: "Stop driving" }));
+    await click(screen.findByRole("button", { name: /Stop and forget/ }));
+    expect(await screen.findByText(/nothing to forget/)).toBeTruthy();
+    await click(radio("°F"));
+    world.state.displays = [{ ...row, config: { ...row.config, unit: "fahrenheit" } }];
+    await click(screen.findByRole("button", { name: "Save" }));
+    page.rerender(<DisplaysView />);
+    expect(screen.queryByText(/nothing to forget/)).toBeNull();
+  });
+
   it("stays on screen, marked unsaved, when the saved config arrives", async () => {
     const answer = slow(api.putDisplay);
     const page = render(<DisplaysView />);

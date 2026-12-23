@@ -8,8 +8,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { LeavePrompt } from "@/components/LeavePrompt";
 import { useFocusTrap } from "@/components/useFocusTrap";
+import { notify } from "@/components/Notify";
 import { cancelNavigation, continueNavigation } from "@/lib/navigationGuard";
-import { useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
+import { STAYED_OPEN, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
+
+/** "edited": everything sent is saved, and more was changed while it was sent. */
+export type SaveResult = "saved" | "edited" | "failed";
 
 export function useUnsavedPage({
   dirty,
@@ -25,10 +29,10 @@ export function useUnsavedPage({
   /** What the work is, as the prompt's sentence names it. */
   subject: string;
   /**
-   * Saves every edit. True only when nothing is left unsaved: false keeps the person on the page,
-   * after a refused write (the page shows why) or an edit made while the write was out.
+   * Saves every edit. Only "saved" leaves: a refused write (the page shows why) and an edit made
+   * while the write was out keep the person on the page.
    */
-  save: () => Promise<boolean>;
+  save: () => Promise<SaveResult>;
   /** Puts every control back to what is saved. */
   discard: () => void;
 }): ReactNode {
@@ -83,10 +87,11 @@ export function useUnsavedPage({
   const saveAndLeave = async () => {
     const mine = ++attempt.current;
     setSaving(true);
-    const clean = await save();
+    const result = await save();
     if (mine !== attempt.current) return;
-    if (clean) leave();
+    if (result === "saved") leave();
     else cancelNavigation();
+    if (result === "edited") notify(STAYED_OPEN);
     setSaving(false);
     setLeaving(false);
   };

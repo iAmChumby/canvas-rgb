@@ -217,9 +217,38 @@ describe("painting while a new pattern's save is out", () => {
     await act(() => new Promise<void>((r) => setTimeout(r, 100)));
     expect(screen.getByLabelText(/, a pattern$/)).toBeTruthy();
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(await screen.findByText("Saved. You made more changes since, so this page is still open.")).toBeTruthy();
     fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
+    write.mockRestore();
+  });
+});
+
+describe("a new pattern renamed while its save is out", () => {
+  it("stays open with the name, says a second Save makes a copy, and then makes it", async () => {
+    const editor = await editorOn();
+    const real = api.putPattern;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const write = vi.spyOn(api, "putPattern").mockImplementationOnce(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    const first = nameField().value;
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    fireEvent.change(nameField(), { target: { value: "Renamed" } });
+    await act(async () => go());
+    await act(() => new Promise<void>((r) => setTimeout(r, 100)));
+    expect(nameField().value).toBe("Renamed");
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(screen.getByText(`${first} is saved. Saving as Renamed makes a second pattern.`)).toBeTruthy();
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
+    const ids = (await api.patterns()).patterns.map((pattern) => pattern.id);
+    expect(ids).toContain(`pattern:${first}`);
+    expect(ids).toContain("pattern:Renamed");
     write.mockRestore();
   });
 });

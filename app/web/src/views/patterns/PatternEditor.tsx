@@ -37,7 +37,8 @@ import { draftDocument, timingKey } from "@/lib/patternDraft";
 import { isStill, timelineOf } from "@/lib/patternPlay";
 import { spinOf } from "@/lib/spin";
 import { useSnap } from "@/lib/store";
-import { cameFromApp, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
+import { STAYED_OPEN, cameFromApp, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
+import { notify } from "@/components/Notify";
 import { DotCanvas } from "@/views/patterns/DotCanvas";
 import { FrameStrip } from "@/views/patterns/FrameStrip";
 import { GradientStops } from "@/views/patterns/GradientStops";
@@ -67,6 +68,7 @@ export function PatternEditor({
   pattern,
   note,
   onSave,
+  unsaved = false,
   onCancel,
   ownsEntry = false,
 }: {
@@ -77,9 +79,12 @@ export function PatternEditor({
   /** The document to save: the loaded pattern with this frame's colours replaced. */
   /**
    * Writes the document. It may answer with what follows a save that leaves nothing unsaved (the
-   * panel closing): not run when the person has edited since the document was sent.
+   * panel closing): not run when the person has edited since the document was sent. False from it
+   * says something outside the document is unsaved, so nothing closes.
    */
-  onSave?: (pattern: Pattern) => void | (() => void) | Promise<void | (() => void)>;
+  /** The owner holds work of its own that leaving would lose. */
+  unsaved?: boolean;
+  onSave?: (pattern: Pattern) => void | (() => boolean | void) | Promise<void | (() => boolean | void)>;
   onCancel?: () => void;
   /**
    * True when the editor is a page of its own, so its history entry is the editor and nothing
@@ -412,7 +417,7 @@ export function PatternEditor({
   const leds = editor.builtOn.led_count;
   const lit = editor.colours.filter((colour) => (parseHex(colour) ?? BLACK_HEX) !== BLACK_HEX).length;
   // An LED-order change is unsaved work too: the light changed, and a leave would put it back (#740).
-  const dirty = editor.dirty || order.dirty;
+  const dirty = editor.dirty || order.dirty || unsaved;
   // The LED-order keys are locked while a restore puts the light back or a save settles it: a
   // press then could land after the write that was meant to be the last.
   const orderLocked = saving || order.restoring;
@@ -451,11 +456,12 @@ export function PatternEditor({
       // properties it does not carry, so a record that changed them stays, and stays unsaved.
       await order.clear(sent.document.built_on.arrangement);
       // An edit made while the write was out stays here, unsaved, and nothing closes over it.
-      landed = !sent.changed();
-      if (landed) after?.();
-      else {
+      landed = !sent.changed() && after?.() !== false;
+      if (!landed) {
         pendingLeave.current = false;
         cancelNavigation();
+        // Said only where the save would have left or closed something.
+        if (after || then) notify(STAYED_OPEN);
       }
     } catch (error) {
       // The save failed, so the editor is not leaving after all.

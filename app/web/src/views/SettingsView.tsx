@@ -53,6 +53,8 @@ export function SettingsView() {
   const [versionErr, setVersionErr] = useState<Failure | null>(null);
   const [note, setNote] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [saved, setSaved] = useState(false);
+  /** Settings writes go one at a time, so each names the revision the one before returned (#473). */
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -99,9 +101,20 @@ export function SettingsView() {
     savedTimer.current = setTimeout(() => setSaved(false), 1200);
   };
 
-  const save = async (patch: Partial<Settings>, failError: Dispatch<SetStateAction<Failure | null>> = setErr) => {
+  const save = (patch: Partial<Settings>, failError: Dispatch<SetStateAction<Failure | null>> = setErr) => {
     failError(null);
     setNote(null);
+    // The control moves at once; the write waits for the ones before it, then puts this change on
+    // whatever they left.
+    const shown = getSnap().settings;
+    if (!shown) return Promise.resolve();
+    patchSnap({ settings: { ...shown, ...patch } });
+    const run = writes.current.then(() => write(patch, failError));
+    writes.current = run.catch(() => undefined);
+    return run;
+  };
+
+  const write = async (patch: Partial<Settings>, failError: Dispatch<SetStateAction<Failure | null>>) => {
     // The document as the store holds it, with its `rev` (#473): the save names the revision the
     // page is showing, so another window's save is refused instead of overwritten.
     const base = getSnap().settings;

@@ -166,6 +166,7 @@ describe("typing while the effect's save is out", () => {
     await act(() => new Promise<void>((r) => setTimeout(r, 1500)));
     expect(screen.queryByTestId("effect-editor")).toBeTruthy();
     expect(await source()).toContain("typed during the write");
+    expect(screen.getByText("Saved. You made more changes since, so this page is still open.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
     write.mockRestore();

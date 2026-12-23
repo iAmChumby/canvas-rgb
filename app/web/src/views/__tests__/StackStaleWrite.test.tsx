@@ -183,3 +183,78 @@ describe("editing the stack while its save is out", () => {
     expect(screen.getByText("Unsaved")).toBeTruthy();
   });
 });
+
+const STAYED = "Saved. You made more changes since, so this page is still open.";
+const hold = () => {
+  const real = api.putStack;
+  let go!: () => void;
+  const gate = new Promise<void>((resolve) => (go = resolve));
+  const write = vi.spyOn(api, "putStack").mockImplementationOnce(async (...args) => {
+    await gate;
+    return real(...args);
+  });
+  return { write, go: () => act(async () => go()) };
+};
+const duplicate = () => fireEvent.click(screen.getByRole("button", { name: /^Duplicate/ }));
+const pause = () => act(() => new Promise<void>((r) => setTimeout(r, 200)));
+const prompted = async (key: RegExp) => {
+  const dialog = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+  fireEvent.click(within(dialog).getByRole("button", { name: key }));
+};
+
+describe("a stack builder that stays open after Save and leave (#473)", () => {
+  it("says why", async () => {
+    await openBuilder();
+    const { write, go } = hold();
+    duplicate();
+    fireEvent.click(screen.getByRole("button", { name: "Back to the effects" }));
+    await prompted(/^Save/);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    duplicate();
+    await go();
+    expect(await screen.findByText(STAYED)).toBeTruthy();
+  });
+
+  it.each(["stayed", "failed"])("forgets the code editor it was asked for when it %s", async (how) => {
+    await openBuilder();
+    const { write, go } = hold();
+    if (how === "failed") {
+      write.mockReset().mockRejectedValueOnce(new ApiFailure(500, "internal", "the disk is full"));
+    }
+    duplicate();
+    fireEvent.click(screen.getByText("New HTML effect"));
+    await prompted(/^Save/);
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    if (how === "stayed") {
+      duplicate();
+      await go();
+    }
+    await pause();
+    fireEvent.click(screen.getByRole("button", { name: "Back to the effects" }));
+    await prompted(/^Discard/);
+    await pause();
+    expect(screen.queryByTestId("new-effect")).toBeNull();
+  });
+
+  it("reads saved after Undo to what was sent, whatever order the answer names its fields in", async () => {
+    await openBuilder();
+    const { write, go } = hold();
+    const flip = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map(flip)
+        : value !== null && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).reverse().map(([k, v]) => [k, flip(v)]))
+          : value;
+    const real = write.getMockImplementation()!;
+    write.mockReset().mockImplementationOnce(async (...args) => flip(await real(...args)) as Stack);
+    duplicate();
+    fireEvent.click(saveKey());
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    duplicate();
+    await go();
+    await pause();
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+    await pause();
+    expect(screen.queryByText("Unsaved")).toBeNull();
+  });
+});

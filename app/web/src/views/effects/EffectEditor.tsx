@@ -32,6 +32,8 @@ import { fileNameForName, fileStem, slugOf, titleOf, withTitle } from "@/views/e
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, inContext, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, setNavigationGuard } from "@/lib/navigationGuard";
+import { STAYED_OPEN } from "@/lib/useLeaveGuard";
+import { notify } from "@/components/Notify";
 import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
@@ -864,6 +866,7 @@ export function EffectEditor({
       setLeaving(false);
       backAsked.current = false;
       cancelNavigation();
+      notify(STAYED_OPEN);
       return;
     }
     goAfterLeave();

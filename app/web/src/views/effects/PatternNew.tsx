@@ -15,7 +15,7 @@
 // the browser's Back and a closed window all ask before the strokes are dropped. The draft the
 // editor opened ends when it goes.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NameField } from "@/components/NameField";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
@@ -83,15 +83,21 @@ export function PatternNew({
    * stays open with the work in it.
    */
   /** The name this editor has saved under: a second Save of it is not a taken name. */
-  const mine = useRef<string | null>(null);
+  const [mine, setMine] = useState<string | null>(null);
+  // Saved, and the panel is still open under another name: typed while the write was out, or since.
+  const renamed = mine !== null && mine !== trimmed;
+  /** The name on screen now, for the code that runs after the write. */
+  const latestName = useRef(trimmed);
+  useEffect(() => {
+    latestName.current = trimmed;
+  }, [trimmed]);
   const save = async (document: Pattern) => {
-    if (fresh && trimmed !== mine.current && takenNames.has(trimmed.toLowerCase())) {
+    if (fresh && trimmed !== mine && takenNames.has(trimmed.toLowerCase())) {
       throw new Error(`${trimmed} is already another pattern's name, ignoring case`);
     }
     let saved: Pattern;
     try {
       // A new name is a new pattern, which names no revision.
-      const renamed = mine.current !== null && mine.current !== trimmed;
       saved = await api.putPattern(id, { ...document, id }, renamed ? undefined : rev.current);
     } catch (e) {
       const stale = staleWriteOf<Pattern>(e);
@@ -107,10 +113,14 @@ export function PatternNew({
       throw new ApiFailure(409, "stale", message);
     }
     rev.current = saved.rev;
-    mine.current = trimmed;
+    setMine(trimmed);
     // The library's own list gains the pattern, and the inspector shows the saved document.
     await refreshAll();
-    return () => onSaved(saved);
+    return () => {
+      if (latestName.current !== trimmed) return false;
+      onSaved(saved);
+      return true;
+    };
   };
 
   /** Enter finishes the name; Save, the editor's own key under the head, keeps the work. */
@@ -145,7 +155,14 @@ export function PatternNew({
         key={patternName(pattern.id)}
         pattern={{ ...pattern, id }}
         // A saved pattern says, in the row under its name, that a change here reaches its groups.
-        note={fresh ? null : "Changes here reach every group that plays it"}
+        note={
+          renamed
+            ? `${mine} is saved. Saving as ${trimmed} makes a second pattern.`
+            : fresh
+              ? null
+              : "Changes here reach every group that plays it"
+        }
+        unsaved={renamed}
         onSave={save}
         onCancel={onClose}
       />

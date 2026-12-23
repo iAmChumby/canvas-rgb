@@ -14,7 +14,7 @@ import {
   continueNavigation,
   hasPendingNavigation,
 } from "@/lib/navigationGuard";
-import { useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
+import { STAYED_OPEN, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { STACK_ENTRY_SPENT, STACK_GUARD } from "@/lib/stackRoute";
 import { refreshAll } from "@/lib/store";
 import { layersForServer, stackNameProblem } from "@/views/effects/stackDraft";
@@ -325,6 +325,7 @@ export function useSaveAndLeave({
       setSaveState("idle");
       // The save failed, so the builder is not leaving after all.
       pendingLeave.current = false;
+      pendingCode.current = false;
       const stale = staleWriteOf<Stack>(e);
       if (stale) {
         // Another window saved this stack first. The draft is the person's work and stays on
@@ -390,8 +391,10 @@ export function useSaveAndLeave({
     if (!then) return;
     if (edited()) {
       pendingLeave.current = false;
+      pendingCode.current = false;
       if (isNew) pendingName.current = savedName;
       cancelNavigation();
+      notify(STAYED_OPEN);
       return;
     }
     // Leaving now: the URL is rewritten here, because no guard pop will follow.

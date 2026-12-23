@@ -19,7 +19,7 @@ import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, detailsOf, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
 import { useAnyTyped } from "@/lib/typedPending";
-import { useUnsavedPage } from "@/lib/useUnsavedPage";
+import { useUnsavedPage, type SaveResult } from "@/lib/useUnsavedPage";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
@@ -212,7 +212,7 @@ function previewValue(
 
 /** What leaving the page asks of a card with an edit that is not saved. */
 interface CardEdit {
-  save: () => Promise<boolean>;
+  save: () => Promise<SaveResult>;
   discard: () => void;
 }
 
@@ -240,6 +240,20 @@ function DisplayCard({
   const [confirmingStop, setConfirmingStop] = useState(false);
   /** Stop found nothing saved: said as a plain fact, not as a failure. */
   const [nothingSaved, setNothingSaved] = useState(false);
+  const savedKey = JSON.stringify(row.config);
+  // The draft follows the daemon's config, from here or from the CLI, only while nothing was
+  // edited since the config it started from, or since it was sent: a later edit stays (#473).
+  const [seen, setSeen] = useState(savedKey);
+  const [sent, setSent] = useState<string | null>(null);
+  if (savedKey !== seen) {
+    setSeen(savedKey);
+    setSent(null);
+    // What was said about the config before this one goes with it.
+    setError(null);
+    setNothingSaved(false);
+    setConfirmingStop(false);
+    if (JSON.stringify(draft) === (sent ?? seen)) setDraft(row.config);
+  }
 
   const boardSensors = (fans?.temps ?? []).filter((t) => t.source.type === "board");
 
@@ -258,16 +272,6 @@ function DisplayCard({
     [boardSensors, fans],
   );
 
-  const savedKey = JSON.stringify(row.config);
-  // The draft follows the daemon's config, from here or from the CLI, only while nothing was
-  // edited since the config it started from, or since it was sent: a later edit stays (#473).
-  const [seen, setSeen] = useState(savedKey);
-  const [sent, setSent] = useState<string | null>(null);
-  if (savedKey !== seen) {
-    setSeen(savedKey);
-    setSent(null);
-    if (JSON.stringify(draft) === (sent ?? seen)) setDraft(row.config);
-  }
   // A display that has never been written to is not driven yet, so its source is not saved either.
   const driven = row.shown !== null;
   // An edit is what leaving would lose; a display that was never driven is "Unsaved" without one.
@@ -293,7 +297,7 @@ function DisplayCard({
   useEffect(() => {
     latest.current = draft;
   });
-  const writing = useRef<Promise<boolean> | null>(null);
+  const writing = useRef<Promise<SaveResult> | null>(null);
   // True when what is on screen is saved. A write already out is waited for, not sent again.
   const save = () => {
     if (writing.current) return writing.current;
@@ -308,17 +312,18 @@ function DisplayCard({
     setDoing("save");
     setFailed("save");
     setError(null);
+    setNothingSaved(false);
     setSent(JSON.stringify(draft));
     try {
       await api.putDisplay(row.info.id, draft);
       await refreshDisplays();
       // An edit made while the write was out is not saved.
-      return latest.current === draft;
+      return latest.current === draft ? "saved" : "edited";
     } catch (e) {
       // Nothing was saved, so nothing counts as sent.
       setSent(null);
       setError(caught(e));
-      return false;
+      return "failed";
     } finally {
       setDoing(null);
     }
@@ -604,9 +609,10 @@ export function DisplaysView() {
     sentinel: "canvasRgbDisplaysGuard",
     subject: "display",
     save: async () => {
-      let landed = true;
-      for (const edit of [...edits.current.values()]) landed = (await edit.save()) && landed;
-      return landed;
+      const results: SaveResult[] = [];
+      for (const edit of [...edits.current.values()]) results.push(await edit.save());
+      if (results.includes("failed")) return "failed";
+      return results.includes("edited") ? "edited" : "saved";
     },
     discard: () => edits.current.forEach((edit) => edit.discard()),
   });

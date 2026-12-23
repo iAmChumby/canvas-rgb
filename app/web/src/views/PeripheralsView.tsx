@@ -690,11 +690,11 @@ export function PeripheralsView() {
           setDetailError(null);
           setSelectedId(id);
           setSaving(false);
-          return false;
+          return "failed";
         }
       }
       setSaving(false);
-      return edits() === before;
+      return edits() === before ? "saved" : "edited";
     },
     discard: () => setStagedBy({}),
   });
