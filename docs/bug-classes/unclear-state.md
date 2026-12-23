@@ -21,3 +21,15 @@ operating-system sentence or an error code.
 - [#794](https://github.com/iAmChumby/canvas-rgb/issues/794): the raw error still reaches a problem report.
   `ApiFailure::logged` also puts it in the answer's `details`, which the edge layer scrubs; the editor shows it
   only behind Details and Copy error (`detailsOf` in `app/web/src/lib/errors.ts`), never in the message.
+
+## A failure said in the corner
+
+The control that failed is on screen and the person is looking at it, and the error arrives as a
+toast at the bottom right.
+
+- [#798](https://github.com/iAmChumby/canvas-rgb/issues/798): every error toast was settled, one by
+  one: beside its control with `<ErrorState compact>` (what failed, the next step, cleared on the
+  next try), or a toast because the control is gone. The class fix is
+  `app/web/src/test/errorToastGuard.test.ts`: a `notify()` that carries an error fails unless it is
+  on that file's list with its reason. Its limit: a plain sentence whose tone is held in a variable
+  is not seen.

@@ -1,5 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { NotifyHost } from "@/components/Notify";
+import { api } from "@/lib/endpoints";
 import { patchSnap } from "@/lib/store";
 import { StatusStrip } from "@/shell/StatusStrip";
 import { StripSlotsProvider } from "@/shell/PageHeader";
@@ -167,5 +169,32 @@ describe("a dismissed fault says so and can be shown again (C2)", () => {
     expect(m.getAttribute("aria-label")).toBe("1 warning, dismissed");
     expect(m.getAttribute("title")).toBe("1 warning, dismissed");
     expect(m.getAttribute("data-dismissed")).toBe("true");
+  });
+});
+
+describe("a refused key in the strip (#798)", () => {
+  it("says a refused pause under the key, with no toast, and a change of power clears it", async () => {
+    vi.mocked(api.patchOutput).mockRejectedValueOnce(new Error("the daemon is busy"));
+    patchSnap({ status: status() });
+    render(<NotifyHost />);
+    openStrip();
+    fireEvent.click(screen.getByRole("button", { name: "Pause lights" }));
+    const line = await screen.findByText("The lights were not paused: the daemon is busy");
+    expect(line.closest(".strip-controls")).toBeTruthy();
+    expect(line.closest("[role='alert']")?.textContent).toContain("Press the key again.");
+    expect(document.querySelector(".notify-body")).toBeNull();
+    act(() => patchSnap({ status: status({ power: "paused" }) }));
+    expect(screen.queryByText(/The lights were not paused/)).toBeNull();
+  });
+
+  it("says a refused Show again inside the popover, with no toast", async () => {
+    showAgain.mockRejectedValueOnce(new Error("the daemon is busy"));
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true)] }) });
+    render(<NotifyHost />);
+    openStrip();
+    fireEvent.click(screen.getByRole("button", { name: "Show again" }));
+    const line = await screen.findByText("The note was not shown again: the daemon is busy");
+    expect(line.closest(".strip-details")).toBeTruthy();
+    expect(document.querySelector(".notify-body")).toBeNull();
   });
 });

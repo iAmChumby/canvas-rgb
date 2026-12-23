@@ -126,7 +126,8 @@ describe("the stack builder and a document another window saved (#473)", () => {
 
     fireEvent.click(saveKey());
     // The page says what happened, in the toast the scenes and presets use.
-    expect(await screen.findByText(CONFLICT_MESSAGE)).toBeTruthy();
+    expect(await screen.findByText(`${CONFLICT_MESSAGE}. Press Try again to save yours over it.`)).toBeTruthy();
+    expect([...document.querySelectorAll(".notify-body")].filter((n) => n.textContent?.includes(CONFLICT_MESSAGE))).toEqual([]);
     // Nothing painted is lost: the draft still holds its layers, and it is still marked unsaved.
     expect(layerNames()).toEqual(before);
     expect(screen.getByText("Unsaved")).toBeTruthy();
@@ -184,7 +185,7 @@ describe("editing the stack while its save is out", () => {
   });
 });
 
-const STAYED = "Saved. You made more changes since, so this page is still open.";
+const STAYED = "You made more changes since, so this page is still open.";
 const hold = () => {
   const real = api.putStack;
   let go!: () => void;
@@ -212,7 +213,11 @@ describe("a stack builder that stays open after Save and leave (#473)", () => {
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     duplicate();
     await go();
-    expect(await screen.findByText(STAYED)).toBeTruthy();
+    // #798: one message says both, the save and why the page is still open.
+    const why = await screen.findByText(STAYED);
+    const note = why.closest(".notify-body")!;
+    expect(note.textContent).toContain("is saved and running on your lights");
+    expect(document.querySelectorAll(".notify-body")).toHaveLength(1);
   });
 
   it.each(["stayed", "failed"])("forgets the code editor it was asked for when it %s", async (how) => {

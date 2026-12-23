@@ -8,9 +8,9 @@ import { IconSwap } from "@/components/IconSwap";
 import { Crossfade } from "@/components/Crossfade";
 import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { Popover } from "@/components/Popover";
-import { notify } from "@/components/Notify";
+import { ErrorState } from "@/components/ErrorState";
 import { api } from "@/lib/endpoints";
-import { messageOf } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
 import { links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
 import { patchSnap, refreshAfterOutput, refreshStatus, useSnap } from "@/lib/store";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
@@ -197,25 +197,30 @@ export function StatusStrip({
     (p, i, all) => all.indexOf(p) === i,
   );
 
+  const [againError, setAgainError] = useState<Failure | null>(null);
+  // The failed press, with the power it saw: a change from anywhere else clears the line.
+  const [powerError, setPowerError] = useState<{ error: Failure; paused: boolean; at: string } | null>(null);
   const showAgain = async (key: string) => {
+    setAgainError(null);
     try {
       await api.showFaultAgain(key);
       await refreshStatus();
     } catch (e) {
-      notify(messageOf(e), "warn");
+      setAgainError(caught(e));
     }
   };
 
   const togglePower = async () => {
     if (!status) return;
     setBusy(true);
+    setPowerError(null);
     try {
       await api.patchOutput({ power: paused ? "running" : "paused", brightness: null, warmth: null });
       patchSnap({ status: { ...status, power: paused ? "running" : "paused" } });
       // The pause is saved in the settings too: this window must hold their new `rev` (#473).
       await refreshAfterOutput();
     } catch (e) {
-      notify(messageOf(e), "down");
+      setPowerError({ error: caught(e), paused, at: pathname });
     } finally {
       setBusy(false);
     }
@@ -319,6 +324,15 @@ export function StatusStrip({
               onClick={onOpenPalette}
             />
           )}
+          {powerError && powerError.paused === paused && powerError.at === pathname && (
+            <ErrorState
+              compact
+              className={styles.failed}
+              error={powerError.error}
+              context={paused ? "The lights were not resumed:" : "The lights were not paused:"}
+              next="Press the key again."
+            />
+          )}
         </span>
         </div>
       </div>
@@ -363,6 +377,9 @@ export function StatusStrip({
               </li>
             ))}
           </ul>
+        )}
+        {againError && (
+          <ErrorState compact error={againError} context="The note was not shown again:" next="Press Show again to retry." />
         )}
       </Popover>
     </div>

@@ -132,13 +132,16 @@ export function SettingsView() {
         // Another window saved the settings first. The daemon's document is taken as they are
         // now, and the change just made is put on top of it once, the way the scenes page puts
         // its unsent changes on the scene that won: both windows' changes survive.
-        notify(stale.current ? CONFLICT_MESSAGE : removedMessage("settings document"), "down");
+        // The note about the other window is said only when the change lands on top of theirs; a
+        // change that is not saved stands beside its controls, and is not said twice.
+        if (!stale.current) failError(`${removedMessage("settings document")}. Your change was not saved.`);
         if (stale.current) {
           patchSnap({ settings: stale.current });
           try {
             const retried = await api.putSettings({ ...stale.current, ...patch }, stale.current.rev);
             patchSnap({ settings: retried });
             flashSaved();
+            notify(CONFLICT_MESSAGE, "down");
           } catch (again) {
             // The second save failed too: the change is not saved, and the page says so beside
             // the controls, which sit on the value that is stored.

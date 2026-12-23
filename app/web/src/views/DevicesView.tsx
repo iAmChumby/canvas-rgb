@@ -586,14 +586,16 @@ export function DevicesView() {
   // line stays as a fallback; a dismissed note is hidden here but still counts in the strip.
   const openrgbFault = useSnap((s) => s.status?.faults?.find((f) => f.kind === "open_rgb_down") ?? null);
   const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState<Failure | null>(null);
   const dismiss = async () => {
     if (!openrgbFault) return;
     setDismissing(true);
+    setDismissError(null);
     try {
       await api.dismissFault(openrgbFault.key);
       await refreshStatus();
     } catch (e) {
-      notify(toastText(e), "warn");
+      setDismissError(caught(e));
     } finally {
       setDismissing(false);
     }
@@ -876,6 +878,9 @@ export function DevicesView() {
             Why isn&apos;t my device here?
           </ButtonLink>
         </FaultNote>
+      )}
+      {dismissError && openrgbFault && !openrgbFault.dismissed && (
+        <ErrorState compact error={dismissError} context="The note was not dismissed:" next="Press Dismiss again." />
       )}
       {openrgb === "down" && !openrgbFault && (
         <p className="rule rule-warn">OpenRGB is not connected.</p>

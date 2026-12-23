@@ -582,6 +582,7 @@ select,
 }
 
 .strip-controls {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--s2);

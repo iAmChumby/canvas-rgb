@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useMemo, type CSSProperties, type MouseEvent } from "react";
-import { notify } from "@/components/Notify";
+import { useId, useMemo, useState, type CSSProperties, type MouseEvent } from "react";
+import { ErrorState } from "@/components/ErrorState";
 import { Panel } from "@/components/Panel";
 import { openExternal } from "@/lib/host";
 import {
@@ -26,14 +26,12 @@ function sectionTone(title: string): string {
 /**
  * Opens an address outside the app. The opener can refuse — the tray's plugin may be missing, or
  * the address may be one it will not take — and that must not leave a rejected promise behind.
- * The person pressed a link and nothing opened, so the page says so.
+ * The person pressed a link and nothing opened, so the item says so under itself.
  */
-function openAway(url: string): void {
-  void openExternal(url).catch(() => notify("The link could not be opened in your browser.", "warn"));
-}
+type Open = (url: string) => void;
 
 /** An issue reference: the address is real, and a press opens it in the person's browser. */
-function issueLink(number: number, className: string, text: string, key: string | number) {
+function issueLink(open: Open, number: number, className: string, text: string, key: string | number) {
   return (
     <a
       key={key}
@@ -42,7 +40,7 @@ function issueLink(number: number, className: string, text: string, key: string 
       aria-label={`Issue #${number} on GitHub`}
       onClick={(e: MouseEvent<HTMLAnchorElement>) => {
         e.preventDefault();
-        openAway(issueUrl(number));
+        open(issueUrl(number));
       }}
     >
       {text}
@@ -51,7 +49,7 @@ function issueLink(number: number, className: string, text: string, key: string 
 }
 
 /** One item's words: text, `code`, **bold**, a link, or an issue reference. Never markup. */
-function Runs({ parts }: { parts: Inline[] }) {
+function Runs({ parts, open }: { parts: Inline[]; open: Open }) {
   return (
     <>
       {parts.map((p, i) => {
@@ -68,7 +66,7 @@ function Runs({ parts }: { parts: Inline[] }) {
                 href={p.href}
                 onClick={(e: MouseEvent<HTMLAnchorElement>) => {
                   e.preventDefault();
-                  openAway(p.href);
+                  open(p.href);
                 }}
               >
                 {p.text}
@@ -77,7 +75,7 @@ function Runs({ parts }: { parts: Inline[] }) {
           case "issue":
             // The key is the run's place in the sentence, not the issue number: two runs of the
             // same issue in one sentence would otherwise share a key.
-            return issueLink(p.number, "notes-issue fig", p.text, i);
+            return issueLink(open, p.number, "notes-issue fig", p.text, i);
           default:
             return <span key={i}>{p.text}</span>;
         }
@@ -91,15 +89,26 @@ function Runs({ parts }: { parts: Inline[] }) {
  * scanned down its right edge instead of read through.
  */
 function NoteRow({ item }: { item: NoteItem }) {
+  const [failed, setFailed] = useState(false);
+  const open: Open = (url) => {
+    setFailed(false);
+    void openExternal(url).catch(() => setFailed(true));
+  };
   return (
     <li className="notes-item">
       <span className="notes-text">
-        <Runs parts={item.parts} />
+        <Runs parts={item.parts} open={open} />
       </span>
       {item.refs.length > 0 && (
         <span className="notes-refs">
-          {item.refs.map((n, i) => issueLink(n, "notes-ref fig", `#${n}`, i))}
+          {item.refs.map((n, i) => issueLink(open, n, "notes-ref fig", `#${n}`, i))}
         </span>
+      )}
+      {failed && (
+        <ErrorState
+          compact
+          message="The link could not be opened in your browser. Press it again."
+        />
       )}
     </li>
   );

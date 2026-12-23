@@ -20,7 +20,8 @@ import { api } from "@/lib/endpoints";
 import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button, IconButton } from "@/components/Button";
 import { notify } from "@/components/Notify";
-import { toastText } from "@/lib/errors";
+import { ErrorState } from "@/components/ErrorState";
+import { caught, type Failure } from "@/lib/errors";
 import { driven } from "@/lib/drive";
 import { refreshLights, refreshScenes } from "@/lib/store";
 import { shownWords } from "@/views/chain/limits";
@@ -96,6 +97,7 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
   const [confirming, setConfirming] = useState<string | null>(null);
   /** The light whose delete request is in flight. */
   const [removing, setRemoving] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<{ id: string; error: Failure } | null>(null);
 
   /**
    * Removes a light the daemon never drives (#414). The daemon takes a snapshot before it writes,
@@ -103,6 +105,7 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
    */
   const removeLight = useCallback(async (light: LightView) => {
     setRemoving(light.light.id);
+    setRemoveError(null);
     try {
       const answer = await api.lights.remove(light.light.id);
       await Promise.all([refreshLights(), refreshScenes()]);
@@ -117,7 +120,7 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
       notify(text);
       setConfirming(null);
     } catch (e) {
-      notify(toastText(e, "The light could not be removed:"), "down");
+      setRemoveError({ id: light.light.id, error: caught(e) });
     } finally {
       setRemoving(null);
     }
@@ -232,7 +235,10 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
             size="sm"
             className={s.addRemove}
             busy={removing === light.light.id}
-            onClick={() => setConfirming(light.light.id)}
+            onClick={() => {
+              setRemoveError(null);
+              setConfirming(light.light.id);
+            }}
           />
         )}
       </div>
@@ -258,6 +264,14 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
             </Button>
           </AccessKeyRow>
         </div>
+      )}
+      {confirming === light.light.id && removeError?.id === light.light.id && (
+        <ErrorState
+          compact
+          error={removeError.error}
+          context="The light was not removed:"
+          next="Press Remove again."
+        />
       )}
     </li>
     );

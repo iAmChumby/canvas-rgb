@@ -158,14 +158,16 @@ export function FansView() {
   // sends no fault, so the page says nothing about a chip it never checked.
   const chipFault = useSnap((s) => s.status?.faults?.find((f) => f.kind === "fan_chip") ?? null);
   const [dismissingFault, setDismissingFault] = useState(false);
+  const [dismissError, setDismissError] = useState<Failure | null>(null);
   const dismissFault = async () => {
     if (!chipFault) return;
     setDismissingFault(true);
+    setDismissError(null);
     try {
       await api.dismissFault(chipFault.key);
       await refreshStatus();
     } catch (e) {
-      notify(toastText(e), "warn");
+      setDismissError(caught(e));
     } finally {
       setDismissingFault(false);
     }
@@ -332,6 +334,9 @@ export function FansView() {
             Why isn&apos;t my device here?
           </ButtonLink>
         </FaultNote>
+      )}
+      {dismissError && chipFault && !chipFault.dismissed && (
+        <ErrorState compact error={dismissError} context="The note was not dismissed:" next="Press Dismiss again." />
       )}
       {fans && <FanProfileActions fans={fans} />}
 
@@ -782,12 +787,16 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
       const stale = staleWriteOf<FanProfile>(e);
       if (!stale) {
         setErr(caught(e));
-        setSaveErr(name);
+        setSaveErr(`${name} was not saved. Nothing on this page changed.`);
         return;
       }
       if (stale.current?.rev !== undefined) revs.current.set(name, stale.current.rev);
       else revs.current.delete(name);
-      notify(stale.current ? CONFLICT_MESSAGE : removedMessage("fan profile"), "down");
+      setSaveErr(
+        stale.current
+          ? `${name} was not saved: ${CONFLICT_MESSAGE.toLowerCase()}. Press Save to save yours over it.`
+          : `${name} was not saved: ${removedMessage("fan profile").toLowerCase()}. Press Save to make it again.`,
+      );
       await refreshFans();
     }
   };
@@ -958,10 +967,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
     {/* The Save key's refusal stands where the key is, under the strip, and stays until the next
         save clears it; the popover's copy keeps the refusal's own words. */}
     {saveErr && (
-      <ErrorState
-        compact
-        message={`${saveErr} was not saved. Nothing on this page changed.`}
-      />
+      <ErrorState compact message={saveErr} />
     )}
     </>
   );

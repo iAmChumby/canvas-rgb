@@ -7,10 +7,10 @@ import { Button } from "@/components/Button";
 import { Mnemonic } from "@/components/Mnemonic";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
-import { notify } from "@/components/Notify";
+import { ErrorState } from "@/components/ErrorState";
 import { Figure } from "@/components/Readout";
 import { api } from "@/lib/endpoints";
-import { toastText } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
 import { doneCount, setupFinished, setupRows, type SetupRow } from "@/lib/setup";
 import { getSnap, refreshStatus, useSnap } from "@/lib/store";
 import { closeSetup, putOffAllSetup, welcomeBack } from "@/views/editor/flow";
@@ -125,6 +125,7 @@ export function SetupChecklist({
   const rows = useSetupRows();
   const signalConflict = (status?.conflicts?.length ?? 0) > 0;
   const [busy, setBusy] = useState(false);
+  const [finishError, setFinishError] = useState<Failure | null>(null);
   // The checklist's two ways out under Alt (#796, AK-25): N is Not now, F is Finish setup,
   // underlined only while Alt is held. The checklist is the surface SetupLayout shows, beside
   // the page or in its phone sheet, so its keys answer in either place.
@@ -136,13 +137,14 @@ export function SetupChecklist({
 
   const complete = async () => {
     setBusy(true);
+    setFinishError(null);
     try {
       await api.completeOnboarding();
       await refreshStatus();
       closeSetup();
       onLeave?.();
     } catch (e) {
-      notify(toastText(e), "warn");
+      setFinishError(caught(e));
     } finally {
       setBusy(false);
     }
@@ -188,6 +190,9 @@ export function SetupChecklist({
           {alt ? <Mnemonic text="Finish setup" letter="f" /> : "Finish setup"}
         </Button>
       </div>
+      {finishError && (
+        <ErrorState compact error={finishError} context="Setup was not finished:" next="Press Finish setup again." />
+      )}
       <p className={s.keysNote}>Finish setup ends the checklist; Help and About opens it again.</p>
     </div>
   );

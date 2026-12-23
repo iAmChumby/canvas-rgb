@@ -23,6 +23,7 @@ vi.mock("next/link", () => ({
 const { api } = vi.hoisted(() => ({ api: { completeOnboarding: vi.fn(), status: vi.fn() } }));
 vi.mock("@/lib/endpoints", () => ({ api }));
 
+import { NotifyHost } from "@/components/Notify";
 import { patchSnap } from "@/lib/store";
 import { chainLaterThisLaunch, markHelloSeen, offerSetupAgain, shouldOpen } from "@/views/editor/flow";
 import { setHeaderTakeover } from "@/views/editor/takeover";
@@ -330,5 +331,27 @@ describe("the setup checklist", () => {
     await act(async () => {});
     expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
     expect(panel()).toBeNull();
+  });
+});
+
+describe("Finish setup that fails (#798)", () => {
+  it("says so under the keys, with no toast, and the retry clears it", async () => {
+    patchSnap({ status: status() });
+    api.status.mockResolvedValue(status({ onboarding_complete: true }));
+    api.completeOnboarding.mockRejectedValueOnce(new Error("the settings file is locked"));
+    render(<NotifyHost />);
+    mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    });
+    const aside = panel()!;
+    expect(within(aside).getByRole("alert").textContent).toBe(
+      "Setup was not finished: the settings file is locked. Press Finish setup again.",
+    );
+    expect(document.querySelector(".notify-body")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    });
+    expect(screen.queryByText(/Setup was not finished/)).toBeNull();
   });
 });

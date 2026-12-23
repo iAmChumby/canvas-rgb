@@ -690,6 +690,7 @@ export function EffectsView() {
 
   /** The failed file whose delete is being asked about. */
   const [confirmFailed, setConfirmFailed] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<{ file: string; error: Failure } | null>(null);
   /** Focus moves to the safe answer when the question opens, and back to Delete file when it is kept. */
   const keepFailedRef = useRef<HTMLButtonElement>(null);
   const keptFailed = useRef<string | null>(null);
@@ -705,12 +706,13 @@ export function EffectsView() {
   /** Removes a file that did not load, by the id its file name makes (#735). */
   const deleteFailedFile = async (file: string) => {
     const id = `html:${file.replace(/\.html$/i, "")}`;
+    setFileError(null);
     try {
       await api.deleteEffect(id);
       await refreshAll();
       notify(`Deleted ${file}`);
     } catch (e) {
-      notify(toastText(e), "down");
+      setFileError({ file, error: caught(e) });
     }
   };
 
@@ -1889,6 +1891,14 @@ export function EffectsView() {
                   <span className="fig">{f.file}</span> did not load.
                   <ErrorState compact error={f.error} className="failed-error" />
                 </p>
+                {fileError?.file === f.file && (
+                  <ErrorState
+                    compact
+                    error={fileError.error}
+                    context={`${f.file} was not deleted:`}
+                    next="Press Delete file again."
+                  />
+                )}
                 {/* The row offers what can be done about the file, not only why it failed (#735). */}
                 <div className="row-wrap">
                   <FileButton

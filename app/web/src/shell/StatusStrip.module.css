@@ -14,3 +14,19 @@
 .panel :global(.strip-details-list) dd {
   white-space: normal;
 }
+
+/* A refused Pause or Resume (#798): under its key, over the page, so nothing in the strip moves. */
+.failed {
+  position: absolute;
+  top: calc(100% + var(--s2));
+  right: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: min(320px, 92vw);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--down);
+  border-radius: 8px;
+  background: var(--panel);
+  white-space: normal;
+}

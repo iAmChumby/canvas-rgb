@@ -17,7 +17,6 @@ import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { ErrorState } from "@/components/ErrorState";
 import { ReportIssue } from "@/components/ReportIssue";
-import { notify } from "@/components/Notify";
 import { Panel, StateDot } from "@/components/Panel";
 import { Receipt } from "@/components/Receipt";
 import { InlineSkeleton } from "@/components/Skeleton";
@@ -57,11 +56,6 @@ function lastExitWords(exit: LastExit | null | undefined): string {
   return "unknown";
 }
 
-/** An address outside the app is opened by the OS, never fetched by the editor. */
-function openAway(href: string): void {
-  void openExternal(href).catch(() => notify("The link could not be opened in your browser.", "warn"));
-}
-
 function IdentityRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="help-fact">
@@ -85,6 +79,12 @@ export function HelpView() {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(false);
+  // An address outside the app is opened by the OS, never fetched by the editor.
+  const openAway = (href: string) => {
+    setLinkFailed(false);
+    void openExternal(href).catch(() => setLinkFailed(true));
+  };
   const textRef = useRef<string | null>(null);
   const live = useRef(true);
   const update = useSnap((s) => s.update);
@@ -177,7 +177,6 @@ export function HelpView() {
       setCopied(true);
     } catch {
       setCopyFailed(true);
-      notify("The report could not be copied.", "warn");
     }
   };
 
@@ -314,7 +313,7 @@ export function HelpView() {
                       This is the exact text that goes to the clipboard.
                     </span>
                   </div>
-                  {copyFailed && <ErrorState compact message="The clipboard refused the copy." />}
+                  {copyFailed && <ErrorState compact message="The report could not be copied: the clipboard refused it. Select the text above and copy it." />}
                 </>
               )}
             </Panel>
@@ -370,6 +369,9 @@ export function HelpView() {
                   onOpen={() => openAway(CREDITS)}
                 />
               </div>
+              {linkFailed && (
+                <ErrorState compact message="The link could not be opened in your browser. Press it again." />
+              )}
             </Panel>
           </div>
         </div>
