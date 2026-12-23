@@ -249,7 +249,7 @@
   z-index: 1;
   padding: 2px var(--s2);
   border-radius: var(--r-sm);
-  font-size: var(--t12);
+  font-size: var(--t14);
   line-height: 1.5;
   color: var(--mute);
   background: color-mix(in srgb, var(--panel) 88%, transparent);

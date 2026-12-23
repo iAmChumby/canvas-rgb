@@ -186,7 +186,8 @@ function CanvasStrip({ effectId, paused }: { effectId: string | null; paused: bo
       void loadThumb(effectId, { first: true }).then((thumb) => {
         if (stopped || live || !thumb) return;
         const bytes = thumb.w * thumb.h * 3;
-        paint(sampleColumns(thumb.data.subarray(stillFrame(thumb).frame * bytes, (stillFrame(thumb).frame + 1) * bytes), thumb.w, thumb.h, CELLS));
+        const at = stillFrame(thumb).frame * bytes;
+        paint(sampleColumns(thumb.data.subarray(at, at + bytes), thumb.w, thumb.h, CELLS));
       });
     }
 
