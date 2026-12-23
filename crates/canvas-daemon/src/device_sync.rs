@@ -187,10 +187,14 @@ pub async fn sync_device_sinks(app: &Arc<App>, devices: &[DeviceInfo]) {
             rx,
             Arc::clone(&app.last_frame),
         ));
-        app.engine.add_sink(
-            id.clone(),
-            Arc::new(crate::state::DeviceSink::with_gate(id.clone(), tx, app.identify.clone())),
-        );
+        let sink = Arc::new(crate::state::DeviceSink::with_gate(id.clone(), tx, app.identify.clone()));
+        app.engine.add_sink(id.clone(), sink.clone());
+        // A paused engine sends a new sink nothing, so under a hold a device that connects
+        // would keep its own lighting (#875). The rings' sink drops this.
+        if crate::api::output::is_held(app) {
+            let leds = devices.iter().find(|d| d.id == id).map_or(0, |d| d.led_count() as usize);
+            canvas_proto::traits::FrameSink::submit(sink.as_ref(), vec![canvas_proto::Rgb8::BLACK; leds]);
+        }
         tracing::info!(target: crate::logging::LOG_TARGET, device = %id, "device frame sink added");
         sinks.insert(id, writer);
     }

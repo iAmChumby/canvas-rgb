@@ -194,6 +194,8 @@ pub struct IdentifyGate {
     inner: Mutex<Inner>,
     /// How many solid paints (a black on pause, quit, lock or suspend) are being written now.
     solid_paints: std::sync::atomic::AtomicUsize,
+    /// A hold has the lights black (#875); see [`Self::shield_rings`].
+    rings_shielded: std::sync::atomic::AtomicBool,
 }
 
 /// Held while a solid paint is written; see [`IdentifyGate::paint_solid`].
@@ -225,6 +227,20 @@ impl IdentifyGate {
         self.solid_paints.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let _paint = SolidPaint(&self.solid_paints);
         engine.write_solid(color);
+    }
+
+    /// Keeps every frame from the controller rings, so that no black of a hold is written into
+    /// the pad's flash (#376). Set before the engine is paused, whose own black frame is written
+    /// later on the render thread; cleared only after the engine runs again, which drops that
+    /// frame if it has not been written.
+    pub fn shield_rings(&self, shielded: bool) {
+        self.rings_shielded.store(shielded, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// True when a frame must not reach the controller rings: a solid paint is being written,
+    /// or a hold shields them.
+    pub fn rings_are_shielded(&self) -> bool {
+        self.is_painting_solid() || self.rings_shielded.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// True while [`Self::paint_solid`] is writing.

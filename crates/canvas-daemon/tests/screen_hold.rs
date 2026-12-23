@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use canvas_daemon::api;
 use canvas_daemon::power::{self, PowerEvent, PowerWatcher};
-use canvas_daemon::state::App;
+use canvas_daemon::state::{App, DeviceSink};
 use canvas_daemon::storage::Store;
 use canvas_proto::api::{routes, LastExit, Power};
 use canvas_proto::device::{DeviceId, DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
@@ -15,8 +15,10 @@ use canvas_proto::traits::{Canvas, Effect, Engine, EngineSettings, FrameSink, In
 use canvas_proto::{EngineGroup, Rgb8};
 use common::{FakeAdapter, FakeEngine};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
 use tower::ServiceExt;
 
 mod common;
@@ -103,10 +105,13 @@ impl Effect for Red {
 }
 
 #[derive(Default)]
-struct Strip(Mutex<Vec<Rgb8>>);
+struct Strip(Mutex<Vec<Rgb8>>, AtomicUsize);
 
 impl FrameSink for Strip {
     fn submit(&self, colors: Vec<Rgb8>) {
+        if colors.iter().all(|c| *c == Rgb8::BLACK) {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
         *self.0.lock().unwrap() = colors;
     }
 }
@@ -115,6 +120,10 @@ impl Strip {
     fn is(&self, color: Rgb8) -> bool {
         let frame = self.0.lock().unwrap();
         !frame.is_empty() && frame.iter().all(|c| *c == color)
+    }
+
+    fn blacks(&self) -> usize {
+        self.1.load(Ordering::SeqCst)
     }
 }
 
@@ -126,20 +135,10 @@ async fn until(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-/// The colours a device receives from the real render engine, through a lock or monitors-off.
-async fn the_engine_cannot_paint_over(number: usize, off: PowerEvent, on: PowerEvent) {
-    let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {
-        fps: 60,
-        power: Power::Running,
-        brightness: 100,
-        warmth: canvas_proto::consts::WARMTH_OFF,
-    });
-    let (app, _home) = app_on(engine.clone(), number);
-    app.store.write().await.config.settings.black_on_lock = true;
-    let id = DeviceId("openrgb:strip".into());
-    let device = DeviceInfo {
-        id: id.clone(),
-        name: "strip".into(),
+fn strip_device(id: &str) -> DeviceInfo {
+    DeviceInfo {
+        id: DeviceId(id.into()),
+        name: id.into(),
         vendor: "test".into(),
         kind: DeviceKind::Other,
         adapter: "fake".into(),
@@ -156,12 +155,41 @@ async fn the_engine_cannot_paint_over(number: usize, off: PowerEvent, on: PowerE
             resizable: false,
         }],
         connected: true,
-    };
-    let light: Light = serde_json::from_value(serde_json::json!({ "id": "l1", "device_id": id.0, "zone_index": 0, "arrangement": "strip" }))
-        .expect("a light");
+    }
+}
+
+const RING: &str = "ring:8bitdo-ultimate-2";
+
+/// The real render engine playing red on a strip and a stick ring, the ring behind the daemon's
+/// own `DeviceSink` and gate.
+struct Running {
+    app: Arc<App>,
+    engine: Arc<dyn Engine>,
+    strip: Arc<Strip>,
+    ring: watch::Receiver<Vec<Rgb8>>,
+    _home: Home,
+}
+
+async fn running(number: usize) -> Running {
+    let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {
+        fps: 60,
+        power: Power::Running,
+        brightness: 100,
+        warmth: canvas_proto::consts::WARMTH_OFF,
+    });
+    let (app, home) = app_on(engine.clone(), number);
+    app.store.write().await.config.settings.black_on_lock = true;
+    let ids = ["openrgb:strip", RING];
+    let lights: Vec<Light> = ids
+        .iter()
+        .map(|id| {
+            serde_json::from_value(serde_json::json!({ "id": id, "device_id": id, "zone_index": 0, "arrangement": "strip" }))
+                .expect("a light")
+        })
+        .collect();
     let group = EngineGroup {
         id: "g".into(),
-        members: vec![light.id.clone()],
+        members: lights.iter().map(|light| light.id.clone()).collect(),
         mode: GroupMode::default(),
         brightness: 100,
         effect: Some(Box::new(Red)),
@@ -169,11 +197,27 @@ async fn the_engine_cannot_paint_over(number: usize, off: PowerEvent, on: PowerE
         sequence: None,
     };
     let strip = Arc::new(Strip::default());
-    engine.set_scene(vec![light], vec![device], vec![group], false);
-    engine.add_sink(id, strip.clone());
+    let (tx, ring) = watch::channel(Vec::new());
+    engine.set_scene(lights, ids.map(strip_device).to_vec(), vec![group], false);
+    engine.add_sink(DeviceId(RING.into()), Arc::new(DeviceSink::with_gate(DeviceId(RING.into()), tx, app.identify.clone())));
+    engine.add_sink(DeviceId("openrgb:strip".into()), strip.clone());
+    let rig = Running { app, engine, strip, ring, _home: home };
     // The frame rate reads 0 until it has been measured: from here on, 0 means the loop stopped.
-    until("the effect is on the strip", || strip.is(RED) && engine.stats().fps_measured > 0.0).await;
+    until("the effect is on both", || rig.strip.is(RED) && rig.ring_is(RED) && rig.engine.stats().fps_measured > 0.0).await;
+    rig
+}
 
+impl Running {
+    fn ring_is(&self, color: Rgb8) -> bool {
+        let frame = self.ring.borrow();
+        !frame.is_empty() && frame.iter().all(|c| *c == color)
+    }
+}
+
+/// The colours a device receives from the real render engine, through a lock or monitors-off.
+async fn the_engine_cannot_paint_over(number: usize, off: PowerEvent, on: PowerEvent) {
+    let rig = running(number).await;
+    let (app, engine, strip) = (rig.app.clone(), rig.engine.clone(), rig.strip.clone());
     let mut watcher = PowerWatcher::new();
     let before = engine.stats().frames_rendered;
     power::handle(&app, &mut watcher, off).await;
@@ -198,6 +242,90 @@ async fn a_lock_keeps_the_lights_black_until_the_unlock() {
 #[tokio::test(flavor = "multi_thread")]
 async fn monitors_off_keeps_the_lights_black_until_they_are_on() {
     the_engine_cannot_paint_over(2, PowerEvent::MonitorsOff, PowerEvent::MonitorsOn).await;
+}
+
+/// The stick rings keep their colour in the pad's flash (#376): no black reaches them for as
+/// long as anything holds the lights, the engine's own pause frame included.
+async fn the_ring_keeps_its_colour(number: usize, holds: &[PowerEvent], ends: &[PowerEvent]) {
+    let mut rig = running(number).await;
+    let mut watcher = PowerWatcher::new();
+    power::handle(&rig.app, &mut watcher, holds[0]).await;
+    // The paint's black, then the pause frame the render thread writes. `stats` then takes the
+    // engine's lock, which that frame is written under, so it has reached every sink.
+    until("the engine wrote its pause frame", || rig.strip.blacks() >= 2).await;
+    rig.engine.stats();
+    assert!(rig.ring_is(RED), "{holds:?}: the ring was sent black");
+    for hold in &holds[1..] {
+        power::handle(&rig.app, &mut watcher, *hold).await;
+    }
+    assert!(rig.ring_is(RED), "{holds:?}: the ring was sent black");
+
+    rig.ring.borrow_and_update();
+    for end in ends {
+        power::handle(&rig.app, &mut watcher, *end).await;
+    }
+    if ends.is_empty() {
+        canvas_daemon::api::output::apply_power(&rig.app, Power::Running);
+    }
+    until("the effect is back", || rig.strip.is(RED) && rig.ring.has_changed().unwrap()).await;
+    assert!(rig.ring_is(RED), "{holds:?}: the ring's next frame is not the scene's");
+    rig.engine.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lock_leaves_the_rings_alone() {
+    the_ring_keeps_its_colour(3, &[PowerEvent::Lock], &[PowerEvent::Unlock]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn monitors_off_leaves_the_rings_alone() {
+    the_ring_keeps_its_colour(4, &[PowerEvent::MonitorsOff], &[PowerEvent::MonitorsOn]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspend_leaves_the_rings_alone() {
+    the_ring_keeps_its_colour(5, &[PowerEvent::Suspend], &[PowerEvent::Resume]).await;
+}
+
+/// A shutdown sends no resume; a cancelled one ends with the next power request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_leaves_the_rings_alone() {
+    the_ring_keeps_its_colour(6, &[PowerEvent::Shutdown], &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_holds_leave_the_rings_alone() {
+    use PowerEvent::{Lock, Resume, Suspend, Unlock};
+    the_ring_keeps_its_colour(7, &[Lock, Suspend, Resume], &[Unlock]).await;
+}
+
+/// Unchanged: a pause someone asks for turns the rings black with everything else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_still_reaches_the_rings() {
+    let rig = running(8).await;
+    canvas_daemon::api::output::apply_power(&rig.app, Power::Paused);
+    until("the ring is black", || rig.ring_is(Rgb8::BLACK)).await;
+    rig.engine.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_connects_during_a_hold_is_sent_black() {
+    let engine = Arc::new(FakeEngine::default());
+    let home = std::env::temp_dir().join(format!("canvas-rgb-screen-hold-9-{}", std::process::id()));
+    let _home = Home(home.clone());
+    std::fs::create_dir_all(&home).expect("the temp home");
+    let adapter = FakeAdapter::default();
+    let frames = adapter.frames.clone();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(Store::at(&home), engine, Box::new(adapter), TOKEN.into(), "0.0.0-test".into(), tx));
+    app.store.write().await.config.settings.black_on_lock = true;
+    power::handle(&app, &mut PowerWatcher::new(), PowerEvent::Lock).await;
+
+    canvas_daemon::device_sync::sync_device_sinks(&app, &[strip_device("openrgb:strip")]).await;
+    until("the new device is sent black", || {
+        frames.lock().unwrap().iter().any(|(_, frame)| frame.iter().all(|c| *c == Rgb8::BLACK))
+    })
+    .await;
 }
 
 #[tokio::test]

@@ -24,7 +24,7 @@ once per connection or once per start and trusts it forever.
   black once and left the engine running, and the display-state registration used a mistyped GUID,
   which registers without an error and never notifies. The lock and monitors-off are now holds in the
   same set as a suspend's (`crates/canvas-daemon/src/api/output.rs`), and a resume under a remaining
-  hold writes black again. Regression tests: `crates/canvas-daemon/tests/screen_hold.rs`, and a test
+  hold writes black again. No hold's black reaches the controller rings (#376). Regression tests: `crates/canvas-daemon/tests/screen_hold.rs`, and a test
   that holds the GUID equal to the `windows` crate's. UNKNOWN until a real lock and monitors-off:
   whether Windows sends both as expected.
 - **Sibling search (#29, canvas-svc):** the GPU fans (NVML) re-assert manual mode on every speed write,

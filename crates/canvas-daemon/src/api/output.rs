@@ -222,7 +222,7 @@ fn drive(app: &Arc<App>, count: &mut OutputPending, power: Power) {
             tracing::info!(reason = "requested", "output paused");
         }
         Power::Running => {
-            app.engine.set_power(Power::Running);
+            run(app, Power::Running);
             tracing::info!(reason = "requested", "output resumed");
         }
     }
@@ -251,7 +251,7 @@ pub(crate) fn unpark(app: &Arc<App>, hold: Hold, stored: Power) -> bool {
         }
         return false;
     }
-    app.engine.set_power(count.wanted.unwrap_or(stored));
+    run(app, count.wanted.unwrap_or(stored));
     true
 }
 
@@ -266,7 +266,17 @@ pub(crate) fn is_held(app: &Arc<App>) -> bool {
     !app.output_pending.lock().unwrap_or_else(|e| e.into_inner()).held.is_empty()
 }
 
+/// The engine's power outside a hold. The rings take frames again only once it runs: ending
+/// paused, the hold's black frame may still be unwritten.
+fn run(app: &Arc<App>, power: Power) {
+    app.engine.set_power(power);
+    if power == Power::Running {
+        app.identify.shield_rings(false);
+    }
+}
+
 fn black(app: &Arc<App>) {
+    app.identify.shield_rings(true);
     app.identify.stop();
     app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
     app.engine.set_power(Power::Paused);
