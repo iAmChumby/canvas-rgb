@@ -346,6 +346,7 @@ export function FansView() {
       {fans && <FanProfileActions fans={fans} />}
 
       <StaleNotice
+        area="fans"
         message="The fan readings may be out of date."
         error={stale ? fansError : null}
         everyMs={FAST_POLL_MS}

@@ -222,6 +222,7 @@ export function SettingsView() {
       {/* A refresh that failed after the settings were read does not take the page away: the
           settings stay and the page says they may be old. */}
       <StaleNotice
+        area="settings"
         message="The settings may be out of date."
         error={settingsError}
         everyMs={SLOW_POLL_MS}

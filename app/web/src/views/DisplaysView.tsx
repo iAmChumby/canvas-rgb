@@ -625,6 +625,7 @@ export function DisplaysView() {
       <BarContextMirror className="fig">{connectedCount} connected</BarContextMirror>
 
       <StaleNotice
+        area="displays"
         message="The displays may be out of date."
         error={stale ? displaysError : null}
         everyMs={SLOW_POLL_MS}

@@ -119,7 +119,9 @@ export function WhiteBalanceBlock({
     taken.current = true;
     setWhite(false);
   }, [blinks]);
-  const on = white && !closing;
+  // A closing panel turns its key off, so one opened again within the motion shows what the
+  // lights do.
+  if (closing && white) setWhite(false);
   const sendFlash = useCallback((stop: boolean) => {
     const send = () => api.lights.flash({ lights: lightIds.current, stop });
     const sent = flashQueue.current ? flashQueue.current.then(send) : send();
@@ -130,7 +132,7 @@ export function WhiteBalanceBlock({
     return sent;
   }, []);
   useEffect(() => {
-    if (!on) return;
+    if (!white) return;
     const every = setInterval(() => {
       void sendFlash(false).catch(() => undefined);
     }, WHITE_RENEW_MS);
@@ -139,7 +141,7 @@ export function WhiteBalanceBlock({
       // Off, closed or unmounted: white ends here instead of with the watchdog.
       if (!taken.current) void sendFlash(true).catch(() => undefined);
     };
-  }, [on, sendFlash]);
+  }, [white, sendFlash]);
   const toggleWhite = () => {
     const next = !white;
     setWhite(next);

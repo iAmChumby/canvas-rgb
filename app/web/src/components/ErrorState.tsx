@@ -165,7 +165,14 @@ export function ErrorState({
           ) : null}
           {onRetry && line !== null && details && lineRetry ? (
             // A link like Details: a full key is taller than the row a note has.
-            <button type="button" className={s.link} onClick={onRetry} disabled={busy}>
+            <button
+              type="button"
+              className={s.link}
+              // Not `disabled`: that would drop the keyboard's focus. A press while it runs does nothing.
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              onClick={busy ? undefined : onRetry}
+            >
               {retryLabel}
             </button>
           ) : null}

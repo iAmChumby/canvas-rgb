@@ -282,6 +282,39 @@
 
 /* ---------- the page's own keys and states ---------- */
 
+/* Under 1180: the stale note sticks to the foot of the view, over the list's end. */
+div.staleFoot {
+  position: sticky;
+  bottom: var(--s2);
+  z-index: 6;
+  height: auto;
+  margin: 0;
+  line-height: 1.5;
+}
+
+div.staleFoot:empty {
+  display: none;
+}
+
+div.staleFoot :global(.error-line) {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+/* Its Details card opens upward: below is the screen's edge. */
+div.staleFoot [data-anatomy="error-state"] {
+  top: auto;
+  bottom: 100%;
+}
+
+@media (max-width: 720px) {
+  div.staleFoot {
+    bottom: calc(var(--dock-h) + var(--s2));
+  }
+}
+
 /* Where the top bar has no room for them. */
 .pageKeys {
   display: flex;

@@ -20,11 +20,12 @@ import { Button } from "@/components/Button";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { notify } from "@/components/Notify";
 import { MissingDeviceKey } from "@/components/MissingDeviceKey";
+import { KeepFocus } from "@/components/KeepFocus";
 import { useMediaQuery } from "@/components/MediaQuery";
 import { identifyLed, noBlinkReason } from "@/lib/ledOrder";
 import { motionOffNow, readCssMs } from "@/lib/motion";
 import { effectiveFirstLed } from "@/lib/ledOrder";
-import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
+import { historyOf, record as recordStep, redo as redoStep, undo as undoStep, type History } from "@/lib/draftHistory";
 import { Panel, StateDot } from "@/components/Panel";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
@@ -157,7 +158,8 @@ function RowCells({
  * as fits with the row still at the top. 0 when it already fits.
  */
 export function revealBy(row: { top: number }, foot: number, view: { top: number; bottom: number }): number {
-  return Math.max(0, Math.min(foot - view.bottom, row.top - view.top));
+  // A row already above the view's top comes down into it.
+  return row.top < view.top ? row.top - view.top : Math.max(0, Math.min(foot - view.bottom, row.top - view.top));
 }
 
 /** What the Details panel says about the hardware itself. */
@@ -415,6 +417,9 @@ export function DevicesView() {
     if (!step) return;
     undoing.current = true;
     setHistory((h) => undoStep(h));
+    // A write that failed took nothing back: its step returns, so it can be pressed again.
+    const putBack = () =>
+      setHistory((h) => (h.future.length > 0 ? redoStep(h) : recordStep(h, [...h.draft, step])));
     try {
       if (step.kind === "led") {
         const view = lights?.find((l) => l.light.id === step.lightId);
@@ -431,6 +436,7 @@ export function DevicesView() {
           await api.lights.patch(step.lightId, { first_led: step.before });
         } catch (e) {
           onFailed(step.lightId, caught(e));
+          putBack();
           throw e;
         }
         onFailed(step.lightId, null);
@@ -452,6 +458,7 @@ export function DevicesView() {
         setWhiteBalances(await api.putWhiteBalance(step.deviceId, step.before));
       } catch (e) {
         onWbFailed(step.deviceId, caught(e));
+        putBack();
         throw e;
       }
       onWbFailed(step.deviceId, null);
@@ -626,9 +633,11 @@ export function DevicesView() {
       // On a phone the page scrolls, and the dock of views lies over its foot.
       const dock = document.querySelector("nav.rail")?.getBoundingClientRect().top ?? 0;
       const bottom = dock > window.innerHeight / 2 ? dock : window.innerHeight;
-      const view = page ? { top: 0, bottom } : { top: rect.top, bottom: rect.bottom };
+      // On a phone the top bar stays over the page's head.
+      const bar = document.querySelector(".strip-inner")?.getBoundingClientRect().bottom ?? 0;
+      const view = page ? { top: Math.max(0, bar), bottom } : { top: rect.top, bottom: rect.bottom };
       const by = revealBy(row.getBoundingClientRect(), panel.getBoundingClientRect().bottom, view);
-      if (by > 0) scroller.scrollBy({ top: by, behavior: still ? "auto" : "smooth" });
+      if (by !== 0) scroller.scrollBy({ top: by, behavior: still ? "auto" : "smooth" });
     };
     if (still) return reveal();
     // The panel grows as it opens: it has its foot, and the list its new length, once it is done.
@@ -697,9 +706,12 @@ export function DevicesView() {
         : "ready";
   // The page's two keys: in the top bar, or above the list where the bar has no room. An empty or
   // failed page has the checklist key in its middle, so it is nowhere else.
-  const pageKeys = (loadState === "ready" || loadState === "loading") && (
+  // A retry from an empty or failed page keeps its frame where it was: the keys come with the list.
+  const retryingBlank = loadState === "loading" && retrying;
+  const pageKeys = (loadState === "ready" || (loadState === "loading" && !retryingBlank)) && (
     <>
       {lastStep && (
+        <KeepFocus>
         <Button
           size="sm"
           variant="ghost"
@@ -709,9 +721,25 @@ export function DevicesView() {
         >
           {!narrow && lastStep.label.length + 5 <= (wide ? 36 : roomy ? 24 : 0) ? `Undo ${lastStep.label}` : "Undo"}
         </Button>
+        </KeepFocus>
       )}
       <MissingDeviceKey />
     </>
+  );
+
+  // The list is on screen but the last read failed: the rows stay and the page says they may be
+  // old. Under 1180 the note stands at the screen's foot, so it takes no room while empty and
+  // moves no row when it fills.
+  const stale = (
+        <StaleNotice
+          className={narrow ? s.staleFoot : undefined}
+          area="devices"
+          message="The list may be out of date: the last read failed."
+          error={devices !== null ? devicesError : null}
+          everyMs={SLOW_POLL_MS}
+          onRetry={() => void retryDevices()}
+          direct
+        />
   );
 
   return (
@@ -742,15 +770,7 @@ export function DevicesView() {
 
       {pageKeys && (narrow ? <div className={s.pageKeys}>{pageKeys}</div> : <PageActions>{pageKeys}</PageActions>)}
 
-      {/* The list is on screen but the last read failed: the cards stay and the page says they
-          may be old. */}
-      <StaleNotice
-        message="The list may be out of date: the last read failed."
-        error={devices !== null ? devicesError : null}
-        everyMs={SLOW_POLL_MS}
-        onRetry={() => void retryDevices()}
-        direct
-      />
+      {!narrow && stale}
       {openrgb === "down" && openrgbFault && !openrgbFault.dismissed && (
         <FaultNote
           parts={openrgbFault}
@@ -773,7 +793,7 @@ export function DevicesView() {
           // A known zero is a known zero: a machine with no devices has none, so the
           // placeholder draws no card. Only a number that is not known at all falls through
           // to the next one.
-          <DeviceListShape cards={total ?? listed ?? (counted > 0 ? counted : 3)} />
+          <DeviceListShape cards={retrying ? total || listed || counted || 3 : (total ?? listed ?? (counted > 0 ? counted : 3))} />
         }
         label="Looking for devices"
         error={
@@ -954,8 +974,8 @@ export function DevicesView() {
                                   kind: "led",
                                   deviceId: d.id,
                                   lightId: view.light.id,
-                                  name: view.label,
-                                  label: `LED 1 on ${row.title}`,
+                                  name: row.name,
+                                  label: `LED 1 on ${row.name}`,
                                   before,
                                   after: led,
                                 });
@@ -1087,6 +1107,7 @@ export function DevicesView() {
           })}
         </div>
       </LoadFrame>
+      {narrow && stale}
       {setupChain && <ChainOverlay chain={setupChain} onClose={closeSetup} />}
     </div>
   );

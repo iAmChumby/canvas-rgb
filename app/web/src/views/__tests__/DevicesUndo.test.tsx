@@ -304,7 +304,7 @@ describe("undo, round 2 (#715 review)", () => {
     });
 
     expect(patch.mock.calls.length).toBe(writes);
-    expect(await screen.findByText(/Undo skipped: Undo Strip · Strip is no longer on this page/)).toBeTruthy();
+    expect(await screen.findByText(/Undo skipped: Undo Strip is no longer on this page/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
   });
 
