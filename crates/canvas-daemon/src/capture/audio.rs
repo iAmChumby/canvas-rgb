@@ -1782,6 +1782,23 @@ mod tests {
 
     /// S6: a 24-in-32 container delivers its valid bits left-justified; the
     /// decode reads exactly that level, without the padding noise.
+    /// #880: a device whose own name is the placeholder gives nothing to repair, so listing it
+    /// saves nothing.
+    #[test]
+    fn a_device_really_named_like_the_placeholder_is_left_alone() {
+        use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioFlow, AudioSource};
+        let pick = |name_hint: &str| AudioSource::Endpoint { id: "a".into(), flow: AudioFlow::Render, name_hint: name_hint.into() };
+        let listed = [AudioEndpoint {
+            id: "a".into(),
+            flow: AudioFlow::Render,
+            name: UNNAMED_DEVICE.into(),
+            is_default: false,
+            state: AudioEndpointState::Active,
+        }];
+        assert_eq!(healed_pick(&pick(UNNAMED_DEVICE), &listed), None);
+        assert_eq!(healed_pick(&pick("a"), &listed), Some(pick(UNNAMED_DEVICE)));
+    }
+
     #[test]
     fn valid_bits_inside_the_container_are_read_at_their_alignment() {
         // 24 valid bits, value at +0.5 of full scale, left-justified in a
