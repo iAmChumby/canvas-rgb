@@ -60,3 +60,12 @@ second on the status poll, so the effect tears down and starts again before it c
   (`app/web/src/components/Slider.tsx`, `components/__tests__/SliderGesture.test.tsx`). Rule: a
   gesture that brackets history is owned by the control that sees every input of it, not by flags the
   callers flip.
+- [#886](https://github.com/iAmChumby/canvas-rgb/issues/886), and #800 before it on the status strip:
+  a surface's own window or document listener (a press outside, Escape, an Alt key) was added in
+  `useEffect`. React runs that after the surface is painted unless a press or a key drew it, so a
+  surface drawn by a timer or an answer was on screen before it could be closed. Fix: those listeners
+  are added in `useLayoutEffect` (`Popover`, `useFocusTrap`, `useAccessKeys`, `Select`, `ColorField`,
+  `CommandPalette`, the chain overlays, the fan note, the area picker, the leave prompt); test
+  `components/__tests__/EarlyPress.test.tsx`. Drag listeners start from a press, where React runs
+  effects at once, and stay. Rule: a listener that belongs to something that has just appeared is a
+  layout effect.

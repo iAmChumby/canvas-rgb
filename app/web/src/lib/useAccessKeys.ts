@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 
 /**
  * Alt+letter runs a control inside one surface (#723, AK-25). The page owns the chord: the
@@ -27,7 +27,7 @@ export function useAccessKeys(
   rootRef: RefObject<HTMLElement | null>,
   { enabled = true }: { enabled?: boolean } = {},
 ): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return;
     live.push(rootRef);
     const onKey = (event: KeyboardEvent) => {

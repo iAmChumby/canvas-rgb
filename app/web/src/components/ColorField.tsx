@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Popover } from "@/components/Popover";
 import { ColorPicker, type ColorChangeMode, type ColorSwatch } from "@/components/ColorPicker";
 import { motionOffNow, readCssMs } from "@/lib/motion";
@@ -85,7 +85,7 @@ export function ColorField({
   }, [hex]);
 
   // Escape is caught before the popover sees it, so the swatch can take the focus back.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") escapedRef.current = true;

@@ -14,7 +14,7 @@
 // both lists back; the flow is not run for them.
 
 import { ErrorState } from "@/components/ErrorState";
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PencilSimple } from "@phosphor-icons/react";
 
@@ -252,7 +252,7 @@ function Overlay({ chain, onClose }: { chain: ChainView; onClose: () => void }) 
     setTakeover(true);
     return () => setTakeover(false);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
