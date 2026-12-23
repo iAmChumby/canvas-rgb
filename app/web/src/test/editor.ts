@@ -8,7 +8,20 @@
 // Lint markers (`.cm-lint-marker-error`) come from a later effect still, so they need the same
 // wait. Every test goes through here instead of querying `.cm-*` itself.
 
-import { waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+
+/**
+ * Opens the code of the effect just picked. The panel keeps the previous effect's detail until the
+ * picked one's is read, and draws Edit code disabled meanwhile: a click then does nothing, and the
+ * editor never mounts. A busy machine widens that gap (#889).
+ */
+export async function pressEditCode(): Promise<void> {
+  const key = () => screen.getByRole("button", { name: "Edit code" }) as HTMLButtonElement;
+  await waitFor(() => {
+    if (key().disabled) throw new Error("Edit code is still disabled");
+  });
+  fireEvent.click(key());
+}
 
 /** Waits until CodeMirror has mounted and returns its `.cm-content` element. */
 export async function editorContent(root: ParentNode = document): Promise<HTMLElement> {

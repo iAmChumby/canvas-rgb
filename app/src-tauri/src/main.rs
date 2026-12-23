@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod close;
 mod commands;
 #[cfg(test)]
 mod config_tests;
@@ -44,6 +45,7 @@ fn main() {
         // Verify-only (see update/mod.rs). Its own commands stay out of the editor's capability file.
         .plugin(tauri_plugin_updater::Builder::new().pubkey(update::rules::PUBKEY).build())
         .invoke_handler(tauri::generate_handler![
+            close::editor_close_answer,
             commands::get_api_config,
             commands::open_logs_folder,
             commands::open_service_logs_folder,

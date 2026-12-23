@@ -33,6 +33,7 @@ import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, inContext, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, setNavigationGuard } from "@/lib/navigationGuard";
 import { STAYED_OPEN } from "@/lib/useLeaveGuard";
+import { closeAfter } from "@/lib/windowClose";
 import { notify } from "@/components/Notify";
 import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
@@ -712,7 +713,15 @@ export function EffectEditor({
     }
   };
 
-  const save = async (replace = false, play = true, fileOverride?: string) => {
+  // A window close waits for the whole save: past the file write nothing is left to ask about,
+  // but the effect may still be on its way to the lights (#889).
+  const save = (replace = false, play = true, fileOverride?: string) => {
+    const run = saveNow(replace, play, fileOverride);
+    closeAfter(run);
+    return run;
+  };
+
+  const saveNow = async (replace: boolean, play: boolean, fileOverride?: string) => {
     if (saving) return;
     setSaveError(null);
     // What is sent is the source as it stands (#731), with one exception: a new effect whose

@@ -164,6 +164,13 @@ export function GlobalBanners() {
     !onUpdates &&
     canUpdate();
   const later = () => void sendUpdate(updateLater);
+  // The installer ends the tray with no close event, so unsaved work is asked about before the
+  // install starts, not while it runs (#889).
+  const installAfterLeave = () =>
+    requestNavigation(() => {
+      void sendUpdate(updateInstall);
+      router.push("/updates/");
+    });
 
   // The install stopped and the tray came back quietly: the person has to be told here, not only
   // on the Updates page. X hides it for this run (the state stays in Settings and on the page).
@@ -191,10 +198,7 @@ export function GlobalBanners() {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => {
-                  void sendUpdate(updateInstall);
-                  requestNavigation(() => router.push("/updates/"));
-                }}
+                onClick={installAfterLeave}
               >
                 Update now
               </Button>
@@ -223,10 +227,7 @@ export function GlobalBanners() {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => {
-                  void sendUpdate(updateInstall);
-                  requestNavigation(() => router.push("/updates/"));
-                }}
+                onClick={installAfterLeave}
               >
                 Try again
               </Button>

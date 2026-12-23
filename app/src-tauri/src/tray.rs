@@ -19,7 +19,7 @@ use canvas_proto::api::{
 };
 use canvas_proto::fans::{FansStatus, PIPE_LOST_WARN_MS};
 
-use crate::{api, commands, editor, log, onboard, update};
+use crate::{api, close, commands, editor, log, onboard, update};
 
 pub const TRAY_ID: &str = "main";
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -544,7 +544,7 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
                     log::append(&e);
                 }
             }
-            "quit" => quit(app),
+            "quit" => close::request(app, close::Then::Quit),
             _ => {}
         }
     }
@@ -567,7 +567,7 @@ where
 
 /// "Quit": the daemon applies `on_quit`, tells the fan service it is quitting on purpose,
 /// and exits. Then the tray exits, whether or not the daemon answered.
-fn quit<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let body = serde_json::json!({});
