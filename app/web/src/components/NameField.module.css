@@ -1,5 +1,7 @@
 /* The name field's visible label: a printed mono caption. It is a block, so it sits above the
-   field in a column and beside it in a flex row (the inline renames). */
+   field in a column. It sits beside the field only where the caller's own container is a flex row
+   (the group sheet's header, the page bar's rename): a caller with a one-line container must make
+   it one (#816). */
 .caption {
   display: block;
   color: var(--mute);

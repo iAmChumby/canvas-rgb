@@ -1702,3 +1702,28 @@
     transition: none;
   }
 }
+
+/* #816: the scene rename in the page bar. The bar's context is one line, so the caption and the
+   field share it: a row, the caption first. The field keeps the width it had before it had a
+   caption, and gives way before the caption does. */
+.barRename {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  /* The bar's context clips, and the field's focus ring is drawn 5px outside it (2px, 3px away):
+     this is the room the ring needs on the three sides the caption does not cover. */
+  padding: 5px 5px 5px 0;
+}
+
+.barRename :global(.name-field) {
+  flex: 0 1 240px;
+  width: 240px;
+  min-width: 0;
+}
+
+/* The title and its context share a baseline. A field is taller than a line of text, so with the
+   rename open that baseline moved the title 2px up; while the field is there the two are centred
+   on the row instead, and the title stays where it was. */
+:global(.rd-title):has(.barRename) {
+  align-items: center;
+}
