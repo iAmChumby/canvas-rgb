@@ -203,6 +203,68 @@ async fn a_failed_render_is_not_kept() {
     assert_eq!(tile(&second, "html:paint").await.0, StatusCode::OK);
 }
 
+/// An HTML effect that paints itself from `new Date()`, which reads the PC's clock and not the
+/// effect's.
+const CLOCK_EFFECT: &str = "<canvas id=c width=320 height=200></canvas><script>
+const c = document.getElementById('c').getContext('2d');
+function draw() {
+  c.fillStyle = 'rgb(' + (new Date().getTime() % 256) + ',0,0)';
+  c.fillRect(0, 0, 320, 200);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>";
+
+/// One daemon start over `home` with the real HTML engine.
+fn start_real(home: &Home) -> axum::Router {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = App::new(
+        canvas_daemon::storage::Store::at(home.path()),
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    );
+    app.user_effects.rescan(&home.path().join("effects"));
+    api::router(Arc::new(app))
+}
+
+#[tokio::test]
+async fn an_effect_that_reads_the_clock_is_rendered_again_after_a_restart() {
+    let home = Home::new();
+    std::fs::write(home.path().join("effects/clock.html"), CLOCK_EFFECT).expect("written");
+    let (status, first) = tile(&start_real(&home), "html:clock").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(home.tiles().is_empty(), "a clock tile was kept: {:?}", home.tiles());
+    let (status, second) = tile(&start_real(&home), "html:clock").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(first, second, "the restarted daemon showed the clock of the earlier run");
+}
+
+#[tokio::test]
+async fn an_ordinary_html_effect_is_kept() {
+    let home = Home::new();
+    let source = CLOCK_EFFECT.replace("new Date().getTime() % 256", "Date.now() % 256");
+    std::fs::write(home.path().join("effects/plain.html"), source).expect("written");
+    let (status, first) = tile(&start_real(&home), "html:plain").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(home.tiles().len(), 1, "the tile is kept");
+    assert_eq!(tile(&start_real(&home), "html:plain").await.1, first);
+}
+
+/// The engine itself: with nothing kept, two runs of that effect draw different pictures.
+#[tokio::test]
+async fn the_engine_gives_new_date_the_time_of_day() {
+    let mut tiles = Vec::new();
+    for _ in 0..2 {
+        let home = Home::new();
+        std::fs::write(home.path().join("effects/clock.html"), CLOCK_EFFECT).expect("written");
+        tiles.push(tile(&start_real(&home), "html:clock").await.1);
+    }
+    assert_ne!(tiles[0], tiles[1]);
+}
+
 /// A stack's layers are held to a time limit while they draw, so its picture can depend on how
 /// busy the PC was: it is never kept.
 #[tokio::test]

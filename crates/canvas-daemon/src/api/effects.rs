@@ -842,7 +842,7 @@ pub async fn thumbnail(
 /// The disk key of an effect's tile as the effect is now; `None` for a tile that is not kept.
 ///
 /// A stack is not kept: its layers are held to a time limit while they draw, so its picture can
-/// depend on how busy the machine was.
+/// depend on how busy the machine was. An effect that reads the PC's clock is not kept either.
 fn tile_key(app: &App, id: &str) -> Option<String> {
     let disk = app.thumbnails.disk()?;
     if id.starts_with(canvas_proto::stack::STACK_ID_PREFIX) {
@@ -850,6 +850,9 @@ fn tile_key(app: &App, id: &str) -> Option<String> {
     }
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, id)?;
     let source = app.user_effects.source_and_file_name(id).map(|(source, _)| source);
+    if source.as_deref().is_some_and(crate::tile_store::reads_the_wall_clock) {
+        return None;
+    }
     let material = serde_json::to_string(&(&schema, source.as_deref())).ok()?;
     Some(disk.key(&material))
 }

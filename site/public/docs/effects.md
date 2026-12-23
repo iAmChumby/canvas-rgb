@@ -144,7 +144,7 @@ A browser call the context does not have is `undefined`, so calling it throws "n
 
 ## The library tile
 
-The Effects library shows each effect as a 64x40 tile. The daemon renders 24 frames with no device involved and drops the cached tiles on any change to a user effect or a stack. Each frame is held for 8 hundredths of a second in the preview GIF, so the loop plays at 12.5 frames a second. A tile always shows the picture the effect draws.
+The Effects library shows each effect as a 64x40 tile. The daemon renders 24 frames with no device involved and keeps the finished tile, on disk too, so a start renders only the effects that changed; a new version of canvas-rgb renders them all once. The tile of a stack, or of an effect that uses `Date` for anything but `Date.now()`, is not kept on disk, because its picture can differ from one render to the next. Each frame is held for 8 hundredths of a second in the preview GIF, so the loop plays at 12.5 frames a second. A tile always shows the picture the effect draws.
 
 An effect that builds up slowly, has a period of its own, or looks poor at its defaults can say how the loop is cut:
 

@@ -27,6 +27,16 @@ const EXTENSION: &str = "tile";
 const HEADER_LEN: usize = 8 + 16 + 16;
 const BODY_LEN: usize = 6 + WIDTH as usize * HEIGHT as usize * FRAMES as usize * 3;
 
+/// True when an HTML effect's source may read the PC's clock, so two renders of it can differ
+/// and its tile must not be kept.
+///
+/// The runtime moves `Date.now()` onto the effect's own clock, and nothing else: `new Date()`
+/// and `Date()` answer the time of day. So any `Date` but `Date.now` counts, also in a comment
+/// or inside a longer name: a false match only costs a render.
+pub fn reads_the_wall_clock(source: &str) -> bool {
+    source.match_indices("Date").any(|(at, word)| !source[at + word.len()..].starts_with(".now"))
+}
+
 /// The tiles of one folder, for one build of the renderer.
 pub struct TileStore {
     dir: PathBuf,
@@ -148,6 +158,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the folder is created");
         dir
+    }
+
+    #[test]
+    fn only_date_now_is_on_the_effects_clock() {
+        for clock in ["new Date().getHours()", "Date()", "new Date;", "const D = Date; new D()"] {
+            assert!(reads_the_wall_clock(clock), "{clock}");
+        }
+        for steady in ["Date.now() / 1000", "performance.now()", "update(dt)"] {
+            assert!(!reads_the_wall_clock(steady), "{steady}");
+        }
     }
 
     #[test]
