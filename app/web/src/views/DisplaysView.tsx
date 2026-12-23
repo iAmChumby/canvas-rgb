@@ -18,7 +18,8 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, detailsOf, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
-import { useUnsavedPage } from "@/lib/useUnsavedPage";
+import { useAnyTyped } from "@/lib/typedPending";
+import { useUnsavedPage, type SaveResult } from "@/lib/useUnsavedPage";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
@@ -211,7 +212,7 @@ function previewValue(
 
 /** What leaving the page asks of a card with an edit that is not saved. */
 interface CardEdit {
-  save: () => Promise<boolean>;
+  save: () => Promise<SaveResult>;
   discard: () => void;
 }
 
@@ -239,6 +240,20 @@ function DisplayCard({
   const [confirmingStop, setConfirmingStop] = useState(false);
   /** Stop found nothing saved: said as a plain fact, not as a failure. */
   const [nothingSaved, setNothingSaved] = useState(false);
+  const savedKey = JSON.stringify(row.config);
+  // The draft follows the daemon's config, from here or from the CLI, only while nothing was
+  // edited since the config it started from, or since it was sent: a later edit stays (#473).
+  const [seen, setSeen] = useState(savedKey);
+  const [sent, setSent] = useState<string | null>(null);
+  if (savedKey !== seen) {
+    setSeen(savedKey);
+    setSent(null);
+    // What was said about the config before this one goes with it.
+    setError(null);
+    setNothingSaved(false);
+    setConfirmingStop(false);
+    if (JSON.stringify(draft) === (sent ?? seen)) setDraft(row.config);
+  }
 
   const boardSensors = (fans?.temps ?? []).filter((t) => t.source.type === "board");
 
@@ -257,7 +272,6 @@ function DisplayCard({
     [boardSensors, fans],
   );
 
-  const savedKey = JSON.stringify(row.config);
   // A display that has never been written to is not driven yet, so its source is not saved either.
   const driven = row.shown !== null;
   // An edit is what leaving would lose; a display that was never driven is "Unsaved" without one.
@@ -273,17 +287,18 @@ function DisplayCard({
   const sensorsPending = fansLoading && sensorSource;
   const blockedBy = row.info.blocked_by;
 
+  // The person's edits, counted: the card replaces the draft object when the config follows a
+  // save, so comparing drafts cannot say whether the person changed something (#473).
+  const edits = useRef(0);
+
   const set = (patch: Partial<DisplayConfig>) => {
+    edits.current += 1;
     setDraft((prev) => ({ ...prev, ...patch }));
     setError(null);
   };
 
-  // The draft on screen now, and the write that is out: the leave prompt asks both.
-  const latest = useRef(draft);
-  useEffect(() => {
-    latest.current = draft;
-  });
-  const writing = useRef<Promise<boolean> | null>(null);
+  // The write that is out: the leave prompt waits for it rather than sending again.
+  const writing = useRef<Promise<SaveResult> | null>(null);
   // True when what is on screen is saved. A write already out is waited for, not sent again.
   const save = () => {
     if (writing.current) return writing.current;
@@ -298,14 +313,19 @@ function DisplayCard({
     setDoing("save");
     setFailed("save");
     setError(null);
+    setNothingSaved(false);
+    setSent(JSON.stringify(draft));
+    const at = edits.current;
     try {
       await api.putDisplay(row.info.id, draft);
       await refreshDisplays();
       // An edit made while the write was out is not saved.
-      return latest.current === draft;
+      return edits.current === at ? "saved" : "edited";
     } catch (e) {
+      // Nothing was saved, so nothing counts as sent.
+      setSent(null);
       setError(caught(e));
-      return false;
+      return "failed";
     } finally {
       setDoing(null);
     }
@@ -585,14 +605,16 @@ export function DisplaysView() {
     else edits.current.delete(id);
     setDirty(edits.current.size > 0);
   }, []);
+  const typing = useAnyTyped();
   const prompt = useUnsavedPage({
-    dirty,
+    dirty: dirty || typing,
     sentinel: "canvasRgbDisplaysGuard",
     subject: "display",
     save: async () => {
-      let landed = true;
-      for (const edit of [...edits.current.values()]) landed = (await edit.save()) && landed;
-      return landed;
+      const results: SaveResult[] = [];
+      for (const edit of [...edits.current.values()]) results.push(await edit.save());
+      if (results.includes("failed")) return "failed";
+      return results.includes("edited") ? "edited" : "saved";
     },
     discard: () => edits.current.forEach((edit) => edit.discard()),
   });
@@ -657,10 +679,8 @@ export function DisplaysView() {
         }
       >
         {(displays ?? []).map((row) => (
-          // The key carries the saved config, so the card's draft starts from the daemon's config
-          // and follows it when it is saved, from here or from the CLI.
           <DisplayCard
-            key={`${row.info.id}:${JSON.stringify(row.config)}`}
+            key={row.info.id}
             row={row}
             fans={fans}
             fansLoading={fansLoading}

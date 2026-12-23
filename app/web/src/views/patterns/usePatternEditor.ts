@@ -169,8 +169,11 @@ export interface PatternEditorState {
   fillAll(): void;
   undo(): void;
   redo(): void;
-  /** The document has been saved as it stands: `dirty` clears until the next change. */
-  markSaved(): void;
+  /**
+   * The document a save is about to send. `mark` counts that one as saved, not what is on screen
+   * when the write lands; `changed` says the person has edited since (#473).
+   */
+  savePoint(): { document: Pattern; mark(): void; changed(): boolean };
   canUndo: boolean;
   canRedo: boolean;
   /** What the next Undo would take back ("colour stroke", "add frame"), or null with nothing to undo. */
@@ -936,10 +939,21 @@ export function usePatternEditor(
   const undoLabel = undoStack.length > 0 ? (undoStack[undoStack.length - 1]?.label ?? null) : null;
   const redoLabel = redoStack.length > 0 ? (redoStack[redoStack.length - 1]?.label ?? null) : null;
 
-  const markSaved = useCallback(() => {
-    setSaved(docKey(docRef.current));
-    setSavedShape({ arrangement: builtOnRef.current.arrangement, motion: motionRef.current });
-  }, []);
+  const savePoint = useCallback(() => {
+    const frames = docKey(docRef.current);
+    const shape = { arrangement: builtOnRef.current.arrangement, motion: motionRef.current };
+    return {
+      document: patternNow(),
+      mark: () => {
+        setSaved(frames);
+        setSavedShape(shape);
+      },
+      changed: () =>
+        docKey(docRef.current) !== frames ||
+        builtOnRef.current.arrangement !== shape.arrangement ||
+        !sameMotion(motionRef.current, shape.motion),
+    };
+  }, [patternNow]);
 
   const colours = doc.frames[selected]?.colors ?? [];
   const key = useMemo(() => docKey(doc), [doc]);
@@ -990,7 +1004,7 @@ export function usePatternEditor(
     fillAll,
     undo,
     redo,
-    markSaved,
+    savePoint,
     canUndo,
     canRedo,
     undoLabel,

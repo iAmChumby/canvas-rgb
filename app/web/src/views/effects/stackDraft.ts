@@ -428,6 +428,15 @@ export function layersForServer(layers: StackLayer[]): StackLayer[] {
   });
 }
 
+/** JSON with every object's keys sorted: two documents with the same values read the same. */
+export function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_, held: unknown) =>
+    held !== null && typeof held === "object" && !Array.isArray(held)
+      ? Object.fromEntries(Object.entries(held).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : held,
+  );
+}
+
 /** Where an area paints on the group's canvas: a rect, the canvas, or the box of its lights. */
 export function areaBounds(area: LayerArea, canvas: GroupCanvas | null): Bounds | null {
   const box = areaBox(canvas, area);

@@ -14,7 +14,7 @@ import {
   continueNavigation,
   hasPendingNavigation,
 } from "@/lib/navigationGuard";
-import { useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
+import { STAYED_OPEN, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { STACK_ENTRY_SPENT, STACK_GUARD } from "@/lib/stackRoute";
 import { refreshAll } from "@/lib/store";
 import { layersForServer, stackNameProblem } from "@/views/effects/stackDraft";
@@ -311,6 +311,13 @@ export function useSaveAndLeave({
     // replaces another stack under its own id, knows no rev and sends none: the daemon checks
     // nothing, as it always did.
     const expectedRev = base && base.id === id ? base.rev : undefined;
+    // Only what is sent here counts as saved. An edit made while the write is out stays in the
+    // draft, marked unsaved, and a leave that waited on this Save does not happen (#473).
+    let stored: Stack | null = null;
+    const edited = () => {
+      const now = JSON.stringify(layersForServer(draftRef.current.layers));
+      return now !== JSON.stringify(body.layers) && now !== JSON.stringify(stored && layersForServer(stored.layers));
+    };
     let saved: Stack;
     try {
       saved = await api.putStack(id, body, expectedRev);
@@ -318,6 +325,7 @@ export function useSaveAndLeave({
       setSaveState("idle");
       // The save failed, so the builder is not leaving after all.
       pendingLeave.current = false;
+      pendingCode.current = false;
       const stale = staleWriteOf<Stack>(e);
       if (stale) {
         // Another window saved this stack first. The draft is the person's work and stays on
@@ -339,17 +347,19 @@ export function useSaveAndLeave({
     // The activation ends the draft on the lights without putting the old effect back.
     endDraft();
     setBase(saved);
-    resetDraft({ id: saved.id, layers: saved.layers });
+    if (!edited()) {
+      resetDraft({ id: saved.id, layers: saved.layers });
+      stored = saved;
+    }
     setOnLights(null);
     if (isNew) {
       // A replace keeps the other stack's own name, so the strip and the URL take the name
       // that was stored, not the spelling the prompt collected.
-      const stored = nameOf(saved.id);
-      setNameDraft(stored);
-      // Leaving now: the URL is rewritten here, because no guard pop will follow. Otherwise the
-      // guard entry is dropped and the entry the builder lands on takes the name (D95.5.1).
-      if (pendingLeave.current) onName(stored);
-      else pendingName.current = stored;
+      const kept = nameOf(saved.id);
+      setNameDraft(kept);
+      // Not leaving: the guard entry is dropped and the entry the builder lands on takes the name
+      // (D95.5.1). A leave rewrites the URL itself, below.
+      if (!then) pendingName.current = kept;
     }
     setSaveState("idle");
     setClash(null);
@@ -378,7 +388,18 @@ export function useSaveAndLeave({
       if (then) notify(toastText(e, `${savedName} is saved, but it did not start:`), "warn");
       else notify(`${savedName} is saved`);
     }
-    then?.();
+    if (!then) return;
+    if (edited()) {
+      pendingLeave.current = false;
+      pendingCode.current = false;
+      if (isNew) pendingName.current = savedName;
+      cancelNavigation();
+      notify(STAYED_OPEN);
+      return;
+    }
+    // Leaving now: the URL is rewritten here, because no guard pop will follow.
+    if (isNew) onName(savedName);
+    then();
   };
 
   /** Start again: the stack is already saved, so only the activation is sent once more. */

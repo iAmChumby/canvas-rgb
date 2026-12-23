@@ -169,17 +169,19 @@ describe("the stack builder's states", () => {
 
   it("drops the did-not-start banner once the draft is edited, so Start again never runs a stale stack", async () => {
     await openBuilder();
+    // The demo keeps what earlier tests saved, so the counts are from what was loaded.
+    const loaded = layerNames().length;
     fireEvent.click(await screen.findByRole("button", { name: "Add Solid" }));
-    await waitFor(() => expect(layerNames()).toHaveLength(4));
+    await waitFor(() => expect(layerNames()).toHaveLength(loaded + 1));
     const start = vi.spyOn(api, "activateEffect").mockRejectedValueOnce(
       new ApiFailure(503, "service_unavailable", "the effect could not start: the engine is busy"),
     );
     try {
       fireEvent.click(screen.getByRole("button", { name: /^Save the stack/ }));
       expect(await screen.findByText("Saved, but it did not start")).toBeTruthy();
-      // An unsaved fifth layer: the saved stack is no longer what is on screen.
+      // One more, unsaved: the saved stack is no longer what is on screen.
       fireEvent.click(screen.getByRole("button", { name: "Add Solid" }));
-      await waitFor(() => expect(layerNames()).toHaveLength(5));
+      await waitFor(() => expect(layerNames()).toHaveLength(loaded + 2));
       await waitFor(() => expect(screen.queryByText("Saved, but it did not start")).toBeNull());
       expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
       expect(start).toHaveBeenCalledTimes(1);

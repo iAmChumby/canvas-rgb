@@ -17,6 +17,9 @@
 import { useCallback, useEffect, useRef } from "react";
 import { cancelNavigation, setNavigationGuard } from "@/lib/navigationGuard";
 
+/** Said when a save that would leave or close stays, because more was changed while it ran. */
+export const STAYED_OPEN = "Saved. You made more changes since, so this page is still open.";
+
 /** Why the prompt opened: the Cancel key, an in-app page change, or the browser's Back. */
 export type LeaveReason = "close" | "navigation" | "back";
 
@@ -148,7 +151,11 @@ export function useLeaveGuard({
       pushed.current = true;
       ask.current?.("back");
     };
-    window.history.pushState({ ...(window.history.state ?? {}), [sentinel]: true }, "", window.location.href);
+    // An entry kept through a leave that stayed on this page may still be up (a second one would
+    // take two Backs), or a Back may have taken it while nothing was guarded: ask the history.
+    if (!pushed.current || window.history.state?.[sentinel] !== true) {
+      window.history.pushState({ ...(window.history.state ?? {}), [sentinel]: true }, "", window.location.href);
+    }
     pushed.current = true;
     window.addEventListener("popstate", onPop);
     return () => {
