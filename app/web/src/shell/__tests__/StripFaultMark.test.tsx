@@ -1,5 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { NotifyHost } from "@/components/Notify";
+import { api } from "@/lib/endpoints";
 import { patchSnap } from "@/lib/store";
 import { StatusStrip } from "@/shell/StatusStrip";
 import { StripSlotsProvider } from "@/shell/PageHeader";
@@ -9,10 +11,11 @@ import type { Status } from "@/proto/Status";
 // #580 fix pass C1, C2: the count is not a summary that hides the first problem, and a dismissed
 // fault says so in the mark and offers a way back.
 
+const path = vi.hoisted(() => ({ current: "/" }));
 const showAgain = vi.fn(async (_key?: string) => undefined);
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => undefined, replace: () => undefined }),
-  usePathname: () => "/",
+  usePathname: () => path.current,
 }));
 vi.mock("@/lib/endpoints", () => ({
   api: { patchOutput: vi.fn(async () => undefined), showFaultAgain: (key: string) => showAgain(key) },
@@ -167,5 +170,111 @@ describe("a dismissed fault says so and can be shown again (C2)", () => {
     expect(m.getAttribute("aria-label")).toBe("1 warning, dismissed");
     expect(m.getAttribute("title")).toBe("1 warning, dismissed");
     expect(m.getAttribute("data-dismissed")).toBe("true");
+  });
+});
+
+describe("a refused key in the strip (#798)", () => {
+  it("says a refused pause under the key, with no toast, and a change of power clears it", async () => {
+    vi.mocked(api.patchOutput).mockRejectedValueOnce(new Error("the daemon is busy"));
+    patchSnap({ status: status() });
+    render(<NotifyHost />);
+    openStrip();
+    fireEvent.click(screen.getByRole("button", { name: "Pause lights" }));
+    const line = await screen.findByText("The lights were not paused: the daemon is busy");
+    expect(line.closest(".strip-controls")).toBeTruthy();
+    expect(line.closest("[role='alert']")?.textContent).toContain("Press the key again.");
+    expect(document.querySelector(".notify-body")).toBeNull();
+    act(() => patchSnap({ status: status({ power: "paused" }) }));
+    expect(screen.queryByText(/The lights were not paused/)).toBeNull();
+  });
+
+  it("says a refused Show again inside the popover, with no toast", async () => {
+    showAgain.mockRejectedValueOnce(new Error("the daemon is busy"));
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true)] }) });
+    render(<NotifyHost />);
+    openStrip();
+    fireEvent.click(screen.getByRole("button", { name: "Show again" }));
+    const line = await screen.findByText("The note was not shown again: the daemon is busy");
+    expect(line.closest(".strip-details")).toBeTruthy();
+    expect(document.querySelector(".notify-body")).toBeNull();
+  });
+});
+
+describe("a cleared Pause error stays cleared (#798)", () => {
+  const LINE = "The lights were not paused: the daemon is busy";
+  const failPause = async () => {
+    vi.mocked(api.patchOutput).mockRejectedValueOnce(new Error("the daemon is busy"));
+    fireEvent.click(screen.getByRole("button", { name: "Pause lights" }));
+    await screen.findByText(LINE);
+  };
+
+  it("does not come back when the power or the page changes back", async () => {
+    patchSnap({ status: status() });
+    const view = openStrip();
+    await failPause();
+    act(() => patchSnap({ status: status({ power: "paused" }) }));
+    act(() => patchSnap({ status: status() }));
+    expect(screen.queryByText(LINE)).toBeNull();
+    await failPause();
+    const again = () =>
+      view.rerender(
+        <StripSlotsProvider>
+          <StatusStrip detailsOpen onDetailsOpen={() => undefined} />
+        </StripSlotsProvider>,
+      );
+    path.current = "/fans/";
+    again();
+    path.current = "/";
+    again();
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  it.each([
+    ["its close key", () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" }))],
+    ["Escape", () => fireEvent.keyDown(window, { key: "Escape" })],
+    ["a press outside", () => fireEvent.pointerDown(document.body)],
+  ])("goes on %s", async (_how, close) => {
+    patchSnap({ status: status() });
+    openStrip();
+    await failPause();
+    fireEvent.pointerDown(screen.getByText(LINE));
+    expect(screen.getByText(LINE)).toBeTruthy();
+    close();
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  it("does not show a popover error again when the popover is reopened", async () => {
+    showAgain.mockRejectedValueOnce(new Error("the daemon is busy"));
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true)] }) });
+    const view = openStrip();
+    const open = (detailsOpen: boolean) =>
+      view.rerender(
+        <StripSlotsProvider>
+          <StatusStrip detailsOpen={detailsOpen} onDetailsOpen={() => undefined} />
+        </StripSlotsProvider>,
+      );
+    fireEvent.click(screen.getByRole("button", { name: "Show again" }));
+    await screen.findByText("The note was not shown again: the daemon is busy");
+    open(false);
+    open(true);
+    expect(screen.queryByText(/The note was not shown again/)).toBeNull();
+  });
+
+  it("says a Show again that fails after the popover closed as a toast", async () => {
+    let reject!: (e: Error) => void;
+    showAgain.mockImplementationOnce(() => new Promise<undefined>((_r, no) => (reject = no)));
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true)] }) });
+    render(<NotifyHost />);
+    const view = openStrip();
+    fireEvent.click(screen.getByRole("button", { name: "Show again" }));
+    view.rerender(
+      <StripSlotsProvider>
+        <StatusStrip detailsOpen={false} onDetailsOpen={() => undefined} />
+      </StripSlotsProvider>,
+    );
+    await act(async () => reject(new Error("the daemon is busy")));
+    await waitFor(() =>
+      expect(document.querySelector(".notify-body")?.textContent).toContain("The note was not shown again"),
+    );
   });
 });

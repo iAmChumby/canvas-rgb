@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import {
@@ -23,6 +24,9 @@ import type { Stack } from "@/proto/Stack";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** The id of the builder's save card. */
+export const SAVE_ERROR_ID = "stack-save-error";
 
 export function useSaveAndLeave({
   isNew,
@@ -80,6 +84,11 @@ export function useSaveAndLeave({
 }) {
   const [saveState, setSaveState] = useState<"idle" | "saving">("idle");
   const [saveError, setSaveError] = useState<Failure | null>(null);
+  const savePlace = useInlinePlace();
+  // The card stands at the top of the builder; on a phone the Save key in the header is far from it.
+  useEffect(() => {
+    if (saveError) document.getElementById(SAVE_ERROR_ID)?.scrollIntoView?.({ block: "nearest" });
+  }, [saveError]);
   /** The stack last saved and started on the lights: what the lights show now, named in the foot
    *  instead of "Preview only" (ST-45). */
   const [onLights, setOnLights] = useState<string | null>(null);
@@ -334,7 +343,10 @@ export function useSaveAndLeave({
         // check against, so the next Save makes it again from the draft rather than stalling.
         setClash(null);
         setBase(stale.current);
-        notify(stale.current ? CONFLICT_MESSAGE : removedMessage("stack"), "down");
+        const said = stale.current
+          ? `${CONFLICT_MESSAGE}. Press Try again to save yours over it.`
+          : `${removedMessage("stack")}. Press Try again to make it again.`;
+        savePlace("The stack was not saved:", said, () => setSaveError(said));
         return;
       }
       if (e instanceof ApiFailure && e.status === 409) {
@@ -375,17 +387,20 @@ export function useSaveAndLeave({
     // Unsaved mark is a desktop key), so the note is the confirmation there, and it names the
     // outcome the person cares about: the lights are running this stack now (ST-45).
     const savedName = nameOf(saved.id);
+    // Save and leave, with edits made while it ran: the builder stays, and the one note says
+    // both things, never a second note on top of the first.
+    const stays = () => (then && edited() ? { detail: STAYED_OPEN.replace("Saved. ", "") } : undefined);
     try {
       await api.activateEffect(saved.id, { props: {}, preset: null });
       await refreshAll();
       setOnLights(savedName);
-      notify(`${savedName} is saved and running on your lights`);
+      notify(`${savedName} is saved and running on your lights`, "ok", undefined, stays());
     } catch (e) {
       setStartFailure({ id: saved.id, error: caught(e) });
       setOnLights(null);
       // Save and leave: the builder closes, and its banner with it, so the note says what the
       // banner would have said. It stays until it is dismissed.
-      if (then) notify(toastText(e, `${savedName} is saved, but it did not start:`), "warn");
+      if (then) notify(toastText(e, `${savedName} is saved, but it did not start:`), "warn", undefined, stays());
       else notify(`${savedName} is saved`);
     }
     if (!then) return;
@@ -394,7 +409,6 @@ export function useSaveAndLeave({
       pendingCode.current = false;
       if (isNew) pendingName.current = savedName;
       cancelNavigation();
-      notify(STAYED_OPEN);
       return;
     }
     // Leaving now: the URL is rewritten here, because no guard pop will follow.

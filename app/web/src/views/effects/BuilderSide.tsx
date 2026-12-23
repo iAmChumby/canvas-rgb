@@ -130,6 +130,7 @@ export function BuilderSide({
           appliedPreset={presets.appliedPreset}
           presetProblem={presets.presetProblem}
           presetName={presets.presetName}
+          saveFailure={presets.saveFailure}
           onApply={presets.applyPreset}
           onStartSave={() => {
             if (!load.base) {

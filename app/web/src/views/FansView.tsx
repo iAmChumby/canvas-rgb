@@ -27,6 +27,7 @@ import { FanCurveEditor } from "@/views/FanCurveEditor";
 import { FanBulkBar } from "@/views/FanBulk";
 import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, isHandedBack, isUnavailable, noDutyWhy, plainLabel } from "@/lib/fanBulk";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { writeFanMode } from "@/lib/fanWrites";
 import { caught, type Failure, toastText } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
@@ -158,14 +159,19 @@ export function FansView() {
   // sends no fault, so the page says nothing about a chip it never checked.
   const chipFault = useSnap((s) => s.status?.faults?.find((f) => f.kind === "fan_chip") ?? null);
   const [dismissingFault, setDismissingFault] = useState(false);
+  const [dismissError, setDismissError] = useState<Failure | null>(null);
+  const inPlace = useInlinePlace();
+  // The line belongs to the note it was pressed on: it never waits for a later fault.
+  if (dismissError && (!chipFault || chipFault.dismissed)) setDismissError(null);
   const dismissFault = async () => {
     if (!chipFault) return;
     setDismissingFault(true);
+    setDismissError(null);
     try {
       await api.dismissFault(chipFault.key);
       await refreshStatus();
     } catch (e) {
-      notify(toastText(e), "warn");
+      inPlace("The note was not dismissed:", e, () => setDismissError(caught(e)));
     } finally {
       setDismissingFault(false);
     }
@@ -332,6 +338,9 @@ export function FansView() {
             Why isn&apos;t my device here?
           </ButtonLink>
         </FaultNote>
+      )}
+      {dismissError && (
+        <ErrorState compact error={dismissError} context="The note was not dismissed:" next="Press Dismiss again." />
       )}
       {fans && <FanProfileActions fans={fans} />}
 
@@ -731,6 +740,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   // profiles popover, which is shut when Save is pressed, so a refused save used to say nothing;
   // this stands on the page under the strip, where the key is. The popover keeps its copy.
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const savePlace = useInlinePlace();
   // The profile and headers as they stood at the last save that landed (#736): "Saved" beside
   // the keys is shown only while the page still holds exactly that, so the next change clears it.
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
@@ -782,12 +792,15 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
       const stale = staleWriteOf<FanProfile>(e);
       if (!stale) {
         setErr(caught(e));
-        setSaveErr(name);
+        setSaveErr(`${name} was not saved. Nothing on this page changed.`);
         return;
       }
       if (stale.current?.rev !== undefined) revs.current.set(name, stale.current.rev);
       else revs.current.delete(name);
-      notify(stale.current ? CONFLICT_MESSAGE : removedMessage("fan profile"), "down");
+      const said = stale.current
+        ? `${name} was not saved: ${CONFLICT_MESSAGE.toLowerCase()}. Press Save to save yours over it.`
+        : `${name} was not saved: ${removedMessage("fan profile").toLowerCase()}. Press Save to make it again.`;
+      savePlace(undefined, said, () => setSaveErr(said));
       await refreshFans();
     }
   };
@@ -958,10 +971,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
     {/* The Save key's refusal stands where the key is, under the strip, and stays until the next
         save clears it; the popover's copy keeps the refusal's own words. */}
     {saveErr && (
-      <ErrorState
-        compact
-        message={`${saveErr} was not saved. Nothing on this page changed.`}
-      />
+      <ErrorState compact message={saveErr} />
     )}
     </>
   );

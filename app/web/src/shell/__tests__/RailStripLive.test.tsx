@@ -1,5 +1,7 @@
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NotifyHost } from "@/components/Notify";
+import { api } from "@/lib/endpoints";
 import { DEMO_LIGHTS } from "@/lib/fixtures";
 import type { TauriGlobal } from "@/lib/host";
 import { dropApiConfig } from "@/lib/api";
@@ -371,5 +373,53 @@ describe("the deck with every group off", () => {
     expect(screen.getByRole("button", { name: /Previous effect/ }).getAttribute("aria-label")).toBe(
       "Previous effect is unavailable: every group of the scene is off.",
     );
+  });
+});
+
+describe("a refused key on the deck (#798)", () => {
+  const scene = () => show([group("g1", ["a"], "rain")], [lightView("a", 4)]);
+
+  it("says a refused step on the deck, with no toast, and the next step clears it", async () => {
+    scene();
+    const activate = vi.spyOn(api, "activateEffect").mockRejectedValueOnce(new Error("the daemon is busy"));
+    render(<NotifyHost />);
+    render(<RailDeck />);
+    fireEvent.click(screen.getByRole("button", { name: "Next effect" }));
+    const line = await screen.findByText("The effect did not change: the daemon is busy");
+    expect(line.closest(".rail-deck")).toBeTruthy();
+    expect(line.closest("[role='alert']")?.textContent).toContain("Press Previous or Next again.");
+    expect(document.querySelector(".notify-body")).toBeNull();
+    activate.mockResolvedValueOnce(undefined as never);
+    fireEvent.click(screen.getByRole("button", { name: "Next effect" }));
+    await waitFor(() => expect(screen.queryByText(/The effect did not change/)).toBeNull());
+  });
+
+  it("says a refused brightness on the deck, with no toast", async () => {
+    scene();
+    vi.spyOn(api, "patchOutput").mockRejectedValueOnce(new Error("the daemon is busy"));
+    render(<NotifyHost />);
+    render(<RailDeck />);
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Brightness" }), { key: "ArrowLeft" });
+    const line = await screen.findByText("Brightness was not changed: the daemon is busy");
+    expect(line.closest(".rail-deck")).toBeTruthy();
+    expect(document.querySelector(".notify-body")).toBeNull();
+  });
+});
+
+describe("the deck's line goes with news from elsewhere (#798)", () => {
+  it.each([
+    ["another effect", { active_effects: ["fire"] }],
+    ["another scene", { active_scene: { id: "other", name: "Other" } }],
+    ["another brightness", { brightness: 3 }],
+  ])("clears on %s, and stays cleared on the way back", async (_what, over) => {
+    show([group("g1", ["a"], "rain")], [lightView("a", 4)]);
+    vi.spyOn(api, "activateEffect").mockRejectedValueOnce(new Error("the daemon is busy"));
+    render(<RailDeck />);
+    fireEvent.click(screen.getByRole("button", { name: "Next effect" }));
+    await screen.findByText("The effect did not change: the daemon is busy");
+    act(() => patchSnap({ status: { ...status(), ...over } as Status }));
+    expect(screen.queryByText(/The effect did not change/)).toBeNull();
+    act(() => patchSnap({ status: status() }));
+    expect(screen.queryByText(/The effect did not change/)).toBeNull();
   });
 });

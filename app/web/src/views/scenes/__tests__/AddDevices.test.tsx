@@ -441,3 +441,43 @@ describe("the devices you can add", () => {
     expect(others!.compareDocumentPosition(mine as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+describe("a light that could not be removed (#798)", () => {
+  it("says so under its row, with no toast, and the next try clears it", async () => {
+    const gone: LightView = { ...clone(DEMO_LIGHTS[0]!), connected: false, led_count: 0 };
+    gone.light = { ...gone.light, id: "openrgb:HID: hid#VID_3151&PID_4015&MI_02#7&abc#z0", device_id: "openrgb:HID: hid#VID_3151&PID_4015&MI_02#7&abc" };
+    gone.label = "Old strip";
+    api.lights.remove.mockRejectedValueOnce(new Error("the file is locked"));
+    render(<AddDevices groupId="g-one" lights={[...clone(DEMO_LIGHTS), gone]} use={fake()} onClose={() => {}} />);
+    fireEvent.click(screen.getByLabelText("Remove Old strip"));
+    const confirm = () => screen.getByTestId("remove-confirm");
+    fireEvent.click(within(confirm()).getByRole("button", { name: "Remove" }));
+    const line = await screen.findByText("The light was not removed: the file is locked");
+    expect(line.closest("li")?.textContent).toContain("Old strip");
+    expect(line.closest("li")?.textContent).toContain("Press Remove again.");
+    expect(notify).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/The light was not removed/)).toBeNull();
+  });
+});
+
+describe("a removal that fails after its row's question closed (#798)", () => {
+  it.each(["Cancel", "the list"])("is a toast when %s closed", async (how) => {
+    const raw = "openrgb:HID: hid#VID_3151&PID_4015&MI_02#7&abc";
+    const gone: LightView = { ...clone(DEMO_LIGHTS[0]!), connected: false, led_count: 0, label: "Old strip" };
+    gone.light = { ...gone.light, id: `${raw}#z0`, device_id: raw };
+    let reject!: (e: Error) => void;
+    api.lights.remove.mockImplementationOnce(() => new Promise((_r, no) => (reject = no)));
+    const view = render(
+      <AddDevices groupId="g-one" lights={[...clone(DEMO_LIGHTS), gone]} use={fake()} onClose={() => {}} />,
+    );
+    fireEvent.click(screen.getByLabelText("Remove Old strip"));
+    fireEvent.click(within(screen.getByTestId("remove-confirm")).getByRole("button", { name: "Remove" }));
+    if (how === "Cancel") fireEvent.click(within(screen.getByTestId("remove-confirm")).getByRole("button", { name: "Cancel" }));
+    else view.unmount();
+    reject(new Error("the file is locked"));
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith("The light was not removed: the file is locked", "down"),
+    );
+  });
+});

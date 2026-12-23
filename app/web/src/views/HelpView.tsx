@@ -17,11 +17,11 @@ import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { ErrorState } from "@/components/ErrorState";
 import { ReportIssue } from "@/components/ReportIssue";
-import { notify } from "@/components/Notify";
 import { Panel, StateDot } from "@/components/Panel";
 import { Receipt } from "@/components/Receipt";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { openExternal } from "@/lib/host";
 import { previewActive } from "@/lib/previewMode";
@@ -48,6 +48,8 @@ function shown(value: string | null | undefined): string {
   return value ?? "unknown";
 }
 
+const LINK_FAILED = "The link could not be opened in your browser. Press it again.";
+
 /** The enum's wire text is not a sentence (#574). */
 function lastExitWords(exit: LastExit | null | undefined): string {
   if (exit === "clean") return "ended normally";
@@ -55,11 +57,6 @@ function lastExitWords(exit: LastExit | null | undefined): string {
   if (exit === "unclean") return "closed unexpectedly";
   if (exit === "startup_failure") return "couldn't start";
   return "unknown";
-}
-
-/** An address outside the app is opened by the OS, never fetched by the editor. */
-function openAway(href: string): void {
-  void openExternal(href).catch(() => notify("The link could not be opened in your browser.", "warn"));
 }
 
 function IdentityRow({ label, children }: { label: string; children: ReactNode }) {
@@ -85,6 +82,13 @@ export function HelpView() {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(false);
+  const linkPlace = useInlinePlace();
+  // An address outside the app is opened by the OS, never fetched by the editor.
+  const openAway = (href: string) => {
+    setLinkFailed(false);
+    void openExternal(href).catch(() => linkPlace(undefined, LINK_FAILED, () => setLinkFailed(true)));
+  };
   const textRef = useRef<string | null>(null);
   const live = useRef(true);
   const update = useSnap((s) => s.update);
@@ -177,7 +181,6 @@ export function HelpView() {
       setCopied(true);
     } catch {
       setCopyFailed(true);
-      notify("The report could not be copied.", "warn");
     }
   };
 
@@ -314,7 +317,7 @@ export function HelpView() {
                       This is the exact text that goes to the clipboard.
                     </span>
                   </div>
-                  {copyFailed && <ErrorState compact message="The clipboard refused the copy." />}
+                  {copyFailed && <ErrorState compact message="The report could not be copied: the clipboard refused it. Select the text above and copy it." />}
                 </>
               )}
             </Panel>
@@ -370,6 +373,9 @@ export function HelpView() {
                   onOpen={() => openAway(CREDITS)}
                 />
               </div>
+              {linkFailed && (
+                <ErrorState compact message={LINK_FAILED} />
+              )}
             </Panel>
           </div>
         </div>

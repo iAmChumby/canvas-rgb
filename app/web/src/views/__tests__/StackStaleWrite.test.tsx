@@ -126,7 +126,8 @@ describe("the stack builder and a document another window saved (#473)", () => {
 
     fireEvent.click(saveKey());
     // The page says what happened, in the toast the scenes and presets use.
-    expect(await screen.findByText(CONFLICT_MESSAGE)).toBeTruthy();
+    expect(await screen.findByText(`${CONFLICT_MESSAGE}. Press Try again to save yours over it.`)).toBeTruthy();
+    expect([...document.querySelectorAll(".notify-body")].filter((n) => n.textContent?.includes(CONFLICT_MESSAGE))).toEqual([]);
     // Nothing painted is lost: the draft still holds its layers, and it is still marked unsaved.
     expect(layerNames()).toEqual(before);
     expect(screen.getByText("Unsaved")).toBeTruthy();
@@ -184,7 +185,7 @@ describe("editing the stack while its save is out", () => {
   });
 });
 
-const STAYED = "Saved. You made more changes since, so this page is still open.";
+const STAYED = "You made more changes since, so this page is still open.";
 const hold = () => {
   const real = api.putStack;
   let go!: () => void;
@@ -212,7 +213,11 @@ describe("a stack builder that stays open after Save and leave (#473)", () => {
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     duplicate();
     await go();
-    expect(await screen.findByText(STAYED)).toBeTruthy();
+    // #798: one message says both, the save and why the page is still open.
+    const why = await screen.findByText(STAYED);
+    const note = why.closest(".notify-body")!;
+    expect(note.textContent).toContain("is saved and running on your lights");
+    expect(document.querySelectorAll(".notify-body")).toHaveLength(1);
   });
 
   it.each(["stayed", "failed"])("forgets the code editor it was asked for when it %s", async (how) => {
@@ -274,5 +279,29 @@ describe("the stack builder's Save and leave, with a reply of the daemon's own (
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByTestId("stack-builder")).toBeNull());
     expect(screen.queryByText(STAYED)).toBeNull();
+  });
+});
+
+describe("a refused layer (#798)", () => {
+  const full = async () => {
+    await openBuilder();
+    for (let i = 0; i < 5; i++) duplicate();
+  };
+  it("is one line in the inspector, and no toast, while the inspector is on screen", async () => {
+    await full();
+    duplicate();
+    expect((await screen.findAllByText(/A stack holds/)).length).toBeGreaterThan(0);
+    expect(document.querySelector(".notify-body")).toBeNull();
+  });
+});
+
+describe("a refused stack Save (#798)", () => {
+  it("brings its card into view", async () => {
+    await openBuilder();
+    const seen = vi.spyOn(Element.prototype, "scrollIntoView");
+    vi.spyOn(api, "putStack").mockRejectedValueOnce(new ApiFailure(500, "internal", "Couldn't save the stack."));
+    fireEvent.click(saveKey());
+    await screen.findByText("The stack could not be saved");
+    await waitFor(() => expect(seen.mock.contexts.some((el) => (el as Element).id === "stack-save-error")).toBe(true));
   });
 });

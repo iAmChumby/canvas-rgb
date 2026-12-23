@@ -169,9 +169,10 @@ describe("the notes' links", () => {
       fireEvent.click(screen.getAllByRole("link", { name: "Issue #338 on GitHub" })[0] as HTMLElement);
       await waitFor(() => expect(invoke).toHaveBeenCalled());
       // The refusal is told to the person, not dropped.
-      await waitFor(() =>
-        expect(notes.notify).toHaveBeenCalledWith("The link could not be opened in your browser.", "warn"),
-      );
+      // #798: under the item whose link was pressed, never a corner message.
+      const line = await screen.findByText("The link could not be opened in your browser. Press it again.");
+      expect(line.closest("li.notes-item")?.textContent).toContain("#338");
+      expect(notes.notify).not.toHaveBeenCalled();
     } finally {
       process.off("unhandledRejection", onNode);
       window.removeEventListener("unhandledrejection", onWindow);
