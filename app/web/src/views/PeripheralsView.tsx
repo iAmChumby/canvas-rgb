@@ -1,5 +1,6 @@
 "use client";
 
+import { scrollFocus } from "@/lib/scrollFocus";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   ArrowCounterClockwise,
@@ -886,7 +887,7 @@ export function PeripheralsView() {
         <ErrorState error={saveError} />
       )}
 
-      <div className="peripheral-detail">
+      <div className="peripheral-detail" ref={scrollFocus} role="region" aria-label="Device settings">
         {detailPane}
       </div>
       {leavePrompt}

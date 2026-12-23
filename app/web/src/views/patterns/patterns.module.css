@@ -685,9 +685,11 @@
   opacity: 0.45;
 }
 
+/* No less than the slider's own floor: a narrower box let the track run under the figure (#886). */
 .motionSlider {
+  display: flex;
   flex: 1 1 auto;
-  min-width: 80px;
+  min-width: 100px;
 }
 
 /* Sized for the widest reading ("-5.00"), so dragging never resizes the row. */
@@ -777,7 +779,8 @@
   background: var(--line-2);
 }
 
-/* A phone: the segmented keys and the speed share one row, so Off costs no second row. */
+/* A phone: the word and the arrows go, so the speed has the room it can. Where the track would
+   be under its floor beside the keys, the speed takes the next row. */
 @media (max-width: 520px) {
   .motionKey,
   .motionArrow {
@@ -785,13 +788,8 @@
   }
 
   .motionSpeed {
-    flex: 1 1 0;
-    min-width: 0;
+    flex: 1 1 220px;
     gap: 6px;
-  }
-
-  .motionSlider {
-    min-width: 40px;
   }
 }
 
