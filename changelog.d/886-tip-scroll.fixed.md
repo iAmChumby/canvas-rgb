@@ -1,0 +1,1 @@
+- The tooltips on the effect preview's pause key and the stack builder's layer keys stay inside their column, so it no longer scrolls sideways. (#886)

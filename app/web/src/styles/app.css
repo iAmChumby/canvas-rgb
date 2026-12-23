@@ -7839,7 +7839,9 @@ button.chip:active:not(:disabled) {
 /* ---------- edge fixes: tooltips that sit at the right edge of a row or banner, labels near the stage edge ---------- */
 
 .banner .tip-bubble,
-.curve-row .tip-bubble {
+.curve-row .tip-bubble,
+.eff-live-frame .tip-bubble,
+.layer-keys .tip-bubble {
   --tip-align: end;
   left: auto;
   right: 0;
