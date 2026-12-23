@@ -728,7 +728,7 @@ async function stageChange(page) {
   await scrollHome(page);
 }
 
-async function driveState(page, state) {
+export async function driveState(page, state) {
   if (mutation === "mutate-state") {
     await page.getByRole("button", { name: "No such control" }).click({ timeout: 500 });
   }

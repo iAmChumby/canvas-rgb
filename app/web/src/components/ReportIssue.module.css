@@ -3,7 +3,7 @@
 .preview {
   margin: 0; padding: 10px 12px; min-height: 64px; max-height: 160px; overflow: auto;
   border: 1px solid var(--line-2); border-radius: 8px; background: var(--sunk);
-  color: var(--ink); font: 14px/1.5 "JetBrains Mono", ui-monospace, monospace;
+  color: var(--ink); font: var(--t14)/1.5 var(--fm);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .exact { margin: 0; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
