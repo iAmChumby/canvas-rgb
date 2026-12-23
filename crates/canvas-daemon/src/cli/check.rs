@@ -54,7 +54,7 @@ pub struct CheckReport {
     pub max_frame_ms: f64,
     /// The picture is not the same in every frame.
     pub moves: bool,
-    /// The picture is one flat colour.
+    /// The picture is one flat color.
     pub flat: bool,
     /// Where the PNG was written, when one was asked for.
     pub png: Option<String>,
@@ -230,7 +230,7 @@ pub(super) fn frame_hash(canvas: &canvas_proto::Canvas) -> u64 {
     hash
 }
 
-/// How many different colours the canvas holds.
+/// How many different colors the canvas holds.
 pub(super) fn distinct_colours(canvas: &canvas_proto::Canvas) -> usize {
     let mut seen = std::collections::HashSet::new();
     for pixel in &canvas.pixels {

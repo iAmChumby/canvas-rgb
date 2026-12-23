@@ -20,7 +20,7 @@ elements with `pointer-events: none`, so a press on such an element lands on wha
   default (`app/web/src/components/Slider.tsx`), so Chromium started a text-selection drag from the
   compatibility mousedown (headless-Chromium evidence: on the old Slider every press-drag fired
   `selectstart` once, `dragstart` 0; the HueRing did the same, so the sibling was real). The same
-  fault shape was in the hue ring, the colour picker's saturation/brightness square and hue strip,
+  fault shape was in the hue ring, the color picker's saturation/brightness square and hue strip,
   and the stack area picker's desk; the fan curve points, the layout stage's part press, its
   handle drags and its middle-button pan already canceled their defaults, but the stage's
   empty-desk marquee did not.
@@ -31,10 +31,10 @@ elements with `pointer-events: none`, so a press on such an element lands on wha
   inside. Canceling the press also canceled the mousedown that moved focus, so `cancelPress`
   moves focus itself: what is focused outside the pressed surface is blurred (a field's draft
   commits on blur), what is inside keeps focus. Every pointer-drag control goes through it — the
-  Slider, the HueRing, the colour picker's square and strip, the stack area picker's desk, the
+  Slider, the HueRing, the color picker's square and strip, the stack area picker's desk, the
   fan curve points and the layout stage's pan, handle, part-press and marquee branches — and
   each surface also carries `user-select: none` and `-webkit-user-select: none` in its own CSS,
-  with `draggable={false}` on the HTML controls (Slider, HueRing, ColorPicker); the SVG and stage surfaces rely on the cancelled press. One test over every surface
+  with `draggable={false}` on the HTML controls (Slider, HueRing, ColorPicker); the SVG and stage surfaces rely on the canceled press. One test over every surface
   (`app/web/src/components/__tests__/PressDrag.test.tsx`): a pointerdown is defaultPrevented, a
   dragstart is refused, the surface says it is not draggable, and a focused field outside still
   blurs. A disabled control keeps the old press on purpose: a click on it must still blur — and

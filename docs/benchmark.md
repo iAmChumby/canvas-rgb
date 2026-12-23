@@ -16,7 +16,7 @@ On this PC, canvas-rgb used **14.9x less RAM**, **5.4x less CPU** and **20.1x le
 
 canvas-rgb's row is the v0.1.0 release, measured 2026-10-29 right after a reboot, run elevated so the SYSTEM service is counted, at the shipping defaults (30 fps, the built-in Rain effect). The vendor apps' rows are from 2026-10-27.
 
-Caveats (each one favours the vendor apps):
+Caveats (each one favors the vendor apps):
 - SignalRGB ran without its background service (disabled since the retirement); normally the service runs too.
 - canvas-rgb ran at its default 30 fps; SignalRGB's frame rate was its own default.
 - canvas-rgb also does what none of them does here: fan curves (service), mouse and controller settings.
@@ -251,7 +251,7 @@ Method: the same `scene_frame_bench.rs` and command, through the build lock, wit
 20 groups on 20 devices of one 60-LED strip each, and every group plays a pattern of 60 LEDs built on
 a strip of 60 (an exact fit, so the run costs the pattern path and not a stretch). A pattern has no
 canvas: the fit is worked out once, when the effect is installed, and a frame copies each light's
-fitted colours, applies the group's brightness, merges the device frames and runs the global stages,
+fitted colors, applies the group's brightness, merges the device frames and runs the global stages,
 as for any effect. The canvas is neither filled nor sampled. 30 warm-up frames, then 900 timed
 frames, three runs, with the same brightness, warmth and white balance as the rows above.
 
@@ -262,7 +262,7 @@ frames, three runs, with the same brightness, warmth and white balance as the ro
 | 3 | 0.029 ms | 0.037 ms | 0.546 ms | 0 |
 
 The worst p95 of the three runs is **0.037 ms**: about 0.2% of a 30 fps frame, and 23 to 35 times
-below the 20 built-in groups' 0.844 to 1.302 ms, because a pattern group copies 60 colours where a
+below the 20 built-in groups' 0.844 to 1.302 ms, because a pattern group copies 60 colors where a
 built-in group draws and samples a canvas. Measured 2026-11-15 on the same Ryzen 7 7800X3D, while
 other work ran on the machine.
 

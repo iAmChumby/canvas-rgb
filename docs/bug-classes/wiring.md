@@ -17,10 +17,10 @@ uses.
   renders each effect at the two ends of every numeric, angle and choice control with the same
   seed, keeps one fingerprint per frame, and fails naming the effect and the control when the
   frames are identical. The capture effects get the crate's own input, and the screen changes
-  colour and the spectrum falls partway through so Smoothing, Decay and Peak Hold have something
+  color and the spectrum falls partway through so Smoothing, Decay and Peak Hold have something
   to act on. It drives 31 controls over the 12 effects and found no other dead control; on the
   pre-#383 code it fails only on Rain's Trail Length. The exception list (`KNOWN_DEAD`) is empty,
-  and the test fails on an entry that names no control. A colour control has no two ends and no
+  and the test fails on an entry that names no control. A color control has no two ends and no
   built-in has a bool control, so neither is driven; a control added later is covered without
   editing the test.
 
@@ -90,7 +90,7 @@ anywhere.
 **A fourth mechanism, same cause: a guard wired to a fixed value while the thing it guards is built from another.**
 
 - [#633](https://github.com/iAmChumby/canvas-rgb/issues/633): the tray built its API client from
-  `consts::api_base_url()`, which honours `CANVAS_RGB_TEST_API_PORT` in a debug build, while
+  `consts::api_base_url()`, which honors `CANVAS_RGB_TEST_API_PORT` in a debug build, while
   `canvas_client::token::read_token` verified the listener on the fixed `consts::API_PORT`. A
   debug run with the test port set checked 9430 and then sent the token to the test port's holder.
   Fixed: `read_token_for_base(base)` is the only token read, it runs `peer::check_base` on the
@@ -166,14 +166,14 @@ anywhere.
 
 The daemon's `Settings.boot_color` and the service's `FansFile.boot_color` are two stores of one
 choice. The editor writes the daemon's; the service paints from its own before anyone signs in.
-Nothing carried the value across: the save answered 200 and the settings page showed the colour,
+Nothing carried the value across: the save answered 200 and the settings page showed the color,
 while the lights at boot stayed black. A `SetBootColor` request existed for this but only tests
 sent it, and it cannot express "none", so Clear had no path at all.
 
 - [#847](https://github.com/iAmChumby/canvas-rgb/issues/847): one sync function
   (`sync_boot_color` in `crates/canvas-daemon/src/api/fans.rs`) reconciles the two stores. Under
   the `fans_last` lock it reads the config the service holds (`base_fans_config`, as every
-  whole-config write does) and, only when the boot colour differs, sends the whole config back
+  whole-config write does) and, only when the boot color differs, sends the whole config back
   with just that field changed — clearing included — then updates the daemon's copy as the other
   whole-config writes do. It runs on its own task after a settings save that changed
   `boot_color`, after a config import, and after every answered `Hello`
@@ -183,8 +183,8 @@ sent it, and it cannot express "none", so Clear had no path at all.
   store's lock is never held across a pipe exchange. No other field changes, and a concurrent fan
   write cannot be lost: the sync holds the same lock the other whole-config writes hold.
   Regression tests on the fake fan service (`issue847_*` in
-  `crates/canvas-daemon/tests/api.rs`): set, change and clear; an unchanged colour sends nothing;
-  a colour saved while the service is down, or already saved at start, reaches it on the next
+  `crates/canvas-daemon/tests/api.rs`): set, change and clear; an unchanged color sends nothing;
+  a color saved while the service is down, or already saved at start, reaches it on the next
   connection; an imported setting wins over the bundle's fans copy; a slow service does not delay
   the settings answer; a fan write inside the sync's window survives it.
 - **Sibling search (#847):** every field of `Settings`

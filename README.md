@@ -38,9 +38,9 @@ into `%APPDATA%\canvas-rgb\effects\` and the daemon loads it within five seconds
 
 Every device is a light, and a scene's groups each play their own effect, so one group can flow
 across the case while another breathes on the RAM. Fourteen effects ship built in. Eleven are the
-classics, from solid colour to screen ambience and audio spectrum. The other three paint the case:
+classics, from solid color to screen ambience and audio spectrum. The other three paint the case:
 Ink Drop unfurls ink through still water, Wet Smear drags thick pigment into streaks, and Palette
-Knife lays colour on in slabs.
+Knife lays color on in slabs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/public/shots/layout-dark.webp">
@@ -71,7 +71,7 @@ its stick and trigger ranges.
 - New devices are adapters, a Rust module behind the `DeviceAdapter` trait in
   `crates/canvas-proto/src/traits.rs`. [docs/adapters.md](docs/adapters.md) walks through one.
 - An effect is one HTML file. `canvas-rgb effects check my-effect.html` tells you whether it parses,
-  moves and shows more than one colour before you install it. The repo ships a Claude Code skill
+  moves and shows more than one color before you install it. The repo ships a Claude Code skill
   for writing them in `.claude/skills/canvas-rgb-effect`.
 - An agent can build a scene for you with the skill in
   [`.claude/skills/canvas-rgb-scene/SKILL.md`](.claude/skills/canvas-rgb-scene/SKILL.md). It saves

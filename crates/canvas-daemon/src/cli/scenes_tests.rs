@@ -387,7 +387,7 @@ fn chains_setup_cancel_and_empty_send_the_session_and_read_the_length_back() {
     let api = GroupApi::new().route("DELETE", "/api/v1/chains/openrgb%3Amb/0/setup", ended.clone());
     let args = SetupCancelArgs { device: "openrgb:mb".into(), zone: 0, session: "setup-1".into() };
     let text = text_of(chains_setup_cancel(&api, &args, false).expect("the cancel is sent"));
-    assert_eq!(text, "cancelled the setup on openrgb:mb zone 0: 120 LEDs back\n");
+    assert_eq!(text, "canceled the setup on openrgb:mb zone 0: 120 LEDs back\n");
     let writes = api.writes();
     assert_eq!((writes[0].0.as_str(), writes[0].1.as_str()), ("DELETE", "/api/v1/chains/openrgb%3Amb/0/setup"));
     assert_eq!(body_of(&writes[0]), serde_json::json!({ "session": "setup-1" }));

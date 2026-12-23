@@ -20,7 +20,7 @@ pub enum ChainSetupCommand {
     Start(SetupStartArgs),
     /// End a setup and put the header's earlier length back. `empty` ends one too.
     Cancel(SetupCancelArgs),
-    /// Show coloured runs on the header while its setup is open.
+    /// Show colored runs on the header while its setup is open.
     Light(SetupLightArgs),
     /// Save the parts and end the setup.
     Commit(SetupCommitArgs),
@@ -59,7 +59,7 @@ pub struct SetupLightArgs {
     /// The setup session `chains setup start` answered with.
     #[arg(long, value_name = "SESSION")]
     pub session: String,
-    /// One coloured run, `start:count:#rrggbb`; repeat it for each run.
+    /// One colored run, `start:count:#rrggbb`; repeat it for each run.
     #[arg(long = "run", value_name = "START:COUNT:COLOR", required = true)]
     pub runs: Vec<String>,
 }
@@ -161,7 +161,7 @@ pub fn chains_setup_cancel(api: &dyn Api, args: &SetupCancelArgs, json: bool) ->
     Ok(if json {
         Output::Json(answer.clone())
     } else {
-        Output::Text(setup_end_text("cancelled the setup on", &args.device, args.zone, &answer))
+        Output::Text(setup_end_text("canceled the setup on", &args.device, args.zone, &answer))
     })
 }
 
@@ -200,7 +200,7 @@ fn parse_setup_run(raw: &str) -> Result<canvas_proto::api::SetupRun, CliError> {
 }
 
 /// `canvas-rgb chains setup light <device> <zone> --session <session> --run ...`: shows the
-/// coloured runs on the header, and keeps the session alive.
+/// colored runs on the header, and keeps the session alive.
 pub fn chains_setup_light(api: &dyn Api, args: &SetupLightArgs, json: bool) -> Result<Output, CliError> {
     if args.runs.is_empty() {
         return Err(CliError::Other("give at least one --run START:COUNT:COLOR".to_string()));

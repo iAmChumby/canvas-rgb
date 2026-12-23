@@ -64,6 +64,6 @@ const result = buildNotices({
 fs.mkdirSync(outputDir, { recursive: true });
 fs.writeFileSync(path.join(outputDir, "npm-notices.json"), JSON.stringify(result, null, 2) + "\n");
 console.log(
-  `npm notices: ${result.packages} packages, ${result.licences} licences, ${result.excluded.length} build-time/server-only exclusions`,
+  `npm notices: ${result.packages} packages, ${result.licences} licenses, ${result.excluded.length} build-time/server-only exclusions`,
 );
 for (const g of result.groups) console.log(`  ${g.licence}: ${g.packages.length}`);

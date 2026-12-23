@@ -62,7 +62,7 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `an object keyed by text, with WhiteBalance values` | The colour gains of each device, by device id. |
+| `devices` | `an object keyed by text, with WhiteBalance values` | The color gains of each device, by device id. |
 
 **DELETE**
 
@@ -74,7 +74,7 @@ No field list is published for this body.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `an object keyed by text, with WhiteBalance values` | The colour gains of each device, by device id. |
+| `devices` | `an object keyed by text, with WhiteBalance values` | The color gains of each device, by device id. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |

@@ -168,13 +168,13 @@ Run the checks that need no live lights. Each result is TRUE, FALSE or UNKNOWN.
 | # | Check | Command | Bar |
 |---|---|---|---|
 | 1 | each new HTML effect passes | `canvas-rgb effects check <file> --preview <dir>` | exit 0; open `<dir>/<stem>-sheet.png` |
-| 2 | a built-in effect with these props draws | `canvas-rgb diag dump-frames` (step 3) | not black, not one colour, changes between frame 0 and frame 29; UNKNOWN, naming the groups, when no group plays a built-in effect |
+| 2 | a built-in effect with these props draws | `canvas-rgb diag dump-frames` (step 3) | not black, not one color, changes between frame 0 and frame 29; UNKNOWN, naming the groups, when no group plays a built-in effect |
 | 3 | the scene is valid and under the HTML limit | the dry run, then the create | exit 0 |
 | 4 | the scene holds the plan | `canvas-rgb scenes list --json` | group count and each group's members equal the plan |
 | 5 | light coverage | `canvas-rgb lights list --json` against the scene | print both counts ("14 of 14 lights"); a percentage never stands alone |
 | 6 | each member's device is connected | `lights list --json`, `connected` | true; FALSE names the device |
 | 7 | every group built (scene playing only) | `scenes list --json`, `group_states[].failed` | all null; UNKNOWN when the scene is not playing |
-| 8 | each group lit and moving (scene playing only) | `canvas-rgb diag readback --json` three times, one second apart | not black, two or more colours, a change across samples (`checks.md`); a device the readback skips is UNKNOWN and named |
+| 8 | each group lit and moving (scene playing only) | `canvas-rgb diag readback --json` three times, one second apart | not black, two or more colors, a change across samples (`checks.md`); a device the readback skips is UNKNOWN and named |
 | 9 | frame time (scene playing only) | `canvas-rgb status --json`, `frame_time_ms`, ten seconds | at most 16.6 ms |
 | 10 | taste | none | the person, on their lights |
 
@@ -184,7 +184,7 @@ write the numbers you computed in the report.
 
 ## 8. Live measurement (optional, default no)
 
-Ask once: "Try it on your lights for about 15 seconds so I can measure the colours? I will switch
+Ask once: "Try it on your lights for about 15 seconds so I can measure the colors? I will switch
 back to "{prior}" afterwards." Only on a yes: `canvas-rgb scenes set "{new}"`, run rows 7 to 9,
 then `canvas-rgb scenes set "{prior}"`. The wording "switch to it" or "turn it on" is a yes. If
 the switch back fails, stop, say so in the report, and quote the sentence. The lights stay on
@@ -225,14 +225,14 @@ canvas-rgb effects delete html:harbour --run <run>
 Scenes go first because `effects delete` refuses an effect that a scene plays, and an effect that
 a stack uses as a layer or as a layer's mask, naming the scenes or the stacks (`refusals.md`).
 This skill makes no stacks, so a stack that names the run's effect is the person's: say the
-sentence and leave the effect. `effects delete` takes the effect's starting values, favourite and presets
+sentence and leave the effect. `effects delete` takes the effect's starting values, favorite and presets
 with it; `--keep-presets` keeps the presets. Each command refuses what the run did not make, and
 what the run made but the person has changed since: a delete, a stack, pattern or fan profile saved
 over, or an effect whose source changed since import is refused with "changed since run {run} saved it" (`refusals.md`).
 `scenes edit` is the exception: it goes ahead over the person's change, with a copy of the scene in
 the run's folder, so read the scene again before an edit and keep what the person changed.
 Leave what is refused where it is; the person decides. `effects delete` also refuses an effect with
-starting values or a favourite mark set since the import, and one
+starting values or a favorite mark set since the import, and one
 holding a preset the run did not save, or one changed since, naming those presets.
 
 One gap stays open, and the daemon does not close it: `effects delete` reads the scenes and the

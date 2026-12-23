@@ -8,7 +8,7 @@ Area: Devices and lights.
 
 **GET /api/v1/white-balance**
 
-Lists each device's current colour gains.
+Lists each device's current color gains.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -37,7 +37,7 @@ No field list is published for this body.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `an object keyed by text, with WhiteBalance values` | The colour gains of each device, by device id. |
+| `devices` | `an object keyed by text, with WhiteBalance values` | The color gains of each device, by device id. |
 
 ## Route index
 
@@ -58,6 +58,6 @@ No field list is published for this body.
 
 **GET**
 
-Lists each device's current colour gains.
+Lists each device's current color gains.
 
 This route takes no request body.

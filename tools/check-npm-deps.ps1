@@ -126,7 +126,7 @@ foreach ($project in $projects) {
         }
         $ships = Test-PackageShips -Name $p.Name -Dev $p.Dev -Optional $p.Optional
         if (-not (Test-NpmLicence -Licence $p.Licence -BuildTimeOnly (-not $ships))) {
-            $why = if (-not $p.Licence) { 'no licence' } else { "licence $($p.Licence)" }
+            $why = if (-not $p.Licence) { 'no license' } else { "license $($p.Licence)" }
             $kind = if ($ships) { 'ships' } else { 'build-time only' }
             [void]$failures.Add("${project}: $($p.Name) $version $($p.Version): $why is not allowed ($kind).")
         }
@@ -147,6 +147,6 @@ if ($failures.Count -gt 0) {
     exit 1
 }
 
-Write-Host "ok: $packageCount packages in $($projects.Count) projects: no high or critical advisory, every install script is in the ledger, every licence is allowed."
+Write-Host "ok: $packageCount packages in $($projects.Count) projects: no high or critical advisory, every install script is in the ledger, every license is allowed."
 if ($scriptCount -gt 0) { Write-Host "install scripts: $scriptCount package(s), all in docs/dependencies.md." }
 exit 0

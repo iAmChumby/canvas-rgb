@@ -27,7 +27,7 @@ const data = await response.json();
 
 **PUT /api/v1/effects/{id}**
 
-Saves an effect's property values, user presets and favourite; the effect must already exist.
+Saves an effect's property values, user presets and favorite; the effect must already exist.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -78,7 +78,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `schema` | `PropertySchema` | The effect's property schema. |
-| `favorite` | `boolean` | True marks the effect as a favourite. |
+| `favorite` | `boolean` | True marks the effect as a favorite. |
 | `user_presets` | `array of Preset` | The user's saved presets for this effect. The built-in ones are in the schema. |
 | `props` | `an object keyed by text, with PropValue values` | The values the effect runs with when it is active, or its saved values, or the schema's defaults. |
 
@@ -89,7 +89,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `schema` | `PropertySchema` | The effect's property schema. |
-| `favorite` | `boolean` | True marks the effect as a favourite. |
+| `favorite` | `boolean` | True marks the effect as a favorite. |
 | `user_presets` | `array of Preset` | The user's saved presets for this effect. The built-in ones are in the schema. |
 | `props` | `an object keyed by text, with PropValue values` | The values the effect runs with when it is active, or its saved values, or the schema's defaults. |
 
@@ -157,7 +157,7 @@ This route takes no request body.
 
 **PUT**
 
-Saves an effect's property values, user presets and favourite; the effect must already exist.
+Saves an effect's property values, user presets and favorite; the effect must already exist.
 
 ```json
 {

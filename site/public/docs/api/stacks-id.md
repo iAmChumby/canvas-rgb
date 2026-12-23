@@ -115,7 +115,7 @@ No field list is published for this body.
 | `ok` | `boolean` | True when the stack was deleted. |
 | `id` | `string` | The id of the stack that was deleted. |
 | `presets_removed` | `number` | How many presets of the stack went with it. |
-| `favorite_removed` | `boolean` | True when the stack was one of the person's favourites. |
+| `favorite_removed` | `boolean` | True when the stack was one of the person's favorites. |
 | `note` | `string` | Set when the deleted stack was on the lights and they went black. The text says the stack was deleted while a group played it, so that group is dark. Optional. |
 
 | Query | Type | What it holds |

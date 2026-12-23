@@ -9,7 +9,7 @@ All three traits live in `crates/canvas-proto/src/traits.rs`. Pick by what the d
 
 | The device | Trait | Template |
 |---|---|---|
-| Has LEDs you set colour by colour | `DeviceAdapter` | `crates/canvas-adapters/src/royuan.rs` |
+| Has LEDs you set color by color | `DeviceAdapter` | `crates/canvas-adapters/src/royuan.rs` |
 | Shows one number (a pump display) | `NumericDisplayAdapter` | `crates/canvas-adapters/src/chione.rs` |
 | Has settings and no LEDs of its own (a mouse, a controller) | `PeripheralAdapter` | `crates/canvas-adapters/src/attack_shark_x6/` |
 
@@ -52,7 +52,7 @@ Return `AdapterError::Unsupported` for anything the device cannot take, and say 
 
 ## 2. The templates
 
-**`royuan.rs`: a native HID keyboard with one LED.** `direct_mode_report()` and `color_report(c)` build the two 65-byte feature reports. `write_at` skips an unchanged colour
+**`royuan.rs`: a native HID keyboard with one LED.** `direct_mode_report()` and `color_report(c)` build the two 65-byte feature reports. `write_at` skips an unchanged color
 for a second (`KEEPALIVE`). A failed send drops the handle, so the next connect re-sends direct
 mode. It calls hidapi inline, since one feature report needs no blocking pool.
 
@@ -167,7 +167,7 @@ in this repo show the pattern:
   need Luke's OK. A write needs `--set-paddles` and `--i-mean-it` together.
 - `chione_probe.rs` runs one named step per run (`check`, `query`, `show`, `hold`, `dot`).
   `show`, `hold` and `dot` take `--force`. Start with `check`.
-- `royuan_probe.rs` writes colours to a real keyboard, with Luke watching.
+- `royuan_probe.rs` writes colors to a real keyboard, with Luke watching.
 
 Build and run through the lock script, which holds a machine-wide mutex (see `CLAUDE.md`):
 `powershell -NoProfile -File tools/with-build-lock.ps1 cargo test --workspace`. Never add `-j`.
@@ -207,8 +207,8 @@ What the link carries, from the 2026-11-26 capture (one press of every button, r
 | Bytes | Field |
 |---|---|
 | 0 | report id `0x01`; every report is 34 bytes, about 120 a second |
-| 1 | hat, low four bits: 0..7 clockwise from up, `0x0f` centred |
-| 2-5 | left stick X, Y, right stick X, Y; `0x7f` centred, full range 0..255 |
+| 1 | hat, low four bits: 0..7 clockwise from up, `0x0f` centered |
+| 2-5 | left stick X, Y, right stick X, Y; `0x7f` centered, full range 0..255 |
 | 6, 7 | right trigger, left trigger, 0..255 |
 | 8 | A `0x01`, B `0x02`, PR `0x04`, X `0x08`, Y `0x10`, PL `0x20`, LB `0x40`, RB `0x80` |
 | 9 | LT `0x01`, RT `0x02` (as buttons), Select (Back) `0x04`, Start `0x08`, L3 `0x20`, R3 `0x40`; Home `0x10` from SDL's layout, not pressed in the capture |
@@ -238,7 +238,7 @@ the XInput personality (`set_pad_present`), so they do not change over Bluetooth
 GATT service `00010203-0405-0607-0809-0a0b0c0d1912` may be the vendor's config channel over BLE:
 nothing has read it (UNKNOWN), and reading it stays a static-analysis job first.
 
-## 8. ROYUAN MonsGeek (3151:4015): per-key colours
+## 8. ROYUAN MonsGeek (3151:4015): per-key colors
 
 Researched for #311, then checked on Luke's keyboard on 2026-11-13 ("Checked on the device", below). **Only the lines tagged `checked on the device` were run on it.** Every line is tagged
 `checked on the device` or `source: <URL>`. A source's claim is the source's, not ours. The reports
@@ -252,7 +252,7 @@ are built by `per_key_report`, `per_key_reports` and `user_picture_mode_report` 
 **Off by default.** Set the environment variable `CANVAS_RGB_ROYUAN_LIVE=1` for the daemon and restart it; no
 rebuild is needed. The adapter reads it once, when it is built (the daemon reads its other switches from the
 environment the same way; the adapters have no settings file). Anything but `1` leaves live off. Off, the
-adapter is the one #312 shipped, byte for byte: a 22 by 6 zone of 128 lamps, the whole-board `0x0E` colour while a
+adapter is the one #312 shipped, byte for byte: a 22 by 6 zone of 128 lamps, the whole-board `0x0E` color while a
 frame moves, the stored still when it holds. On, the zone is 21 by 6 and 126 lamps (the cells and their slots
 differ, so a scene built for one zone does not carry over to the other). The key map is still being mapped
 (below), which is why live stays off until the visual pass.
@@ -268,8 +268,8 @@ whole-board `0x0E` stream and the `SET_USERPIC` still; they stay as the fallback
 
 - **A board that ignores `0x0F` cannot be detected over HID.** The adapter falls back only when the feature-report
   write returns an error. A board that accepts the write and shows nothing returns no error, so live frames keep
-  going out and the keys stay dark. `read_back` does not help: it returns the colour last sent (the frame's mean),
-  never what the board shows, because the keys' colours cannot be read back (the light mode can, "Reading the
+  going out and the keys stay dark. `read_back` does not help: it returns the color last sent (the frame's mean),
+  never what the board shows, because the keys' colors cannot be read back (the light mode can, "Reading the
   mode back", below). The only check is looking at the keys
   (`tools/kbd-map.py map`).
 - **A single frame showed nothing; a stream lit the keys.** The adapter sends at most one frame per
@@ -291,20 +291,20 @@ whole-board `0x0E` stream and the `SET_USERPIC` still; they stay as the fallback
 
 ### What the keyboard can do
 
-- **Host-driven per-key colour at animation speed: no source shows it on stock firmware. Status: not
+- **Host-driven per-key color at animation speed: no source shows it on stock firmware. Status: not
   evidenced.** The one open-source per-key project for this vendor id says "No such protocol was
   identified" and "The official MonsGeek software never transmitted continuous RGB framebuffer updates"
   (source: https://github.com/Lightning-13/monsgeek-rgb/blob/main/docs/limitations.md, lines 9 to 22; it
   was "verified only with the MonsGeek FUN60 Pro", line 90, whose PIDs 502F and 5026 are in its protocol.md,
   lines 18 to 19).
-- **A stored picture: sources show it.** Seven `SET_USERPIC` (`0x0C`) reports upload 128 colours, and light
+- **A stored picture: sources show it.** Seven `SET_USERPIC` (`0x0C`) reports upload 128 colors, and light
   mode 13 ("User Picture") shows them. The upload lands in the keyboard's flash (source:
   https://github.com/dniminenn/sharkfin/blob/master/docs/PROTOCOL.md, lines 521 to 558). The vendor's own web
-  app offers per-key colour the same way: its light table has `LightUserPicture` with 3 to 5 numbered patterns
+  app offers per-key color the same way: its light table has `LightUserPicture` with 3 to 5 numbered patterns
   and `LightScreenColor` (source: https://app.monsgeek.com/js/index.1e076e39.js, the strings
   `LightUserPicture` and `LightScreenColor`).
 - **The only documented live per-key command is patch-only.** `LED_STREAM` (`0xE8`, 18 keys a report, pages 0
-  to 6, `0xFF` commit) is added by a firmware patch and stock firmware does not recognise it (source:
+  to 6, `0xFF` commit) is added by a firmware patch and stock firmware does not recognize it (source:
   https://github.com/echtzeit-solutions/monsgeek-akko-linux/blob/master/docs/PROTOCOL.md, lines 559 to 568).
   That patch is for a different board: the MonsGeek M1 V5 **HE** (magnetic switches), USB `3151:5030`, an
   Artery AT32F405 ("RY5088") with a ROM DFU recovery mode (source: the same repo, `docs/FIRMWARE_PATCH.md` line 3
@@ -315,14 +315,14 @@ whole-board `0x0E` stream and the `SET_USERPIC` still; they stay as the fallback
   the app's scripts at https://app.monsgeek.com/js/, five device classes). Its lighting commands are
   `SET_LEDPARAM` (`0x07`), `SET_SLEDPARAM` (`0x08`), `SET_USERPIC` (`0x0C`) and an animation upload,
   `SET_USERGIFSTART` (`0x18`, one report) then `SET_USERGIF` (`0x19`: page, frame, frame count, frame delay, then
-  56 colour bytes; 7 pages a 128-key frame). The app enables the animation only for boards it flags
+  56 color bytes; 7 pages a 128-key frame). The app enables the animation only for boards it flags
   (`是否支持动态灯效`, false by default), and this board's record (id 1933, "M1 V5") does not set it.
 - **The animation upload does not play on this keyboard** (`checked on the device`, 2026-11-13): a 4-frame
   animation (solid red, green, blue, white; frame delay 50) was accepted report by report, but light mode 13
   showed the stored still in slot 1 and old scattered red keys in slots 2 to 5 (options 1 to 4); nothing
   animated (Luke). `GET_FEATURE_LIST` (`0xE6`) is not implemented (the reply echoes the previous request).
-  So on stock firmware this keyboard has two host paths: the stored still and the whole-board colour.
-- **What canvas-rgb sends today is a whole-board colour.** `direct_mode_report` is `SET_LEDPARAM` (`0x07`)
+  So on stock firmware this keyboard has two host paths: the stored still and the whole-board color.
+- **What canvas-rgb sends today is a whole-board color.** `direct_mode_report` is `SET_LEDPARAM` (`0x07`)
   with light mode `0x15` = 21, "Screen Sync", and `color_report` is `SET_SCREEN_COLOR` (`0x0E`), "Send RGB
   for screen sync mode", one RGB that canvas-rgb uses for the whole board (source: the echtzeit PROTOCOL.md
   above, lines 418 and 685; the checksums recompute in the
@@ -343,7 +343,7 @@ another board (below).
   boards share `3151:4015`"). This keyboard reports device id 1933 (`checked on the device`, below).
 - Vendor interface 2, usage page `0xFFFF`, usage `0x0002`, feature reports with report id 0, 64 bytes of
   payload and 65 on the wire with the id first (source: echtzeit PROTOCOL.md, lines 66 to 85 and 277 to 285).
-  `royuan.rs` opens exactly this. That the whole-board colour works on Luke's keyboard is stated in the #311
+  `royuan.rs` opens exactly this. That the whole-board color works on Luke's keyboard is stated in the #311
   issue text; it was not re-run for this section.
 - Checksum `0xFF - (sum & 0xFF)`. "Bit7" stores it in payload byte 7 over bytes 0 to 6; "Bit8" in byte 8 over
   bytes 0 to 7 (source: sharkfin PROTOCOL.md, lines 124 to 131; sharkfin
@@ -366,10 +366,10 @@ on every report except byte 5 (the page) and byte 8 (its checksum).
 | 5 | `0..=6` | page |
 | 6, 7 | `0x00` | reserved |
 | 8 | `0x72 - page` | Bit7 checksum over bytes 1 to 7: `0xFF - (0x0C + 0x80 + 0x01 + page)` |
-| 9 to 64 | colours | picture bytes `page * 56 ..`, 56 a page; page 6 carries the last 48, the rest is zero |
+| 9 to 64 | colors | picture bytes `page * 56 ..`, 56 a page; page 6 carries the last 48, the rest is zero |
 
 The picture is 128 slots, 3 bytes each in R, G, B order, slot `s` at picture bytes `3s .. 3s + 3`. A frame
-shorter than 128 colours is padded with black; colours past slot 127 are dropped (the test
+shorter than 128 colors is padded with black; colors past slot 127 are dropped (the test
 `per_key_report_drops_colours_past_the_last_slot`). Slot 9 is
 bytes 27 to 29, in page 0. `GET_USERPIC` (`0x8C`) returns stale data and cannot confirm a write (source:
 sharkfin PROTOCOL.md, lines 521 and 544). The test `per_key_report_bytes_and_checksum_for_a_known_frame`
@@ -417,7 +417,7 @@ After the upload the keyboard stays in mode 13. canvas-rgb's own mode is `direct
 ### Reading the mode back (#309)
 
 A board that leaves the mode the app set (an Fn lighting key or its own timeout; which one did it is UNKNOWN)
-keeps accepting colour reports and shows nothing. While it holds the board in direct mode with live off, the
+keeps accepting color reports and shows nothing. While it holds the board in direct mode with live off, the
 adapter sends the query `00 87 00 00 00 00 00 00 78` every 5 s (`MODE_POLL`) and reads the feature report before
 its next frame, at least 30 ms after the query (a sooner frame waits out the rest, then goes out; none is
 dropped): `00 87 <mode> ...`. The answer was `checked on the device` (2026-11-13, `royuan_check read`, below); that the
@@ -494,7 +494,7 @@ table for another board.
   with light mode 13 and not written again when the new still is within a step of it. At most 4 attempts go
   out in a rolling hour and 24 in a rolling day (about 8.8k a year, against a flash rated near 100k erase
   cycles per sector), and an attempt counts from before its first page, so a keyboard that refuses every
-  page is bounded the same way; past the caps a still keeps the whole-board colour until a slot frees.
+  page is bounded the same way; past the caps a still keeps the whole-board color until a slot frees.
   An attempt is saved to the file, durably, *before* page 0 goes out: a write that fails stops every upload
   for the rest of the run, because an attempt that is not on the disk must never reach the flash. The saved
   hash is cleared before page 0 and set again once page 6 lands, so a crash half way through the pages never
@@ -512,7 +512,7 @@ table for another board.
   the file, so a crash loop cannot exceed it), and that cap is the *only* report a budget refuses: the report that
   takes a picture off the board and the direct report on a (re)connect are always sent, because refusing them is
   what would leave a wrong picture on the board. Past the cap the board stays in direct mode and the whole-board
-  colour streams, and no upload starts unless the board is confirmed in direct mode on this connection. What the
+  color streams, and no upload starts unless the board is confirmed in direct mode on this connection. What the
   driver knows about the board's mode is "a send returned Ok", until a read of the mode says otherwise: every resume makes it unknown and sends the
   mode again (one report per wake, bounded only by the OS's event rate), and so does any mode report whose send
   returned an error, because that report may have landed. The composite reopens a keyboard that keeps dropping on a
@@ -520,10 +520,10 @@ table for another board.
   stays up five minutes. Whether the firmware persists `SET_LEDPARAM` reports (light mode 13 and the direct-mode
   report) to flash is not stated by any source: UNKNOWN. If it does, the entries are the ones that matter, and they
   are capped.
-- **The whole-board colour keeps streaming through the pages**, and stops when light mode 13 goes out about
-  3 s later. During the pages the board stays lit with the streamed colour (`checked on the device`,
+- **The whole-board color keeps streaming through the pages**, and stops when light mode 13 goes out about
+  3 s later. During the pages the board stays lit with the streamed color (`checked on the device`,
   2026-11-13, below).
-- The `0x0E` whole-board colour is not an upload. `royuan_probe` sends it about 30 times a second (a 33 ms
+- The `0x0E` whole-board color is not an upload. `royuan_probe` sends it about 30 times a second (a 33 ms
   sleep, `crates/canvas-adapters/examples/royuan_probe.rs`); the adapter resends it at least once a second
   (`KEEPALIVE` in `royuan.rs`). The sources give no rate for it.
 
@@ -532,7 +532,7 @@ table for another board.
 Run with `crates/canvas-adapters/examples/royuan_check.rs` (`read`, `picture`, `restore`), canvas-rgb's output
 paused, Luke watching the keyboard.
 
-- **Per-key colour works on this keyboard** (`checked on the device`). The seven `per_key_reports` of a frame
+- **Per-key color works on this keyboard** (`checked on the device`). The seven `per_key_reports` of a frame
   with slot 9 red and the rest black, 100 ms apart, then light mode 13 after 2 s: only the A key lit red, every
   other key dark (Luke, yes). So the yc500 header above is right for THIS board (device id 1933), and slot 9 is A on
   it. Sharkfin's `devices.json` lists 1933 as `yc3121_m1w_v5_soc` with key layout `Common82_SG9000_v3` (source: the
@@ -557,19 +557,19 @@ paused, Luke watching the keyboard.
 | 4 | LShift | ISO \ | Z | X | C | V | B | N | M | , | . | / | RShift | Up | End | `0300EA00` |  |  |  |  |  |  |
 | 5 | LCtrl |  | LWin | LAlt |  |  | Space |  |  | RAlt | `0A010000` | RCtrl | Left | Down | Right | `0300E900` |  |  |  |  |  |  |
 
-- **The whole-board colour must be streamed** (`checked on the device`). One `0x0E` report sent 100 ms after the
+- **The whole-board color must be streamed** (`checked on the device`). One `0x0E` report sent 100 ms after the
   direct-mode report was not shown (the board stayed dark); the same report sent every 33 ms for 2 s was (white,
   then black). The adapter streams at the engine's rate and resends at least every second, so canvas-rgb
   should be unaffected (UNKNOWN: not run on the device with the adapter itself); a one-shot tool must stream.
 - **The adapter itself, end to end** (`checked on the device`, 2026-11-13, PR #326's `RoyuanAdapter` driven by a
-  scratch example at 30 fps, still counter in a throwaway file): a still horizontal rainbow streamed as one colour,
+  scratch example at 30 fps, still counter in a throwaway file): a still horizontal rainbow streamed as one color,
   one upload went out after the still window (all seven pages acknowledged, the picture hash stored), the board
   stayed lit through the pages, and light mode 13 then showed the rainbow left to right (Luke, yes). When the frame
-  changed (solid red, green, blue, one second each) the board left the picture and followed the colour (Luke, yes);
+  changed (solid red, green, blue, one second each) the board left the picture and followed the color (Luke, yes);
   the light mode read after a run that ended mid-movement was `0x15` (direct). Green then blue as whole-board
-  colours showed green then blue (Luke, yes), so `0x0E` takes R, G, B in that order. A moving rainbow shows as one
-  nearly constant colour in direct mode (its mean barely changes), which is easy to mistake for the picture.
-- **Restore** (`checked on the device`): direct mode, then the streamed whole-board colour: the board followed
+  colors showed green then blue (Luke, yes), so `0x0E` takes R, G, B in that order. A moving rainbow shows as one
+  nearly constant color in direct mode (its mean barely changes), which is easy to mistake for the picture.
+- **Restore** (`checked on the device`): direct mode, then the streamed whole-board color: the board followed
   white then black (Luke, yes). The mode read after the restore was taken after the first (single-report)
   restore, not after the streamed one.
 
@@ -603,7 +603,7 @@ the probe's, no source guarantees them):
    slot rule. No: stop, restore, and report what lit instead. Never try the FUN60 Pro header in the same
    session.
 4. Restore with `00 07 15 04 04 07 00 00 00 D4` (`direct_mode_report`), then check the board follows a
-   whole-board colour again. A picture Luke wants back comes from the vendor's app.
+   whole-board color again. A picture Luke wants back comes from the vendor's app.
 
 **Do not test frame rate.** In sharkfin's test a fast upload loop killed a keyboard's control endpoint until a
 re-plug.
@@ -613,8 +613,8 @@ shows during the ~3 s of pages is UNKNOWN. With canvas-rgb running and an effect
 something so a new picture is written (switch to a still effect, or move the layout), then leave the frame
 alone: the adapter writes the seven pages about three seconds after the effect settles. One yes/no for Luke,
 who sees the keys: **while the new picture is being written, does the keyboard stay lit with the moving
-colours instead of going dark or flickering?** Yes: the whole-board colour does cover the window. No: report
-what it did, because the adapter may have to hold the last colour instead.
+colors instead of going dark or flickering?** Yes: the whole-board color does cover the window. No: report
+what it did, because the adapter may have to hold the last color instead.
 
 ## Checklist
 

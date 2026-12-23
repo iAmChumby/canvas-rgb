@@ -612,6 +612,11 @@ jobs:
       - name: CI path filters and line-ending check tests
         run: node --test tools/tests/ci-path-filters.test.mjs tools/tests/check-line-endings.test.mjs
 
+      # What a person reads is spelled the US way. Here because this job runs on every pull
+      # request, a docs-only one too; it reads app/web's typescript, installed above.
+      - name: US spelling
+        run: node --test tools/tests/us-spelling.test.mjs
+
   changelog:
     # PRs only: a new CHANGELOG.md line must land under ## [Unreleased] (#149).
     if: github.event_name == 'pull_request'

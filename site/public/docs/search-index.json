@@ -93,7 +93,7 @@
     "title": "White balance",
     "hint": "Devices and lights",
     "href": "/docs/api/white-balance",
-    "keywords": "white balance devices and lights lists each device's current colour gains. /docs/api/white-balance"
+    "keywords": "white balance devices and lights lists each device's current color gains. /docs/api/white-balance"
   },
   {
     "title": "Effects",
@@ -120,10 +120,10 @@
     "keywords": "effect defaults effects changes the starting property values of an effect. /docs/api/effects-id-defaults"
   },
   {
-    "title": "Effect favourite",
+    "title": "Effect favorite",
     "hint": "Effects",
     "href": "/docs/api/effects-id-favorite",
-    "keywords": "effect favourite effects marks an effect as a favourite or clears the mark. /docs/api/effects-id-favorite"
+    "keywords": "effect favorite effects marks an effect as a favorite or clears the mark. /docs/api/effects-id-favorite"
   },
   {
     "title": "Effect presets",
@@ -261,7 +261,7 @@
     "title": "Setup light runs",
     "hint": "Scenes and chains",
     "href": "/docs/api/chains-device-zone-setup-light",
-    "keywords": "setup light runs scenes and chains shows the coloured runs used to measure a header. /docs/api/chains-device-zone-setup-light"
+    "keywords": "setup light runs scenes and chains shows the colored runs used to measure a header. /docs/api/chains-device-zone-setup-light"
   },
   {
     "title": "Scenes",
@@ -435,7 +435,7 @@
     "title": "Readback",
     "hint": "Diagnostics",
     "href": "/docs/api/diag-readback",
-    "keywords": "readback diagnostics reads the colours the hardware reports back from the devices. /docs/api/diag-readback"
+    "keywords": "readback diagnostics reads the colors the hardware reports back from the devices. /docs/api/diag-readback"
   },
   {
     "title": "Safe start",
@@ -549,19 +549,19 @@
     "title": "Delete an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-delete",
-    "keywords": "delete an effect effects deletes an effect this run imported. `--run` is the run that imported it. its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. with `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-delete"
+    "keywords": "delete an effect effects deletes an effect this run imported. `--run` is the run that imported it. its starting values and favorite mark go with it, and so do its presets unless you add `--keep-presets`. with `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favorite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-delete"
   },
   {
     "title": "Show an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-show",
-    "keywords": "show an effect effects shows one effect: its id, name, description, whether it is a favourite, its values and its presets. `--json` prints the api's answer unchanged, which `effects edit --from` accepts. /docs/cli/effects-show"
+    "keywords": "show an effect effects shows one effect: its id, name, description, whether it is a favorite, its values and its presets. `--json` prints the api's answer unchanged, which `effects edit --from` accepts. /docs/cli/effects-show"
   },
   {
     "title": "Replace an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-edit",
-    "keywords": "replace an effect effects replaces the effect's saved values, presets and favourite as a whole with the json document in the file, as `effects show <effect> --json` prints it. a value or preset left out of the file is gone; edit the document before saving. /docs/cli/effects-edit"
+    "keywords": "replace an effect effects replaces the effect's saved values, presets and favorite as a whole with the json document in the file, as `effects show <effect> --json` prints it. a value or preset left out of the file is gone; edit the document before saving. /docs/cli/effects-edit"
   },
   {
     "title": "Set effect starting values",
@@ -573,7 +573,7 @@
     "title": "Favorite an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-favorite",
-    "keywords": "favorite an effect effects marks the effect as a favourite, or removes it. /docs/cli/effects-favorite"
+    "keywords": "favorite an effect effects marks the effect as a favorite, or removes it. /docs/cli/effects-favorite"
   },
   {
     "title": "Write an effect thumbnail",
@@ -711,7 +711,7 @@
     "title": "Light a chain setup",
     "hint": "chains",
     "href": "/docs/cli/chains-setup-light",
-    "keywords": "light a chain setup chains shows coloured runs on the header while its setup is open, and keeps the session alive. each `--run` is `start:count:#rrggbb` by led index inside the zone; `--run` repeats and at least one is required. /docs/cli/chains-setup-light"
+    "keywords": "light a chain setup chains shows colored runs on the header while its setup is open, and keeps the session alive. each `--run` is `start:count:#rrggbb` by led index inside the zone; `--run` repeats and at least one is required. /docs/cli/chains-setup-light"
   },
   {
     "title": "Commit a chain setup",
@@ -777,7 +777,7 @@
     "title": "Show a pattern",
     "hint": "patterns",
     "href": "/docs/cli/patterns-show",
-    "keywords": "show a pattern patterns shows one pattern: its id, rev, the leds it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name. /docs/cli/patterns-show"
+    "keywords": "show a pattern patterns shows one pattern: its id, rev, the leds it was built on, its motion, whether it loops, and each frame's color count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name. /docs/cli/patterns-show"
   },
   {
     "title": "Save a pattern",
@@ -960,10 +960,10 @@
     "keywords": "save preview pictures preview saves pictures of the scene's first group that plays something, as `frame_00000.png` and up in `--out`. a file that is already there is not written over. `--stack` reads the stack preview, which no light shows. a pattern has no picture: when that first group plays one, the command ends after 10 seconds. use `preview group` for another group, or `preview lights` for every led. the editor's own live picture keeps running beside this command. /docs/cli/preview-effect"
   },
   {
-    "title": "Read LED colours",
+    "title": "Read LED colors",
     "hint": "preview",
     "href": "/docs/cli/preview-lights",
-    "keywords": "read led colours preview prints the colour of every led, one line per light. with more than one frame, each frame starts with its number. /docs/cli/preview-lights"
+    "keywords": "read led colors preview prints the color of every led, one line per light. with more than one frame, each frame starts with its number. /docs/cli/preview-lights"
   },
   {
     "title": "Save group pictures",
@@ -972,10 +972,10 @@
     "keywords": "save group pictures preview saves pictures of one group of the active scene, named by its id or name. the daemon keeps one group preview open and the newest one wins, so this can interrupt the one open in the app. /docs/cli/preview-group"
   },
   {
-    "title": "Read colours back",
+    "title": "Read colors back",
     "hint": "diag",
     "href": "/docs/cli/diag-readback",
-    "keywords": "read colours back diag dumps the colours as the hardware reports them. /docs/cli/diag-readback"
+    "keywords": "read colors back diag dumps the colors as the hardware reports them. /docs/cli/diag-readback"
   },
   {
     "title": "Render effect frames",
@@ -1023,7 +1023,7 @@
     "title": "Change settings",
     "hint": "settings",
     "href": "/docs/cli/settings-set",
-    "keywords": "change settings settings changes settings. the keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. an unknown key is refused by name, with the known keys listed, before anything is sent. only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a colour such as `#ff1000`, or `none` for black. with `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. give pairs or `--from`, not both. /docs/cli/settings-set"
+    "keywords": "change settings settings changes settings. the keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. an unknown key is refused by name, with the known keys listed, before anything is sent. only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a color such as `#ff1000`, or `none` for black. with `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. give pairs or `--from`, not both. /docs/cli/settings-set"
   },
   {
     "title": "Show build information",

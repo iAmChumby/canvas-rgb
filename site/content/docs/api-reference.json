@@ -692,7 +692,7 @@
         }
       ],
       "descriptions": {
-        "POST": "Shows the coloured runs used to measure a header."
+        "POST": "Shows the colored runs used to measure a header."
       },
       "examples": {
         "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"session\":\"setup-7f3a91c2\",\"runs\":[{\"start\":0,\"count\":4,\"color\":\"#ff0000\"}]}' \"http://127.0.0.1:9430/api/v1/chains/<device>/<zone>/setup/light\"\n# Send the session id the setup POST answered with."
@@ -715,7 +715,7 @@
             {
               "name": "runs",
               "type": "array of SetupRun",
-              "meaning": "The coloured runs to show."
+              "meaning": "The colored runs to show."
             }
           ]
         }
@@ -723,7 +723,7 @@
       "responseShape": {
         "POST": {
           "label": "JSON object",
-          "note": "The fields the daemon sends: the coloured runs were shown.",
+          "note": "The fields the daemon sends: the colored runs were shown.",
           "fields": [
             {
               "name": "ok",
@@ -1135,7 +1135,7 @@
             {
               "name": "devices",
               "type": "an object keyed by text, with WhiteBalance values",
-              "meaning": "The colour gains of each device, by device id."
+              "meaning": "The color gains of each device, by device id."
             }
           ]
         },
@@ -1145,7 +1145,7 @@
             {
               "name": "devices",
               "type": "an object keyed by text, with WhiteBalance values",
-              "meaning": "The colour gains of each device, by device id."
+              "meaning": "The color gains of each device, by device id."
             }
           ]
         }
@@ -1396,7 +1396,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "GET": "Reads the colours the hardware reports back from the devices."
+        "GET": "Reads the colors the hardware reports back from the devices."
       },
       "examples": {
         "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/diag/readback\""
@@ -1415,7 +1415,7 @@
             {
               "name": "devices",
               "type": "array of ReadbackDevice",
-              "meaning": "The devices with the colours read back from their LEDs."
+              "meaning": "The devices with the colors read back from their LEDs."
             }
           ]
         }
@@ -1714,7 +1714,7 @@
       ],
       "descriptions": {
         "GET": "Returns one effect's details, including its properties and presets.",
-        "PUT": "Saves an effect's property values, user presets and favourite; the effect must already exist.",
+        "PUT": "Saves an effect's property values, user presets and favorite; the effect must already exist.",
         "DELETE": "Removes one user HTML effect from the library."
       },
       "examples": {
@@ -1744,7 +1744,7 @@
             {
               "name": "favorite",
               "type": "boolean",
-              "meaning": "True marks the effect as a favourite."
+              "meaning": "True marks the effect as a favorite."
             },
             {
               "name": "user_presets",
@@ -1787,7 +1787,7 @@
             {
               "name": "favorite",
               "type": "boolean",
-              "meaning": "True marks the effect as a favourite."
+              "meaning": "True marks the effect as a favorite."
             },
             {
               "name": "user_presets",
@@ -1986,7 +1986,7 @@
     },
     {
       "path": "/api/v1/effects/{id}/favorite",
-      "title": "Effect favourite",
+      "title": "Effect favorite",
       "area": "Effects",
       "methods": [
         "PUT"
@@ -1999,7 +1999,7 @@
         }
       ],
       "descriptions": {
-        "PUT": "Marks an effect as a favourite or clears the mark."
+        "PUT": "Marks an effect as a favorite or clears the mark."
       },
       "examples": {
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"favorite\":true}' \"http://127.0.0.1:9430/api/v1/effects/<id>/favorite\""
@@ -2017,7 +2017,7 @@
             {
               "name": "favorite",
               "type": "boolean",
-              "meaning": "True marks the effect as a favourite."
+              "meaning": "True marks the effect as a favorite."
             }
           ]
         }
@@ -2025,7 +2025,7 @@
       "responseShape": {
         "PUT": {
           "label": "JSON object",
-          "note": "The fields the daemon sends: the effect that was marked and whether it is a favourite now.",
+          "note": "The fields the daemon sends: the effect that was marked and whether it is a favorite now.",
           "fields": [
             {
               "name": "ok",
@@ -2040,7 +2040,7 @@
             {
               "name": "favorite",
               "type": "boolean",
-              "meaning": "True when the effect is a favourite now."
+              "meaning": "True when the effect is a favorite now."
             }
           ]
         }
@@ -2696,7 +2696,7 @@
             {
               "name": "warnings",
               "type": "array of string",
-              "meaning": "The check's warnings: a picture that does not move, one that is one flat colour, and anything the file declared that the loader ignored."
+              "meaning": "The check's warnings: a picture that does not move, one that is one flat color, and anything the file declared that the loader ignored."
             },
             {
               "name": "thumbnail",
@@ -3966,7 +3966,7 @@
             {
               "name": "favorite_removed",
               "type": "boolean",
-              "meaning": "True when the delete also removed the pattern from the favourites."
+              "meaning": "True when the delete also removed the pattern from the favorites."
             },
             {
               "name": "note",
@@ -5046,7 +5046,7 @@
             {
               "name": "boot_color",
               "type": "Rgb8 or null",
-              "meaning": "The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black.",
+              "meaning": "The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black.",
               "optional": true
             },
             {
@@ -5062,7 +5062,7 @@
             {
               "name": "warmth",
               "type": "number",
-              "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged.",
+              "meaning": "The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged.",
               "optional": true
             },
             {
@@ -5096,7 +5096,7 @@
             {
               "name": "boot_color",
               "type": "Rgb8 or null",
-              "meaning": "The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black."
+              "meaning": "The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black."
             },
             {
               "name": "brightness",
@@ -5111,7 +5111,7 @@
             {
               "name": "warmth",
               "type": "number",
-              "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+              "meaning": "The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
             },
             {
               "name": "rev",
@@ -5142,7 +5142,7 @@
             {
               "name": "boot_color",
               "type": "Rgb8 or null",
-              "meaning": "The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black."
+              "meaning": "The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black."
             },
             {
               "name": "brightness",
@@ -5157,7 +5157,7 @@
             {
               "name": "warmth",
               "type": "number",
-              "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+              "meaning": "The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
             },
             {
               "name": "rev",
@@ -5339,7 +5339,7 @@
             {
               "name": "favorite_removed",
               "type": "boolean",
-              "meaning": "True when the stack was one of the person's favourites."
+              "meaning": "True when the stack was one of the person's favorites."
             },
             {
               "name": "note",
@@ -5700,7 +5700,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "GET": "Lists each device's current colour gains."
+        "GET": "Lists each device's current color gains."
       },
       "examples": {
         "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/white-balance\""
@@ -5719,7 +5719,7 @@
             {
               "name": "devices",
               "type": "an object keyed by text, with WhiteBalance values",
-              "meaning": "The colour gains of each device, by device id."
+              "meaning": "The color gains of each device, by device id."
             }
           ]
         }
@@ -6074,7 +6074,7 @@
           "name": "runs",
           "type": "array of SetupRun",
           "optional": false,
-          "meaning": "The coloured runs to show."
+          "meaning": "The colored runs to show."
         }
       ]
     },
@@ -6242,7 +6242,7 @@
           "name": "devices",
           "type": "an object keyed by text, with WhiteBalance values",
           "optional": false,
-          "meaning": "The colour gains of each device, by device id."
+          "meaning": "The color gains of each device, by device id."
         }
       ]
     },
@@ -6307,7 +6307,7 @@
           "name": "devices",
           "type": "array of ReadbackDevice",
           "optional": false,
-          "meaning": "The devices with the colours read back from their LEDs."
+          "meaning": "The devices with the colors read back from their LEDs."
         }
       ]
     },
@@ -6434,7 +6434,7 @@
           "name": "favorite",
           "type": "boolean",
           "optional": false,
-          "meaning": "True marks the effect as a favourite."
+          "meaning": "True marks the effect as a favorite."
         },
         {
           "name": "user_presets",
@@ -6510,7 +6510,7 @@
           "name": "favorite",
           "type": "boolean",
           "optional": false,
-          "meaning": "True marks the effect as a favourite."
+          "meaning": "True marks the effect as a favorite."
         }
       ]
     },
@@ -6770,7 +6770,7 @@
           "name": "warnings",
           "type": "array of string",
           "optional": false,
-          "meaning": "The check's warnings: a picture that does not move, one that is one flat colour, and anything the file declared that the loader ignored."
+          "meaning": "The check's warnings: a picture that does not move, one that is one flat color, and anything the file declared that the loader ignored."
         },
         {
           "name": "thumbnail",
@@ -7179,7 +7179,7 @@
           "name": "favorite_removed",
           "type": "boolean",
           "optional": false,
-          "meaning": "True when the delete also removed the pattern from the favourites."
+          "meaning": "True when the delete also removed the pattern from the favorites."
         },
         {
           "name": "note",
@@ -7547,7 +7547,7 @@
           "name": "boot_color",
           "type": "Rgb8 or null",
           "optional": false,
-          "meaning": "The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black."
+          "meaning": "The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black."
         },
         {
           "name": "brightness",
@@ -7565,7 +7565,7 @@
           "name": "warmth",
           "type": "number",
           "optional": false,
-          "meaning": "The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
+          "meaning": "The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged."
         },
         {
           "name": "rev",
@@ -7647,7 +7647,7 @@
           "name": "favorite_removed",
           "type": "boolean",
           "optional": false,
-          "meaning": "True when the stack was one of the person's favourites."
+          "meaning": "True when the stack was one of the person's favorites."
         },
         {
           "name": "note",
@@ -8250,7 +8250,7 @@
           "name": "color",
           "type": "Rgb8",
           "optional": false,
-          "meaning": "The colour of the run, as a hex string such as #ff0000."
+          "meaning": "The color of the run, as a hex string such as #ff0000."
         }
       ]
     },
@@ -8316,7 +8316,7 @@
           "name": "favorites",
           "type": "array of string",
           "optional": false,
-          "meaning": "The ids of the effects marked as favourites."
+          "meaning": "The ids of the effects marked as favorites."
         }
       ]
     },
@@ -8350,7 +8350,7 @@
           "name": "boot_color",
           "type": "Rgb8 or null",
           "optional": false,
-          "meaning": "The boot colour, mirrored here so the fan service has it before anyone signs in to Windows."
+          "meaning": "The boot color, mirrored here so the fan service has it before anyone signs in to Windows."
         },
         {
           "name": "hot_limits",
@@ -8518,7 +8518,7 @@
           "name": "colors",
           "type": "array of Rgb8",
           "optional": false,
-          "meaning": "The colours read back from the LEDs."
+          "meaning": "The colors read back from the LEDs."
         }
       ]
     },
@@ -8705,7 +8705,7 @@
           "name": "favorite",
           "type": "boolean",
           "optional": false,
-          "meaning": "True marks the effect as a favourite."
+          "meaning": "True marks the effect as a favorite."
         },
         {
           "name": "kind",
@@ -8811,14 +8811,14 @@
           "name": "value",
           "type": "Rgb8 or number or boolean or string",
           "optional": false,
-          "meaning": "The value itself: a colour as a hex string, a number, true or false, or one of the choices."
+          "meaning": "The value itself: a color as a hex string, a number, true or false, or one of the choices."
         }
       ],
       "note": "One of: \"color\", \"number\", \"bool\", \"choice\", \"hue\", \"angle\".",
       "values": [
         {
           "value": "color",
-          "meaning": "A colour as a hex string such as #ff0000."
+          "meaning": "A color as a hex string such as #ff0000."
         },
         {
           "value": "number",
@@ -9067,7 +9067,7 @@
       "values": [
         {
           "value": "single",
-          "meaning": "One colour at the slot's centre."
+          "meaning": "One color at the slot's center."
         },
         {
           "value": "strip",
@@ -9229,7 +9229,7 @@
           "name": "colors",
           "type": "array of Rgb8",
           "optional": false,
-          "meaning": "The colour of each LED, in position order."
+          "meaning": "The color of each LED, in position order."
         },
         {
           "name": "hold",
@@ -9561,7 +9561,7 @@
     },
     "Rgb8": {
       "fields": [],
-      "note": "A colour as a hex string such as #ff0000."
+      "note": "A color as a hex string such as #ff0000."
     },
     "StackSummary": {
       "fields": [
@@ -9798,7 +9798,7 @@
           "name": "lights",
           "type": "string or null",
           "optional": true,
-          "meaning": "What the lights run, in words: \"Breathing\", or the fallback such as \"One steady colour, blue\". The daemon fills it; `null` from the service and before the lights start"
+          "meaning": "What the lights run, in words: \"Breathing\", or the fallback such as \"One steady color, blue\". The daemon fills it; `null` from the service and before the lights start."
         }
       ]
     },
@@ -9910,7 +9910,7 @@
           "name": "sampling",
           "type": "SamplingMode",
           "optional": false,
-          "meaning": "How each LED takes its colour from the rendered picture."
+          "meaning": "How each LED takes its color from the rendered picture."
         },
         {
           "name": "zones",
@@ -10088,7 +10088,7 @@
         },
         {
           "value": "pattern",
-          "meaning": "A pattern of colours for LEDs."
+          "meaning": "A pattern of colors for LEDs."
         }
       ]
     },
@@ -10448,15 +10448,15 @@
         },
         {
           "value": "add",
-          "meaning": "Colours are added to the picture below."
+          "meaning": "Colors are added to the picture below."
         },
         {
           "value": "multiply",
-          "meaning": "Colours are multiplied with the picture below."
+          "meaning": "Colors are multiplied with the picture below."
         },
         {
           "value": "screen",
-          "meaning": "Colours are screened over the picture below."
+          "meaning": "Colors are screened over the picture below."
         }
       ]
     },
@@ -10604,7 +10604,7 @@
           "name": "rotation_deg",
           "type": "number",
           "optional": false,
-          "meaning": "The rotation of the placement in degrees, clockwise around its centre."
+          "meaning": "The rotation of the placement in degrees, clockwise around its center."
         },
         {
           "name": "reversed",
@@ -10856,7 +10856,7 @@
       "values": [
         {
           "value": "color",
-          "meaning": "A colour, as a hex string."
+          "meaning": "A color, as a hex string."
         },
         {
           "value": "number",
@@ -10890,7 +10890,7 @@
         },
         {
           "value": "fade",
-          "meaning": "The colours blend from this frame into the next over the transition's duration."
+          "meaning": "The colors blend from this frame into the next over the transition's duration."
         }
       ]
     },
@@ -10922,7 +10922,7 @@
       "values": [
         {
           "value": "exact",
-          "meaning": "The count and arrangement match the light, so LEDs copy colour for colour."
+          "meaning": "The count and arrangement match the light, so LEDs copy color for color."
         },
         {
           "value": "stretched",
@@ -10934,7 +10934,7 @@
         },
         {
           "value": "one_led",
-          "meaning": "A light with one LED takes the first colour in the pattern that is on."
+          "meaning": "A light with one LED takes the first color in the pattern that is on."
         }
       ]
     },

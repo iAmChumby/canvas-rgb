@@ -177,9 +177,9 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
                 "the same in every frame"
             },
             if report.flat {
-                "one flat colour"
+                "one flat color"
             } else {
-                "not one flat colour"
+                "not one flat color"
             }
         );
         if let Some(png) = &report.png {
