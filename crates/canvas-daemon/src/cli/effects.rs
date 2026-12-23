@@ -7,13 +7,13 @@ use super::*;
 pub enum EffectsCommand {
     /// List the effects: the built-ins and the user HTML effects.
     List,
-    /// Show one effect: its id, name, favourite, values and presets.
+    /// Show one effect: its id, name, favorite, values and presets.
     Show(EffectShowArgs),
-    /// Replace an effect's saved values, presets and favourite as a whole from a file.
+    /// Replace an effect's saved values, presets and favorite as a whole from a file.
     Edit(EffectEditArgs),
     /// Set an effect's starting values.
     Defaults(EffectDefaultsArgs),
-    /// Mark an effect as a favourite, or remove it.
+    /// Mark an effect as a favorite, or remove it.
     Favorite(EffectFavoriteArgs),
     /// Write an effect's library tile as a GIF or a contact sheet PNG.
     Thumbnail(EffectThumbnailArgs),
@@ -86,7 +86,7 @@ pub struct EffectShowArgs {
 }
 
 /// `canvas-rgb effects edit <effect> --from <file>`: replaces the saved values, presets and
-/// favourite as a whole.
+/// favorite as a whole.
 #[derive(Debug, Args)]
 pub struct EffectEditArgs {
     /// The effect's id or name.
@@ -111,7 +111,7 @@ pub struct EffectDefaultsArgs {
 pub struct EffectFavoriteArgs {
     /// The effect's id or name.
     pub effect: String,
-    /// `on` to mark it a favourite, `off` to remove it.
+    /// `on` to mark it a favorite, `off` to remove it.
     #[arg(value_enum)]
     pub state: Switch,
 }
@@ -227,7 +227,7 @@ pub struct EffectDeleteArgs {
     /// The effect's id.
     pub effect: String,
     /// Keep the effect's presets in the library. Without it they go with the effect.
-    /// A delete is refused while the effect has starting values or a favourite mark set since the
+    /// A delete is refused while the effect has starting values or a favorite mark set since the
     /// import.
     #[arg(long)]
     pub keep_presets: bool,
@@ -388,7 +388,7 @@ pub(super) fn user_presets_of<'a>(detail: &'a serde_json::Value, after: &str) ->
         .ok_or_else(|| CliError::Other(format!("could not read the effect's presets; {after}")))
 }
 
-/// True when an effect's answer shows a favourite mark, or a starting value that is not the
+/// True when an effect's answer shows a favorite mark, or a starting value that is not the
 /// effect's own default. An answer that cannot be read is an error, never "no".
 fn has_settings(detail: &serde_json::Value) -> Result<bool, CliError> {
     let detail: canvas_proto::api::EffectDetail = serde_json::from_value(detail.clone())
@@ -700,7 +700,7 @@ fn stack_props(
     Ok(props)
 }
 
-/// `canvas-rgb effects show <effect>`: the effect's id, name, favourite, values and presets.
+/// `canvas-rgb effects show <effect>`: the effect's id, name, favorite, values and presets.
 pub fn effects_show(api: &dyn Api, args: &EffectShowArgs, json: bool) -> Result<Output, CliError> {
     let detail = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &args.effect), None)?;
     if json {
@@ -744,7 +744,7 @@ fn props_line(props: Option<&serde_json::Value>) -> String {
 }
 
 /// `canvas-rgb effects edit <effect> --from <file>`: replaces the effect's saved values, presets
-/// and favourite as a whole with the document in the file.
+/// and favorite as a whole with the document in the file.
 pub fn effects_edit(api: &dyn Api, args: &EffectEditArgs, json: bool) -> Result<Output, CliError> {
     let document = read_json_document(&args.from)?;
     let body = document.to_string();
@@ -1160,7 +1160,7 @@ pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Res
         // with neither, so one that is there was set since.
         if made_entry.fingerprint.is_some() && has_settings(&detail)? {
             return Err(CliError::Other(format!(
-                "{made} has starting values or a favourite mark set since run {} imported it; nothing deleted. \
+                "{made} has starting values or a favorite mark set since run {} imported it; nothing deleted. \
                  Whoever set them can delete it in the app.",
                 args.run
             )));

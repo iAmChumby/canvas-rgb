@@ -45,7 +45,7 @@ the editor) and a `type`.
 
 | Type | What it is | Example |
 | --- | --- | --- |
-| `color` | A colour. The default is a hex string. | `<meta property="tint" label="Tint" type="color" default="#19e6ff" />` |
+| `color` | A color. The default is a hex string. | `<meta property="tint" label="Tint" type="color" default="#19e6ff" />` |
 | `number` | A number with a range. `min`, `max` and `step` are optional; they default to 0, 100 and 1. A step of zero or below is replaced by 1 with a warning. | `<meta property="speed" label="Speed" type="number" min="0" max="100" default="12" />` |
 | `boolean` | A switch. The default is `true` or `1`. | `<meta property="glow" label="Glow" type="boolean" default="true" />` |
 | `combobox` | A list of choices. `values` holds the options, separated by commas. The default must be one of them; if it is not, the first one wins. | `<meta property="shape" label="Shape" type="combobox" values="circle,square" default="circle" />` |
@@ -55,7 +55,7 @@ the editor) and a `type`.
 `list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the
 runtime does not know is read as a text field.
 
-A colour default may be `#rgb` or `#rrggbb`. A number default that is not a number falls
+A color default may be `#rgb` or `#rrggbb`. A number default that is not a number falls
 back to `min`. Every numeric attribute of a property tag — a number's `min`, `max`, `step`
 and default, and a hue's default — must be a finite number: `NaN`, `inf`, `-inf`,
 `Infinity` and a value that overflows to infinity are reported, and the property is ignored
@@ -91,7 +91,7 @@ that is not valid for its property, `yes` for a boolean) is ignored with a warni
 effect loads and runs with the default tile, and `effects check` lists the warning as a
 problem. The tile never changes how the effect runs on the lights.
 
-A property tag the file describes badly (a colour with no default, a combobox with no
+A property tag the file describes badly (a color with no default, a combobox with no
 values) is ignored the same way: the effect loads and runs, the editor shows one property
 less, and the warning says which one.
 
@@ -118,7 +118,7 @@ what the effect is, so it is remembered for 10 minutes (`TIMEOUT_RETRY_AFTER`) a
 again. The library does not ask for either on every open.
 
 The quality bar a tile has to pass, measured on the 24 frames (a pixel is lit when its
-lightness, the CIE L\* of its colour, is at least 12 of 100: a near-black or dim grey is
+lightness, the CIE L\* of its color, is at least 12 of 100: a near-black or dim gray is
 not lit and a vivid blue or violet is):
 
 - at least 60 % of the pixels lit on average (unless `dark_on_purpose` is set);
@@ -258,8 +258,8 @@ Properties:
 
 | Name | Type |
 | --- | --- |
-| `fillStyle` | A colour string or a gradient. |
-| `strokeStyle` | A colour string or a gradient. |
+| `fillStyle` | A color string or a gradient. |
+| `strokeStyle` | A color string or a gradient. |
 | `globalAlpha` | A number, 0 to 1. |
 | `lineWidth` | A number. |
 | `globalCompositeOperation` | `source-over` (the default), `lighter`, `copy`, `source`, `destination`, `destination-over`, `source-in`, `destination-in`, `source-out`, `destination-out`, `source-atop`, `destination-atop`, `xor`. |
@@ -296,19 +296,19 @@ Methods:
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Does nothing. It logs that text is not supported. |
 
-### Colours
+### Colors
 
-A colour may be:
+A color may be:
 
 - `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`
 - `rgb(r, g, b)`, `rgba(r, g, b, a)`
 - `hsl(h, s%, l%)`, `hsla(h, s%, l%, a)`
-- a name: black, silver, gray, grey, white, maroon, red, purple, fuchsia, magenta,
+- a name: black, silver, gray, `grey`, white, maroon, red, purple, fuchsia, magenta,
   green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold,
   indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred,
   khaki, lavender, salmon, tan, turquoise, beige, ivory, azure.
 
-A colour the runtime cannot read is drawn as black.
+A color the runtime cannot read is drawn as black.
 
 ### What is not supported
 
@@ -342,7 +342,7 @@ canvas-rgb effects check sample-effect.html
 
 The check needs no daemon. It parses the file with the same runtime the daemon uses and
 renders 120 frames on the 320x200 canvas. It prints the name, the properties, the frame
-times, and whether the picture moves and whether it is more than one flat colour. The check
+times, and whether the picture moves and whether it is more than one flat color. The check
 reads the file at the import's 1 MiB cap, so a file it refuses is one an import would refuse
 too.
 
@@ -351,7 +351,7 @@ prints how lit it is, whether every row and column is lit, and how much the loop
 where it restarts, next to the bar.
 
 The command exits non-zero when the file does not parse, when a load warning is reported,
-when every frame is the same or the picture is one flat colour (both mean the effect is
+when every frame is the same or the picture is one flat color (both mean the effect is
 probably broken), and when the tile is under the bar.
 
 ```
@@ -424,7 +424,7 @@ DELETE /api/v1/effects/html:sample-effect
 
 The Effects page has a **More** menu with **HTML effect** under "Advanced". *Copy* starts from
 any HTML effect in the library, a user one or a stock one the daemon ships, and keeps that file's
-author and licence comment at the top. *Blank* starts from the smallest file that runs: the
+author and license comment at the top. *Blank* starts from the smallest file that runs: the
 structure above, two properties and a draw loop that moves. A Rust built-in has no HTML file, so
 it is not offered as a copy.
 
@@ -551,7 +551,7 @@ canvas-rgb effects check comet.html
 
 ## Patterns
 
-A pattern is the other kind of effect. It is a colour for every LED of one device, not a
+A pattern is the other kind of effect. It is a color for every LED of one device, not a
 picture. Paint it in the app on one of your devices, and a group plays it on every device of
 that kind. The rest of this page is about the saved file, the ids and how a pattern lands on
 a light; the app's editor is the way to build one.
@@ -587,11 +587,11 @@ The file holds every pattern:
 - `built_on` is the kind of device the pattern was built on: `led_count` and `arrangement`
   (`ring`, `strip`, `grid` or `single`), plus `grid` (`{ "width": 5, "height": 4 }`) for a
   grid. It is a snapshot; resizing or removing the device later does not change it.
-- `frames` is a list of frames. A frame is `colors`, one colour per LED in the order you see
+- `frames` is a list of frames. A frame is `colors`, one color per LED in the order you see
   the device in, and `hold` in milliseconds. 0.16.0 writes one frame with `hold` 0, and plays
   it.
 - `motion` is `{ "type": "none" }` in 0.16.0.
-- A frame may carry `transition`, the way its colours pass to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces them when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms. An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file from a later version still plays.
+- A frame may carry `transition`, the way its colors pass to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces them when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms. An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file from a later version still plays.
 - `playback` is optional. Its `loop` value defaults to true: after the last frame the pattern goes back to the first. Set it to false to leave the last frame on the lights.
 - Fields this version does not know are kept as they are, in a pattern and in the file, so a
   file a later version wrote keeps every field when this version saves it again.
@@ -601,20 +601,20 @@ The file holds every pattern:
 Every device of a group is checked against `built_on` when the group plays the pattern. The
 rules apply in this order:
 
-1. **Exact**: the same LED count and the same arrangement. LED n gets colour n.
-2. **One LED**: the device has one LED. It takes the first colour that is on, and stays off
-   when every colour is off. A pattern built on one LED of the same arrangement is Exact,
+1. **Exact**: the same LED count and the same arrangement. LED n gets color n.
+2. **One LED**: the device has one LED. It takes the first color that is on, and stays off
+   when every color is off. A pattern built on one LED of the same arrangement is Exact,
    and copies.
-3. **Stretched**: the same arrangement and another count. Each LED takes the colour of the
+3. **Stretched**: the same arrangement and another count. Each LED takes the color of the
    pattern LED at the same position. On a ring, LED 0 stays at the top and a LED a quarter of
    the way round stays a quarter of the way round. On a strip, the first LED takes the first
-   colour and the last takes the last. A grid with another count is stretched in LED order
+   color and the last takes the last. A grid with another count is stretched in LED order
    for now; a two-dimensional fit is a later release.
 4. **Other shape**: another arrangement. Laid along the LED order by the strip rule, whatever
    the two shapes are. Equal counts copy, LED for LED.
 
 Nothing is refused. The open group says how each device landed: "Stretched", "Built for a
-different shape" or "One LED shows the first colour".
+different shape" or "One LED shows the first color".
 
 ### How a group plays one
 

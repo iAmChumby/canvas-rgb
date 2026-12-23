@@ -13,7 +13,7 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: The proposed behaviour
+      label: The proposed behavior
       description: What canvas-rgb would do, from your point of view.
     validations:
       required: true

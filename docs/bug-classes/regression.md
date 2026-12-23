@@ -25,7 +25,7 @@ whose meaning is how high it reaches).
   columns, and a light that is not a strip (a fan, a keyboard) keeps reading the cells it read
   before. Tests in `crates/canvas-daemon/tests/stacks.rs` hold a stack's Fire and Audio Spectrum
   on a strip to a measured level, hold Rain's motion over a flame to the bar of #372, hold a
-  fan and a keyboard to the colours they read before, and measure both orders of a mixed stack.
+  fan and a keyboard to the colors they read before, and measure both orders of a mixed stack.
 - **The guard over the daemon's own effects** (`crates/canvas-daemon/src/strip_read_guard.rs`,
   `every_effect_the_daemon_implements_answers_how_a_strip_reads_it`): every effect the daemon
   implements is checked, and a scan over the daemon's own source fails with `file:line` when an

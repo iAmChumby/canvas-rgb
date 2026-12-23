@@ -31,7 +31,7 @@ second on the status poll, so the effect tears down and starts again before it c
   config asks the owner for its current copy, never its own cache, never a file the owner guards, and
   never the defaults.
 - [#481](https://github.com/iAmChumby/canvas-rgb/issues/481): an editor closed while an undo's light
-  write was in flight put its pattern back on the lights. The hook cancelled its queued frame on
+  write was in flight put its pattern back on the lights. The hook canceled its queued frame on
   unmount, but the write landed afterwards and `finishUndo → restore → applyDoc → schedule` queued a
   new one; `send` checked `alive` only after the PUT, so a draft was revived for up to `DRAFT_LEASE`
   (15 s) after the unmount's DELETE (`app/web/src/views/patterns/usePatternEditor.ts`,
@@ -52,7 +52,7 @@ second on the status poll, so the effect tears down and starts again before it c
   fix: `app/web/src/test/mountGuard.test.ts` reads every source and fails on a file that writes
   `mounted`/`alive`/`isMounted` `.current = false` and never `= true`; the pattern editor is also
   tested under `<StrictMode>` (`PatternGesture491.test.tsx` "S1"). Rule: a lifecycle flag is set in
-  the effect body and cleared in its cleanup, never initialised and only cleared.
+  the effect body and cleared in its cleanup, never initialized and only cleared.
 - #481, the same pass: the Spin slider's gesture gate was a boolean opened by a keydown and closed by
   any keyup, a pointer end or nothing (focus loss sends no keyup). A held key then pushed one history
   entry per repeat, or its Spin/Off click was lost. Fix: the `Slider` owns the gesture as the set of

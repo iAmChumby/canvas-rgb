@@ -121,15 +121,15 @@ scroll, so the content was clipped and unreachable.
   the pointer, and the PLAYING tag, which is drawn only on the row the group plays and moves to the
   row under the pointer while the preview runs - the row's third grid track was `auto`, so the tag
   took the room it needed.
-  [#369](https://github.com/iAmChumby/canvas-rgb/issues/369): the colour picker. The hex code had no
-  width of its own, and the picker around it changed size while a colour was dragged: the quick
-  swatches are the other colours of the same effect, and the one that matched the colour in the
+  [#369](https://github.com/iAmChumby/canvas-rgb/issues/369): the color picker. The hex code had no
+  width of its own, and the picker around it changed size while a color was dragged: the quick
+  swatches are the other colors of the same effect, and the one that matched the color in the
   field was dropped, so the row of swatches lost an entry and the popover lost 34 px of height.
-  The size was one cause; the report - "the colour square looks like it shrinks and grows every
+  The size was one cause; the report - "the color square looks like it shrinks and grows every
   time the hex code changes" - was the reveal from #187. The swatch's box never moved (32 px; the
   picker's preview 24 px, measured every frame of a two-second drag), but the mask animation ran
-  again for every value of the stream: the preview was keyed by the colour and replayed about
-  every 180 ms. A reveal belongs to a change that lands once; a stream shows the colour at once.
+  again for every value of the stream: the preview was keyed by the color and replayed about
+  every 180 ms. A reveal belongs to a change that lands once; a stream shows the color at once.
 - **Class fix, fourth mechanism:** done (#367, #369). The picker's PLAYING tag sits in a fixed grid
   track (64 px) and the menu's width is set in the stylesheet
   (`app/web/src/views/scenes/scenes.module.css`), so every row and the menu itself are one size in
@@ -150,7 +150,7 @@ scroll, so the content was clipped and unreachable.
   and each box measured with `getBoundingClientRect()` before and after (the samples for #367 and
   #369 sit beside the screenshots in `.build/screens`, in the main checkout, which is gitignored).
 - A fifth mechanism, same cause: a control's type comes from a different source than its
-  neighbours' type, so two controls of the same kind are drawn in two different faces.
+  neighbors' type, so two controls of the same kind are drawn in two different faces.
   [#373](https://github.com/iAmChumby/canvas-rgb/issues/373): the device keys on Peripherals were
   a raw `<button>` with no font of its own, so the browser's stylesheet gave them its default face
   (Arial 13.33 px) while the scene keys on Scenes, the same kind of control, were set in the app's

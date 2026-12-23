@@ -8,7 +8,7 @@ once per connection or once per start and trusts it forever.
   (`crates/canvas-adapters/src/openrgb.rs`). Fix built, pending a real wake: the mode is sent again after every resume and every
   10 s while frames stream (`CUSTOM_MODE_KEEPALIVE`, a starting value to measure); the ROYUAN keyboard's
   direct-mode report is sent again after a resume (`crates/canvas-adapters/src/royuan.rs`). One call,
-  `canvas_adapters::note_resume()`, reaches both. The keepalive covers the RAM even if the resume never reaches the daemon; the keyboard re-sends its colours, and since [#309](https://github.com/iAmChumby/canvas-rgb/issues/309) reads its light mode every 5 s (`MODE_POLL`) while it holds direct mode with live off, and sets it again when it changed, so a missed resume is covered there when the board answers.
+  `canvas_adapters::note_resume()`, reaches both. The keepalive covers the RAM even if the resume never reaches the daemon; the keyboard re-sends its colors, and since [#309](https://github.com/iAmChumby/canvas-rgb/issues/309) reads its light mode every 5 s (`MODE_POLL`) while it holds direct mode with live off, and sets it again when it changed, so a missed resume is covered there when the board answers.
 - [#29](https://github.com/iAmChumby/canvas-rgb/issues/29): the service's 1 Hz fan loop kept writing
   through the resume transition. A duty write landed while firmware still owned the fan controller,
   its readback failed for the full `READBACK_SETTLE`, and the safety handback (correct in itself) stayed
@@ -42,7 +42,7 @@ once per connection or once per start and trusts it forever.
     the sleep, the RAM's own rainbow lasted until 10 more seconds of wakefulness had passed. The
     keepalive watches the wall clock as well now: it follows the RTC, so it counts the sleep
     whatever the monotonic clock did, and the first frame after the wake sets the mode again.
-  - the service's boot-colour watch window (`crates/canvas-svc/src/openrgb.rs`): it ends 15 s after
+  - the service's boot-color watch window (`crates/canvas-svc/src/openrgb.rs`): it ends 15 s after
     the first write. When the monotonic clock counted the sleep, the window ended at the wake, and a
     controller OpenRGB announced after it never got the color. A resume starts the window again.
   A wall clock set backwards is not a sleep: nothing is set again for no reason.
@@ -71,7 +71,7 @@ once per connection or once per start and trusts it forever.
     `note_resume()` and shows that the next operation sends what it would have sent anyway
     (`a_resume_makes_the_display_send_nothing_extra` in `chione.rs`, and the same for the mouse and
     the pad in `attack_shark_x6/mod.rs` and `eightbitdo_ultimate2/mod.rs`).
-  UNKNOWN until one real wake: (a) whether the firmware of the X6 keeps an LED mode or colour that
+  UNKNOWN until one real wake: (a) whether the firmware of the X6 keeps an LED mode or color that
   the app wrote, over a sleep (the app writes it on request and the mouse stores it; no re-send is
   built); (b) whether the 8BitDo pad keeps the stick and trigger ranges and the paddle map the app
   wrote (the app writes no LED state to this pad); (c) whether the resume reaches the daemon at all:

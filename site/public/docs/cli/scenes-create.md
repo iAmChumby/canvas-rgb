@@ -29,7 +29,7 @@ Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the gr
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |

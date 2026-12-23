@@ -380,12 +380,12 @@ pub fn guess_byte_order(words: &[[u8; 4]]) -> ByteOrderGuess {
     let mut evidence = Vec::new();
     if words.is_empty() {
         return ByteOrderGuess {
-            verdict: "UNKNOWN: no ring record is marked in use, so there are no colour words to look at"
+            verdict: "UNKNOWN: no ring record is marked in use, so there are no color words to look at"
                 .into(),
             evidence,
         };
     }
-    evidence.push(format!("{} colour word(s) from records the pad marks in use", words.len()));
+    evidence.push(format!("{} color word(s) from records the pad marks in use", words.len()));
     let mut constant_at = Vec::new();
     for pos in 0..4 {
         let mut values: Vec<u8> = words.iter().map(|w| w[pos]).collect();
@@ -419,12 +419,12 @@ pub fn guess_byte_order(words: &[[u8; 4]]) -> ByteOrderGuess {
     }
     let verdict = match constant_at.as_slice() {
         [(3, v)] => {
-            evidence.push(format!("byte 3 is {v:#04x} in every word: a pad byte, not colour"));
-            "bytes 0..2 carry the colour and byte 3 is a pad. Best reading: a u32 0x00RRGGBB stored \
+            evidence.push(format!("byte 3 is {v:#04x} in every word: a pad byte, not color"));
+            "bytes 0..2 carry the color and byte 3 is a pad. Best reading: a u32 0x00RRGGBB stored \
              little-endian, so file order is B, G, R, pad. UNCONFIRMED: the words cannot say which \
              byte is red; the S3 pure-red write settles it"
         }
-        [] => "UNKNOWN: no byte position is constant, so the words are not 3 colour bytes plus a pad",
+        [] => "UNKNOWN: no byte position is constant, so the words are not 3 color bytes plus a pad",
         _ => "UNKNOWN: a constant byte sits at an unexpected position; the layout is not settled",
     };
     ByteOrderGuess { verdict: verdict.to_string(), evidence }
@@ -484,14 +484,14 @@ impl ProfileCapture {
             );
             let _ = writeln!(
                 out,
-                "  light-tracing: flag {:#010x} colour {} background {}",
+                "  light-tracing: flag {:#010x} color {} background {}",
                 p.dynamic.flag,
                 word_hex(&p.dynamic.words[0]),
                 word_hex(&p.dynamic.words[1])
             );
             let _ = writeln!(
                 out,
-                "  fire ring: flag {:#010x} colour {} background {} speed byte {:#04x}",
+                "  fire ring: flag {:#010x} color {} background {} speed byte {:#04x}",
                 p.hotwheel.flag,
                 word_hex(&p.hotwheel.words[0]),
                 word_hex(&p.hotwheel.words[1]),
@@ -502,7 +502,7 @@ impl ProfileCapture {
                 let words: Vec<String> = half.iter().map(word_hex).collect();
                 let _ = writeln!(
                     out,
-                    "    colours {:>2}-{:>2} (ring {}, a split by index; which LED is which is UNKNOWN): {}",
+                    "    colors {:>2}-{:>2} (ring {}, a split by index; which LED is which is UNKNOWN): {}",
                     ring * 12,
                     ring * 12 + 11,
                     ring + 1,
@@ -647,9 +647,9 @@ mod tests {
         assert!(report.contains("profile 3 (active): ring records marked in use: custom (single)"), "{report}");
         assert!(report.contains("profile 1: ring records marked in use: none"), "{report}");
         // Profile 3's first custom colour is the fixture's 0x00FF0000-style red word: B G R pad.
-        assert!(report.contains("colours  0-11 (ring 1"), "{report}");
+        assert!(report.contains("colors  0-11 (ring 1"), "{report}");
         assert!(report.contains("0000ff00"), "{report}");
-        assert!(report.contains("byte order: bytes 0..2 carry the colour and byte 3 is a pad"), "{report}");
+        assert!(report.contains("byte order: bytes 0..2 carry the color and byte 3 is a pad"), "{report}");
         assert!(report.contains("evidence: byte 3: 1 distinct value(s)"), "{report}");
         assert!(report.contains("UNCONFIRMED"), "{report}");
     }

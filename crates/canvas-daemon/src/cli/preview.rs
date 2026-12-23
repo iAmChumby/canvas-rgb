@@ -39,7 +39,7 @@ pub enum PreviewCommand {
     /// Save pictures of the first group that plays something, or of the stack preview, as PNGs. A
     /// pattern has no picture.
     Effect(PreviewEffectArgs),
-    /// Print the colour of every LED.
+    /// Print the color of every LED.
     Lights(PreviewLightsArgs),
     /// Save pictures of one group of the active scene. The daemon keeps one group preview open,
     /// so this can interrupt the one open in the app.
@@ -63,7 +63,7 @@ pub struct PreviewEffectArgs {
 /// `canvas-rgb preview lights [--frames <n>]`
 #[derive(Debug, Args)]
 pub struct PreviewLightsArgs {
-    /// How many frames of LED colours to read before the command stops.
+    /// How many frames of LED colors to read before the command stops.
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=100_000))]
     pub frames: u32,
 }

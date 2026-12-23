@@ -29,7 +29,7 @@ pub async fn put_safe_start(State(app): State<Arc<App>>, Json(body): Json<SafeSt
     };
     let restarting = mode != app.start_mode();
     let answer = serde_json::to_string(&SafeStartAnswer { mode, restarting })
-        .expect("a two-field answer always serialises");
+        .expect("a two-field answer always serializes");
     // The sender lives in the body's stream: it drops when the server has taken the last byte,
     // or when the client is gone.
     let (written, wait) = tokio::sync::oneshot::channel::<()>();

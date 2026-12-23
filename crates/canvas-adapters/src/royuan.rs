@@ -1571,7 +1571,7 @@ impl RoyuanAdapter {
             self.live.warned = true;
             tracing::warn!(
                 error = %why,
-                "the ROYUAN keyboard refused a live per-key frame; the whole-board colour and \
+                "the ROYUAN keyboard refused a live per-key frame; the whole-board color and \
                  stills take over until it connects again"
             );
         }
@@ -1799,7 +1799,7 @@ impl RoyuanAdapter {
         if !self.picture.warned {
             self.picture.warned = true;
             tracing::warn!(
-                "the ROYUAN keyboard refused a per-key picture; the whole-board colour takes over"
+                "the ROYUAN keyboard refused a per-key picture; the whole-board color takes over"
             );
         }
     }

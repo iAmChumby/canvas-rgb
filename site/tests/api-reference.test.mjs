@@ -633,7 +633,7 @@ test("every string enum publishes one meaning per value", () => {
 const DANGLING_WORDS = ["a", "an", "the", "in", "of", "is", "see", "and", "or"];
 
 /** The words no published meaning may carry. The wire values in code spans are left out. */
-const BANNED_WORDS = /\bspine\b|\bpipe\b|\brouter\b|main task|WebView|\bshim\b|lit-share|\brecipe\b|\bowner\b|Boot color|instead of|rather than|\bcolor\b/i;
+const BANNED_WORDS = /\bspine\b|\bpipe\b|\brouter\b|main task|WebView|\bshim\b|lit-share|\brecipe\b|\bowner\b|instead of|rather than|\bcolours?\b/i;
 
 /** Everything wrong with one meaning, as sentences a reader of the report can act on. */
 function meaningProblems(text, where) {

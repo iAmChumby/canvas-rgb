@@ -8,7 +8,7 @@ Area: Diagnostics.
 
 **GET /api/v1/diag/readback**
 
-Reads the colours the hardware reports back from the devices.
+Reads the colors the hardware reports back from the devices.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -37,7 +37,7 @@ No field list is published for this body.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `array of ReadbackDevice` | The devices with the colours read back from their LEDs. |
+| `devices` | `array of ReadbackDevice` | The devices with the colors read back from their LEDs. |
 
 ## Route index
 
@@ -52,6 +52,6 @@ No field list is published for this body.
 
 **GET**
 
-Reads the colours the hardware reports back from the devices.
+Reads the colors the hardware reports back from the devices.
 
 This route takes no request body.

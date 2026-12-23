@@ -9,7 +9,7 @@ A **new direct dependency** (a name that has no row below) does not land until i
 1. an audit summary, and
 2. Luke's yes.
 
-The audit summary says what the package is, who maintains it, what it pulls in, its licence,
+The audit summary says what the package is, who maintains it, what it pulls in, its license,
 whether it runs code at install or build time, and what it costs to upgrade or to drop. It
 goes in the pull request. The yes goes in this file: the row for that dependency, with its
 status changed to `approved (YYYY-MM-DD)`.
@@ -21,7 +21,7 @@ new row: Dependabot moves versions every week, and the approval is by name, not 
 
 Approval is by name, across ecosystems: a row for the npm package `react` also satisfies a
 Rust crate called `react`. The row is the decision to have that name; cargo-deny and the npm
-checks still gate the real package's licence, its advisories and its source.
+checks still gate the real package's license, its advisories and its source.
 
 ## How to add a row
 
@@ -41,10 +41,10 @@ checks still gate the real package's licence, its advisories and its source.
 
 For a new Rust crate:
 
-- `cargo deny check` — the advisory, licence and source rules in `deny.toml`.
+- `cargo deny check` — the advisory, license and source rules in `deny.toml`.
 - the advisory database (<https://rustsec.org/advisories>) and OSV (<https://osv.dev>) for the
   crate and for the crates it pulls in;
-- the licence in the crate's own `Cargo.toml`;
+- the license in the crate's own `Cargo.toml`;
 - whether it has a `build.rs`, is a proc-macro, or ships a binary: that code runs while the
   project is built;
 - how many crates it pulls in, and what it costs to upgrade.
@@ -53,7 +53,7 @@ For a new npm package:
 
 - `npm audit` — `tools/check-npm-deps.ps1` runs it and fails on a high or critical advisory
   that is not on the ignore list below;
-- the licence in the package's own `package.json`;
+- the license in the package's own `package.json`;
 - whether it has an install script: the table at the bottom of this file lists the packages
   that do, and the check fails when a new one appears without a row;
 - whether it is deprecated, and what it pulls in.
@@ -87,7 +87,7 @@ typescript-eslint 8.73.0 both use minimatch 11, which is patched.
 `prod`), `dev` means a `[dev-dependencies]` section only, and `peer` means a
 `peerDependencies` section only. `Version` is the version the lock files pin today: one version,
 or every project's version joined with ` / ` when a package is a direct dependency of more than
-one project. `Licence` the licence that crate or package declares, and `Status` the decision:
+one project. `License` the license that crate or package declares, and `Status` the decision:
 `approved (baseline 2026-11-05)` for everything that was in the tree when this ledger
 started, `approved (YYYY-MM-DD)` for a dependency Luke approved later, and
 `pending approval` for one that has not been approved yet. Only a status that starts with
@@ -103,7 +103,7 @@ These tools are installed in CI and by developers, never linked into the app. Th
 the generated tables below: `tools/generate-dependency-ledger.ps1` rebuilds those tables from the
 manifests, so a tool installed with `cargo install` is recorded here instead.
 
-| Tool | Kind | Version | Licence | Status |
+| Tool | Kind | Version | License | Status |
 | --- | --- | --- | --- | --- |
 | cargo-about | cargo install, CI/build only | 0.9.3 | MIT OR Apache-2.0 | approved (2026-11-26) |
 
@@ -113,7 +113,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 
 ### Rust: direct dependencies
 
-| Dependency | Kind | Version | Licence | Status |
+| Dependency | Kind | Version | License | Status |
 | --- | --- | --- | --- | --- |
 | anyhow | rust, prod | 1.0.105 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | async-trait | rust, prod | 0.1.92 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
@@ -170,7 +170,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 
 ### npm: direct dependencies
 
-| Dependency | Kind | Version | Licence | Status |
+| Dependency | Kind | Version | License | Status |
 | --- | --- | --- | --- | --- |
 | @codemirror/commands | npm, prod | 6.11.2 | MIT | approved (baseline 2026-11-05) |
 | @codemirror/lang-html | npm, prod | 6.4.12 | MIT | approved (baseline 2026-11-05) |
@@ -201,7 +201,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 
 ### npm: packages with an install script
 
-| Package | Kind | Version | Licence | Project | Status |
+| Package | Kind | Version | License | Project | Status |
 | --- | --- | --- | --- | --- | --- |
 | fsevents | npm, dev | 2.3.3 | MIT | app/web | approved (baseline 2026-11-05) |
 | unrs-resolver | npm, dev | 1.12.2 | MIT | app/web | approved (baseline 2026-11-05) |

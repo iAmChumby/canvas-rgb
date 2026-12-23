@@ -32,7 +32,7 @@ a new owner does. This one comes to the owner on first run and takes three actio
    Devices.
 4. Uneven chains work: fans and a strip on one header, or fans with different LED counts.
 5. The owner always knows which physical thing the screen is talking about, because that thing
-   is lit in the colour the screen shows.
+   is lit in the color the screen shows.
 6. Leaving at any point, by any route, puts the lights back as they were.
 
 ## Non-goals
@@ -88,9 +88,9 @@ other light goes dark, as identify does today.
 
 ### Step 1: length
 
-> Drag until the coloured light is the last one on the chain.
+> Drag until the colored light is the last one on the chain.
 
-The first N LEDs of the header are lit white and LED N is lit in the accent colour. A slider
+The first N LEDs of the header are lit white and LED N is lit in the accent color. A slider
 sets N. Arrow keys move it by one, and holding Shift moves it by ten. The number counts as it
 changes.
 
@@ -103,18 +103,18 @@ changes.
 > How many things are plugged into this chain?
 
 A number field, 1 or more. The app splits the length evenly and lights each part in its own
-colour, drawn from a fixed set of colours that stay distinct on LEDs. The screen shows one row
-per part with the same colour.
+color, drawn from a fixed set of colors that stay distinct on LEDs. The screen shows one row
+per part with the same color.
 
 ### Step 3: confirm
 
-> Does each one have its own colour?
+> Does each one have its own color?
 
-Each row: the colour, a name (prefilled "Fan 1", "Fan 2", …), what it is (fan, strip or other,
+Each row: the color, a name (prefilled "Fan 1", "Fan 2", …), what it is (fan, strip or other,
 which sets ring, strip or strip arrangement), and its LED count.
 
 - **Yes** finishes the chain.
-- If a colour spills onto a neighbour, the owner changes a row's LED count. The boundary moves,
+- If a color spills onto a neighbor, the owner changes a row's LED count. The boundary moves,
   the next part takes up the difference, and the lights follow at once.
 - Changing what a row is renames it to match ("Strip 1") unless the owner already typed a name.
 
@@ -156,7 +156,7 @@ The spine surface is the main agent's to name. It must cover:
 
 - start and end a setup session for one zone, which holds the lights and does the first resize
 - light a run in white with an accent end LED (step 1)
-- light several runs, each in its own colour (steps 2 and 3)
+- light several runs, each in its own color (steps 2 and 3)
 - commit: final resize plus the parts, as one operation that either fully lands or leaves
   everything as it was
 - cancel: restore the earlier length
@@ -198,7 +198,7 @@ the raise is capped and the slider's top end raises the cap in steps.
 driven black.
 
 **One setup session.** It replaces the onboarding session in `identify.rs`. It lights several
-runs, each in its own colour, which identify cannot do today (one target, one colour). This is
+runs, each in its own color, which identify cannot do today (one target, one color). This is
 new daemon and spine work: a frame composer for the session, its own timeout, and new messages.
 While a session is open every other light stays dark, including other headers waiting their
 turn.
@@ -207,7 +207,7 @@ turn.
 
 - A row has at least 1 LED.
 - Changing the last row's count changes the chain's total length.
-- Rows can be added and removed in step 3. The split is not redone; the neighbour takes or
+- Rows can be added and removed in step 3. The split is not redone; the neighbor takes or
   gives the LEDs.
 - Back returns to step 2 or step 1 with what was entered kept.
 
@@ -235,9 +235,9 @@ even when its length or what it is changes.
 
 ## Left to the builder
 
-- The fixed colour set for parts, checked for being distinct on real LEDs in the hardware
+- The fixed color set for parts, checked for being distinct on real LEDs in the hardware
   session.
-- The slider's feel and its range behaviour on very long headers.
+- The slider's feel and its range behavior on very long headers.
 - How the even split handles a remainder (which part gets the extra LEDs).
 - Component structure, within `.build/ui-taste.md` in the main checkout.
 
@@ -247,4 +247,4 @@ even when its length or what it is changes.
 2. "Runs the other way" is edited on the Devices row, outside the three-step flow.
 3. Parts keep identity by position when a chain is set up again.
 4. A new part after a re-setup goes to Unassigned.
-5. The accent-coloured end LED in step 1, so the owner watches one light.
+5. The accent-colored end LED in step 1, so the owner watches one light.

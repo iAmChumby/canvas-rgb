@@ -1,4 +1,4 @@
-# Effect favourite
+# Effect favorite
 
 Method and path: PUT /api/v1/effects/{id}/favorite.
 
@@ -8,7 +8,7 @@ Area: Effects.
 
 **PUT /api/v1/effects/{id}/favorite**
 
-Marks an effect as a favourite or clears the mark.
+Marks an effect as a favorite or clears the mark.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -35,17 +35,17 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `favorite` | `boolean` | True marks the effect as a favourite. |
+| `favorite` | `boolean` | True marks the effect as a favorite. |
 
 **Answer body**: `JSON object`.
 
-The fields the daemon sends: the effect that was marked and whether it is a favourite now.
+The fields the daemon sends: the effect that was marked and whether it is a favorite now.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `ok` | `boolean` | True when the mark was saved. |
 | `id` | `string` | The effect that was marked. |
-| `favorite` | `boolean` | True when the effect is a favourite now. |
+| `favorite` | `boolean` | True when the effect is a favorite now. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ The fields the daemon sends: the effect that was marked and whether it is a favo
 
 **PUT**
 
-Marks an effect as a favourite or clears the mark.
+Marks an effect as a favorite or clears the mark.
 
 ```json
 {

@@ -6,7 +6,7 @@
 canvas-rgb patterns show <pattern>
 ```
 
-Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
+Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's color count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
 
 ## Flags
 
@@ -24,7 +24,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |

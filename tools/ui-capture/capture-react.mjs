@@ -459,7 +459,7 @@ async function shootPage(page, base, view, viewport, theme, daemonBase, token) {
           body: JSON.stringify({
             error: "service_unavailable",
             message: fault === "long-message"
-              ? "the render engine stopped after a shader in the draft at line 42 could not be compiled; the daemon kept the last good frame and refused the next one, so the preview stayed dark and the lights held their last colours while the watcher waited for the renderer to answer again"
+              ? "the render engine stopped after a shader in the draft at line 42 could not be compiled; the daemon kept the last good frame and refused the next one, so the preview stayed dark and the lights held their last colors while the watcher waited for the renderer to answer again"
               : "the render engine is not answering",
             hint: "Save diagnostics and report the problem if it keeps happening.",
           }),

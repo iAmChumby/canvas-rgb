@@ -447,7 +447,7 @@
       "flags": [
         {
           "flag": "--keep-presets",
-          "meaning": "Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favourite mark set since the import.",
+          "meaning": "Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favorite mark set since the import.",
           "value": "—"
         },
         {
@@ -1172,7 +1172,7 @@
         },
         {
           "flag": "--run",
-          "meaning": "One coloured run, `start:count:#rrggbb`; repeat it for each run.",
+          "meaning": "One colored run, `start:count:#rrggbb`; repeat it for each run.",
           "value": "<start:count:color>"
         }
       ],
@@ -2198,11 +2198,11 @@
       ]
     },
     "preview-lights": {
-      "title": "Read LED colours",
+      "title": "Read LED colors",
       "flags": [
         {
           "flag": "--frames",
-          "meaning": "How many frames of LED colours to read before the command stops. Defaults to 1.",
+          "meaning": "How many frames of LED colors to read before the command stops. Defaults to 1.",
           "default": "1",
           "value": "<n>"
         }
@@ -2255,7 +2255,7 @@
       ]
     },
     "diag-readback": {
-      "title": "Read colours back",
+      "title": "Read colors back",
       "flags": [],
       "needsDaemon": true,
       "exitCodes": [

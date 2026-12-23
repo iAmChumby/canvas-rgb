@@ -359,7 +359,7 @@ pub(crate) fn json_bytes<T: Serialize>(name: &str, value: &T) -> std::io::Result
     serde_json::to_vec_pretty(value).map_err(|e| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("could not serialise {name}: {e}"),
+            format!("could not serialize {name}: {e}"),
         )
     })
 }
@@ -369,7 +369,7 @@ fn toml_bytes<T: Serialize>(name: &str, value: &T) -> std::io::Result<Vec<u8>> {
     toml::to_string_pretty(value).map(|text| text.into_bytes()).map_err(|e| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            format!("could not serialise {name}: {e}"),
+            format!("could not serialize {name}: {e}"),
         )
     })
 }

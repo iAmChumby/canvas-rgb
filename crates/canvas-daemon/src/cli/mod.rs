@@ -147,7 +147,7 @@ pub enum Command {
     /// The audio source and live audio test.
     #[command(subcommand)]
     Audio(AudioCommand),
-    /// The live previews: pictures and LED colours of what plays.
+    /// The live previews: pictures and LED colors of what plays.
     #[command(subcommand)]
     Preview(PreviewCommand),
     /// Diagnostics.

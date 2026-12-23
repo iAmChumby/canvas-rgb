@@ -18,7 +18,7 @@ APIs, so the tests pass.
   real sleep logs `reason="suspend"` and `reason="resume"` (the first-notification line alone also fires for display-state changes, so it settles nothing). The display-state notifications were never
   handled before; they are registered and logged now, and acting on them is a follow-up. See also `cause:sleep-state`.
 - [#641](https://github.com/iAmChumby/canvas-rgb/issues/641): the editor window let WebView2's own
-  browser behaviour show through. A right-click on a link offered the browser's menu ("Open link
+  browser behavior show through. A right-click on a link offered the browser's menu ("Open link
   in new window", "Save link as", "Copy link"), "Open link in new window", Ctrl/Shift/middle-click,
   `target="_blank"` and `window.open` opened a bare WebView2 window, a plain click on an outside
   link navigated the editor away, links and images could be dragged out, and the browser's keys

@@ -1,6 +1,6 @@
 ---
 name: canvas-rgb-effect
-description: Write, port or fix a canvas-rgb effect (a SignalRGB-format HTML effect). Use this when asked to create a new effect, to port a SignalRGB effect to canvas-rgb, to install an effect into the effects folder, or to fix an effect that does not run, does not move, or is one flat colour.
+description: Write, port or fix a canvas-rgb effect (a SignalRGB-format HTML effect). Use this when asked to create a new effect, to port a SignalRGB effect to canvas-rgb, to install an effect into the effects folder, or to fix an effect that does not run, does not move, or is one flat color.
 ---
 
 # Writing a canvas-rgb effect
@@ -129,7 +129,7 @@ the effect looks on the lights is unchecked.
 
 1. Open the editor's Effects view (the library tile and the live preview of the effect).
 2. Take a screenshot at **1440** wide and one at **390** wide (light and dark if the effect
-   uses the editor's colours). Headless Chromium over the editor's static build does this
+   uses the editor's colors). Headless Chromium over the editor's static build does this
    without a dev server: copy `.build/displays-shots.mjs` and open `/effects/`.
 3. Open each PNG and look at it: the tile is not black, cropped or flat; the name and the
    badge fit at 390; the preview moves.
