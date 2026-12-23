@@ -155,3 +155,81 @@ async fn a_failed_output_patch_in_the_middle_leaves_the_newest_on_the_lights() {
 async fn a_failed_last_output_patch_leaves_the_last_accepted_on_the_lights() {
     drag(102, 2, false).await;
 }
+
+/// One output PATCH, sent and not awaited.
+fn send(rig: &Rig, body: serde_json::Value) -> tokio::task::JoinHandle<axum::http::StatusCode> {
+    let router = rig.router.clone();
+    tokio::spawn(async move {
+        let request = Request::builder()
+            .method("PATCH")
+            .uri(routes::OUTPUT)
+            .header("Host", "127.0.0.1:9430")
+            .header("Authorization", format!("Bearer {TOKEN}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("the request builds");
+        router.oneshot(request).await.expect("the router answers").status()
+    })
+}
+
+/// A power PATCH from `stored` to the other state, whose write is out while the machine
+/// suspends and then fails or lands. The blackout stays, and the resume gives what is stored.
+async fn suspend_over_a_power_write(number: usize, stored: canvas_proto::api::Power, fails: bool) {
+    use canvas_daemon::power::{self, PowerEvent, PowerWatcher};
+    use canvas_proto::api::Power;
+    let other = if stored == Power::Running { Power::Paused } else { Power::Running };
+    let rig = rig(number).await;
+    if stored == Power::Paused {
+        let first = send(&rig, serde_json::json!({ "power": stored }));
+        assert!(first.await.expect("the request ends").is_success());
+    }
+    let gate = write_gate_in(&rig.home);
+    gate.hold();
+    let _open = OpenGate(gate.clone());
+    let patch = send(&rig, serde_json::json!({ "power": other }));
+    until("the write is parked", || gate.parked() > 0).await;
+
+    let mut watcher = PowerWatcher::new();
+    power::handle(&rig.app, &mut watcher, PowerEvent::Suspend).await;
+    if fails {
+        gate.fail_next();
+    }
+    gate.step();
+    assert_eq!(patch.await.expect("the request ends").is_server_error(), fails);
+    assert_eq!(*rig.engine.power.lock().unwrap(), Power::Paused, "the settle turned the lights on over the suspend");
+
+    gate.release();
+    power::handle(&rig.app, &mut watcher, PowerEvent::Resume).await;
+    let now = rig.app.store.read().await.config.settings.power;
+    assert_eq!(now, if fails { stored } else { other });
+    assert_eq!(*rig.engine.power.lock().unwrap(), now, "the resume does not give what is stored");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_power_patch_that_lands_during_a_suspend_leaves_the_blackout() {
+    suspend_over_a_power_write(103, canvas_proto::api::Power::Paused, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_that_lands_during_a_suspend_is_still_paused_after_the_resume() {
+    suspend_over_a_power_write(104, canvas_proto::api::Power::Running, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_pause_during_a_suspend_resumes_running() {
+    suspend_over_a_power_write(105, canvas_proto::api::Power::Running, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_start_during_a_suspend_resumes_paused() {
+    suspend_over_a_power_write(106, canvas_proto::api::Power::Paused, true).await;
+}
+
+/// A pause writes black once: the settle of a saved PATCH does not pause a second time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_power_patch_applies_the_power_once() {
+    let rig = rig(107).await;
+    let patch = send(&rig, serde_json::json!({ "power": "paused" }));
+    assert!(patch.await.expect("the request ends").is_success());
+    assert_eq!(rig.engine.solid_writes.lock().unwrap().len(), 1);
+}

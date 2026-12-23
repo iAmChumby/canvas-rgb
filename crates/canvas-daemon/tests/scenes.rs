@@ -1446,6 +1446,38 @@ async fn a_first_run_whose_done_flag_cannot_be_saved_does_not_run_again_in_the_s
     assert_eq!(on_device[0].zones[0].led_count, 8, "the first run ran again and put its size back");
 }
 
+/// #473 follow-up: the sizes were saved and `first_run_done` was not, so the next start runs the
+/// first run again. A header the person has sized since keeps their size.
+#[tokio::test(start_paused = true)]
+async fn a_repeated_first_run_keeps_a_header_size_set_since() {
+    let _first_run = FIRST_RUN_TEST.lock().await;
+    canvas_daemon::first_run::set_counts_for_test(twelve_leds());
+    let home = TempHome::new();
+    let header = jargb_header();
+    write_empty_zones(&home);
+    let app = first_run_app(&home, &header).await;
+    let gate = canvas_daemon::storage::write_gate_in(&home.path);
+    gate.fail_write_of(home.path.join(canvas_proto::config::CONFIG_FILE));
+    canvas_daemon::first_run::maybe_run(&app).await;
+    assert!(!canvas_daemon::storage::Store::load_from(&home.path).config.first_run_done);
+
+    // The person sets the header to 8 LEDs; then the next start.
+    let mut store = canvas_daemon::storage::Store::load_from(&home.path);
+    store.zones.sizes.entry(header.id.0.clone()).or_default().insert(0, 8);
+    store.save_zones().expect("zones.json is written");
+    drop(store);
+    let mut sized = header.clone();
+    sized.zones[0].led_count = 8;
+    let app = first_run_app(&home, &sized).await;
+    canvas_daemon::first_run::maybe_run(&app).await;
+
+    let on_device = app.adapter.lock().await.discover().await.expect("the fake adapter answers");
+    assert_eq!(on_device[0].zones[0].led_count, 8, "the repeated first run resized the header");
+    let disk = canvas_daemon::storage::Store::load_from(&home.path);
+    assert_eq!(disk.zones.sizes[&header.id.0][&0], 8, "the saved size was overwritten");
+    assert!(disk.config.first_run_done, "the repeated first run was not marked done");
+}
+
 /// #692: a first run whose sizing could not be saved is not marked done. The set write fails,
 /// so the store, the shared zone map and the files stay unsized, the fake header is never
 /// resized, and `first_run_done` stays false in memory and on disk. The same start does not try

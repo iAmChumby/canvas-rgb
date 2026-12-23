@@ -1,0 +1,1 @@
+- A power change that finishes saving as the PC goes to sleep no longer turns the lights back on, and a first setup that runs a second time keeps the header sizes you have set. (#473)
