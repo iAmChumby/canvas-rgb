@@ -124,8 +124,11 @@ async function show(devices: DeviceInfo[], lights: LightView[] = []): Promise<vo
 }
 
 /** Opens one device's white balance panel under its row. */
+/** A light's controls are in its row's Details (#715). */
+const openDetails = () => fireEvent.click(screen.getByRole("button", { name: /^Details for / }));
+
 async function openWhiteBalance(d: DeviceInfo): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole("button", { name: `White balance for ${d.name}` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Details for ${d.name}` }));
   return screen.findByRole("group", { name: `White balance channels for ${d.name}` });
 }
 
@@ -180,6 +183,8 @@ describe("a Devices row", () => {
     const advice = screen.getByText("Check it is plugged in");
     expect(advice.classList.contains("rd-dev-sub")).toBe(true);
     const row = advice.closest(".rd-dev-row") as HTMLElement;
+    /** The line the row shows now: the other state's copy is there unseen, to hold the height. */
+    const line = () => row.querySelector(".rd-dev-sub")!.textContent;
     expect([...row.querySelectorAll(".state")].map((el) => el.textContent)).toEqual(["Not answering"]);
 
     await act(async () => {
@@ -187,12 +192,13 @@ describe("a Devices row", () => {
     });
     await screen.findByText("Back just now");
     expect([...row.querySelectorAll(".state")].map((el) => el.textContent)).toEqual(["Back just now"]);
-    expect(screen.queryByText("Check it is plugged in")).toBeNull();
+    expect(line()).not.toContain("Check it is plugged in");
   });
 
   it("gives a light one direction control, not a second one inside the LED diagram", async () => {
     const d = device();
     await show([d], [lightOf(d)]);
+    openDetails();
 
     const card = screen.getByTestId("device-card");
     expect(within(card).getByRole("switch", { name: "Runs the other way" })).toBeTruthy();
@@ -208,6 +214,7 @@ describe("a Devices row", () => {
       zones: [zone(0, "Microphone", { type: "single" }, 2)],
     });
     await show([mic], [lightOf(mic)]);
+    openDetails();
 
     const card = screen.getByTestId("device-card");
     expect(within(card).queryByTestId("light-led-order")).toBeNull();
@@ -218,6 +225,7 @@ describe("a Devices row", () => {
     const d = device();
     const l = lightOf(d);
     await show([d], [l]);
+    openDetails();
     let fail!: (e: Error) => void;
     const patch = vi
       .spyOn(api.lights, "patch")
@@ -242,18 +250,68 @@ describe("a Devices row", () => {
     const d = device();
     const l = lightOf(d);
     await show([d], [l]);
-    const patch = vi.spyOn(api.lights, "patch").mockResolvedValue(l);
+    // As the daemon answers: the patch returns the renamed light, and the next read has it.
+    const renamed: LightView = { ...l, light: { ...l.light, name: "Intake fan" } };
+    let land!: () => void;
+    let read!: () => void;
+    const patch = vi
+      .spyOn(api.lights, "patch")
+      .mockImplementation(() => new Promise((resolve) => (land = () => resolve(renamed))));
+    const list = vi
+      .spyOn(api.lights, "list")
+      .mockImplementation(() => new Promise((resolve) => (read = () => resolve({ lights: [renamed] }))));
 
-    const card = screen.getByTestId("device-card");
-    fireEvent.click(within(card).getByRole("button", { name: `Rename ${l.label}` }));
-    const field = within(card).getByRole("textbox", { name: `Name for ${l.label}` });
+    openDetails();
+    const field = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const shown: string[] = [];
+    const watch = () => shown.push(field.value);
     fireEvent.change(field, { target: { value: "Intake fan" } });
     await act(async () => {
       fireEvent.blur(field);
     });
-
+    watch();
     expect(patch).toHaveBeenCalledWith(l.light.id, { name: "Intake fan" });
-    expect(within(card).queryByRole("textbox")).toBeNull();
+
+    await act(async () => land());
+    watch();
+    expect(list).toHaveBeenCalled();
+    await act(async () => read());
+    watch();
+
+    // Never the old name: not while the write is out, not before or after the list is back.
+    expect(shown).toEqual(["Intake fan", "Intake fan", "Intake fan"]);
+  });
+
+  it("puts the old name back when the write fails", async () => {
+    const d = device();
+    const l = lightOf(d);
+    await show([d], [l]);
+    openDetails();
+    vi.spyOn(api.lights, "patch").mockRejectedValue(new Error("The daemon is away."));
+    const field = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const before = field.value;
+    fireEvent.change(field, { target: { value: "Intake fan" } });
+    await act(async () => {
+      fireEvent.blur(field);
+    });
+    expect(field.value).toBe(before);
+  });
+
+  it("Escape cancels a typed name, writes nothing and leaves Details open", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    openDetails();
+    const patch = vi.spyOn(api.lights, "patch");
+    const field = screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
+    const before = field.value;
+    fireEvent.change(field, { target: { value: "Intake fan" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Escape" });
+      fireEvent.blur(field);
+    });
+    expect(field.value).toBe(before);
+    expect(patch).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: /^Details for / })).toBeTruthy();
   });
 
   it("opens the checklist itself from the empty state, not the help home", async () => {
@@ -266,14 +324,14 @@ describe("a Devices row", () => {
 });
 
 describe("the white balance panel", () => {
-  it("says a track saves at once, and its key only closes", async () => {
+  it("says a track saves at once, and the Details key only closes", async () => {
     const d = device();
     await show([d], [lightOf(d)]);
     const panel = await openWhiteBalance(d);
 
     expect(within(panel).getByText(/Saved as you move/)).toBeTruthy();
     expect(within(panel).queryByRole("button", { name: "Done" })).toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: `Details for ${d.name}` }));
     expect(screen.queryByRole("group", { name: `White balance channels for ${d.name}` })).toBeNull();
   });
 
@@ -291,7 +349,7 @@ describe("the white balance panel", () => {
     expect(flash).toHaveBeenCalledWith({ lights: [l.light.id], stop: false });
     expect(key.getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: `Details for ${d.name}` }));
     expect(flash).toHaveBeenCalledWith({ lights: [l.light.id], stop: true });
   });
 
@@ -346,7 +404,7 @@ describe("the white balance panel", () => {
     expect(flash.mock.calls.filter(([body]) => body.stop === false).length).toBeGreaterThanOrEqual(3);
 
     const sent = flash.mock.calls.length;
-    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: `Details for ${d.name}` }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -377,7 +435,7 @@ describe("the white balance panel", () => {
     });
     const renewAt = flash.mock.calls.length;
     expect(flash).toHaveBeenLastCalledWith({ lights: [l.light.id], stop: false });
-    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: `Details for ${d.name}` }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -445,7 +503,7 @@ describe("the white balance panel", () => {
     });
     expect(put).not.toHaveBeenCalled();
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: `Details for ${d.name}` }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60);
     });
@@ -477,6 +535,7 @@ describe("a failed edit (#715)", () => {
     const l = lightOf(d);
     vi.spyOn(api.lights, "patch").mockRejectedValueOnce(new Error("refused")).mockResolvedValue(l);
     await show([d], [l]);
+    openDetails();
     const card = screen.getByTestId("device-card");
     const status = () => [...card.querySelectorAll(".state")].map((el) => el.textContent);
     const toggle = within(card).getByRole("switch", { name: "Runs the other way" });

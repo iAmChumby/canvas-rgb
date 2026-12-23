@@ -1,0 +1,2 @@
+- Each ARGB header and each device on it is a row on Devices like any other light, with its own Blink and Details. (#715)
+- "Runs the other way" on a device of an ARGB header now keeps its LED 1 where it is. (#715)

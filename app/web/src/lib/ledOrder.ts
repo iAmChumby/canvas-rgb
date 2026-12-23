@@ -70,6 +70,14 @@ export function directionPatch(
 }
 
 /**
+ * Why identify cannot light this device's LEDs, or null when it can. The daemon gives the
+ * controller's stick rings no identify frame (a flash would write the pad's memory, #376).
+ */
+export function noBlinkReason(deviceId: string): string | null {
+  return deviceId.startsWith("ring:") ? "Blink is off here: canvas-rgb does not flash the controller's stick rings." : null;
+}
+
+/**
  * The LED the identify route flashes for a light's first LED. Identify addresses a LED of the
  * zone (`Run.led`, `crates/canvas-daemon/src/identify.rs`), but `first_led` counts inside the
  * light, which for a chain part or a placed slice starts at `leds.start` of the zone. Position 0

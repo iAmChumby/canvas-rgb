@@ -47,6 +47,10 @@ afterEach(() => {
   patchSnap({ devices: null, devicesTotal: null, devicesError: null });
 });
 
+/** A light's controls are in its row's Details (#715). */
+const openDetails = (name: string | RegExp = /^Details for /) =>
+  fireEvent.click(screen.getByRole("button", { name: typeof name === "string" ? `Details for ${name}` : name }));
+
 describe("a light's row on Devices", () => {
   it("says a light with no LEDs is not sized, not zero LEDs", async () => {
     window.history.replaceState({}, "", "/devices/?state=complete");
@@ -72,6 +76,7 @@ describe("a light's row on Devices", () => {
     for (const name of ["HyperX Quadcast S", "ROYUAN MonsGeek Keyboard", "Logitech G Pro X Superlight"]) {
       const card = cards.find((c) => c.getAttribute("aria-label") === name);
       expect(card).toBeTruthy();
+      openDetails(name);
       expect(within(card as HTMLElement).queryByRole("radio")).toBeNull();
       expect(within(card as HTMLElement).queryByText("Strip")).toBeNull();
     }
@@ -125,6 +130,7 @@ describe("a light's row on Devices", () => {
     });
     render(<DevicesView />);
     const card = await screen.findByTestId("device-card");
+    openDetails();
     expect(within(card).queryByText("Strip")).toBeNull();
     expect(within(card).getByRole("radio", { name: "Grid" })).toBeTruthy();
   });
@@ -163,6 +169,7 @@ describe("a light's row on Devices", () => {
     vi.spyOn(api.lights, "list").mockResolvedValue({ lights: [view] });
     render(<DevicesView />);
     const card = await screen.findByTestId("device-card");
+    openDetails();
     const button = within(card).getByTestId("led-order-identify");
     await act(async () => {
       fireEvent.click(button);
@@ -194,6 +201,7 @@ describe("a light's row on Devices", () => {
     );
     expect(card).toBeTruthy();
     const row = within(card as HTMLElement);
+    openDetails("Arctic Liquid Freezer III");
     await act(async () => {
       fireEvent.click(row.getByRole("radio", { name: "Ring" }));
     });

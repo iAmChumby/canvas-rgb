@@ -156,6 +156,18 @@ const PHONE_MAX = 720;
 
 const hasCards = (page) => page.locator(".fan-cards").count().then((n) => n > 0);
 
+/** Devices: the Details of a light with every block, opened under its row (#715). */
+async function devicesOpen(page) {
+  await page.getByRole("button", { name: /^Details for .*Freezer/ }).click();
+  await page.waitForSelector('[role="region"][aria-label^="Details for"]', { timeout: T });
+}
+
+/** Devices: the Details of a set-up header, and of a device on it (#715). */
+const devicesDetails = (name) => async (page) => {
+  await page.getByRole("button", { name: `Details for ${name}`, exact: true }).click();
+  await page.waitForSelector(`[role="region"][aria-label="Details for ${name}"]`, { timeout: T });
+};
+
 /** Fans: pick the CPU fan, then set a "Don't exceed" limit so Reset to automatic is drawn. */
 async function fansWithLimit(page) {
   await page.waitForSelector('[aria-label="Select CPU fan"], .fan-cards button', { timeout: T });
@@ -298,6 +310,12 @@ const VIEWS = [
     url: "/effects/?stack=Sunset%20glow&state=complete,stack&group=g-case",
   },
   { name: "devices", url: "/devices/", boxes: ".rd-dev" },
+  // A list longer than the window (seven devices on a header), and one with a row's Details open:
+  // the list scrolls down, and nothing may go sideways (#715).
+  { name: "devices-long", url: "/devices/?state=complete,chains", boxes: ".rd-dev" },
+  { name: "devices-open", url: "/devices/?state=complete,chains", boxes: ".rd-dev", prep: devicesOpen },
+  { name: "devices-header", url: "/devices/?state=complete,chains", boxes: ".rd-dev", prep: devicesDetails("JARGB 1") },
+  { name: "devices-part", url: "/devices/?state=complete,chains", boxes: ".rd-dev", prep: devicesDetails("Fan 1") },
   { name: "displays", url: "/displays/" },
   { name: "peripherals", url: "/peripherals/" },
   { name: "peripherals-read", url: "/peripherals/?state=reads-on" },
@@ -325,7 +343,7 @@ const VIEWS = [
  * gallery). They are measured through their `boxes` instead, and the check fails if those are
  * missing too. Any other view without a panel is a failure, not a pass.
  */
-const NO_PANEL = (row, width) => row === "devices" || row.startsWith("scenes") || (row === "effects" && width <= PHONE_MAX);
+const NO_PANEL = (row, width) => row.startsWith("devices") || row.startsWith("scenes") || (row === "effects" && width <= PHONE_MAX);
 
 for (const t of TALL) for (const name of t.views) if (!VIEWS.some((v) => v.name === name)) throw new Error(`TALL names no row "${name}"`);
 

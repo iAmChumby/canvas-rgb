@@ -490,6 +490,31 @@ fn frames(
         .collect()
 }
 
+/// True when the override would light at least one LED of `run`. An override that lights nothing
+/// still blacks out every other device, so the routes refuse such a request (#715).
+pub fn can_light(run: &Run, devices: &[DeviceInfo]) -> bool {
+    devices.iter().any(|d| {
+        d.connected
+            && d.id == run.device
+            && !d.id.0.starts_with(RING_PREFIX)
+            && (d.id.0.starts_with(WHOLE_DEVICE_PREFIX) || run_of(d, run.zone, run.led, run.count.max(1)).is_some())
+    })
+}
+
+/// Why the override cannot light `device`, or a chain setup that holds the lights: said to the
+/// person when a request is refused.
+pub fn refusal(device: &DeviceInfo, setup_open: bool) -> Option<String> {
+    if setup_open {
+        Some("A header is being set up: finish or close that first. Nothing was changed.".into())
+    } else if device.id.0.starts_with(RING_PREFIX) {
+        Some("canvas-rgb does not flash the controller's stick rings. Nothing was changed.".into())
+    } else if !device.connected {
+        Some(format!("{} is not connected. Nothing was changed.", device.name))
+    } else {
+        None
+    }
+}
+
 /// The range of the device's frame a run lights, clamped to its zone.
 fn run_of(device: &DeviceInfo, zone: u32, led: u32, count: u32) -> Option<std::ops::Range<usize>> {
     let mut offset = 0u32;
@@ -751,6 +776,21 @@ mod tests {
         assert!(gate.set_runs("s1", vec![SetupRun { start: 0, count: 2, color: red }], t0));
         let frames = frames_of(gate.tick(t0, &devices));
         assert_eq!(frames.iter().map(|(id, _)| id.0.as_str()).collect::<Vec<_>>(), vec!["openrgb:ram"]);
+    }
+
+    /// #715: a flash leaves out what it cannot light, so it never blacks the others for nothing.
+    #[test]
+    fn a_ring_an_absent_device_and_an_empty_zone_cannot_be_lit() {
+        let ring = format!("{RING_PREFIX}8bitdo-ultimate-2");
+        let mut away = device("openrgb:away", vec![zone(0, 8)]);
+        away.connected = false;
+        let devices =
+            vec![device("openrgb:ram", vec![zone(0, 8), zone(1, 0)]), device(&ring, vec![zone(0, 12)]), away];
+        let run = |id: &str, zone| Run { device: DeviceId(id.into()), zone, led: 0, count: 4 };
+        assert!(can_light(&run("openrgb:ram", 0), &devices));
+        assert!(!can_light(&run("openrgb:ram", 1), &devices));
+        assert!(!can_light(&run(&ring, 0), &devices));
+        assert!(!can_light(&run("openrgb:away", 0), &devices));
     }
 
     #[test]

@@ -1,0 +1,474 @@
+/* The Devices list (#715): one row per device in fixed columns, and the Details that open under
+   it. The list is the container, so a row lays itself out by the room it has, not the window's.
+   Every colour is a token; `--tone` is the kind's accent. */
+
+.list {
+  container: devs / inline-size;
+}
+
+/* mark | name | lamps | count | status | action | details */
+.row {
+  display: grid;
+  grid-template-columns: 36px minmax(150px, 260px) minmax(96px, 1fr) 104px 148px 92px 96px;
+  grid-template-areas: "ico who lamps count status act more";
+  align-items: center;
+  column-gap: var(--s3);
+  min-height: 52px;
+  padding: 4px var(--s3);
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row[data-open="true"] {
+  background: var(--raised);
+}
+
+.row[data-depth="1"] {
+  grid-template-columns: 52px minmax(134px, 244px) minmax(96px, 1fr) 104px 148px 92px 96px;
+  border-top: 1px solid var(--line);
+}
+
+.mark {
+  grid-area: ico;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+  box-shadow: var(--well);
+  color: var(--tone);
+}
+
+.row[data-depth="1"] .mark {
+  justify-self: end;
+  width: 28px;
+  height: 28px;
+}
+
+.parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row[data-depth="2"] {
+  grid-template-columns: 68px minmax(118px, 228px) minmax(96px, 1fr) 104px 148px 92px 96px;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+}
+
+.chip {
+  grid-area: ico;
+  justify-self: end;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.row[data-depth="2"] .who {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+}
+
+.who {
+  grid-area: who;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  color: var(--ink);
+  font-size: var(--t15);
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* The line read now and the unseen other one share a cell, so the taller sets the height. */
+.subs {
+  display: grid;
+}
+
+.sub {
+  grid-area: 1 / 1;
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ghost {
+  visibility: hidden;
+}
+
+.lampCell {
+  grid-area: lamps;
+  min-width: 0;
+}
+
+.count {
+  grid-area: count;
+  justify-self: end;
+  color: var(--dim);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.status {
+  grid-area: status;
+  min-width: 0;
+  font-size: var(--t14);
+}
+
+.status :global(.state) {
+  white-space: nowrap;
+}
+
+.fade {
+  animation: fade var(--dur) var(--ease);
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.act {
+  grid-area: act;
+  display: flex;
+}
+
+.act > * {
+  width: 100%;
+  justify-content: center;
+}
+
+.more {
+  grid-area: more;
+  justify-content: center;
+}
+
+.chevron {
+  transition: transform var(--dur) var(--ease);
+}
+
+.more[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+/* ---------- the lamp window: the light drawn as its LEDs ---------- */
+
+.lamps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  min-width: 0;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+  box-shadow: var(--well);
+  color: var(--tone);
+}
+
+.lamps svg {
+  display: block;
+  flex: none;
+}
+
+.lamps .matrix {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+}
+
+.bar {
+  flex: 1;
+  min-width: 0;
+  height: 10px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px);
+}
+
+.run {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.run i {
+  flex: 0 1 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.shapeWord {
+  color: var(--dim);
+  font-family: var(--fm);
+  font-size: var(--t12);
+}
+
+.lamps[data-unlit] {
+  color: var(--led-off);
+}
+
+.lamps[data-pulse] {
+  animation: pulse 1s var(--ease) infinite alternate;
+}
+
+@keyframes pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+
+/* ---------- Details ---------- */
+
+.open {
+  display: grid;
+  grid-template-rows: 1fr;
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+  animation: open var(--dur-enter) var(--ease);
+}
+
+@keyframes open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.openInner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-height: 0;
+  padding: var(--s2) var(--s3) var(--s3);
+  overflow: hidden;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) minmax(260px, 1.2fr);
+  gap: var(--s3);
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.block h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--t15);
+  font-weight: 600;
+}
+
+.block p,
+.facts {
+  margin: 0;
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.45;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  color: var(--dim);
+  font-size: var(--t14);
+}
+
+.swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+}
+
+/* Gains that have not been read: the skeleton tone, not a neutral white. */
+.swatch[data-unknown="true"] {
+  background-color: var(--skeleton);
+}
+
+.swatch[data-unknown="failed"] {
+  border-style: dashed;
+}
+
+.channels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.channel {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 5ch;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--dim);
+  font-size: var(--t14);
+}
+
+.channel :global(.fig) {
+  text-align: right;
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+@container devs (max-width: 940px) {
+  .grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .grid > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@container devs (max-width: 860px) {
+  .row,
+  .row[data-depth="1"],
+  .row[data-depth="2"] {
+    --indent: 36px;
+    grid-template-columns: var(--indent) minmax(0, 1fr) max-content minmax(84px, max-content) 96px;
+    grid-template-areas:
+      "ico who who status status"
+      "ico lamps count act more";
+    gap: 6px var(--s2);
+    padding: 8px var(--s3);
+  }
+
+  .row[data-depth="1"] {
+    --indent: 44px;
+  }
+
+  .row[data-depth="2"] {
+    --indent: 52px;
+  }
+
+  .row[data-depth="2"] .who,
+  .row[data-depth="2"] .status,
+  .row[data-depth="2"] .count {
+    align-self: center;
+    min-height: 24px;
+    align-content: center;
+  }
+
+  .mark,
+  .chip {
+    align-self: start;
+  }
+
+  .status {
+    justify-self: end;
+  }
+
+  .lampCell {
+    min-height: 28px;
+  }
+}
+
+@container devs (max-width: 560px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .row,
+  .row[data-depth="1"],
+  .row[data-depth="2"] {
+    --indent: 34px;
+    grid-template-columns: var(--indent) minmax(0, 1fr) max-content max-content;
+    grid-template-areas:
+      "ico who who who"
+      "ico status count count"
+      "ico lamps act more";
+  }
+
+  .row[data-depth="1"],
+  .row[data-depth="2"] {
+    --indent: 40px;
+  }
+
+  .status {
+    justify-self: start;
+  }
+
+  /* A device on a header has no status of its own most of the time: its count takes that line. */
+  .row[data-depth="2"] {
+    grid-template-areas:
+      "ico who count count"
+      "ico lamps act more";
+  }
+
+  /* Its status shares the count's line, across both key columns, so one that comes and goes
+     changes no column and no row height. */
+  .row[data-depth="2"] .status {
+    grid-area: count;
+    justify-self: start;
+  }
+
+  .row[data-lamps="none"] {
+    grid-template-areas:
+      "ico who who who"
+      "ico status count more";
+  }
+
+  .row[data-lamps="none"][data-act="look"] {
+    grid-template-areas:
+      "ico who who who"
+      "ico status act more";
+  }
+
+  .row[data-lamps="none"] .lampCell,
+  .row[data-lamps="none"][data-act="look"] .count,
+  .row[data-lamps="none"]:not([data-act="look"]) .act {
+    display: none;
+  }
+
+  .chevron {
+    display: none;
+  }
+}

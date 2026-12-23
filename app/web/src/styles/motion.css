@@ -225,14 +225,6 @@
 /* The devices list while it is coming: the shape of the cards that will arrive. */
 .device-skeleton {
   pointer-events: none;
-  /* The height its zones make (--dev-w on a wide page, --dev-n on a phone), set per card. */
-  min-height: var(--dev-w, 140px);
-}
-
-@media (max-width: 720px) {
-  .device-skeleton {
-    min-height: var(--dev-n, 206px);
-  }
 }
 
 .device-skeleton .skeleton-icon {
@@ -713,11 +705,6 @@
 /* The LED strip in the placeholder: the plain strip the loaded view draws for a zone with no
    LEDs yet, in the neutral skeleton tone. The device's accent would read as a selected
    control. */
-.skel-led-strip {
-  width: auto;
-  color: var(--line-2);
-}
-
 /* The canvas box holds the drawing and, under it, the view switch and the notes, as the real
    one does: the drawing is as tall as the loaded drawing, not as the whole box.
 

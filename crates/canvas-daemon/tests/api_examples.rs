@@ -518,6 +518,16 @@ async fn every_published_example_reaches_its_handler() {
                 "the example's URL path matches its entry's template"
             );
 
+            // Identify and the flash are refused while a setup holds the lights (#715).
+            if (template == "/api/v1/devices/{id}/identify" || template == "/api/v1/lights/flash")
+                && app.identify.setup_session().is_some()
+            {
+                if let Some(open) = session.take() {
+                    close_the_setup(&router, setup_delete.as_deref(), &open).await;
+                    sent += 1;
+                }
+            }
+
             if template == "/api/v1/devices/{id}/zones/{zone}" && method == "PATCH" {
                 // A resize is refused while a setup holds the zone. The setup the examples opened
                 // is ended with the published DELETE example, and the resizable device list is put

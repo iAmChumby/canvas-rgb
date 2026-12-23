@@ -65,6 +65,9 @@ export interface DeviceRow {
   name: string;
   /** The second line. */
   sub: string;
+  /** The second line the row reads in its other state (absent or here), so a row can keep room for
+   *  both and never change height (#715). Null where the line never changes. */
+  altSub: string | null;
   /** The count cell; null is a blank one. */
   count: string | null;
   /** The number inside `count` when it is a LED count. */
@@ -86,6 +89,8 @@ export interface RowsInput {
   chains: readonly ChainView[] | null;
   /** Lights whose last edit failed. */
   notSaved?: ReadonlySet<string>;
+  /** Devices whose last white-balance write failed. */
+  notSavedDevices?: ReadonlySet<string>;
   /** Lights a Blink is running on. */
   blinking?: ReadonlySet<string>;
   /** Devices that answered again since the last read. */
@@ -164,7 +169,7 @@ function statusOf(
   input: RowsInput,
 ): RowStatus {
   if (!device.connected) return "not_answering";
-  if (lightIds.some((id) => input.notSaved?.has(id))) return "not_saved";
+  if (input.notSavedDevices?.has(device.id) || lightIds.some((id) => input.notSaved?.has(id))) return "not_saved";
   if (lightIds.some((id) => input.blinking?.has(id))) return "blinking";
   if (header?.state === "not_set_up") return "not_set_up";
   if (header?.state === "empty") return "nothing_plugged_in";
@@ -191,6 +196,7 @@ function partRows(device: DeviceInfo, chain: ChainView, input: RowsInput): Devic
       name: view.label,
       sub: copies > 1 ? `Shown ${copies} times` : PART_LABEL[kind],
       ...countOf(view.led_count),
+      altSub: null,
       status: input.notSaved?.has(id) ? "not_saved" : input.blinking?.has(id) ? "blinking" : null,
     };
   });
@@ -237,9 +243,12 @@ function zoneRow(device: DeviceInfo, zone: ZoneInfo, own: boolean, input: RowsIn
   }
 
   const leds = chain?.state === "empty" ? null : zone.led_count;
+  const key = own ? device.id : `${device.id}#${zone.index}`;
   const lightIds = setUp ? [] : lights.map((l) => l.light.id);
+  // A header is blinked whole, under its row's own key, set up or not.
+  if (chain && input.blinking?.has(key)) lightIds.push(key);
   return {
-    key: own ? device.id : `${device.id}#${zone.index}`,
+    key,
     type: header ? "header" : "light",
     depth: own ? 0 : 1,
     deviceId: device.id,
@@ -249,7 +258,9 @@ function zoneRow(device: DeviceInfo, zone: ZoneInfo, own: boolean, input: RowsIn
     name: title,
     sub,
     ...(leds === null ? BLANK : countOf(leds)),
-    status: statusOf(device, lightIds, chain, input),
+    altSub: null,
+    // The white balance is the device's, so only the device's own row carries its failure.
+    status: statusOf(device, lightIds, chain, own ? input : { ...input, notSavedDevices: undefined }),
   };
 }
 
@@ -276,6 +287,7 @@ function groupOf(device: DeviceInfo, input: RowsInput): DeviceGroup {
     sub: `${KIND_LABEL[device.kind]} · ${device.vendor}`,
     count: n === 0 ? null : `${n} ${headers ? "headers" : "lights"}`,
     leds: null,
+    altSub: null,
     status: statusOf(device, [], undefined, input),
   };
   return {
@@ -296,17 +308,17 @@ function finish(groups: DeviceGroup[]): DeviceGroup[] {
     const titled = heads.filter((h) => h.title === head.title);
     const twins = titled.filter((h) => h.sub === head.sub);
     const mark = twins.length > 1 ? (address(device) ?? `#${twins.indexOf(head) + 1}`) : null;
-    let sub = mark ? `${head.sub} · ${mark}` : head.sub;
+    const here = mark ? `${head.sub} · ${mark}` : head.sub;
+    const who = titled.length < 2 ? null : mark ? `${KIND_LABEL[device.kind]} · ${mark}` : head.sub;
+    const away = who ? `${who}. Check it is plugged in` : "Check it is plugged in";
+    const sub = device.connected ? here : away;
+    const altSub = device.connected ? away : here;
     let headName = mark ? `${head.title} ${mark}` : head.title;
-    if (!device.connected) {
-      const who = titled.length < 2 ? null : mark ? `${KIND_LABEL[device.kind]} · ${mark}` : head.sub;
-      sub = who ? `${who}. Check it is plugged in` : "Check it is plugged in";
-      if (who && !mark) headName = `${head.title}, ${head.sub}`;
-    }
+    if (!device.connected && who && !mark) headName = `${head.title}, ${head.sub}`;
     return {
       device,
       rows: rows.map((row, at) =>
-        at === 0 ? { ...row, name: headName, sub } : { ...row, name: mark ? `${row.title} ${mark}` : row.title },
+        at === 0 ? { ...row, name: headName, sub, altSub } : { ...row, name: mark ? `${row.title} ${mark}` : row.title },
       ),
     };
   });
