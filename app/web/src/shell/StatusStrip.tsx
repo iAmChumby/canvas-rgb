@@ -413,13 +413,17 @@ function FailedKey({ error, context, onClose }: { error: Failure; context: strin
       // The free room left of the keys: from the last thing drawn in the row to the keys.
       let used = row.getBoundingClientRect().left;
       for (const node of row.querySelectorAll("button, input, h1, span, a")) {
-        if (controls.contains(node) || node.children.length > 0) continue;
+        // A key counts whole; any other box only when it holds no boxes of its own.
+        if (controls.contains(node) || (node.tagName !== "BUTTON" && node.children.length > 0)) continue;
         const rect = node.getBoundingClientRect();
         if (rect.width > 0) used = Math.max(used, rect.right);
       }
       const room = Math.floor(controls.getBoundingClientRect().left - used - 24);
       el.dataset.place = room >= ROOM_PX ? "bar" : "below";
       el.style.setProperty("--room", `${room}px`);
+      // Below means under the whole strip: a phone's second row of keys stays clear.
+      const strip = el.closest(".strip");
+      if (strip) el.style.setProperty("--under", `${strip.getBoundingClientRect().bottom - controls.getBoundingClientRect().top}px`);
     };
     place();
     window.addEventListener("resize", place);
@@ -448,7 +452,7 @@ function FailedKey({ error, context, onClose }: { error: Failure; context: strin
 }
 
 /** The least width the line needs to stand inside the bar. */
-const ROOM_PX = 260;
+const ROOM_PX = 370;
 
 function Detail({ label, value }: { label: string; value: ReactNode }) {
   return (

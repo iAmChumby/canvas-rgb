@@ -18,7 +18,7 @@
 /* A refused Pause or Resume (#798): under its key, over the page, so nothing in the strip moves. */
 .failed {
   position: absolute;
-  top: calc(100% + var(--s2));
+  top: calc(var(--under, 100%) + var(--s2));
   right: 0;
   z-index: 30;
   display: flex;
