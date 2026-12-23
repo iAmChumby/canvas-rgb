@@ -183,8 +183,8 @@ describe("layer rows: rename and move are buttons, Delete is not a key (#724, #7
   it("prints the arrow keys it means on the grip", () => {
     renderList([layer("l1", "Heat")]);
     const grip = screen.getByRole("button", { name: "Reorder Heat" });
-    expect(grip.getAttribute("title")).toContain("Ctrl+↑/↓");
-    expect(grip.getAttribute("title")).not.toContain("Γ");
+    expect(grip.getAttribute("data-tip")).toContain("Ctrl+↑/↓");
+    expect(grip.getAttribute("data-tip")).not.toContain("Γ");
   });
 
   it("moves a layer with Ctrl+Arrow on its grip, and the bare arrows do not", () => {

@@ -30,7 +30,8 @@ export function StarterTiles({
             type="button"
             className="rd-starter"
             aria-label={`Add the ${starter.name} starter stack`}
-            title={starter.blurb}
+            data-tip={starter.blurb}
+            aria-description={starter.blurb}
             onClick={() => onAdd(starter)}
           >
             <span className="rd-starter-thumbs" aria-hidden="true">

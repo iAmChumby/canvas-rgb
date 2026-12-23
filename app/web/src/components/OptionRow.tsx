@@ -12,7 +12,6 @@ export function OptionRow({
   selected,
   active,
   disabled,
-  title,
   onSelect,
   leading,
   name,
@@ -25,7 +24,6 @@ export function OptionRow({
   /** The keyboard cursor is on this row (the listbox owns the focus). */
   active?: boolean;
   disabled?: boolean;
-  title?: string;
   onSelect: () => void;
   /** The row's picture: a `Thumb`, usually. */
   leading: ReactNode;
@@ -45,7 +43,6 @@ export function OptionRow({
       // The listbox owns the focus (the APG pattern): the options are reached with the arrow keys.
       tabIndex={-1}
       disabled={disabled}
-      title={title}
       onClick={onSelect}
     >
       {leading}

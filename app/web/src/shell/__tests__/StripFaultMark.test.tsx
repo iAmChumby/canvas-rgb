@@ -136,7 +136,7 @@ describe("the count lists every problem (C1)", () => {
     patchSnap({ status: status({ faults: [fault("1111111111111111")] }) });
     openStrip();
     expect(mark().getAttribute("aria-label")).toBe(mark().textContent);
-    expect(mark().getAttribute("title")).toBe(mark().textContent);
+    expect(mark().getAttribute("data-tip")).toBe(mark().textContent);
   });
 });
 
@@ -168,7 +168,7 @@ describe("a dismissed fault says so and can be shown again (C2)", () => {
     expect(m.textContent).toBe("1 warning, dismissed");
     expect(m.querySelector("[data-count='1']")).toBeTruthy();
     expect(m.getAttribute("aria-label")).toBe("1 warning, dismissed");
-    expect(m.getAttribute("title")).toBe("1 warning, dismissed");
+    expect(m.getAttribute("data-tip")).toBe("1 warning, dismissed");
     expect(m.getAttribute("data-dismissed")).toBe("true");
   });
 });

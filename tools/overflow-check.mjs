@@ -921,7 +921,46 @@ async function hoverEveryTip(page) {
     for (const h of m.hits) hits.push(describe(h));
   }
   const skipped = await page.evaluate(() => document.querySelectorAll(".tip").length);
-  return { tips: tips.length, skipped: skipped - tips.length, hovered, hits };
+  const marked = await hoverEveryMark(page, hits);
+  return { tips: tips.length + marked.tips, skipped: skipped - tips.length, hovered: hovered + marked.hovered, hits };
+}
+
+/** The same for `data-tip` (AppTooltip.tsx): one bubble, fixed to the window, so only the window can cut it. */
+async function hoverEveryMark(page, hits) {
+  let tips = 0;
+  let hovered = 0;
+  const marks = page.locator("[data-tip]:visible");
+  for (let i = 0; i < (await marks.count()); i++) {
+    const mark = marks.nth(i);
+    const words = (await mark.getAttribute("data-tip")).slice(0, 40);
+    // Words for cut text only: whole text rightly shows nothing.
+    const onlyCut = (await mark.getAttribute("data-tip-cut")) !== null;
+    tips++;
+    await page.mouse.move(0, 0);
+    try {
+      await mark.hover({ timeout: 10000 });
+    } catch (e) {
+      hits.push(`"${words}": could not hover it (${String(e.message).split("\n")[0]})`);
+      continue;
+    }
+    const m = await page.evaluate((slack) => {
+      const b = document.querySelector(".tip-layer");
+      const r = b.getBoundingClientRect();
+      const { clientWidth: w, clientHeight: h } = document.documentElement;
+      return {
+        shown: b.dataset.shown === "true",
+        out: r.left < -slack || r.top < -slack || r.right > w + slack || r.bottom > h + slack,
+      };
+    }, SLACK_PX);
+    if (!m.shown) {
+      if (!onlyCut) hits.push(`"${words}": hovered but its tooltip did not show`);
+      continue;
+    }
+    hovered++;
+    if (m.out) hits.push(`"${words}": its tooltip reaches outside the window`);
+  }
+  await page.mouse.move(0, 0);
+  return { tips, hovered };
 }
 
 /** A busy machine can time a request out: up to three tries, from a blank page. */

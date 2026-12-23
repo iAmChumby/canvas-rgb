@@ -148,7 +148,7 @@ describe("the Help & About page", () => {
     for (const [i, key] of keys.entries()) {
       const address = key.querySelector(".help-key-address");
       expect(address?.textContent).toBeTruthy();
-      expect(address?.getAttribute("title")).toBe(fullUrls[i]);
+      expect(address?.getAttribute("data-tip")).toBe(fullUrls[i]);
       expect(key.querySelector(".help-key-hint")).toBeNull();
     }
     const cssPath = ["src/styles/app.css", "app/web/src/styles/app.css"]

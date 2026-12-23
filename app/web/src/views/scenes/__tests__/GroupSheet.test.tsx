@@ -393,9 +393,9 @@ describe("the open group", () => {
     const move = await screen.findByRole("button", { name: /Move to scene/ });
     const copy = await screen.findByRole("button", { name: /Copy to scene/ });
     expect((move as HTMLButtonElement).disabled).toBe(true);
-    expect(move.getAttribute("title")).toBe("There is no other scene.");
+    expect(move.getAttribute("data-tip")).toBe("There is no other scene.");
     expect((copy as HTMLButtonElement).disabled).toBe(true);
-    expect(copy.getAttribute("title")).toBe("There is no other scene.");
+    expect(copy.getAttribute("data-tip")).toBe("There is no other scene.");
   });
 
   it("the menu has Move up and Move down, and they are disabled at an end", async () => {
@@ -405,7 +405,7 @@ describe("the open group", () => {
     const down = await screen.findByRole("button", { name: "Move down" });
     // The group is the first one: it cannot go up.
     expect((up as HTMLButtonElement).disabled).toBe(true);
-    expect(up.getAttribute("title")).toBe("It is already first.");
+    expect(up.getAttribute("data-tip")).toBe("It is already first.");
     expect((down as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -416,7 +416,7 @@ describe("the open group", () => {
     const down = await screen.findByRole("button", { name: "Move down" });
     // The group is the last one: it cannot go down, but it can go up.
     expect((down as HTMLButtonElement).disabled).toBe(true);
-    expect(down.getAttribute("title")).toBe("It is already last.");
+    expect(down.getAttribute("data-tip")).toBe("It is already last.");
     expect((up as HTMLButtonElement).disabled).toBe(false);
   });
 

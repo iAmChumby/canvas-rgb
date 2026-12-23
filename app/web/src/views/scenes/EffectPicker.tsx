@@ -502,7 +502,6 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                 const waiting = waitsForStacks(effect.id);
                 const blocked = waiting || htmlBlocked(effect.id);
                 /** The scene's count with this row chosen, or why it cannot be counted yet. */
-                const why = whyBlocked(effect.id, waiting, slots);
                 const held = current === effect.id;
                 // A pattern says what it was built on and how it lands on this group; a canvas
                 // effect says neither.
@@ -513,7 +512,6 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                     key={effect.id}
                     type="button"
                     className={s.pickRow}
-                    title={effect.name}
                     data-blocked={blocked ? "true" : undefined}
                     aria-pressed={held}
                     aria-disabled={blocked || undefined}
@@ -543,12 +541,12 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                       )}
                     </span>
                     <span className={s.pickText}>
-                      <span className={s.pickName}>{effect.name}</span>
+                      <span className={s.pickName} data-tip={effect.name} data-tip-cut="">{effect.name}</span>
                       {blocked && (
                         // A few words that fit the row whole, so it keeps its height (#367). The
-                        // daemon's sentence is the note's tooltip, and the line under the list
-                        // says it in full while this row is pointed at or focused.
-                        <span className={s.pickNote} title={why}>
+                        // daemon's sentence is in the line under the list while this row is
+                        // pointed at or focused.
+                        <span className={s.pickNote}>
                           {waiting ? (
                             <>
                               {/* The words below are the label: the mark draws only the wait. */}

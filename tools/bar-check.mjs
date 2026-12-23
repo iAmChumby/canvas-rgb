@@ -198,7 +198,7 @@ export const MEASURE = () => {
         const userTitle = el.hasAttribute("data-bar-user-title") || el.closest("[data-bar-user-title]") !== null;
         clip.push({
           selector: label(el), text,
-          full: el.getAttribute("title") || el.closest("[title]")?.getAttribute("title") || el.getAttribute("aria-label") || norm(el.textContent),
+          full: el.closest("[data-tip]")?.getAttribute("data-tip") || el.getAttribute("aria-label") || norm(el.textContent),
           need: Math.round(tr ? tr.right - tr.left : el.scrollWidth),
           given: Math.round(cb ? cb.right - cb.left : el.clientWidth),
           primary: el.hasAttribute("data-bar-primary") || el.closest("[data-bar-primary]") !== null,
@@ -229,7 +229,7 @@ export const MEASURE = () => {
   }
   const primaryEl = document.querySelector(".strip-inner [data-bar-primary]");
   const userEl = document.querySelector("[data-bar-user-title]");
-  const fullName = userEl?.getAttribute("title") ?? "";
+  const fullName = userEl?.getAttribute("aria-label") ?? "";
   /** The width the row could give the user's name: what it has now, and the row's spare room. */
   const nameRoom = () => {
     const row = userEl?.closest(".strip-row");

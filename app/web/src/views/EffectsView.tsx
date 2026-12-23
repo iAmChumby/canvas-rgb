@@ -1,4 +1,5 @@
 "use client";
+import { cutFocus } from "@/components/AppTooltip";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
@@ -1160,15 +1161,8 @@ export function EffectsView() {
                 }
                 aria-current={selected ? "true" : undefined}
                 aria-disabled={editing ? "true" : undefined}
-                title={
-                  editing
-                    ? "Finish editing to open another effect"
-                    : stackEffect
-                      ? "Open the stack builder"
-                      : patternEffect
-                        ? "Open the pattern editor"
-                        : undefined
-                }
+                data-tip={editing ? "Finish editing to open another effect" : undefined}
+                aria-description={editing ? "Finish editing to open another effect" : undefined}
                 onClick={() => {
                   // The gallery is a strip while the editor is open: it never steals the edit.
                   if (editing) return;
@@ -1340,7 +1334,12 @@ export function EffectsView() {
             </div>
             {/* The description is one line: the whole sentence is in its tooltip. */}
             <div className="rd-eff-foot">
-              <p className="dim rd-eff-desc" title={detail.schema.description ?? undefined}>
+              <p
+                ref={cutFocus}
+                className="dim rd-eff-desc"
+                data-tip={detail.schema.description ?? undefined}
+                data-tip-cut=""
+              >
                 {detail.schema.description}
               </p>
               <p className={`effect-live-note ${styles.liveNote}`}>

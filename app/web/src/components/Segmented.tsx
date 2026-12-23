@@ -129,7 +129,7 @@ export function Segmented<T extends string>({
             className="seg-item"
             disabled={disabled || o.disabled}
             aria-label={iconOnly ? o.label : undefined}
-            title={iconOnly ? o.label : undefined}
+            data-tip={iconOnly ? o.label : undefined}
             onClick={() => onChange(o.value)}
           >
             {o.icon}

@@ -100,6 +100,7 @@ export function Button({
   disabled,
   onClick,
   ref,
+  title,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant;
@@ -138,6 +139,8 @@ export function Button({
       aria-disabled={busy || undefined}
       data-spin={spinning ? (icon ? "icon" : "lead") : undefined}
       onClick={guard}
+      data-tip={title}
+      aria-description={title !== rest["aria-label"] ? title : undefined}
       {...rest}
     >
       {icon ? <BusySlot icon={icon} spinning={spinning} size={px} /> : null}

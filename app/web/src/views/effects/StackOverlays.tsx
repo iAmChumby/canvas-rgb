@@ -227,7 +227,6 @@ export function MaskPickerPopover({
           active={index === active}
           selected={current}
           disabled={refusal !== null}
-          title={refusal ?? undefined}
           onSelect={() => onChoose(effect.id)}
           leading={<Thumb id={effect.id} size="sm" label={effect.name} />}
           name={effect.name}

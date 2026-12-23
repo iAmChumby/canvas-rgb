@@ -2537,6 +2537,25 @@ button.chip:active:not(:disabled) {
   opacity: 0;
 }
 
+/* The one bubble of `data-tip` (AppTooltip.tsx): fixed to the window, so no pane scrolls for it. */
+.tip-bubble.tip-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: auto;
+  z-index: 90;
+  max-width: min(360px, calc(100vw - 16px));
+  transform: none;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+}
+
+.tip-layer[data-shown="true"] {
+  opacity: 1;
+  visibility: visible;
+}
+
 /* ---------- state dot, sparkline ---------- */
 
 .state {

@@ -253,7 +253,7 @@ function RailLink({ item, current, children, className }: { item: NavItem; curre
 /**
  * A value is shown whole or not at all (#586 R5). Names are user-chosen and of any length, so no
  * CSS width can decide. The observer measures the value against its own box; while it is hidden
- * the full words stay in `title` and in the accessible name. `visibility: hidden` keeps the box
+ * the full words are the row's tooltip and description. `visibility: hidden` keeps the box
  * and its measurement stable, so the observer never oscillates.
  */
 function RailValue({ value, className, children }: { value: string; className?: string; children?: ReactNode }) {
@@ -262,18 +262,22 @@ function RailValue({ value, className, children }: { value: string; className?: 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setFits(el.scrollWidth <= el.clientWidth);
+    // B15: a value the row hides is also the focusable row's description: the span itself has no
+    // role and is hidden from the accessibility tree.
+    const link = el.closest<HTMLElement>(".rail-link");
+    const measure = () => {
+      const next = el.scrollWidth <= el.clientWidth;
+      setFits(next);
+      if (next) link?.removeAttribute("aria-description");
+      else link?.setAttribute("aria-description", value);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    // B15: the whole value is a tooltip on the focusable row, not an aria-label on a role-less
-    // span that is hidden from the accessibility tree.
-    const link = el.closest<HTMLElement>(".rail-link");
-    if (link) link.title = `${link.dataset.label ?? ""} ${value}`.trim();
     return () => {
       ro.disconnect();
-      // A value that goes away (a deleted scene) must not leave its tooltip on the row.
-      if (link) link.removeAttribute("title");
+      // A value that goes away (a deleted scene) must not stay on the row.
+      link?.removeAttribute("aria-description");
     };
   }, [value]);
   return (
@@ -281,7 +285,8 @@ function RailValue({ value, className, children }: { value: string; className?: 
       ref={ref}
       className={className ? `rail-value ${className}` : "rail-value"}
       data-fits={fits ? "true" : "false"}
-      title={value}
+      data-tip={value}
+      data-tip-cut=""
       aria-hidden={fits ? undefined : "true"}
     >
       {children ?? value}

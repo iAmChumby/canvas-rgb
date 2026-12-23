@@ -30,7 +30,8 @@ export function Checkbox({
       aria-checked={mixed ? "mixed" : checked}
       aria-disabled={blocked || undefined}
       aria-label={label}
-      title={title}
+      data-tip={title}
+      aria-description={title}
       onClick={(e) => {
         e.stopPropagation();
         if (!blocked) onToggle(e.shiftKey);

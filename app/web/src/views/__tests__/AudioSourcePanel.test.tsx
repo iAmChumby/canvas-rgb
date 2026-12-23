@@ -198,7 +198,7 @@ describe("a saved device that is away (#880)", () => {
     compact.value = true;
     mocks.audioSources.mockResolvedValue(away());
     render(<AudioSourcePanel />);
-    const status = await screen.findByTitle("Saved device not connected: using Speakers (Realtek Audio)");
+    const status = await screen.findByText((_, el) => el?.getAttribute("data-tip") === "Saved device not connected: using Speakers (Realtek Audio)");
     expect(status.textContent).toBe("Using the default output");
     expect(mocks.putAudioTest).not.toHaveBeenCalled();
   });
@@ -404,7 +404,7 @@ describe("AudioSourcePanel (#166)", () => {
     const stateLine = container.querySelector(".audio-state-compact");
     expect(stateLine?.textContent).toBe("Audio effects use this input");
     expect(stateLine?.getAttribute("data-note")).toBe("true");
-    expect(stateLine?.getAttribute("title")).toContain("Audio effects read this input whenever an audio effect is active");
+    expect(stateLine?.getAttribute("data-tip")).toContain("Audio effects read this input whenever an audio effect is active");
     // For an output pick the slot carries the state words, with no disclosure.
     cleanup();
     mocks.audioSources.mockResolvedValue(sources());

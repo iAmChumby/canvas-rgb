@@ -59,7 +59,9 @@ export function BuilderHeader({
         context={
           <span
             className="rd-stacks-context"
-            title="A stack is a set of effect layers that play together."
+            data-tip="A stack is a set of effect layers that play together."
+            aria-description="A stack is a set of effect layers that play together."
+            tabIndex={0}
           >
             Stack · {count} {count === 1 ? "layer" : "layers"}
           </span>

@@ -4,7 +4,9 @@
 //   1. a `var(--name)` with no fallback that nothing defines (the code pane asked for `--mono`,
 //      so it was silently drawn in the proportional face);
 //   2. a `font-family` or `font` (stylesheet, style object or canvas) that names a face;
-//   3. a new hex or rgb() literal outside tokens.css. Each file that has some is listed with its
+//   3. a DOM `title` attribute: Windows draws it in its own face and colors (#882; use `data-tip`,
+//      components/AppTooltip.tsx). `<iframe title>` and a component prop named `title` pass;
+//   4. a new hex or rgb() literal outside tokens.css. Each file that has some is listed with its
 //      count (they are tokens of their own, mask stops, or a light's data); the count only shrinks.
 //
 // It reads text, not the cascade: a library's own stylesheet, what an element inherits and what the
@@ -14,6 +16,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const ROOT = process.env.TOKEN_GUARD_ROOT ?? resolve(process.cwd(), "src");
@@ -88,5 +91,51 @@ describe("the design tokens (#714)", () => {
       if (hits) found[name] = hits.length;
     }
     expect(found).toEqual(COLOURS);
+  });
+});
+
+/** DOM `title`s left, per file. DevicesView.tsx and views/chain/ wait for #715, which rebuilds them. */
+const NATIVE_TITLES: Record<string, number> = { "views/DevicesView.tsx": 1 };
+
+/** Lines of a source file that put a `title` on a DOM element, so Windows draws the tooltip. */
+function nativeTitles(name: string, text: string): number[] {
+  const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const lines: number[] = [];
+  const hit = (node: ts.Node) => lines.push(file.getLineAndCharacterOfPosition(node.getStart()).line + 1);
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxAttribute(node) && node.name.getText() === "title") {
+      const tag = node.parent.parent.tagName.getText();
+      // A lower-case tag is a DOM element; `Link` hands its attributes to an `<a>`.
+      if ((/^[a-z]/.test(tag) && tag !== "iframe") || tag === "Link") hit(node);
+    }
+    // `el.title = …` and `el.setAttribute("title", …)`. The window's own title is not a tooltip.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const left = node.left.getText();
+      if (/\.title$/.test(left) && left !== "document.title" && left !== "this.title") hit(node);
+    }
+    if (ts.isCallExpression(node) && /\.setAttribute$/.test(node.expression.getText())) {
+      if (node.arguments[0]?.getText().slice(1, -1) === "title") hit(node);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return lines;
+}
+
+describe("tooltips are the app's own (#882)", () => {
+  it("catches a DOM title and passes an iframe and a component prop", () => {
+    const bad = `const a = <b title="x" />; el.title = "x"; el.setAttribute("title", "x"); <Link title="x" />;`;
+    expect(nativeTitles("a.tsx", bad)).toHaveLength(4);
+    expect(nativeTitles("b.tsx", `const a = <iframe title="x" />; const b = <Panel title="x" />; document.title = "x";`)).toEqual([]);
+  });
+
+  it("no DOM title attribute in the source, beyond the files waiting for #715", () => {
+    const found: Record<string, number> = {};
+    for (const { name } of files) {
+      if (!/\.tsx?$/.test(name)) continue;
+      const lines = nativeTitles(name, readFileSync(join(ROOT, name), "utf8"));
+      if (lines.length > (NATIVE_TITLES[name] ?? 0)) found[`${name}:${lines.join(",")}`] = lines.length;
+    }
+    expect(found).toEqual({});
   });
 });

@@ -673,15 +673,6 @@ function FanCard({
       className={unavailable ? "fan-card fan-unavailable" : "fan-card"}
       data-header-id={header.id}
       data-selected={(selectMode ? checked : selected) ? "true" : "false"}
-      title={
-        selectMode && unavailable
-          ? UNAVAILABLE_WHY
-          : selectMode && tach
-            ? TACH_ONLY_WHY
-            : selectMode && unreadDuty
-              ? UNREAD_DUTY_WHY
-              : undefined
-      }
       {...pick}
       onClick={() => {
         if (!selectMode || !blocked) onSelect();

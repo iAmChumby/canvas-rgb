@@ -5,6 +5,7 @@
 // real lights while the editor is open, and the property controls read from the preview's own
 // schema. Nothing here writes an effect file except Save, and saving ends the draft.
 
+import { cutFocus } from "@/components/AppTooltip";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   ArrowCounterClockwise,
@@ -1163,7 +1164,9 @@ export function EffectEditor({
               className="eff-live-note"
               data-tone={previewState === "error" ? "warn" : undefined}
               data-source={stale ? lastGood?.hash : undefined}
-              title={stale && lastGood ? `The last good render is from source ${lastGood.hash}` : undefined}
+              data-tip={stale && lastGood ? `The last good render is from source ${lastGood.hash}` : undefined}
+              aria-description={stale && lastGood ? `The last good render is from source ${lastGood.hash}` : undefined}
+              tabIndex={stale && lastGood ? 0 : undefined}
             >
               {liveNote}
             </span>
@@ -1186,7 +1189,7 @@ export function EffectEditor({
 
           <div className="eff-edit-title">
             <div className="eff-name-row">
-              <h2 className="effect-title" title={name}>
+              <h2 ref={cutFocus} className="effect-title" data-tip={name} data-tip-cut="">
                 {name}
               </h2>
               {isNew && <Chip html>New HTML effect</Chip>}
@@ -1218,12 +1221,22 @@ export function EffectEditor({
                     onEscape={() => setLeaving(true)}
                   />
                 </label>
-                <span className="fig eff-file" title={`Save writes ${derivedFileName}`}>
+                <span
+                  className="fig eff-file"
+                  data-tip={`Save writes ${derivedFileName}`}
+                  aria-description={`Save writes ${derivedFileName}`}
+                  tabIndex={0}
+                >
                   {derivedFileName}
                 </span>
               </>
             ) : (
-              <span className="fig eff-file" title={`Save writes ${fileName}`}>
+              <span
+                className="fig eff-file"
+                data-tip={`Save writes ${fileName}`}
+                aria-description={`Save writes ${fileName}`}
+                tabIndex={0}
+              >
                 {fileName}
               </span>
             )}

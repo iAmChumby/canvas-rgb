@@ -137,7 +137,8 @@ export function FrameStrip(props: FrameStripProps) {
                   data-lifted={reorder.drag?.index === i ? "true" : undefined}
                   aria-pressed={i === selected}
                   aria-label={`Frame ${i + 1} of ${n}, holds ${frame.hold} milliseconds`}
-                  title={`Frame ${i + 1} — Ctrl+← or Ctrl+→ moves it`}
+                  data-tip={`Frame ${i + 1} — Ctrl+← or Ctrl+→ moves it`}
+                  aria-description="Ctrl+← or Ctrl+→ moves it"
                   onPointerDown={(event) => reorder.begin(i, event)}
                   onDragStart={reorder.refuse}
                   onKeyDown={(event) => keyDown(i, event)}

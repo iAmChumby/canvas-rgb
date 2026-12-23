@@ -353,10 +353,9 @@ describe("the effect picker", () => {
     render(<Harness />);
     const html = await screen.findByRole("button", { name: /Sample/ });
     expect(html.getAttribute("aria-disabled")).toBe("true");
-    // The row says it in a few words that fit, and carries the daemon's sentence as its tooltip:
-    // two others plus this one.
-    const note = within(html).getByText("2 HTML already");
-    expect(note.getAttribute("title")).toBe(htmlLimitSentence(3));
+    // The row says it in a few words that fit; the daemon's sentence is under the list, not in a
+    // hover (#882).
+    expect(within(html).getByText("2 HTML already").hasAttribute("data-tip")).toBe(false);
     // Pointing at the row puts the whole sentence on the line under the list, and leaving it
     // gives the line back.
     expect(screen.queryByText(htmlLimitSentence(3))).toBeNull();
@@ -402,9 +401,8 @@ describe("the effect picker", () => {
     render(<Harness groupId="g-one" />);
     const html = await screen.findByRole("button", { name: /Sample/ });
     await waitFor(() => expect(html.getAttribute("aria-disabled")).toBe("true"));
-    expect(within(html).getByText("2 HTML already").getAttribute("title")).toBe(
-      htmlLimitSentence(SCENE_HTML_MAX + 1),
-    );
+    fireEvent.pointerEnter(html);
+    expect(screen.getByText(htmlLimitSentence(SCENE_HTML_MAX + 1))).toBeTruthy();
   });
 
   it("a stack with one layer and an HTML mask takes both runtimes, as the daemon counts them", async () => {
@@ -420,9 +418,8 @@ describe("the effect picker", () => {
     render(<Harness groupId="g-one" />);
     const html = await screen.findByRole("button", { name: /Sample/ });
     await waitFor(() => expect(html.getAttribute("aria-disabled")).toBe("true"));
-    expect(within(html).getByText("2 HTML already").getAttribute("title")).toBe(
-      htmlLimitSentence(SCENE_HTML_MAX + 1),
-    );
+    fireEvent.pointerEnter(html);
+    expect(screen.getByText(htmlLimitSentence(SCENE_HTML_MAX + 1))).toBeTruthy();
   });
 
   it("a stack that takes two runtimes is counted as two, and blocked like an HTML effect", async () => {
@@ -439,7 +436,9 @@ describe("the effect picker", () => {
     const note = await within(heavy).findByText("1 HTML already");
     expect(heavy.getAttribute("aria-disabled")).toBe("true");
     // The sentence counts every slot it would take, not "one more".
-    expect(note.getAttribute("title")).toBe(htmlLimitSentence(3));
+    expect(note.textContent).toContain("1 HTML already");
+    fireEvent.pointerEnter(heavy);
+    expect(screen.getByText(htmlLimitSentence(3))).toBeTruthy();
   });
 
   it("a stack named by name, in another case, still takes its slots", async () => {
@@ -453,9 +452,8 @@ describe("the effect picker", () => {
     // it, so the picker counts its two slots and refuses a third HTML effect.
     const html = await screen.findByRole("button", { name: /Sample/ });
     await waitFor(() => expect(html.getAttribute("aria-disabled")).toBe("true"));
-    expect(within(html).getByText("2 HTML already").getAttribute("title")).toBe(
-      htmlLimitSentence(SCENE_HTML_MAX + 1),
-    );
+    fireEvent.pointerEnter(html);
+    expect(screen.getByText(htmlLimitSentence(SCENE_HTML_MAX + 1))).toBeTruthy();
   });
 
   it("a stack whose slots are unread is blocked, and a failed read is shown with a retry", async () => {

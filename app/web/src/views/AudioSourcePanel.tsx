@@ -1,4 +1,5 @@
 "use client";
+import { cutFocus } from "@/components/AppTooltip";
 import { ErrorState } from "@/components/ErrorState";
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
@@ -416,7 +417,11 @@ export function AudioSourcePanel() {
             <span
               className="audio-state audio-state-compact"
               role="status"
-              title={compactTitle}
+              ref={compactNote ? undefined : cutFocus}
+              data-tip={compactTitle}
+              data-tip-cut={compactNote ? undefined : ""}
+              tabIndex={compactNote ? 0 : undefined}
+              aria-description={compactNote ? EFFECT_NOTE : undefined}
               aria-busy={(waiting && !compactNote) || undefined}
               data-note={compactNote ? "true" : undefined}
             >

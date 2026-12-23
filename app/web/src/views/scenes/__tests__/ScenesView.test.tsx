@@ -344,7 +344,7 @@ describe("the Scenes page", () => {
     const later = screen.getByRole("button", { name: /Move later/ });
     // The scene that plays is the first one: it cannot go earlier.
     expect((earlier as HTMLButtonElement).disabled).toBe(true);
-    expect(earlier.getAttribute("title")).toBe("It is already first.");
+    expect(earlier.getAttribute("data-tip")).toBe("It is already first.");
     expect((later as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -574,7 +574,7 @@ describe("the Scenes page", () => {
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
     const del = screen.getByRole("button", { name: "Delete" });
     expect((del as HTMLButtonElement).disabled).toBe(true);
-    expect(del.getAttribute("title")).toBe("The last scene is kept.");
+    expect(del.getAttribute("data-tip")).toBe("The last scene is kept.");
   });
 
   it("a scene that is not the last one can be deleted", () => {
@@ -655,7 +655,7 @@ describe("the Scenes page", () => {
     const row = rows()[0] as HTMLElement;
     expect(within(row).getByText("Across")).toBeTruthy();
     // The full phrase is the tooltip.
-    expect(within(row).getByTitle("flow across")).toBeTruthy();
+    expect(within(row).getByText((_, el) => el?.getAttribute("data-tip") === "flow across")).toBeTruthy();
   });
 
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {
@@ -1119,7 +1119,7 @@ describe("the New group page and the + key (#751)", () => {
     const use = fake();
     mount(use);
     const plus = screen.getByRole("button", { name: "New scene" });
-    expect(plus.getAttribute("title")).toBe("New scene");
+    expect(plus.getAttribute("data-tip")).toBe("New scene");
     fireEvent.click(plus);
     // Empty: one argument, no scene copied.
     expect(use.calls.create).toEqual([["New scene"]]);

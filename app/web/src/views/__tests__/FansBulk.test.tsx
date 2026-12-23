@@ -135,7 +135,7 @@ describe("ticking several headers", () => {
     await page();
     const box = await screen.findByRole("checkbox", { name: /Pump fan 2.*tach only/ });
     expect(box.getAttribute("aria-disabled")).toBe("true");
-    expect(box.getAttribute("title")).toMatch(/cannot set it/);
+    expect(box.getAttribute("data-tip")).toMatch(/cannot set it/);
     fireEvent.click(box);
     expect(box.getAttribute("aria-checked")).toBe("false");
     // Space on its row does nothing either.
@@ -435,7 +435,7 @@ describe("what the bar refuses and keeps", () => {
     const row = box.closest("tr") as HTMLElement;
     expect(within(row).getByText("Not on this board")).toBeTruthy();
     expect(box.getAttribute("aria-disabled")).toBe("true");
-    expect(box.getAttribute("title")).toMatch(/Not on this board/);
+    expect(box.getAttribute("data-tip")).toMatch(/Not on this board/);
     fireEvent.click(box);
     expect(box.getAttribute("aria-checked")).toBe("false");
     // Select-all takes the eight drivable headers and leaves the two absent ones out.
