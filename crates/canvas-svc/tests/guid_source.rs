@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 /// Ways to build a GUID from typed digits.
 const TYPED: &[&str] = &["GUID::from_u128(", "GUID::from_values(", "GUID {"];
 
-/// `(file, how many)`. `power.rs` holds the two display-state ids of #875.
-const ALLOWED: &[(&str, usize)] = &[("crates/canvas-daemon/src/power.rs", 2)];
+/// `(file, how many)`. Empty: every id the workspace uses is one Windows has.
+const ALLOWED: &[(&str, usize)] = &[];
 
 const THIS_FILE: &str = "crates/canvas-svc/tests/guid_source.rs";
 

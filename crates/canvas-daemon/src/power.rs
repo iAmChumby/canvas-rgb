@@ -73,17 +73,14 @@ pub fn on_resume() -> usize {
     canvas_adapters::note_resume()
 }
 
-/// `PBT_APMSUSPEND`: the system is suspending.
-pub const PBT_APMSUSPEND: u32 = 0x4;
-/// `PBT_APMRESUMESUSPEND`: resumed by user input (sent after the automatic one).
-pub const PBT_APMRESUMESUSPEND: u32 = 0x7;
-/// `PBT_APMRESUMEAUTOMATIC`: sent on every resume.
-pub const PBT_APMRESUMEAUTOMATIC: u32 = 0x12;
-
-/// `PBT_POWERSETTINGCHANGE`: a registered power setting changed.
-pub const PBT_POWERSETTINGCHANGE: u32 = 0x8013;
+// Windows' own numbers and ids (#878): a mistyped one registers without an error and never
+// notifies (#875). `PBT_APMRESUMESUSPEND` follows the automatic resume when a user woke the PC.
+pub use windows::Win32::UI::WindowsAndMessaging::{
+    PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
+};
 /// `GUID_CONSOLE_DISPLAY_STATE`: its data is a `DWORD`, 0 off, 1 on, 2 dimmed.
-pub const CONSOLE_DISPLAY_STATE: u128 = 0x6fe69556_704a_47a0_8f24_c28d936fda47;
+pub const CONSOLE_DISPLAY_STATE: u128 =
+    windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE.to_u128();
 
 /// Turns the display-state notifications into events.
 #[derive(Debug, Default)]
@@ -199,15 +196,13 @@ pub mod windows_watcher {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetPropW, PostQuitMessage,
         RegisterClassW, SetPropW, TranslateMessage, DEVICE_NOTIFY_CALLBACK, HWND_MESSAGE,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_ENDSESSION, WM_QUERYENDSESSION,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, ENDSESSION_LOGOFF, WM_ENDSESSION, WM_QUERYENDSESSION,
         WM_WTSSESSION_CHANGE, WNDCLASSW,
     };
 
     /// The window class name.
     const CLASS_NAME: PCWSTR = w!("CanvasRgbPowerWatcher");
 
-    /// `ENDSESSION_LOGOFF` in the `lParam` of `WM_ENDSESSION`: the user is logging off.
-    const ENDSESSION_LOGOFF: u32 = 0x8000_0000;
 
     /// The message the hidden window posts to itself when the display state changes.
     const WM_DISPLAY_STATE: u32 = WM_APP + 1;
@@ -319,8 +314,8 @@ pub mod windows_watcher {
                 Ok(handle) => tracing::info!(registration_null = handle.0 == 0, "registered for suspend and resume notifications"),
                 Err(e) => tracing::warn!(error = %e, "RegisterSuspendResumeNotification failed; sleep and wake will not reach the daemon"),
             }
-            let guid = windows::core::GUID::from_u128(CONSOLE_DISPLAY_STATE);
-            match RegisterPowerSettingNotification(recipient, &guid, DEVICE_NOTIFY_CALLBACK) {
+            let guid = &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+            match RegisterPowerSettingNotification(recipient, guid, DEVICE_NOTIFY_CALLBACK) {
                 Ok(handle) => tracing::info!(registration_null = handle.0 == 0, "registered for the display state"),
                 Err(e) => tracing::warn!(error = %e, "RegisterPowerSettingNotification failed; monitors off will not reach the daemon"),
             }
@@ -450,14 +445,6 @@ mod tests {
         assert_eq!(classify_power_notification(PBT_APMRESUMESUSPEND), Some(PowerEvent::Resume));
         assert_eq!(classify_power_notification(0xA), None);
         assert_eq!(classify_power_notification(PBT_POWERSETTINGCHANGE), None);
-    }
-
-    /// A wrong GUID registers without an error and never notifies (#875).
-    #[cfg(windows)]
-    #[test]
-    fn the_display_state_guid_is_windows_own() {
-        use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
-        assert_eq!(CONSOLE_DISPLAY_STATE, GUID_CONSOLE_DISPLAY_STATE.to_u128());
     }
 
     #[test]
