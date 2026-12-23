@@ -991,7 +991,7 @@ const HOVER_MS = 2000;
 /** What lies over a control's middle (an open sheet, a picker), or null when the pointer can reach it. */
 const coveredBy = (control) =>
   control.evaluate((el) => {
-    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    el.scrollIntoView({ block: "center", inline: "nearest" });
     const r = el.getBoundingClientRect();
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     // An ancestor at that point is no cover: the control itself takes no pointer, and the hover says so.
