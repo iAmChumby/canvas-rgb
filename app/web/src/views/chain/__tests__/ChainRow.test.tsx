@@ -600,3 +600,36 @@ describe("a part a re-setup adds", () => {
     expect(notice.textContent).not.toContain("Fan 1");
   });
 });
+
+describe("a header's rows, review round 1 (#715)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  beforeEach(() => {
+    for (const fn of Object.values(api.lights)) fn.mockReset();
+    api.getWhiteBalance.mockReset();
+    api.getWhiteBalance.mockResolvedValue({ devices: {} });
+  });
+
+  it("draws an empty header's bar unlit", async () => {
+    vi.useFakeTimers();
+    await showDevices([chain(1, "JARGB 1", "empty")]);
+    expect(within(rowOf("JARGB 1")).getByRole("img", { name: "JARGB 1: nothing plugged in" }).getAttribute("data-unlit")).toBe("true");
+    vi.useRealTimers();
+  });
+
+  it("says Not saved on a part whose edit failed", async () => {
+    vi.useFakeTimers();
+    api.lights.patch.mockRejectedValue(new Error("refused"));
+    await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
+    const part = within(rowOf("JARGB 2")).getAllByTestId("chain-part")[0]!;
+    await act(async () => {
+      fireEvent.click(within(part).getByRole("switch"));
+    });
+    await flush();
+    expect(part.querySelector(".state")?.textContent).toBe("Not saved");
+    vi.useRealTimers();
+  });
+});

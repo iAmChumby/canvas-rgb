@@ -2,7 +2,7 @@
 // can take back with its Undo key or Ctrl+Z; a field keeps its own Ctrl+Z; and a step whose light
 // changed elsewhere is skipped and named instead of written over the newer value.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/endpoints";
 import { NotifyHost, dismissNotifications } from "@/components/Notify";
@@ -353,5 +353,19 @@ describe("undo, round 2 (#715 review)", () => {
     fireEvent.keyDown(red, { key: "End" });
     await waitFor(() => expect(api.putWhiteBalance).toHaveBeenCalledWith(DEVICE.id, NEUTRAL));
     expect(screen.queryByRole("button", { name: /^Undo / })).toBeNull();
+  });
+});
+
+describe("Not saved and undo (#715)", () => {
+  it("an undo that lands clears the row's Not saved", async () => {
+    await page();
+    fireEvent.keyDown(screen.getByTestId("first-led-notch"), { key: "ArrowRight" });
+    await screen.findByRole("button", { name: /^Undo LED 1/ });
+    vi.mocked(api.lights.patch).mockRejectedValueOnce(new Error("refused"));
+    const card = screen.getByTestId("device-card");
+    fireEvent.click(within(card).getByRole("switch", { name: "Runs the other way" }));
+    await within(card).findByText("Not saved");
+    fireEvent.click(screen.getByRole("button", { name: /^Undo LED 1/ }));
+    await waitFor(() => expect(within(card).queryByText("Not saved")).toBeNull());
   });
 });
