@@ -972,6 +972,14 @@ async function hoverEveryMark(page, hits) {
     const words = (await mark.getAttribute("data-tip")).slice(0, 40);
     // Words for cut text only: whole text rightly shows nothing.
     const onlyCut = (await mark.getAttribute("data-tip-cut")) !== null;
+    // A mark under an open sheet or scrolled behind a sticky bar has no pointer to test.
+    const reachable = await mark.evaluate((el) => {
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return top !== null && (el.contains(top) || top.contains(el));
+    });
+    if (!reachable) continue;
     tips++;
     await page.mouse.move(0, 0);
     try {
