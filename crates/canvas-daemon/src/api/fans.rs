@@ -138,7 +138,7 @@ pub async fn put_header_availability(
         },
     )
     .await
-    .map_err(|e| ApiFailure::service_unavailable(format!("the fan service is not reachable: {e}")))?;
+    .map_err(service_unreachable)?;
 
     match response {
         canvas_proto::pipe::PipeResponse::Ok => {}
@@ -412,7 +412,7 @@ pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> 
     let held = base_fans_config(app).await?;
     write_fans_copy(&home, &held, fans_last_blocked)
         .await
-        .map_err(|e| ApiFailure::internal(format!("the fans in use could not be backed up: {e}")))?;
+        .map_err(|e| ApiFailure::internal(crate::api::unwritten("back up the fan settings in use")).logged(e))?;
     *guard = Some(held);
     Ok(())
 }
@@ -529,6 +529,14 @@ async fn push_checked(app: &Arc<App>, next: &FansFile) -> Result<(), ApiFailure>
     expect_ok(send_under_fans_lock(app, &request).await?)
 }
 
+/// The answer when the fan service cannot be reached over the pipe. The raw error goes to the log.
+pub(crate) fn service_unreachable(error: crate::pipe_client::PipeError) -> ApiFailure {
+    ApiFailure::service_unavailable(
+        "The fan service is not reachable. Check that it is running, then try again.",
+    )
+    .logged(error)
+}
+
 /// Sends one request to the service while the caller holds the `fans_last` lock, and gives up
 /// after `App::fans_pipe_limit` with 503 (issue #225). Every pipe exchange is bounded on its own
 /// (issue #628); this tighter bound releases the lock sooner, so a hung service blocks config
@@ -540,7 +548,7 @@ async fn send_under_fans_lock(
 ) -> Result<canvas_proto::pipe::PipeResponse, ApiFailure> {
     match tokio::time::timeout(app.fans_pipe_limit, crate::pipe_client::send(app, request)).await {
         Ok(Ok(response)) => Ok(response),
-        Ok(Err(e)) => Err(ApiFailure::service_unavailable(format!("the fan service is not reachable: {e}"))),
+        Ok(Err(e)) => Err(service_unreachable(e)),
         Err(_) => {
             tracing::warn!(limit = ?app.fans_pipe_limit, "the fan service did not answer in time; the fans lock is released");
             Err(ApiFailure::service_unavailable("the fan service did not answer in time"))

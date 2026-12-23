@@ -66,7 +66,7 @@ pub async fn put_settings(
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the settings")).logged(e))
         },
     )
     .await;
@@ -114,7 +114,7 @@ pub async fn dismiss_zone_panel(State(app): State<Arc<App>>) -> ApiResult<Json<s
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("dismiss that panel")).logged(e))
         },
     )
     .await?;
@@ -171,7 +171,7 @@ pub async fn dismiss_fault(
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("dismiss that note")).logged(e))
         },
     )
     .await?;
@@ -197,7 +197,7 @@ pub async fn show_fault_again(
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("show that note again")).logged(e))
         },
     )
     .await?;
@@ -217,11 +217,47 @@ pub async fn complete_onboarding(State(app): State<Arc<App>>) -> ApiResult<Json<
         |store| {
             store
                 .save_config()
-                .map_err(|e| ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save that the setup is done")).logged(e))
         },
     )
     .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// What a config import that could not write its files answers. When some files hold the imported
+/// values and could not be put back, it says which settings those are.
+fn import_stopped(error: &std::io::Error) -> String {
+    let half = error.get_ref().and_then(|inner| inner.downcast_ref::<crate::storage::HalfWritten>());
+    let Some(half) = half else {
+        return format!(
+            "The import did not finish: a file could not be written. {} Then import the file again.",
+            crate::api::WRITE_NEXT_STEP
+        );
+    };
+    let settings: Vec<&str> = half.files.iter().map(|file| setting_words(file)).collect();
+    format!(
+        "The import is only half done. These now have the imported values: {}. Everything else is as \
+         it was. Close any program that has canvas-rgb's files open, then import the file again to \
+         finish it.",
+        settings.join(", ")
+    )
+}
+
+/// What the person calls the settings a file of the store holds.
+fn setting_words(file: &str) -> &str {
+    use canvas_proto::{config, pattern, scene, stack};
+    match file {
+        config::CONFIG_FILE => "general settings",
+        config::ZONES_FILE => "zone sizes",
+        config::EFFECTS_FILE => "effect settings and presets",
+        crate::displays::DISPLAYS_FILE => "display settings",
+        scene::LIGHTS_FILE => "lights",
+        scene::SCENES_FILE => "scenes",
+        stack::STACKS_FILE => "stacks",
+        pattern::PATTERNS_FILE => "patterns",
+        crate::storage::FANS_LAST_FILE => "the saved copy of the fan settings",
+        other => other,
+    }
 }
 
 /// `GET /api/v1/config/export`.
@@ -395,7 +431,7 @@ pub async fn config_import(
     // The fans the service holds go into the snapshot the import takes (#862). With no copy of them
     // there is no way back, so the service's fans are then left alone.
     let fans_kept = if crate::storage::carries_fan_settings(&bundle.fans) {
-        crate::api::fans::keep_service_fans(&app).await.map_err(|e| e.message)
+        crate::api::fans::keep_service_fans(&app).await.map_err(|e| e.message.trim_end_matches('.').to_string())
     } else {
         Err("the file holds no fan settings, as every export made before 0.23.0 does".to_string())
     };
@@ -422,15 +458,23 @@ pub async fn config_import(
                 // caller's to fix, not an internal failure. A file the import writes that could
                 // not be snapshotted is the same blocked-store state, so it is a conflict too.
                 crate::storage::ImportError::Blocked(_) => ApiFailure::conflict(e.to_string()),
-                crate::storage::ImportError::Snapshot(_) => ApiFailure::conflict(e.to_string()),
+                crate::storage::ImportError::Snapshot(file) => ApiFailure::conflict(format!(
+                    "Nothing was imported: the snapshot taken first could not copy {file}. {}",
+                    crate::api::WRITE_NEXT_STEP
+                ))
+                .logged(&e),
                 crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
-                _ => ApiFailure::internal(format!("could not import the config: {e}")),
+                crate::storage::ImportError::Io(io) => ApiFailure::internal(import_stopped(io)).logged(&e),
+                _ => ApiFailure::internal(e.to_string()),
             })?;
             Ok(())
         })
         .await
     };
-    written.map_err(|e| ApiFailure::internal(format!("the config import did not finish: {e}")))??;
+    written.map_err(|e| {
+        ApiFailure::internal("The import stopped part way. Restart canvas-rgb, then import the file again.")
+            .logged(e)
+    })??;
 
     // A draft on the lights holds the layout's effect from before the import as its prior,
     // and the import brings a layout of its own. The draft ends here, before the store is
@@ -466,7 +510,13 @@ pub async fn config_import(
         let reload_from = home.clone();
         let loaded = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from))
             .await
-            .map_err(|e| ApiFailure::internal(format!("the imported config could not be read back: {e}")))?;
+            .map_err(|e| {
+                ApiFailure::internal(
+                    "The files were imported, but canvas-rgb could not read them back. Restart \
+                     canvas-rgb to use them.",
+                )
+                .logged(e)
+            })?;
         crate::store_io::store_edit(&app, |guard| *guard = loaded).await;
         // The stacks are read again from the file the import wrote, so the library shows them at
         // once and the next frame resolves them against the new layout.
@@ -499,7 +549,7 @@ pub async fn config_import(
 
     // Last, with everything else in place: the fans go to the service that owns them (#862).
     let restored = match fans_kept {
-        Ok(()) => crate::api::fans::restore_fans(&app, &bundle.fans).await.map_err(|e| e.message),
+        Ok(()) => crate::api::fans::restore_fans(&app, &bundle.fans).await.map_err(|e| e.message.trim_end_matches('.').to_string()),
         Err(reason) => {
             crate::api::fans::reload_fans_copy(&app).await;
             Err(reason)

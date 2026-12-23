@@ -194,7 +194,7 @@ fn stack_failure(error: StacksError) -> WriteFailure {
         StacksError::Stale(Some(current)) => WriteFailure::changed("stack", &*current),
         StacksError::Stale(None) => WriteFailure::removed("stack"),
         StacksError::Io(message) => {
-            ApiFailure::internal(format!("could not save the stack: {message}")).into()
+            ApiFailure::internal(crate::api::unwritten("save the stack")).logged(message).into()
         }
     }
 }
@@ -295,7 +295,7 @@ pub async fn finish_stack_delete(
             if e.kind() == std::io::ErrorKind::NotFound {
                 return ApiFailure::not_found(format!("no stack with the id or name {missing_id}"));
             }
-            ApiFailure::internal(format!("the stack and its presets were left as they were: {e}"))
+            ApiFailure::internal(crate::api::unwritten("delete the stack")).logged(e)
         },
     )
     .await?;

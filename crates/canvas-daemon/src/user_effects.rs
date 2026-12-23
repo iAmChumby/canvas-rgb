@@ -953,9 +953,23 @@ impl UserEffects {
             .to_string_lossy()
             .into_owned();
         let id = format!("{USER_EFFECT_PREFIX}{stem}");
-        let source = read_effect_file(path).map_err(|e| ParseFailure::plain(e.to_string()))?;
+        let source = read_effect_file(path).map_err(|e| match e {
+            EffectReadError::TooLarge { .. } => ParseFailure::plain(e.to_string()),
+            EffectReadError::Io(error) => {
+                tracing::warn!(path = %path.display(), %error, "an effect file could not be read");
+                ParseFailure::plain(
+                    "The file could not be read. Close any program that has it open, then save \
+                     it again."
+                        .to_string(),
+                )
+            }
+        })?;
         let source = String::from_utf8(source).map_err(|_| {
-            ParseFailure::plain("could not read the file: it is not text (UTF-8)".to_string())
+            tracing::warn!(path = %path.display(), "an effect file is not UTF-8 text");
+            ParseFailure::plain(
+                "The file is not plain text. Open it in a text editor and save it as plain text."
+                    .to_string(),
+            )
         })?;
         let effect = (self.builder)(&id, &source).map_err(ParseFailure::from_error)?;
         let mut schema = effect.schema();

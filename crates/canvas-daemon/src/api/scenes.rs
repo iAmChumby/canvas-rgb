@@ -121,9 +121,14 @@ impl IntoResponse for SceneFailure {
 /// the disk refused (a 500).
 fn save_failure(store: &crate::storage::Store, error: std::io::Error) -> ApiFailure {
     if store.scenes_pending.is_some() || store.scenes_blocked || store.lights_blocked {
-        ApiFailure::service_unavailable(format!("the scenes cannot be saved yet: {error}"))
+        ApiFailure::service_unavailable(
+            "The scenes cannot be saved yet. canvas-rgb is still waiting for your devices, or could \
+             not read its saved files when it started. Check that your devices are listed, or \
+             restart canvas-rgb, then try again.",
+        )
+        .logged(error)
     } else {
-        ApiFailure::internal(format!("could not save the scenes: {error}"))
+        ApiFailure::internal(crate::api::unwritten("save the scenes")).logged(error)
     }
 }
 

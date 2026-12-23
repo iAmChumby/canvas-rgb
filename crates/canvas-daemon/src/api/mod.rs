@@ -267,6 +267,35 @@ impl ApiFailure {
     }
 }
 
+impl ApiFailure {
+    /// Writes the raw error (an OS code, a path) to the log. It never goes into the message: the
+    /// message is a sentence for the person (#801).
+    ///
+    /// A file the store could not read at start is never written over until the next start, so
+    /// a sentence that ends in [`WRITE_NEXT_STEP`] asks for the restart instead.
+    pub(crate) fn logged(mut self, error: impl std::fmt::Display) -> Self {
+        let error = error.to_string();
+        tracing::warn!(error = %error, "{}", self.message);
+        if error.contains("could not be read at start") {
+            self.message = self.message.replace(WRITE_NEXT_STEP, RESTART_STEP);
+        }
+        self
+    }
+}
+
+/// The next step after a file canvas-rgb could not write.
+pub(crate) const WRITE_NEXT_STEP: &str = "Close any program that has canvas-rgb's files open, then \
+     try again. If it keeps failing, restart canvas-rgb.";
+
+/// The next step when canvas-rgb will not write a file until it has started again.
+const RESTART_STEP: &str = "canvas-rgb could not read it when it started, so it will not write over \
+     it. Restart canvas-rgb, then try again.";
+
+/// The sentence a failed save answers with. `what` finishes "Couldn't ...".
+pub(crate) fn unwritten(what: &str) -> String {
+    format!("Couldn't {what}. The file could not be written. {WRITE_NEXT_STEP}")
+}
+
 impl axum::response::IntoResponse for ApiFailure {
     fn into_response(self) -> axum::response::Response {
         let body = canvas_proto::api::ApiError {

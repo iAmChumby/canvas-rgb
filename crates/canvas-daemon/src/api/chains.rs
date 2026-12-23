@@ -183,9 +183,7 @@ async fn start_the_setup(app: &Arc<App>, id: String, zone: u32) -> ApiResult<Set
     // Before the raise: a crash after this point is a header the next start puts back.
     if let Err(e) = crate::chain_records::write_restore_async(&home, &record).await {
         app.identify.end_setup(&session);
-        return Err(ApiFailure::internal(format!(
-            "could not write the chain restore record: {e}"
-        )));
+        return Err(ApiFailure::internal(crate::api::unwritten("start the chain setup")).logged(e));
     }
     app.zone_holds.write().await.insert((id.clone(), zone), raised_to);
 
@@ -439,7 +437,7 @@ async fn commit_the_setup(
     })
     .await
     .map_err(|e| ApiFailure::internal(format!("the snapshot before the commit did not finish: {e}")))?
-    .map_err(|e| ApiFailure::internal(format!("could not take the snapshot before the commit: {e}")))?;
+    .map_err(|e| ApiFailure::internal(crate::api::unwritten("back up your files before saving the chain")).logged(e))?;
     let Some(snapshot) = snapshot.file_name().and_then(|name| name.to_str()).map(str::to_string)
     else {
         return Err(ApiFailure::internal("the snapshot before the commit has no folder name"));
@@ -455,9 +453,7 @@ async fn commit_the_setup(
     // leaves the record the setup wrote and no intent, never a new intent beside another setup's
     // restore record.
     if let Err(e) = crate::chain_records::write_records_async(&home, &restore, &intent).await {
-        return Err(ApiFailure::internal(format!(
-            "could not write the commit's records: {e}"
-        )));
+        return Err(ApiFailure::internal(crate::api::unwritten("save the chain")).logged(e));
     }
 
     // The hold follows the header to its final length before the resize, so the supervisor reads
@@ -510,7 +506,14 @@ async fn commit_the_setup(
         move |store| {
             store
                 .apply_chain_plan(&plan_commit, Some((&device_key, zone, plan_commit.final_leds)))
-                .map_err(|e| ApiFailure::internal(e.to_string()))
+                .map_err(|e| {
+                    ApiFailure::internal(format!(
+                        "Couldn't save the chain. lights.json, scenes.json or zones.json could not \
+                         be written. {}",
+                        crate::api::WRITE_NEXT_STEP
+                    ))
+                    .logged(e)
+                })
         },
     )
     .await;
@@ -544,10 +547,10 @@ async fn commit_the_setup(
         if rolled_back {
             crate::chain_records::delete_intent_async(&home).await;
             tracing::info!(device = %id, zone, "the commit could not be saved: its files are back and the setup is still open");
-            return Err(ApiFailure::service_unavailable(format!("the chain was not saved: {}", e.message)));
+            return Err(ApiFailure::service_unavailable(e.message));
         }
         return Err(ApiFailure::service_unavailable(format!(
-            "the chain was not saved, and its rollback did not finish; the next start finishes it: {}", e.message
+            "{} The chain's files were not all put back; the next start of canvas-rgb finishes that.", e.message
         )));
     }
 
@@ -658,7 +661,7 @@ async fn empty_the_setup(
         |_store| Ok(()),
         move |store| {
             store.apply_chain_plan(&plan, None).map_err(|e| {
-                ApiFailure::service_unavailable(format!("the empty header was not saved: {e}"))
+                ApiFailure::service_unavailable(crate::api::unwritten("save the empty header")).logged(e)
             })
         },
     )

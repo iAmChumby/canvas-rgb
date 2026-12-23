@@ -77,7 +77,7 @@ pub async fn patch_output(
         |store| {
             store
                 .save_config()
-                .map_err(|e| crate::api::ApiFailure::internal(format!("could not save the config: {e}")))
+                .map_err(|e| crate::api::ApiFailure::internal(crate::api::unwritten("save the lighting output")).logged(e))
         },
     )
     .await?;

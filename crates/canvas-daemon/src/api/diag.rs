@@ -157,7 +157,13 @@ pub async fn write_bundle_with(
     })
     .await
     .map_err(|e| ApiFailure::internal(format!("the diagnostics bundle task ended: {e}")))?
-    .map_err(|e| ApiFailure::internal(format!("the diagnostics bundle could not be written: {e}")))?;
+    .map_err(|e| {
+        ApiFailure::internal(
+            "Couldn't write the diagnostics file. Check that the disk has free space, then save \
+             diagnostics again.",
+        )
+        .logged(e)
+    })?;
     Ok(Json(result))
 }
 /// `GET /api/v1/diag/readback`.
@@ -244,7 +250,7 @@ pub async fn fail_sensor(
         &canvas_proto::pipe::PipeRequest::FailSensor { source: source.clone(), failed: request.failed },
     )
     .await
-    .map_err(|e| ApiFailure::service_unavailable(format!("the fan service is not reachable: {e}")))?;
+    .map_err(crate::api::fans::service_unreachable)?;
     // Issue #225: the service's refusal is the answer, not a toggle that happened.
     crate::api::fans::expect_ok(response)?;
 
