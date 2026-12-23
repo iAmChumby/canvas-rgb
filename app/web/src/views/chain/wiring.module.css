@@ -297,3 +297,11 @@
 :global(html[data-motion="reduced"]) .takeover {
   animation: none;
 }
+
+/* The leave question as a phone sheet (#473): the dock is hidden during the setup, so the sheet
+ * keeps no room for it. */
+@media (max-width: 720px) {
+  .takeover :global(.rd-picker) {
+    padding-bottom: var(--s3);
+  }
+}
