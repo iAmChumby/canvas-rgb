@@ -3,7 +3,7 @@
 //! These tests never touch the real hardware and never call the real engine, effects or
 //! adapters: the daemon's state is built from the fakes in `common`.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -1080,6 +1080,14 @@ impl canvas_daemon::pipe_client::PipeLink for LogPipe {
 fn build_with_recording_pipe(
     status: canvas_proto::fans::FansStatus,
 ) -> (axum::Router, Arc<App>, TempHome, Arc<std::sync::Mutex<Vec<canvas_proto::pipe::PipeRequest>>>) {
+    build_with_recording_pipe_holding(status, canvas_proto::config::FansFile::default())
+}
+
+/// [`build_with_recording_pipe`], with the fan config the service holds.
+fn build_with_recording_pipe_holding(
+    status: canvas_proto::fans::FansStatus,
+    config: canvas_proto::config::FansFile,
+) -> (axum::Router, Arc<App>, TempHome, Arc<std::sync::Mutex<Vec<canvas_proto::pipe::PipeRequest>>>) {
     let home = TempHome::new();
     let store = canvas_daemon::storage::Store::at(&home.path);
     let engine = Arc::new(FakeEngine::default());
@@ -1096,7 +1104,7 @@ fn build_with_recording_pipe(
     app.pipe = Arc::new(LogPipe {
         sent: Arc::clone(&sent),
         status: Some(status.clone()),
-        config: canvas_proto::config::FansFile::default(),
+        config,
     });
     let app = Arc::new(app);
     (api::router(app.clone()), app, home, sent)
@@ -1162,7 +1170,8 @@ async fn issue130_put_fans_hot_valid_sends_put_fan_config_with_the_values() {
     assert_eq!(cpu.get("user_set").and_then(|v| v.as_bool()), Some(true));
 
     let sent = sent.lock().unwrap();
-    assert_eq!(sent.len(), 2, "the base the service holds, then the whole config: {sent:?}");
+    assert_eq!(sent.len(), 3, "the base the service holds, the whole config, then the status again: {sent:?}");
+    assert!(matches!(&sent[2], canvas_proto::pipe::PipeRequest::FanStatus), "{sent:?}");
     assert!(
         matches!(&sent[0], canvas_proto::pipe::PipeRequest::GetFanConfig),
         "the push starts from the config the service holds, not from a file the daemon read: {sent:?}"
@@ -1196,36 +1205,63 @@ async fn issue130_put_fans_hot_out_of_range_is_422_and_sends_nothing() {
     assert!(sent.lock().unwrap().is_empty(), "nothing is sent for a refused value");
 }
 
+/// #835: the export carries the fan config the service holds, whole: every profile with its header
+/// modes, the boot colour, the floor and the person's hot limits (issue #130). It used to be built
+/// from the fan status, which lists the profiles by name only, so each one was exported empty.
 #[tokio::test]
-async fn issue130_export_keeps_the_user_hot_limits() {
+async fn the_export_carries_the_fan_config_the_service_holds() {
+    use canvas_proto::fans::{CurvePoint, FanMode, FanProfile, TempSource};
+    let profile = |name: &str, mode: FanMode| FanProfile {
+        rev: 3,
+        name: name.into(),
+        headers: [("cpu_fan".to_string(), mode)].into(),
+    };
+    let held = canvas_proto::config::FansFile {
+        floor_percent: 25,
+        active_profile: "Night".into(),
+        profiles: vec![
+            profile("Default", FanMode::Fixed { percent: 45 }),
+            profile("Night", FanMode::Curve {
+                source: TempSource::Cpu,
+                points: vec![CurvePoint { temp_c: 30.0, percent: 30 }, CurvePoint { temp_c: 70.0, percent: 80 }],
+            }),
+        ],
+        boot_color: Some(canvas_proto::color::Rgb8 { r: 1, g: 2, b: 3 }),
+        hot_limits: HotLimits { cpu_c: Some(70.0), gpu_c: None, board_c: Some(60.0) },
+        ..Default::default()
+    };
     let mut status = fans_with_hot();
-    let limits = HotLimits { cpu_c: Some(70.0), gpu_c: None, board_c: Some(60.0) };
-    status.hot = vec![
-        hot_limit_status(HotKind::Cpu, &limits, Some(89.0)),
-        hot_limit_status(HotKind::Gpu, &limits, Some(88.0)),
-        hot_limit_status(HotKind::Board, &limits, None),
-    ];
-    let (router, app, _home, sent) = build_with_recording_pipe(status);
-    *app.fans.write().await = Some({
-        let mut s = fans_with_hot();
-        s.hot = vec![
-            hot_limit_status(HotKind::Cpu, &limits, Some(89.0)),
-            hot_limit_status(HotKind::Gpu, &limits, Some(88.0)),
-            hot_limit_status(HotKind::Board, &limits, None),
-        ];
-        s
-    });
+    status.active_profile = "Night".into();
+    status.profiles = vec!["Default".into(), "Night".into()];
+    let (router, app, _home, _sent) = build_with_recording_pipe_holding(status.clone(), held.clone());
+    *app.fans.write().await = Some(status);
+
     let response = router
         .oneshot(request("GET", routes::CONFIG_EXPORT))
         .await
         .expect("the router answers");
+
     assert_eq!(response.status(), StatusCode::OK);
-    let body = json(response).await;
-    let fans = body.get("fans").expect("the bundle carries fans");
-    assert_eq!(fans.get("hot_limits").and_then(|v| v.get("cpu_c")).and_then(|v| v.as_f64()), Some(70.0));
-    assert_eq!(fans.get("hot_limits").and_then(|v| v.get("board_c")).and_then(|v| v.as_f64()), Some(60.0));
-    assert!(fans.get("hot_limits").and_then(|v| v.get("gpu_c")).and_then(|v| v.as_f64()).is_none());
-    let _ = sent;
+    let bundle: canvas_proto::config::ExportBundle =
+        serde_json::from_value(json(response).await).expect("the answer is a bundle");
+    assert_eq!(bundle.fans, held);
+}
+
+/// #835: with the service up and its fan config out of reach, the export refuses. A bundle whose
+/// fans are missing would look like a whole backup.
+#[tokio::test]
+async fn an_export_that_cannot_read_the_services_fan_config_is_refused() {
+    let (router, app, _home) = build_with_pipe(FakeReply::Down);
+    *app.fans.write().await = Some(fans_with_hot());
+
+    let response = router
+        .oneshot(request("GET", routes::CONFIG_EXPORT))
+        .await
+        .expect("the router answers");
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let message = json(response).await["message"].as_str().unwrap_or_default().to_string();
+    assert!(message.contains("nothing was exported"), "{message}");
 }
 
 #[tokio::test]
@@ -4158,6 +4194,56 @@ async fn deleting_a_user_effect_removes_its_presets_unless_they_are_kept() {
     assert_eq!(preset_names(&detail), ["Fast"], "the kept preset is back");
 }
 
+/// A deleted effect takes its starting values and its favourite with it, with its presets kept or
+/// not: the same file imported again starts from the file's own values. An effect with none of the
+/// three leaves `effects.json` alone. The id may come in another case than the file's name.
+#[tokio::test]
+async fn deleting_a_user_effect_removes_its_starting_values_and_its_favourite() {
+    for (typed, query) in [("fancy", ""), ("Fancy", ""), ("fancy", "?keep_presets=true")] {
+        let (router, app, home, folder) = build_with_speed_effect();
+        let fancy = "/api/v1/effects/html:fancy";
+        let (_, fresh) = send(&router, "GET", fancy, serde_json::json!({})).await;
+        // Another effect's entries, which the delete must leave alone.
+        for id in ["html:fancy", "aurora"] {
+            let base = format!("/api/v1/effects/{id}");
+            let speed = serde_json::json!({ "speed": num(90.0) });
+            let (status, _) = send(&router, "PATCH", &format!("{base}/defaults"), speed).await;
+            assert_eq!(status, StatusCode::OK, "{id}: starting value");
+            let on = serde_json::json!({ "favorite": true });
+            let (status, _) = send(&router, "PUT", &format!("{base}/favorite"), on).await;
+            assert_eq!(status, StatusCode::OK, "{id}: favourite");
+        }
+        let preset = serde_json::json!({ "name": "Fast", "props": { "speed": num(80.0) } });
+        let (status, _) = send(&router, "POST", &format!("{fancy}/presets"), preset).await;
+        assert_eq!(status, StatusCode::OK, "a preset");
+        let deleted = format!("/api/v1/effects/html:{typed}{query}");
+        let (status, body) = send(&router, "DELETE", &deleted, serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["id"], "html:fancy", "{query}: the file's own id");
+        let on_disk = canvas_daemon::storage::Store::load_from(&home.path);
+        for (place, effects) in [("memory", &app.store.read().await.effects), ("disk", &on_disk.effects)] {
+            assert!(!effects.saved.contains_key("html:fancy"), "{query} {place}: no starting values left");
+            assert_eq!(effects.presets.contains_key("html:fancy"), !query.is_empty(), "{query} {place}: presets");
+            assert_eq!(effects.favorites, ["aurora"], "{query} {place}: only the other favourite");
+            assert!(effects.saved.contains_key("aurora"), "{query} {place}: the other values stay");
+        }
+        std::fs::write(folder.join("fancy.html"), "max=100").expect("the file is imported again");
+        app.user_effects.rescan(&folder);
+        let (_, again) = send(&router, "GET", fancy, serde_json::json!({})).await;
+        assert_eq!(again["props"], fresh["props"], "{query}: the old values did not come back");
+        assert_eq!(again["favorite"], false, "{query}");
+
+        if !query.is_empty() {
+            continue;
+        }
+        // Nothing of it in effects.json: the delete does not rewrite the file.
+        std::fs::remove_file(home.path.join("effects.json")).expect("effects.json was written");
+        let (status, _) = send(&router, "DELETE", &format!("{fancy}{query}"), serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!home.path.join("effects.json").exists(), "{query}: effects.json was left alone");
+    }
+}
+
 // ---- Issue #146: PUT /api/v1/fans/headers/{h}/availability ----
 
 /// The route for one header's availability.
@@ -4686,12 +4772,17 @@ enum ConfigAnswer {
 struct ModelService {
     config: std::sync::Mutex<canvas_proto::config::FansFile>,
     sent: Arc<std::sync::Mutex<Vec<canvas_proto::pipe::PipeRequest>>>,
-    answer: ConfigAnswer,
+    /// Behind a mutex so a test can take the service down and bring it back (issue #847).
+    answer: std::sync::Mutex<ConfigAnswer>,
     /// The push's landing: `entered` fires when a whole config arrives and `release` holds it until
     /// the test lets it go, so a push can be held in flight while another route tries its own write
     /// (the window a header-mode or profile PATCH must not slip into).
     entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// The service refuses every whole-config push with this sentence (another board's headers).
+    refuse_push: std::sync::Mutex<Option<String>>,
+    /// The service takes every whole-config push and its answer is lost.
+    lose_push_answer: std::sync::Mutex<bool>,
 }
 
 impl ModelService {
@@ -4699,10 +4790,17 @@ impl ModelService {
         Self {
             config: std::sync::Mutex::new(config),
             sent: Arc::new(std::sync::Mutex::new(Vec::new())),
-            answer,
+            answer: std::sync::Mutex::new(answer),
             entered: std::sync::Mutex::new(None),
             release: std::sync::Mutex::new(None),
+            refuse_push: std::sync::Mutex::new(None),
+            lose_push_answer: std::sync::Mutex::new(false),
         }
+    }
+
+    /// Takes the fake service down or brings it back, as a service restart would.
+    fn set_answer(&self, answer: ConfigAnswer) {
+        *self.answer.lock().unwrap() = answer;
     }
 
     /// Holds the next whole-config push: the returned receiver fires when it arrives, and the
@@ -4726,7 +4824,9 @@ impl canvas_daemon::pipe_client::PipeLink for ModelService {
         self.sent.lock().unwrap().push(request.clone());
         match request {
             PipeRequest::GetFanConfig => {
-                match self.answer {
+                // Copied out first: the `Hang` arm awaits, and a held guard is not `Send`.
+                let answer = *self.answer.lock().unwrap();
+                match answer {
                     ConfigAnswer::Refuse => {
                         return Ok(PipeResponse::Error {
                             code: canvas_proto::api::error_codes::SERVICE_UNAVAILABLE.into(),
@@ -4767,7 +4867,15 @@ impl canvas_daemon::pipe_client::PipeLink for ModelService {
                 if let Some(rx) = waiting {
                     let _ = rx.await;
                 }
+                if let Some(message) = self.refuse_push.lock().unwrap().clone() {
+                    let code = canvas_proto::api::error_codes::VALIDATION.into();
+                    return Ok(PipeResponse::Error { code, message });
+                }
                 *self.config.lock().unwrap() = next.clone();
+                if *self.lose_push_answer.lock().unwrap() {
+                    let code = canvas_proto::api::error_codes::SERVICE_UNAVAILABLE.into();
+                    return Ok(PipeResponse::Error { code, message: "no answer".into() });
+                }
                 Ok(PipeResponse::Ok)
             }
             _ => Ok(PipeResponse::Ok),
@@ -4876,6 +4984,454 @@ fn pushes_since(service: &ModelService, from: usize) -> usize {
     count_since(service, from, |r| matches!(r, canvas_proto::pipe::PipeRequest::PutFanConfig { .. }))
 }
 
+// ---- Issue #847: the boot colour setting reaches the fan service ----
+
+fn boot_colour(r: u8, g: u8, b: u8) -> canvas_proto::Rgb8 {
+    canvas_proto::Rgb8::new(r, g, b)
+}
+
+/// Saves the settings with `boot_color` set to `color`, as the editor's Settings page does.
+async fn put_boot_color(
+    router: &axum::Router,
+    app: &Arc<App>,
+    color: Option<canvas_proto::Rgb8>,
+) -> axum::response::Response {
+    let mut settings = app.store.read().await.config.settings.clone();
+    settings.boot_color = color;
+    let body = serde_json::to_string(&settings).unwrap();
+    router
+        .clone()
+        .oneshot(request_with_body("PUT", routes::SETTINGS, &body))
+        .await
+        .expect("the router answers")
+}
+
+#[tokio::test]
+async fn issue847_a_boot_color_setting_reaches_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let before = service.config.lock().unwrap().clone();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service; it was sent: {:?}",
+        service.sent.lock().unwrap()
+    );
+    let mut want = before;
+    want.boot_color = Some(boot_colour(0x1b, 0x2c, 0x3d));
+    assert_eq!(
+        *service.config.lock().unwrap(),
+        want,
+        "the sync changed something besides the boot colour"
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_changed_and_cleared_boot_color_reach_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x10, 0x20, 0x30))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x10, 0x20, 0x30))).await,
+        "the first boot colour never reached the fan service"
+    );
+
+    let response = put_boot_color(&router, &app, Some(boot_colour(0xaa, 0xbb, 0xcc))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0xaa, 0xbb, 0xcc))).await,
+        "the changed boot colour never reached the fan service"
+    );
+
+    // Clearing goes through the whole config too: `SetBootColor` cannot say "none".
+    let response = put_boot_color(&router, &app, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color.is_none()).await,
+        "the cleared boot colour never reached the fan service"
+    );
+    assert_eq!(
+        count_since(&service, 0, |r| matches!(r, canvas_proto::pipe::PipeRequest::SetBootColor { .. })),
+        0,
+        "the sync used SetBootColor, which cannot clear"
+    );
+    assert_eq!(cpu_fan_mode(&service), Some(curve_mode()), "the syncs reset cpu_fan");
+}
+
+#[tokio::test]
+async fn issue847_an_unchanged_boot_color_setting_sends_nothing_to_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service"
+    );
+
+    let from = service.sent.lock().unwrap().len();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        pushes_since(&service, from),
+        0,
+        "an unchanged boot colour sent a whole config: {:?}",
+        service.sent.lock().unwrap()[from..].to_vec()
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_connection_with_the_same_boot_color_sends_nothing_to_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service"
+    );
+
+    // A reconnect with the colours already equal asks for the config and sends nothing back.
+    let from = service.sent.lock().unwrap().len();
+    canvas_daemon::pipe_client::apply_hello(
+        &app,
+        canvas_proto::api::SafeStartMode::Normal,
+        canvas_proto::api::LastExit::Unknown,
+        None,
+    )
+    .await;
+    assert!(
+        wait_until(|| count_since(&service, from, |r| matches!(r, canvas_proto::pipe::PipeRequest::GetFanConfig)) >= 1).await,
+        "the connection sync never asked for the service config"
+    );
+    assert_eq!(pushes_since(&service, from), 0, "an equal boot colour sent a whole config");
+}
+
+#[tokio::test]
+async fn issue847_a_boot_color_saved_while_the_fan_service_is_down_reaches_it_on_the_next_connection() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Refuse);
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK, "the save answers even with the service down");
+    assert_eq!(
+        app.store.read().await.config.settings.boot_color,
+        Some(boot_colour(0x1b, 0x2c, 0x3d)),
+        "the setting itself is saved"
+    );
+    // The save's sync ran and was refused; nothing reached the service.
+    assert!(
+        wait_until(|| count_since(&service, 0, |r| matches!(r, canvas_proto::pipe::PipeRequest::GetFanConfig)) >= 1).await,
+        "the save never tried to sync"
+    );
+    assert_eq!(service.config.lock().unwrap().boot_color, None);
+
+    // The service is back and the daemon reconnects (an answered Hello): the colour goes now.
+    service.set_answer(ConfigAnswer::Config);
+    canvas_daemon::pipe_client::apply_hello(
+        &app,
+        canvas_proto::api::SafeStartMode::Normal,
+        canvas_proto::api::LastExit::Unknown,
+        None,
+    )
+    .await;
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the boot colour never reached the fan service on the next connection"
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_boot_color_saved_before_start_reaches_the_fan_service_on_the_first_connection() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    // The colour is already in the daemon's saved settings, as a restart finds it, and the
+    // service has none. Nothing has been sent yet.
+    app.store.write().await.config.settings.boot_color = Some(boot_colour(0x1b, 0x2c, 0x3d));
+    assert_eq!(pushes_since(&service, 0), 0);
+    let _ = router;
+
+    canvas_daemon::pipe_client::apply_hello(
+        &app,
+        canvas_proto::api::SafeStartMode::Normal,
+        canvas_proto::api::LastExit::Unknown,
+        None,
+    )
+    .await;
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the saved boot colour never reached the fan service on the first connection"
+    );
+}
+
+#[tokio::test]
+async fn issue847_an_imported_boot_color_setting_reaches_the_fan_service() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let mut bundle: serde_json::Value = serde_json::from_str(&exported_bundle(&router).await).unwrap();
+    // The imported setting wins over the bundle's fans copy: they disagree on purpose.
+    bundle["settings"]["boot_color"] = serde_json::json!("#aabbcc");
+    bundle["fans"]["boot_color"] = serde_json::json!("#112233");
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle.to_string()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        app.store.read().await.config.settings.boot_color,
+        Some(boot_colour(0xaa, 0xbb, 0xcc)),
+        "the import saved the bundle's setting"
+    );
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0xaa, 0xbb, 0xcc))).await,
+        "the imported boot colour never reached the fan service: {:?}",
+        service.config.lock().unwrap()
+    );
+}
+
+// ---- Issue #862: a config import restores the fan profiles ----
+
+/// Imports `bundle` and returns the answer, which must be a 200.
+async fn import_answer(router: &axum::Router, bundle: &serde_json::Value) -> serde_json::Value {
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle.to_string()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response).await
+}
+
+/// A bundle whose fans differ from the service's in every part an import restores: `quiet` is new
+/// and active, `Default` runs cpu_fan at 60 %, `Quiet` is gone, and the CPU has a hot limit.
+async fn bundle_with_other_fans(router: &axum::Router) -> serde_json::Value {
+    let mut bundle: serde_json::Value = serde_json::from_str(&exported_bundle(router).await).unwrap();
+    bundle["fans"]["active_profile"] = serde_json::json!("quiet");
+    bundle["fans"]["profiles"] = serde_json::json!([
+        { "name": "Default", "headers": { "cpu_fan": { "mode": "fixed", "percent": 60 } } },
+        { "name": "quiet", "headers": { "cpu_fan": { "mode": "fixed", "percent": 40 } } },
+    ]);
+    bundle["fans"]["hot_limits"]["cpu_c"] = serde_json::json!(70.0);
+    bundle
+}
+
+fn fans_copy(home: &TempHome) -> canvas_proto::config::FansFile {
+    canvas_daemon::storage::load_fans_last(&home.path).expect("the copy reads").expect("there is a copy")
+}
+
+#[tokio::test]
+async fn issue862_an_import_restores_the_fan_profiles_and_backs_up_the_ones_it_replaces() {
+    let (router, app, home, service) = build_with_model_service(ConfigAnswer::Config);
+    let bundle = bundle_with_other_fans(&router).await;
+    service.config.lock().unwrap().profiles[0].rev = 7;
+    let before = service.config.lock().unwrap().clone();
+
+    let answer = import_answer(&router, &bundle).await;
+    assert_eq!(answer, serde_json::json!({ "ok": true, "fans": { "restored": true } }));
+
+    let held = service.config.lock().unwrap().clone();
+    assert_eq!(held.active_profile, "quiet");
+    let names: Vec<_> = held.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Default", "quiet"], "the bundle's profiles replace the service's");
+    assert_eq!(cpu_fan_mode(&service), Some(canvas_proto::fans::FanMode::Fixed { percent: 60 }));
+    assert_eq!(held.hot_limits.cpu_c, Some(70.0));
+    assert_eq!(held.profiles[0].rev, 8, "a window that read rev 7 is refused on its next save");
+    assert_eq!(app.fans_last.read().await.as_ref(), Some(&held), "the daemon's copy is what the service holds");
+    assert_eq!(fans_copy(&home), held, "and so is its file");
+
+    // The curve existed only in the service: the pre-import snapshot has to hold it.
+    let backups = canvas_daemon::paths::backups_dir_in(&home.path);
+    let saved = std::fs::read_dir(&backups)
+        .expect("the backups folder is there")
+        .filter_map(|e| canvas_daemon::storage::load_fans_last(&e.ok()?.path()).ok()?)
+        .any(|fans| fans == before);
+    assert!(saved, "no snapshot holds the fans the import replaced");
+}
+
+/// Every export made before 0.23.0 lists the profiles with no headers (#835). Restoring one would
+/// put every header on BIOS.
+#[tokio::test]
+async fn issue862_a_bundle_with_no_fan_settings_leaves_the_fans_alone() {
+    let (router, _app, home, service) = build_with_model_service(ConfigAnswer::Config);
+    // A fan write gives the daemon a copy, which the import must not empty either.
+    let put = request_with_body("PUT", routes::FAN_HOT, HOT_BODY);
+    assert_eq!(router.clone().oneshot(put).await.unwrap().status(), StatusCode::OK);
+    let mut bundle = bundle_with_other_fans(&router).await;
+    for profile in bundle["fans"]["profiles"].as_array_mut().unwrap() {
+        profile["headers"] = serde_json::json!({});
+    }
+    let before = service.config.lock().unwrap().clone();
+    let sent = service.sent.lock().unwrap().len();
+
+    let answer = import_answer(&router, &bundle).await;
+    assert_eq!(answer["fans"]["restored"], false);
+    assert!(answer["fans"]["reason"].as_str().unwrap().contains("no fan settings"), "{answer}");
+    assert_eq!(pushes_since(&service, sent), 0);
+    assert_eq!(*service.config.lock().unwrap(), before);
+    assert_eq!(cpu_fan_mode(&service), Some(curve_mode()));
+    assert_eq!(fans_copy(&home).profiles[0].headers, before.profiles[0].headers, "the daemon's copy kept its settings");
+}
+
+/// The bundle passes against the floor it names itself; the service's is higher and stays.
+#[tokio::test]
+async fn issue862_a_bundle_below_the_services_floor_leaves_the_fans_alone() {
+    let (router, _app, home, service) = build_with_model_service(ConfigAnswer::Config);
+    let bundle = bundle_with_other_fans(&router).await;
+    service.config.lock().unwrap().floor_percent = 50;
+    let before = service.config.lock().unwrap().clone();
+
+    let answer = import_answer(&router, &bundle).await;
+    assert_eq!(answer["fans"]["restored"], false, "{answer}");
+    assert_eq!(*service.config.lock().unwrap(), before);
+    assert_eq!(fans_copy(&home), before);
+}
+
+#[tokio::test]
+async fn issue862_a_bundle_with_unusable_profiles_leaves_the_fans_alone() {
+    let (router, _app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let good = bundle_with_other_fans(&router).await;
+    let before = service.config.lock().unwrap().clone();
+
+    let mut no_active = good.clone();
+    no_active["fans"]["active_profile"] = serde_json::json!("gone");
+    let answer = import_answer(&router, &no_active).await;
+    assert!(answer["fans"]["reason"].as_str().unwrap().contains("gone"), "{answer}");
+
+    let mut twice = good.clone();
+    twice["fans"]["profiles"][0]["name"] = serde_json::json!("quiet");
+    let answer = import_answer(&router, &twice).await;
+    assert!(answer["fans"]["reason"].as_str().unwrap().contains("two fan profiles"), "{answer}");
+    assert_eq!(*service.config.lock().unwrap(), before);
+}
+
+/// A bundle from a PC with another board: the service refuses its headers and the rest lands.
+#[tokio::test]
+async fn issue862_a_refused_fan_restore_keeps_the_rest_of_the_import() {
+    let (router, app, home, service) = build_with_model_service(ConfigAnswer::Config);
+    let mut bundle = bundle_with_other_fans(&router).await;
+    bundle["settings"]["brightness"] = serde_json::json!(42);
+    let before = service.config.lock().unwrap().clone();
+    *service.refuse_push.lock().unwrap() = Some("unknown header sys_fan_9".into());
+
+    let answer = import_answer(&router, &bundle).await;
+    let expected = serde_json::json!({ "restored": false, "reason": "unknown header sys_fan_9" });
+    assert_eq!(answer["fans"], expected);
+    assert_eq!(app.store.read().await.config.settings.brightness, 42, "the rest was imported");
+    assert_eq!(fans_copy(&home), before, "the daemon's copy is what the service still holds");
+}
+
+/// The service took the push and gave no answer in time. It is asked again, and what it holds
+/// decides what the import says.
+#[tokio::test]
+async fn issue862_a_push_that_landed_without_an_answer_counts_as_restored() {
+    let (router, _app, home, service) = build_with_model_service(ConfigAnswer::Config);
+    let bundle = bundle_with_other_fans(&router).await;
+    *service.lose_push_answer.lock().unwrap() = true;
+    let answer = import_answer(&router, &bundle).await;
+    assert_eq!(answer["fans"], serde_json::json!({ "restored": true }));
+    let held = service.config.lock().unwrap().clone();
+    assert_eq!(held.active_profile, "quiet");
+    assert_eq!(fans_copy(&home), held);
+}
+
+/// With no way to read the fans in use there is no copy to go back to, so nothing is sent.
+#[tokio::test]
+async fn issue862_a_service_that_cannot_give_its_config_keeps_its_fans() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let bundle = bundle_with_other_fans(&router).await;
+    service.set_answer(ConfigAnswer::Refuse);
+    let sent = service.sent.lock().unwrap().len();
+
+    let answer = import_answer(&router, &bundle).await;
+    assert_eq!(answer["fans"]["restored"], false, "{answer}");
+    assert_eq!(pushes_since(&service, sent), 0);
+    // An export made while the service is down carries what was imported.
+    assert_eq!(app.fans_last.read().await.as_ref().map(|f| f.active_profile.as_str()), Some("quiet"));
+}
+
+#[tokio::test]
+async fn issue847_a_slow_fan_service_does_not_delay_the_settings_answer() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    // The service holds the boot-colour push in flight, as a slow service would.
+    let (entered, release) = service.gate();
+    let put = tokio::spawn({
+        let router = router.clone();
+        let app = app.clone();
+        async move {
+            let mut settings = app.store.read().await.config.settings.clone();
+            settings.boot_color = Some(boot_colour(0x1b, 0x2c, 0x3d));
+            let body = serde_json::to_string(&settings).unwrap();
+            router
+                .oneshot(request_with_body("PUT", routes::SETTINGS, &body))
+                .await
+                .expect("the router answers")
+        }
+    });
+    entered.await.expect("the boot colour push reached the held service");
+    // The settings answer is already there: it did not wait for the held push. (A hang
+    // guard, not a judgement on speed: the gate is held by construction, no clock is read.)
+    let mut put = put;
+    let response = tokio::time::timeout(std::time::Duration::from_secs(10), &mut put)
+        .await
+        .expect("the settings answer waited for the slow service")
+        .expect("the settings task joins");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    release.send(()).expect("the push is waiting");
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0x1b, 0x2c, 0x3d))).await,
+        "the held boot colour never landed"
+    );
+}
+
+/// Two saves in quick succession: the first one's push is still on its way when the setting
+/// changes. The service has to end on the last colour, whichever sync runs last.
+#[tokio::test]
+async fn issue847_a_boot_color_changed_while_the_first_push_is_in_flight_wins() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let (entered, release) = service.gate();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0xff, 0, 0))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    entered.await.expect("the first push is on its way");
+    // Changed in the store alone, so no second sync hides what this one does.
+    app.store.write().await.config.settings.boot_color = Some(boot_colour(0, 0, 0xff));
+    release.send(()).expect("the first push lands");
+    assert!(
+        wait_until(|| service.config.lock().unwrap().boot_color == Some(boot_colour(0, 0, 0xff))).await,
+        "the service kept the older colour: {:?}",
+        service.config.lock().unwrap().boot_color
+    );
+}
+
+#[tokio::test]
+async fn issue847_a_fan_write_during_the_boot_color_sync_is_not_lost() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    // The sync's push is held at the service, inside its read-modify-send window.
+    let (entered, release) = service.gate();
+    let response = put_boot_color(&router, &app, Some(boot_colour(0x1b, 0x2c, 0x3d))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    entered.await.expect("the boot colour push reached the service");
+
+    // A hot-limit PUT in that window waits for the sync (the `fans_last` lock), so neither
+    // write puts the other back.
+    let before = service.sent.lock().unwrap().len();
+    let hot = tokio::spawn({
+        let router = router.clone();
+        async move { router.oneshot(request_with_body("PUT", routes::FAN_HOT, HOT_BODY)).await.expect("the router answers") }
+    });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        count_since(&service, before, |r| matches!(r, canvas_proto::pipe::PipeRequest::GetFanConfig)),
+        0,
+        "the hot-limit PUT read its base inside the sync's window"
+    );
+
+    release.send(()).expect("the push is waiting");
+    assert_eq!(hot.await.expect("the hot-limit task joins").status(), StatusCode::OK);
+    let held = service.config.lock().unwrap().clone();
+    assert_eq!(held.boot_color, Some(boot_colour(0x1b, 0x2c, 0x3d)), "the boot colour landed: {held:?}");
+    assert_eq!(held.hot_limits.cpu_c, Some(70.0), "and the hot limit survived it: {held:?}");
+    assert_eq!(cpu_fan_mode(&service), Some(curve_mode()), "cpu_fan kept its curve");
+}
+
 #[tokio::test]
 async fn issue295_a_hot_limit_put_starts_from_the_config_the_service_holds() {
     // A fresh daemon: `fans_last` is empty and there is no file to read. The service already has
@@ -4892,8 +5448,11 @@ async fn issue295_a_hot_limit_put_starts_from_the_config_the_service_holds() {
         "the push starts from the config the service holds: {sent:?}"
     );
     assert!(
-        matches!(sent.last(), Some(canvas_proto::pipe::PipeRequest::PutFanConfig { .. })),
-        "and pushes the whole config after it: {sent:?}"
+        matches!(
+            sent.as_slice(),
+            [.., canvas_proto::pipe::PipeRequest::PutFanConfig { .. }, canvas_proto::pipe::PipeRequest::FanStatus]
+        ),
+        "pushes the whole config after it, then reads the status again: {sent:?}"
     );
 }
 

@@ -1,10 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
 import { refreshAll } from "@/lib/store";
-import { plainEntry } from "@/test/historyGuard";
+import { cleanupHistory } from "@/test/historyGuard";
 import { EffectsView } from "@/views/EffectsView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
@@ -44,8 +44,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
   vi.restoreAllMocks();
   await new Promise((resolve) => setTimeout(resolve, 0));
 });

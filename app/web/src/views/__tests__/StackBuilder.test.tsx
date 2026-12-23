@@ -4,7 +4,7 @@ import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
 import { refreshAll } from "@/lib/store";
-import { waitForStackGuard, plainEntry } from "@/test/historyGuard";
+import { waitForStackGuard, cleanupHistory } from "@/test/historyGuard";
 import type { StacksResponse } from "@/proto/StacksResponse";
 import { EffectsView } from "@/views/EffectsView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
@@ -61,8 +61,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
 });
 
 type PreviewCall = { at: number; epoch: string; seq: number; applied: boolean; stack?: { layers: Array<{ id: string; opacity: number }> } };

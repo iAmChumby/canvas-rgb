@@ -1,7 +1,7 @@
 //! Class `cause:unchecked-state` (#19): a step whose failure the code used to drop must now say
 //! so, in the log or in the reply.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

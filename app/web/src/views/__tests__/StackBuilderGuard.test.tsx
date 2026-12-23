@@ -1,10 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
 import { refreshAll } from "@/lib/store";
-import { waitForStackGuard, plainEntry } from "@/test/historyGuard";
+import { waitForStackGuard, cleanupHistory } from "@/test/historyGuard";
 import { Rail } from "@/shell/Rail";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { EffectsView } from "@/views/EffectsView";
@@ -75,8 +75,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
   push.mockClear();
 });
 

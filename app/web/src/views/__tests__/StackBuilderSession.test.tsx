@@ -3,8 +3,8 @@
 // drag or a key is not also an add, a library drop is one undo step, and the drop boxes are read
 // at the lift rather than on every move.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { plainEntry } from "@/test/historyGuard";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
@@ -50,9 +50,8 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  plainEntry();
   vi.useRealTimers();
-  cleanup();
+  cleanupHistory();
   vi.restoreAllMocks();
   act(() => dismissNotifications());
   await new Promise((resolve) => setTimeout(resolve, 0));

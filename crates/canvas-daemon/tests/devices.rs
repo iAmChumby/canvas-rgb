@@ -2,7 +2,7 @@
 //!
 //! These tests use the in-test fakes: no hardware is touched.
 
-mod common;
+use crate::common;
 
 use canvas_daemon::state::{App, DeviceSink};
 use canvas_proto::device::{DeviceId, DeviceKind};

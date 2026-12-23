@@ -2060,6 +2060,13 @@ pub fn import_bundle_rated(
     )
 }
 
+/// Whether a bundle says anything about how the fans run. An export made before 0.23.0 lists the
+/// profiles by name with no headers (#835), and one made without the fan service holds the empty
+/// defaults: restoring either would wipe the profiles and put every header on BIOS (#862).
+pub fn carries_fan_settings(fans: &FansFile) -> bool {
+    fans.profiles.iter().any(|p| !p.headers.is_empty())
+}
+
 /// The whole import: the store files and the stacks and patterns the caller validated, written
 /// as one set. The route passes its canonicalised stacks and rev-bumped patterns here; a direct
 /// caller passes the bundle's own.
@@ -2082,9 +2089,9 @@ pub fn import_bundle_with_saved(
     // wrong could not be recovered, so it refuses before writing anything (G10, #632).
     snapshot_for_import(home).map_err(|e| ImportError::Snapshot(e.to_string()))?;
 
-    // Endpoint ids are machine-specific: an import keeps this machine's
-    // current audio_source, whatever the bundle came from (#166).
-    // The same goes for the white balance (#50): it is how this machine's LEDs mix, by device.
+    // A bundle carries the settings and nothing else of `config.toml`, so everything else stays this
+    // machine's: the audio source, whose endpoint ids are its own (#166), the white balance of its
+    // LEDs (#50), its ports, and what its owner already finished or dismissed (#864).
     let current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
         .map_err(|e| ImportError::Blocked(format!("config.toml could not be read ({e})")))?
         .unwrap_or_default();
@@ -2095,13 +2102,7 @@ pub fn import_bundle_with_saved(
     let mut settings = bundle.settings.clone();
     settings.rev = current.settings.rev.saturating_add(1);
 
-    let config = ConfigFile {
-        schema_version: CONFIG_SCHEMA,
-        settings,
-        audio_source: current.audio_source,
-        white_balance: current.white_balance,
-        ..ConfigFile::default()
-    };
+    let config = ConfigFile { schema_version: CONFIG_SCHEMA, settings, ..current };
 
     let mut layouts = bundle.layouts.clone();
     layouts.schema_version = LAYOUTS_SCHEMA;
@@ -2141,21 +2142,23 @@ pub fn import_bundle_with_saved(
         tracing::warn!("the imported scenes.json was repaired: {change}");
     }
 
-    let mut fans = bundle.fans.clone();
-    fans.schema_version = canvas_proto::config::FANS_SCHEMA;
     // The fan profiles are saved over the ones the daemon already had, so each one's `rev` goes up
     // (#473): a Fans page that read the old profile is refused on its next save.
     let previous_fans = load_fans_last(home)
-        .map_err(|e| ImportError::Blocked(format!("{FANS_LAST_FILE} could not be read ({e})")))?
-        .unwrap_or_default();
-    for profile in &mut fans.profiles {
-        let now = previous_fans
-            .profiles
-            .iter()
-            .find(|p| p.name == profile.name)
-            .map(|p| p.rev);
-        profile.rev = bumped_rev(now, profile.rev);
-    }
+        .map_err(|e| ImportError::Blocked(format!("{FANS_LAST_FILE} could not be read ({e})")))?;
+    // A bundle with no fan settings in it leaves the daemon's copy as it is (#862).
+    let fans = match previous_fans {
+        Some(previous) if !carries_fan_settings(&bundle.fans) => previous,
+        previous => {
+            let mut fans = bundle.fans.clone();
+            fans.schema_version = canvas_proto::config::FANS_SCHEMA;
+            for profile in &mut fans.profiles {
+                let saved = previous.iter().flat_map(|f| &f.profiles).find(|p| p.name == profile.name);
+                profile.rev = bumped_rev(saved.map(|p| p.rev), profile.rev);
+            }
+            fans
+        }
+    };
 
     // Replaces displays.json like the other files. A bundle from before displays has no list and
     // reads as an empty one, so it clears the saved display configs, as it clears the rest.
@@ -2443,7 +2446,7 @@ power = "running"
         }
     }
 
-    /// #166: a config import keeps this machine's current audio_source.
+    /// #166, #864: a config import replaces the settings and keeps the rest of this machine's config.
     #[test]
     fn a_config_import_keeps_this_machines_audio_source() {
         use canvas_proto::audio::{AudioFlow, AudioSource};
@@ -2464,7 +2467,14 @@ power = "running"
             )]
             .into_iter()
             .collect(),
-            ..ConfigFile::default()
+            schema_version: CONFIG_SCHEMA,
+            api_port: 9555,
+            openrgb_port: 6799,
+            first_run_done: true,
+            zone_panel_dismissed: true,
+            onboarding_complete: true,
+            dismissed_faults: vec!["a-note".into()],
+            settings: Settings::default(),
         };
         write_toml(&dir.join(CONFIG_FILE), &current).unwrap();
         // A bundle from another machine (its settings, no audio_source at all).
@@ -2490,6 +2500,8 @@ power = "running"
             loaded.config.settings.rev, 1,
             "an import is a save over the settings that were there, so the rev goes up (#473)"
         );
+        let expected = ConfigFile { settings: loaded.config.settings.clone(), ..current.clone() };
+        assert_eq!(loaded.config, expected, "everything else in config.toml stays as it was");
         assert_eq!(
             loaded.config.audio_source,
             AudioSource::Endpoint { id: "this-machines-id".into(), flow: AudioFlow::Render, name_hint: "This machine".into() },

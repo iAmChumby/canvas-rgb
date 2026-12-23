@@ -100,6 +100,7 @@ const DESCRIPTIONS = {
   "FAN_HOT:PUT": "Sets the temperatures at which fans are driven at full duty.",
   "FAN_PROFILE:GET": "Returns the name of the active fan profile.",
   "FAN_PROFILE:PATCH": "Changes the active fan profile.",
+  "FAN_PROFILES:GET": "Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.",
   "FAN_PROFILES:PUT": "Creates or replaces a named fan profile. A name in the body that differs from the path, or a value below the configured fan floor, answers 422.",
   "FAN_PROFILES:DELETE": "Deletes a named fan profile.",
   "DISPLAYS:GET": "Lists the numeric displays with their settings and current values.",
@@ -123,7 +124,7 @@ const DESCRIPTIONS = {
   "SETTINGS:PUT": "Replaces the settings.",
   "UPDATE_INSTALL:POST": "Installs a signed update package.",
   "CONFIG_EXPORT:GET": "Exports the configuration as one JSON bundle.",
-  "CONFIG_IMPORT:POST": "Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.",
+  "CONFIG_IMPORT:POST": "Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles, active profile and hot limits replace the fan service's own, which keeps its floor. The fans stay as they were when the service is down or refuses the profiles, and when the bundle holds no fan settings, as every export made before 0.23.0 does; the rest of the import stands and `fans` in the answer says why.",
   "ONBOARDING_COMPLETE:POST": "Records that first-run onboarding has finished.",
   "DISMISS_ZONE_PANEL:POST": "Dismisses the first-run prompt to size the ARGB headers.",
   "FAULT_DISMISS:POST": "Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.",
@@ -250,11 +251,6 @@ const HAND_SHAPES = {
     label: "JSON object",
     note: "The fields the daemon sends: the coloured runs were shown.",
     fields: [{ name: "ok", type: "boolean", meaning: "True when the runs were shown." }],
-  },
-  "CONFIG_IMPORT:POST:response": {
-    label: "JSON object",
-    note: "The fields the daemon sends: the bundle was imported.",
-    fields: [{ name: "ok", type: "boolean", meaning: "True when the bundle was imported." }],
   },
   "DEVICE_IDENTIFY:POST:response": {
     label: "JSON object",
@@ -636,7 +632,7 @@ const PATH_PARAM_INFO = {
   "GROUP_MOVE.group": { type: "string", meaning: "The id of a group in the scene named by the `id` path parameter. Any scene, active or not." },
   "GROUP_PROPS.group": { type: "string", meaning: "The id of a group in the scene named by the `id` path parameter. Any scene, active or not." },
   "STACK.id": { type: "string", meaning: "The id of the stack the route names." },
-  "FAN_PROFILES.name": { type: "string", meaning: "The name of the fan profile to change." },
+  "FAN_PROFILES.name": { type: "string", meaning: "The name of the fan profile." },
   "FAULT_DISMISS.key": { type: "string", meaning: "The dismissal key of the note to hide, read from the status response." },
 };
 
@@ -835,6 +831,10 @@ const FIELD_MEANINGS = {
   "FanMode.source": "The temperature source a `curve` reads: `cpu`, `gpu` or a named board sensor. Required for `curve`.",
   "FanProfile.name": "The name of the fan profile.",
   "FanProfile.headers": "The mode of each fan header, by header id. Headers that are not listed stay on BIOS.",
+  "ConfigImported.ok": "True when the bundle was imported.",
+  "ConfigImported.fans": "What became of the bundle's fan profiles.",
+  "ImportedFans.restored": "True when the fan service holds the bundle's profiles, active profile and hot limits.",
+  "ImportedFans.reason": "Why the fans stayed as they were. Absent when they were restored.",
   "FanProfileName.name": "The name of the fan profile.",
   "FansFile.active_profile": "The fan profile in force.",
   "FansFile.boot_color": "The boot colour, mirrored here so the fan service has it before anyone signs in to Windows.",

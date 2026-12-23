@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { plainEntry } from "@/test/historyGuard";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { refreshAll } from "@/lib/store";
@@ -42,8 +42,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
-  plainEntry();
-  cleanup();
+  cleanupHistory();
 });
 
 function layerNames(): string[] {

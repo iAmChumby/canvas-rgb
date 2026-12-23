@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.22.0"
+version = "0.23.0"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.85"
@@ -43,6 +43,12 @@ thiserror = "2"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 rand = "0.10"
+
+# Line tables only, not full debug info: a backtrace still names the file and line, and the daemon's
+# test build writes less than half as much to disk and links much faster. The test profile inherits
+# this. For a debugger session that needs variables, run `cargo --config "profile.dev.debug=2" test`.
+[profile.dev]
+debug = "line-tables-only"
 
 [profile.release]
 opt-level = 3

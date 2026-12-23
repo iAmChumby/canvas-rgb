@@ -18,6 +18,12 @@ pwsh -NoProfile -File installer/tests/run-all.ps1
 
 Run the installer tests when you touch `installer/`. The release workflow runs them too.
 
+The daemon's integration tests in `crates/canvas-daemon/tests/` build as one binary, `it`. Run one
+file with `cargo test -p canvas-daemon --test it devices::`, where the last part is the file's
+name. A new file needs a `mod` line in `tests/it.rs`. A file that changes state the whole process
+shares gets its own `[[test]]` in the crate's `Cargo.toml` instead; `--test <file>` runs it. Two
+tests in `it.rs` fail when a file is in neither list or is in the wrong one.
+
 ## Fakes by default
 
 Tests run against fakes, and no test needs real hardware:
@@ -41,12 +47,14 @@ separate style guide. Clippy runs with warnings as errors, so fix its warnings.
 A fix commit names its issue (`Fixes #N`) and adds a regression test that runs on the fakes. Before
 you close the issue, look for the same mistake elsewhere. Label each issue with one or more `area:`
 labels (where it showed up) and a `cause:` label (why). The second bug of one cause means the class
-gets a structural fix. [docs/bug-classes.md](docs/bug-classes.md) has the steps and the classes so far.
+gets a structural fix. [docs/bug-classes.md](docs/bug-classes.md) has the steps, and
+[docs/bug-classes/](docs/bug-classes/) the classes so far.
 
 ## Changelog and versions
 
-A change people using canvas-rgb can notice adds a line to `CHANGELOG.md` under `## [Unreleased]`,
-in the same commit. Versions belong to releases, not to fixes: fixes ship as the next patch
+A change people using canvas-rgb can notice adds a small file to `changelog.d/`, in the same commit
+([changelog.d/README.md](changelog.d/README.md) has the name and the format). `CHANGELOG.md` itself
+changes only at a release. Versions belong to releases, not to fixes: fixes ship as the next patch
 (`0.1.1`), features as the next minor (`0.2.0`). Never edit a version by hand; run
 `tools/set-version.ps1`. The rules and the release steps are in [docs/releasing.md](docs/releasing.md).
 

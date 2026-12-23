@@ -116,7 +116,7 @@ jobs:
 
       # build-installer.ps1 generates the Credits page's notices from cargo-about.
       # Pin 0.9.3 with the same action SHA as ci.yml.
-      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
         with:
           tool: cargo-about@0.9.3
 
@@ -180,7 +180,9 @@ jobs:
           sparse-checkout: |
             tools/signer
             tools/make-update-manifest.ps1
+            tools/changelog.ps1
             CHANGELOG.md
+            changelog.d
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -250,8 +252,8 @@ jobs:
           pwsh -NoProfile -File tools/make-update-manifest.ps1 -Version $v -SigFile "dist/$exe.sig" -OutFile dist/latest.json -NotesFile dist/release-notes.md -Url $url -Experimental
           if ($LASTEXITCODE -ne 0) { throw 'make-update-manifest.ps1 failed' }
           Get-Content dist/latest.json
-          # The body of the rolling release: what this build is, and what is in it (the changelog's
-          # Unreleased section, which is what the feed's notes are too). It is written here, so the
+          # The body of the rolling release: what this build is, and what is in it (the lines
+          # waiting in changelog.d/, which is what the feed's notes are too). It is written here, so the
           # publish job runs no project code beside the write token.
           $notes = [System.IO.File]::ReadAllText('dist/release-notes.md')
           $header = "Experimental build $v, built from main at $env:GITHUB_SHA.`n`nSigned with the release key, like a release. The tray offers it to the PCs that turned the Experimental builds switch on, and the service installs it as SYSTEM, with no prompt.`n`n"

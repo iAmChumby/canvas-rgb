@@ -1,0 +1,72 @@
+# `cause:platform-api`: a Windows API called the wrong way
+
+The call compiles and returns an error code, or no data, at run time. The fakes do not exercise these
+APIs, so the tests pass.
+
+- [#1](https://github.com/iAmChumby/canvas-rgb/issues/1): Audio Spectrum and Screen Ambience turned
+  every light off. The WASAPI loopback client got an 18-byte copy of the mix format, which dropped the
+  `WAVEFORMATEXTENSIBLE` extension (`crates/canvas-daemon/src/capture/audio.rs`). `D3D11CreateDevice`
+  used the wrong driver type with an adapter (`crates/canvas-daemon/src/capture/screen.rs`). Both are
+  fixed in 0.1.0; the issue stays open until they are confirmed on real lights.
+- [#5](https://github.com/iAmChumby/canvas-rgb/issues/5): after a wake, the RAM shows its own rainbow.
+  The daemon's message-only window never received `WM_POWERBROADCAST` (no suspend or resume in the log
+  across two sleeps), and the registration results were discarded (`let _ =` in
+  `crates/canvas-daemon/src/power.rs`). Fixed: sleep, wake and display state register with
+  `DEVICE_NOTIFY_CALLBACK` (no window), every `Register*Notification` result is logged and the first
+  notification is logged. Microsoft documents that a message-only window "does not receive broadcast
+  messages" (Window Features, Message-Only Windows); that is the likely cause but is UNKNOWN until one
+  real sleep logs `reason="suspend"` and `reason="resume"` (the first-notification line alone also fires for display-state changes, so it settles nothing). The display-state notifications were never
+  handled before; they are registered and logged now, and acting on them is a follow-up. See also `cause:sleep-state`.
+- [#641](https://github.com/iAmChumby/canvas-rgb/issues/641): the editor window let WebView2's own
+  browser behaviour show through. A right-click on a link offered the browser's menu ("Open link
+  in new window", "Save link as", "Copy link"), "Open link in new window", Ctrl/Shift/middle-click,
+  `target="_blank"` and `window.open` opened a bare WebView2 window, a plain click on an outside
+  link navigated the editor away, links and images could be dragged out, and the browser's keys
+  and Ctrl+wheel still reloaded, printed, found and zoomed. `app/src-tauri/src/editor.rs` built the
+  window with no policy. Fixed at the window and at the page: `editor::window_action` is the one
+  rule — the editor's own origin (`http(s)://tauri.localhost`, `tauri://localhost`) stays, any
+  other http/https address goes to the default browser through the opener plugin, and every other
+  scheme (`file:`, `javascript:`, `data:`, `mailto:`, `about:`, …) is refused. The builder wires it
+  to `on_navigation` and to `on_new_window`, which always answers `NewWindowResponse::Deny`; it
+  turns zoom hotkeys off and keeps devtools off in release builds, and `harden_webview` turns the
+  WebView2 status bar and zoom control off through the controller's own settings.
+  `app/web/src/lib/browserGuard.ts`, installed once by the shell in the Tauri host only, refuses
+  the context menu everywhere except text fields (so Cut/Copy/Paste stays native), refuses link
+  and image drags, and refuses F5, Ctrl+R, Ctrl+Shift+R, Ctrl+P, Ctrl+F, Ctrl+G, Ctrl+U, Ctrl+S,
+  Ctrl+wheel, Ctrl+plus/minus/0 and Alt+Left/Right without taking the editor's own keys.
+  Tests: `editor::tests` in `app/src-tauri/src/editor.rs` (own origin, an outside page, every
+  refused scheme, a spoofed host, a source scan that fails when the builder stops wiring the
+  policy, and a window built on the mock runtime) and
+  `app/web/src/lib/__tests__/browserGuard.test.ts`. #697 turned the webview's own
+  `AreBrowserAcceleratorKeysEnabled` switch off in release builds through
+  `ICoreWebView2Settings3` (the direct `webview2-com` dependency is pinned to the version wry
+  resolves), so the browser keys do nothing even before the page guard is listening; the page
+  guard stays as the second layer. The switch also turns off F12 and Ctrl+Shift+C, so it is
+  applied only when `debug_assertions` is off, and a debug build keeps its devtools door.
+  Whether the switch covers the first page load, and whether the page still receives a
+  `keydown` for a key the switch turns off, are UNKNOWN until one real press in the window.
+- [#659](https://github.com/iAmChumby/canvas-rgb/issues/659): the service opened `PawnIOLib.dll`
+  with `Library::new`, which applies the default load flags, so the DLL's own dependencies
+  resolved through the standard search order (the program folder, System32, then PATH) in a
+  LocalSystem process. Fixed: every service DLL load goes through one of two seams that own its
+  flags. `crates/canvas-svc/src/nvml_load.rs` loads `nvml.dll` from System32 only;
+  `crates/canvas-svc/src/pawnio_load.rs` loads `PawnIOLib.dll` from its admin-owned folder with
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` and refuses a relative
+  folder before any load. `crates/canvas-svc/tests/nvml_source.rs` fails with `file:line` on
+  any library load in `crates/canvas-svc/src` outside the two seams, whatever DLL it names, and
+  keeps the workspace-wide NVML rule. Tests: the flag pair and the relative-folder refusal in
+  `pawnio_load.rs`, and the scan's own fixtures. UNKNOWN until the first hardware session:
+  whether the installed `PawnIOLib.dll` has a dependency outside its folder and System32; the
+  fix holds whichever way that answers.
+- [#853](https://github.com/iAmChumby/canvas-rgb/issues/853): replacing an imported effect failed
+  with "Access is denied" (os error 5) about one time in forty, for good. A new effect file was made
+  by hard-linking a temp file to its final name and deleting the temp name
+  (`write_atomic_new`, `crates/canvas-daemon/src/user_effects.rs`). Windows refused a replace of 81 in
+  3,413 files made that way and 0 in 6,617 made by a rename. Fixed: the file is moved with
+  `MoveFileExW` and no replace flag, which still fails when the name is taken. Test:
+  `a_new_file_can_be_replaced_every_time`. **Sibling search:** no other product code makes a hard
+  link; every other save is a rename.
+- **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
+  (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
+  silent, and a failed power registration leaves no trace. Candidate: no Windows API result is
+  discarded with `let _ =`; every one is logged, and every subscription logs its first event.

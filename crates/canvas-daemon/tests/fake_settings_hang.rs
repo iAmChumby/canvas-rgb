@@ -16,7 +16,7 @@
 //! The verdict is the answer the client gets: every request must come back 200 with a Settings
 //! body. A hang is not a slow number, it is no answer at all.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

@@ -158,7 +158,7 @@ fn purge_copies(home: &Path) {
 
 /// The property every load keeps, checked by bytes: a file the loader could not parse holds
 /// exactly its input bytes, or (only for the store's documented copy-aside rule:
-/// `storage.rs:216-222`, docs/bug-classes.md #626/#627/#637/#640) a `.corrupt` copy holds
+/// `storage.rs:216-222`, docs/bug-classes/unchecked-state.md #626/#627/#637/#640) a `.corrupt` copy holds
 /// exactly this case's bytes. A file that parsed may be repaired in place only where its loader
 /// documents one (`may_repair`: scenes and lights).
 fn check_file(home: &Path, file: &str, bytes: &[u8], may_repair: bool, case: usize) {

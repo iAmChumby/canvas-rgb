@@ -12,8 +12,8 @@
 # rather than listing several paths on one line.
 #
 # Known limits: a listed token is allowed anywhere in its file, so a second call of the same
-# kind in that file passes; the scan counts in the test are a tripwire, so a new shipped file
-# fails CI until the count is updated; download commands with no token here (BITS, WinHTTP,
+# kind in that file passes; a listed token its file no longer uses fails, so remove the row with the
+# call; download commands with no token here (BITS, WinHTTP,
 # DownloadFile, curl, winget) are not scanned.
 
 [hosts]
@@ -32,13 +32,16 @@ schema.tauri.app
 # Local daemon API clients (loopback only)
 ureq::Agent::config_builder = app/src-tauri/src/api.rs
 ureq::Agent::config_builder = app/src-tauri/src/update/mod.rs
-ureq::Agent::config_builder = crates/canvas-daemon/src/cli.rs
+ureq::Agent::config_builder = crates/canvas-daemon/src/cli/client.rs
 # Tauri updater: feed and signed installer. reqwest only sets its redirect policy.
 tauri_plugin_updater = app/src-tauri/src/main.rs
 tauri_plugin_updater = app/src-tauri/src/update/mod.rs
 # OpenRGB SDK socket and the supervisor's listener check
 TcpStream::connect = crates/canvas-adapters/src/openrgb.rs
 TcpStream::connect = crates/canvas-daemon/src/openrgb_supervisor.rs
+# The CLI's live previews: a loopback WebSocket to the daemon.
+TcpStream::connect = crates/canvas-daemon/src/cli/preview.rs
+ws:// = crates/canvas-daemon/src/cli/preview.rs
 # The editor's API calls and preview sockets, plus the link opener
 fetch( = app/web/src/lib/api.ts
 fetch( = app/web/src/lib/endpoints.ts

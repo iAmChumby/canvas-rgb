@@ -4,7 +4,7 @@
 //! the API's port, and the compositor is driven by hand with an injected clock and fake effects,
 //! so a 250 ms hold is checked without waiting.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -1919,7 +1919,7 @@ async fn the_export_carries_the_stacks_and_a_bundle_without_them_imports() {
 // ================================================================ test 14
 
 /// The compositor's frame cost, measured rather than asserted (D95.6 test 14). Run it by hand:
-/// `cargo test -p canvas-daemon --test stacks -- --ignored --nocapture`.
+/// `cargo test -p canvas-daemon --test it stacks:: -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn frame_cost_by_layer_count_and_scale() {
@@ -5145,6 +5145,54 @@ async fn a_plain_preview_client_that_never_reads_is_dropped_and_the_engine_parks
     drop(stalled);
 }
 
+/// #831: an editor window and `canvas-rgb preview effect` watch at the same time. A second plain
+/// socket used to take the engine's one sink, which closed the first.
+#[tokio::test(start_paused = true)]
+async fn every_plain_preview_socket_gets_the_pictures_until_it_leaves() {
+    let harness = build("r3-two-plain-sockets");
+    let server = serve(harness.router.clone());
+    let limit = Duration::from_secs(5);
+    let subs = || harness.app.preview_subs.subscribers();
+
+    let mut first = open_preview_socket(&server, "").await;
+    wait_while_within(limit, || subs() != 1).await;
+    let mut second = open_preview_socket(&server, "").await;
+    wait_while_within(limit, || subs() != 2).await;
+
+    // The second socket's subscription is counted just before its sink joins, so pictures are
+    // offered until it has one.
+    let submit = async {
+        loop {
+            submit_frame(&preview_sink(&harness.engine).await, &[7, 7, 7, 7, 7, 7]);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let read = async {
+        for socket in [&mut first, &mut second] {
+            let (opcode, payload) = tokio::time::timeout(limit, read_frame(socket)).await.expect("a picture");
+            assert_eq!((opcode, payload.len()), (0x2, 10));
+        }
+    };
+    tokio::select! {
+        _ = submit => unreachable!(),
+        _ = read => {}
+    }
+
+    drop(first);
+    wait_while_within(limit, || subs() != 1).await;
+    assert!(harness.engine.preview.lock().unwrap().is_some(), "one socket still watches");
+    // Whatever was queued before is read first; the new picture must still come.
+    submit_frame(&preview_sink(&harness.engine).await, &[9, 9, 9, 9, 9, 9]);
+    let marked = async {
+        while read_frame(&mut second).await.1[4..] != [9, 9, 9, 9, 9, 9] {}
+    };
+    tokio::time::timeout(limit, marked).await.expect("the second socket keeps streaming");
+
+    drop(second);
+    wait_while_within(limit, || harness.engine.preview.lock().unwrap().is_some()).await;
+    assert!(harness.engine.preview.lock().unwrap().is_none(), "the last one parks the engine");
+}
+
 // ================================================================ the review fixes
 
 /// A spawned HTML draft PUT, so a test can hold one build and move on.
@@ -7014,4 +7062,138 @@ async fn a_stack_loaded_from_disk_keeps_its_rev() {
     let loaded = harness.app.stacks.get("stack:Kept").expect("the stack loads");
     assert_eq!(loaded.rev, 7, "a load carries the saved rev, never resets it");
     assert_eq!(loaded, saved);
+}
+
+// ---------------------------------------------------------------- the CLI on the real routes
+
+/// An API that replays answers the daemon's own routes gave, and records what the CLI asked.
+struct ReplayApi {
+    answers: std::collections::BTreeMap<String, serde_json::Value>,
+    calls: Mutex<Vec<(String, String, Option<String>)>>,
+}
+
+impl ReplayApi {
+    fn new() -> Self {
+        Self { answers: std::collections::BTreeMap::new(), calls: Mutex::new(Vec::new()) }
+    }
+
+    fn answers(mut self, method: &str, path: &str, value: serde_json::Value) -> Self {
+        self.answers.insert(format!("{method} {path}"), value);
+        self
+    }
+
+    fn calls(&self) -> Vec<(String, String, Option<String>)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl canvas_daemon::cli::Api for ReplayApi {
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<serde_json::Value, canvas_daemon::cli::CliError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), path.to_string(), body.map(str::to_string)));
+        self.answers
+            .get(&format!("{method} {path}"))
+            .cloned()
+            .ok_or_else(|| {
+                canvas_daemon::cli::CliError::Other(format!("the test has no answer for {method} {path}"))
+            })
+    }
+}
+
+/// The path the CLI asks for: it percent-encodes every byte but an unreserved one, so the `:` of
+/// `stack:` is `%3A` where an HTTP client may leave it plain. Axum decodes either to the same id.
+fn cli_stack_path(id: &str) -> String {
+    let mut out = String::from("/api/v1/stacks/");
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The CLI's stacks commands against the daemon's real routes: the list and the detail it prints,
+/// and a save that reads the rev the route has and writes it back as `expected_rev`.
+#[tokio::test]
+async fn the_cli_saves_shows_and_lists_a_stack_through_the_real_routes() {
+    let harness = build("cli-stacks");
+    let mut stack = stack("stack:CLI stack", vec![layer("l1", "solid")]);
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+
+    let list = json(harness.router.clone().oneshot(request("GET", routes::STACKS)).await.unwrap()).await;
+    let detail = json(
+        harness
+            .router
+            .clone()
+            .oneshot(request("GET", &stack_path(&stack.id)))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(detail["stack"]["rev"], 1, "{detail}");
+
+    // A file made from the show answer, with one layer changed: its rev is the one to expect.
+    let mut document = detail["stack"].clone();
+    document["layers"][0]["opacity"] = serde_json::json!(40);
+    let file = harness.home.path.join("cli-stack.json");
+    std::fs::write(&file, document.to_string()).unwrap();
+    stack.layers[0].opacity = 40;
+    assert_eq!(put_stack(&harness, &stack).await, StatusCode::OK);
+    let saved = json(
+        harness
+            .router
+            .clone()
+            .oneshot(request("GET", &stack_path(&stack.id)))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(saved["stack"]["rev"], 2, "{saved}");
+
+    let api = ReplayApi::new()
+        .answers("GET", routes::STACKS, list)
+        .answers("GET", &cli_stack_path(&stack.id), detail)
+        .answers("PUT", &format!("{}?expected_rev=1", cli_stack_path(&stack.id)), saved["stack"].clone());
+
+    let canvas_daemon::cli::Output::Text(text) = canvas_daemon::cli::stacks_list(&api, false).unwrap()
+    else {
+        panic!("the list is text")
+    };
+    assert!(text.contains("CLI stack"), "{text}");
+    let canvas_daemon::cli::Output::Text(text) = canvas_daemon::cli::stacks_show(
+        &api,
+        &canvas_daemon::cli::StackShowArgs { stack: stack.id.clone() },
+        false,
+    )
+    .unwrap() else {
+        panic!("the detail is text")
+    };
+    assert!(text.contains("rev 1"), "{text}");
+    let canvas_daemon::cli::Output::Text(text) = canvas_daemon::cli::stacks_save(
+        &api,
+        &canvas_daemon::cli::StackSaveArgs {
+            name: stack.id.clone(),
+            from: file.to_string_lossy().into_owned(),
+            run: None,
+        },
+        false,
+    )
+    .unwrap() else {
+        panic!("the save is text")
+    };
+    assert_eq!(text, "saved stack \"CLI stack\" at rev 2\n");
+
+    let calls = api.calls();
+    let puts: Vec<_> = calls.iter().filter(|call| call.0 == "PUT").collect();
+    assert_eq!(puts.len(), 1, "{calls:?}");
+    assert_eq!(puts[0].1, format!("{}?expected_rev=1", cli_stack_path(&stack.id)));
 }

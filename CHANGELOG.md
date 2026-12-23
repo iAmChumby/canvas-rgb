@@ -6,6 +6,32 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-22
+
+### Added
+
+- The `canvas-rgb` command line now has a command for every operation of the app's API, so a script or an agent can drive the app without the editor. (#831)
+- Lights and devices: find a device, set its zone lengths and white balance, name, reverse, flash or delete a light, say whether a part is a fan or a strip, and set up chains. (#831)
+- Scenes and effects: rename, copy and order scenes and their groups; edit, preview and draft effects; set starting values and favourites; save stacks and patterns. (#831)
+- Fans, displays, peripherals and audio: fan headers, curves, limits and profiles, numeric displays, mouse and controller settings, and the audio source with its live test. (#831)
+- `canvas-rgb preview` reads the live previews: the colour of every LED, and pictures of the scene or one group saved as PNGs. (#831)
+- Settings, brightness and warmth, safe start, hardware notes, first-run setup and the diagnostics bundle from the command line. (#831)
+
+### Fixed
+
+- Two fan temperature limits set one right after the other are both kept. (#831)
+- A config export made while the fan service runs now carries the settings of every fan profile. Before, it carried only their names. (#835)
+- The live preview picture is back: the Effects page shows the playing effect live again, and the stack builder shows its stack. (#837)
+- On the Devices page, picking Fan, Strip or Other for a part of a chain works: the choice is saved and the part's lights follow its new shape. (#845)
+- The boot colour in Settings works: the lights hold it from the moment the PC starts until canvas-rgb connects. Before, it was saved and never used. (#847)
+- Deleting an imported effect removes its starting values and its favourite too, so the same file imported again starts fresh. (#851)
+- Importing a new version of an effect over the old one no longer fails now and then with "Access is denied". (#853)
+- An agent run (`--run`) leaves alone what you changed since the run saved it, and any effect file the library cannot show. Commands of one run sent at the same time are all kept in its record. (#856 #860)
+
+### Security
+
+- The command line and the tray never send the API token through a proxy set in `HTTP_PROXY` or `ALL_PROXY`. (#855)
+
 ## [0.22.0] - 2026-12-14
 
 ### Added
@@ -862,7 +888,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.3...v0.22.0
 [0.21.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.1...v0.21.2

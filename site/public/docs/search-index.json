@@ -231,7 +231,7 @@
     "title": "Fan profiles",
     "hint": "Fans",
     "href": "/docs/api/fans-profiles-name",
-    "keywords": "fan profiles fans creates or replaces a named fan profile. a name in the body that differs from the path, or a value below the configured fan floor, answers 422. /docs/api/fans-profiles-name"
+    "keywords": "fan profiles fans returns one saved fan profile with its `rev`, as the fan service holds it. an unknown name answers 404. /docs/api/fans-profiles-name"
   },
   {
     "title": "Chains",
@@ -369,7 +369,7 @@
     "title": "Peripheral access",
     "hint": "Displays and peripherals",
     "href": "/docs/api/peripherals-id-access",
-    "keywords": "peripheral access displays and peripherals turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. /docs/api/peripherals-id-access"
+    "keywords": "peripheral access displays and peripherals turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. a new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry. /docs/api/peripherals-id-access"
   },
   {
     "title": "Peripheral read",
@@ -387,7 +387,13 @@
     "title": "Config import",
     "hint": "Settings and update",
     "href": "/docs/api/config-import",
-    "keywords": "config import settings and update validates and imports a configuration bundle. the bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first. /docs/api/config-import"
+    "keywords": "config import settings and update validates and imports a configuration bundle. the bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. its fan profiles, active profile and hot limits replace the fan service's own, which keeps its floor. the fans stay as they were when the service is down or refuses the profiles, and when the bundle holds no fan settings, as every export made before 0.23.0 does; the rest of the import stands and `fans` in the answer says why. /docs/api/config-import"
+  },
+  {
+    "title": "Dismiss fault",
+    "hint": "Settings and update",
+    "href": "/docs/api/faults-key-dismiss",
+    "keywords": "dismiss fault settings and update hides one hardware note on every viewer. the note comes back when its cause clears and then returns. /docs/api/faults-key-dismiss"
   },
   {
     "title": "Dismiss zone panel",
@@ -414,6 +420,12 @@
     "keywords": "install update settings and update installs a signed update package. /docs/api/update-install"
   },
   {
+    "title": "Diagnostics bundle",
+    "hint": "Diagnostics",
+    "href": "/docs/api/diag-bundle",
+    "keywords": "diagnostics bundle diagnostics lists the files and sizes a diagnostics zip would hold, before anything is written. every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. nothing is saved by this request. /docs/api/diag-bundle"
+  },
+  {
     "title": "Fail sensor",
     "hint": "Diagnostics",
     "href": "/docs/api/diag-fail-sensor",
@@ -424,6 +436,12 @@
     "hint": "Diagnostics",
     "href": "/docs/api/diag-readback",
     "keywords": "readback diagnostics reads the colours the hardware reports back from the devices. /docs/api/diag-readback"
+  },
+  {
+    "title": "Safe start",
+    "hint": "Other",
+    "href": "/docs/api/safe-start",
+    "keywords": "safe start other enters or leaves safe start. the daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing. /docs/api/safe-start"
   },
   {
     "title": "CLI reference",
@@ -441,13 +459,61 @@
     "title": "List devices",
     "hint": "devices",
     "href": "/docs/cli/devices-list",
-    "keywords": "list devices devices lists the devices openrgb found, with their zones and led counts. /docs/cli/devices-list"
+    "keywords": "list devices devices lists the devices openrgb found, with their zones and led counts. `--rescan` asks openrgb to read the devices again, waits for the new list to apply (status, zones and frame sinks, as on every refresh) and answers with it; the scene keeps playing and frames do not wait on it, but a changed device set gives the lights new sinks. a failed rescan answers with the failure and leaves the held list alone. /docs/cli/devices-list"
+  },
+  {
+    "title": "Identify a device",
+    "hint": "devices",
+    "href": "/docs/cli/devices-identify",
+    "keywords": "identify a device devices lights `--count` leds from `--led` in `--zone` of the device, at full brightness, with every other led black, so the owner can find it. one led by default. it ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it lit. `--stop` ends it at once. giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent. /docs/cli/devices-identify"
+  },
+  {
+    "title": "Resize a zone",
+    "hint": "devices",
+    "href": "/docs/cli/devices-zone",
+    "keywords": "resize a zone devices sets a resizable zone's led count and saves it. the daemon refuses a zone that cannot be resized, a count outside its range, and a zone being set up as a chain. /docs/cli/devices-zone"
+  },
+  {
+    "title": "List white balances",
+    "hint": "devices",
+    "href": "/docs/cli/devices-white-balance-list",
+    "keywords": "list white balances devices lists every device that carries a white balance, with its red, green and blue gains. a device not listed is neutral. /docs/cli/devices-white-balance-list"
+  },
+  {
+    "title": "Set a white balance",
+    "hint": "devices",
+    "href": "/docs/cli/devices-white-balance-set",
+    "keywords": "set a white balance devices sets one device's white-balance gains, each a number from 0 to 1. the device need not be connected. neutral gains (1, 1, 1) store no entry. /docs/cli/devices-white-balance-set"
+  },
+  {
+    "title": "Clear a white balance",
+    "hint": "devices",
+    "href": "/docs/cli/devices-white-balance-clear",
+    "keywords": "clear a white balance devices clears one device's white balance, back to neutral. /docs/cli/devices-white-balance-clear"
   },
   {
     "title": "List lights",
     "hint": "lights",
     "href": "/docs/cli/lights-list",
     "keywords": "list lights lights lists every light with its id, led count and whether it is connected. /docs/cli/lights-list"
+  },
+  {
+    "title": "Edit a light",
+    "hint": "lights",
+    "href": "/docs/cli/lights-edit",
+    "keywords": "edit a light lights changes a light: its name, what it is, how its leds read the group's canvas, whether it runs backwards, or which led is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. `--kind` sets the arrangement that goes with it, a ring for a fan and a strip for the others, unless `--arrangement` is given too. with no flag the command refuses and sends nothing. /docs/cli/lights-edit"
+  },
+  {
+    "title": "Delete a light",
+    "hint": "lights",
+    "href": "/docs/cli/lights-delete",
+    "keywords": "delete a light lights removes a light the daemon does not drive, and prints every group the delete left empty. a light on a driven device is refused: those go through chain setup. /docs/cli/lights-delete"
+  },
+  {
+    "title": "Flash lights",
+    "hint": "lights",
+    "href": "/docs/cli/lights-flash",
+    "keywords": "flash lights lights flashes the named lights white at full brightness, every other led black. the flash ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it going. `--stop` ends it at once. with no id and no `--stop` the command refuses and sends nothing. /docs/cli/lights-flash"
   },
   {
     "title": "List effects",
@@ -459,13 +525,13 @@
     "title": "Activate an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-activate",
-    "keywords": "activate an effect effects activates an effect. names ignore case. properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. with no `--group`, every group of the active scene plays the effect. /docs/cli/effects-activate"
+    "keywords": "activate an effect effects activates an effect. names ignore case. properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. with no `--group`, every group of the active scene plays the effect. `--preset` starts from one of the effect's presets, by name, in place of its saved values; properties go on top of it. /docs/cli/effects-activate"
   },
   {
     "title": "Import an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-import",
-    "keywords": "import an effect effects imports a signalrgb-format html effect. the file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. with `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. without `--run` the overwrite is plain: nothing is recorded and no copy is made. a run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved. /docs/cli/effects-import"
+    "keywords": "import an effect effects imports a signalrgb-format html effect. the file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. with `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. the run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. a file in the effects folder that `effects list` does not show (it does not load, or was added a moment ago) is never overwritten under `--run`. without `--run` the overwrite is plain: nothing is recorded and no copy is made. a run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved. /docs/cli/effects-import"
   },
   {
     "title": "Check an effect",
@@ -483,7 +549,61 @@
     "title": "Delete an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-delete",
-    "keywords": "delete an effect effects deletes an effect this run imported. `--run` is the run that imported it. `--keep-presets` leaves its presets in the library. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-delete"
+    "keywords": "delete an effect effects deletes an effect this run imported. `--run` is the run that imported it. its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. with `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-delete"
+  },
+  {
+    "title": "Show an effect",
+    "hint": "effects",
+    "href": "/docs/cli/effects-show",
+    "keywords": "show an effect effects shows one effect: its id, name, description, whether it is a favourite, its values and its presets. `--json` prints the api's answer unchanged, which `effects edit --from` accepts. /docs/cli/effects-show"
+  },
+  {
+    "title": "Replace an effect",
+    "hint": "effects",
+    "href": "/docs/cli/effects-edit",
+    "keywords": "replace an effect effects replaces the effect's saved values, presets and favourite as a whole with the json document in the file, as `effects show <effect> --json` prints it. a value or preset left out of the file is gone; edit the document before saving. /docs/cli/effects-edit"
+  },
+  {
+    "title": "Set effect starting values",
+    "hint": "effects",
+    "href": "/docs/cli/effects-defaults",
+    "keywords": "set effect starting values effects sets the effect's starting values, merging the given `--prop` pairs over the saved ones. a group already playing the effect keeps its own values. at least one `--prop` is required. /docs/cli/effects-defaults"
+  },
+  {
+    "title": "Favorite an effect",
+    "hint": "effects",
+    "href": "/docs/cli/effects-favorite",
+    "keywords": "favorite an effect effects marks the effect as a favourite, or removes it. /docs/cli/effects-favorite"
+  },
+  {
+    "title": "Write an effect thumbnail",
+    "hint": "effects",
+    "href": "/docs/cli/effects-thumbnail",
+    "keywords": "write an effect thumbnail effects renders the effect's library tile and writes it to a new file: `.png` is a contact sheet of the tile's frames, `.gif` is the loop. any other ending is refused before a request is made, and an existing file is never written over. /docs/cli/effects-thumbnail"
+  },
+  {
+    "title": "Preview an effect draft",
+    "hint": "effects",
+    "href": "/docs/cli/effects-preview",
+    "keywords": "preview an effect draft effects renders an html draft headless through the daemon and lists its schema name and id, source hash, warnings and runtime errors. `--prop` repeats to render with those values. `--out` writes the loop to a new `.png` contact sheet or `.gif`, like `effects thumbnail`. /docs/cli/effects-preview"
+  },
+  {
+    "title": "Show the draft",
+    "hint": "effects",
+    "href": "/docs/cli/effects-draft-show",
+    "keywords": "show the draft effects shows the draft that is on the lights, if any, with its lease left and values. /docs/cli/effects-draft-show"
+  },
+  {
+    "title": "Set the draft",
+    "hint": "effects",
+    "href": "/docs/cli/effects-draft-set",
+    "keywords": "set the draft effects puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. give exactly one of `--html` (an html file), `--stack` (a json stack document) or `--pattern` (a json pattern document). `--prop` repeats for an html draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties. a stack or pattern draft's answer carries its epoch, and the text prints it: `effects draft clear --epoch <epoch>` ends only that draft. when the daemon answers that the draft was not applied (another page owns the lights), the command prints the reason and exits 1. /docs/cli/effects-draft-set"
+  },
+  {
+    "title": "Clear the draft",
+    "hint": "effects",
+    "href": "/docs/cli/effects-draft-clear",
+    "keywords": "clear the draft effects ends the draft on the lights and puts the previous effect back. with `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so. /docs/cli/effects-draft-clear"
   },
   {
     "title": "List presets",
@@ -495,13 +615,19 @@
     "title": "Save a preset",
     "hint": "effects",
     "href": "/docs/cli/effects-preset-save",
-    "keywords": "save a preset effects saves a preset. the name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to. /docs/cli/effects-preset-save"
+    "keywords": "save a preset effects saves a preset. the name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to, with a fingerprint of the preset's properties as saved, taken from the daemon's answer. /docs/cli/effects-preset-save"
+  },
+  {
+    "title": "Replace a preset",
+    "hint": "effects",
+    "href": "/docs/cli/effects-preset-replace",
+    "keywords": "replace a preset effects replaces a user preset this run saved, optionally renaming it. the old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. a preset changed since the run saved it is refused, and one changed in another window while the command runs is a conflict; neither is overwritten. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-preset-replace"
   },
   {
     "title": "Delete a preset",
     "hint": "effects",
     "href": "/docs/cli/effects-preset-delete",
-    "keywords": "delete a preset effects deletes a preset this run saved. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-preset-delete"
+    "keywords": "delete a preset effects deletes a preset this run saved. `--run` is the run that saved it. the delete is refused when the preset's properties have changed since the run saved them. `--dry-run` runs the checks and saves nothing. /docs/cli/effects-preset-delete"
   },
   {
     "title": "List scenes",
@@ -519,19 +645,25 @@
     "title": "Create a scene",
     "hint": "scenes",
     "href": "/docs/cli/scenes-create",
-    "keywords": "create a scene scenes creates a scene. `--from` reads a json file of groups. `--run` records the run. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-create"
+    "keywords": "create a scene scenes creates a scene. `--from` reads a json file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run, with a fingerprint of the scene as the daemon saved it. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-create"
   },
   {
     "title": "Edit a scene",
     "hint": "scenes",
     "href": "/docs/cli/scenes-edit",
-    "keywords": "edit a scene scenes replaces a scene's groups from the json file. `--run` is the run that made the scene. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-edit"
+    "keywords": "edit a scene scenes replaces a scene's groups from the json file. `--run` is the run that made the scene. an edit over a scene the person has changed since the run saved it is still saved — but the run record then marks the scene as changed by someone else, so a later `scenes delete --run` for it is refused for good, even after more saves by the run. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-edit"
+  },
+  {
+    "title": "Rename a scene",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-rename",
+    "keywords": "rename a scene scenes renames a scene, keeping its groups. the scene is named by id or name, and may be a scene a person made: rename takes no `--run`. the scene as read goes back through the save with the rev it was read at, so a scene another window changed is a conflict and nothing is overwritten. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-rename"
   },
   {
     "title": "Delete a scene",
     "hint": "scenes",
     "href": "/docs/cli/scenes-delete",
-    "keywords": "delete a scene scenes deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-delete"
+    "keywords": "delete a scene scenes deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. without `--force`, the delete is refused when the scene's content has changed since the run last saved it — a matching `rev` is not enough, because a scene deleted and recreated under the same name can sit at the same `rev` with different content. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-delete"
   },
   {
     "title": "Order scenes",
@@ -546,6 +678,126 @@
     "keywords": "move a group scenes moves one group to another scene in one save. `--copy` leaves the group in the source scene. both scene flags are required. `--dry-run` runs the checks and saves nothing. /docs/cli/scenes-group-move"
   },
   {
+    "title": "Set group properties",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-group-props",
+    "keywords": "set group properties scenes sets properties on one group of a scene. the scene and the group are named by id or by name; a name that matches several groups is refused and the matches are listed. `--prop` repeats, at least one is required, and each property is given once. with `--json`, the scene the daemon saved is printed unchanged. /docs/cli/scenes-group-props"
+  },
+  {
+    "title": "Set group brightness",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-group-brightness",
+    "keywords": "set group brightness scenes sets one group's brightness, 0 to 100. the scene and the group are named by id or by name. with `--json`, the scene the daemon saved is printed unchanged. /docs/cli/scenes-group-brightness"
+  },
+  {
+    "title": "Order scene groups",
+    "hint": "scenes",
+    "href": "/docs/cli/scenes-group-order",
+    "keywords": "order scene groups scenes puts a scene's groups in a new order. name every group of the scene once, by id or name. the scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. with `--json`, the scene the daemon saved is printed unchanged. the `scenes group` commands take no `--run` and change the scene, so a scene a run made and later changed through `scenes group` no longer matches what the run saved: a later `scenes delete --run` for it is refused as changed since the run saved it. delete the scene in the app instead, or use `scenes delete --force`, which deletes a scene even though it changed since the run made it. /docs/cli/scenes-group-order"
+  },
+  {
+    "title": "List chains",
+    "hint": "chains",
+    "href": "/docs/cli/chains-list",
+    "keywords": "list chains chains lists the chains: the resizable headers, with their state, length and parts. with `--json`, the api's answer is printed unchanged. /docs/cli/chains-list"
+  },
+  {
+    "title": "Start a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-start",
+    "keywords": "start a chain setup chains starts a setup on one header: the header is raised to its maximum length and the lights are held while the parts are walked. the answer carries the session the other setup commands need. `commit`, `cancel` or `empty` ends the setup. a setup also cancels itself 6 seconds after it starts or after the last `light`, so send `light` again to keep it open. /docs/cli/chains-setup-start"
+  },
+  {
+    "title": "Light a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-light",
+    "keywords": "light a chain setup chains shows coloured runs on the header while its setup is open, and keeps the session alive. each `--run` is `start:count:#rrggbb` by led index inside the zone; `--run` repeats and at least one is required. /docs/cli/chains-setup-light"
+  },
+  {
+    "title": "Commit a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-commit",
+    "keywords": "commit a chain setup chains saves the parts in chain order, resizes the header to their total length and ends the setup. each `--part` is `name:leds:kind`, or `name:leds:copies:kind` when the header shows this run more than once; the kind is `fan`, `strip` or `other`, and a part name holds no `:`. at least one part is required. /docs/cli/chains-setup-commit"
+  },
+  {
+    "title": "Mark a chain empty",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-empty",
+    "keywords": "mark a chain empty chains ends the setup and records that nothing is plugged into the header. the header goes back to its earlier length and is driven black. /docs/cli/chains-setup-empty"
+  },
+  {
+    "title": "Cancel a chain setup",
+    "hint": "chains",
+    "href": "/docs/cli/chains-setup-cancel",
+    "keywords": "cancel a chain setup chains ends the setup and puts the header's earlier length and the scene back. with `--json`, every `chains` command prints the api's answer unchanged. /docs/cli/chains-setup-cancel"
+  },
+  {
+    "title": "List stacks",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-list",
+    "keywords": "list stacks stacks lists the saved stacks with their names, layer counts, html layer counts and ids. when a layer's effect is missing, the layer's id is listed after its stack, as `(missing <id>)`. /docs/cli/stacks-list"
+  },
+  {
+    "title": "Show a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-show",
+    "keywords": "show a stack stacks shows one stack and what each of its layers is doing: its id, rev, each layer's effect, area, blend and opacity, and its status. `<stack>` is the id (`stack:<name>`) or the name. /docs/cli/stacks-show"
+  },
+  {
+    "title": "Save a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-save",
+    "keywords": "save a stack stacks saves a stack from a json file in the api's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. a new name is created and an existing one replaced. the command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. with `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev` (and, for a stack deleted and made again, that `rev` has passed the one the run saved); that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good. /docs/cli/stacks-save"
+  },
+  {
+    "title": "Delete a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-delete",
+    "keywords": "delete a stack stacks deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. a stack whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a stack deleted and recreated under the same name can sit at the same `rev` with different content. the stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing. /docs/cli/stacks-delete"
+  },
+  {
+    "title": "Start a stack preview",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-preview-start",
+    "keywords": "start a stack preview stacks shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. each start makes a new session epoch and sends sequence 1; the answer carries the epoch. the preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts. when the daemon answers that the preview was not applied (another page owns it), the command prints the reason and exits 1. /docs/cli/stacks-preview-start"
+  },
+  {
+    "title": "Stop a stack preview",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-preview-stop",
+    "keywords": "stop a stack preview stacks stops the preview, and says whether there was one. with `--epoch`, only the preview with that epoch stops; another page's preview keeps running. with no epoch it drops whatever preview is running. /docs/cli/stacks-preview-stop"
+  },
+  {
+    "title": "List patterns",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-list",
+    "keywords": "list patterns patterns lists the saved patterns with their names, led counts, frame counts and ids. /docs/cli/patterns-list"
+  },
+  {
+    "title": "Show a pattern",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-show",
+    "keywords": "show a pattern patterns shows one pattern: its id, rev, the leds it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name. /docs/cli/patterns-show"
+  },
+  {
+    "title": "Save a pattern",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-save",
+    "keywords": "save a pattern patterns saves a pattern from a json file in the api's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. a new name is created and an existing one replaced. the command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. with `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev` (and, for a pattern deleted and made again, that `rev` has passed the one the run saved); that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good. /docs/cli/patterns-save"
+  },
+  {
+    "title": "Delete a pattern",
+    "hint": "patterns",
+    "href": "/docs/cli/patterns-delete",
+    "keywords": "delete a pattern patterns deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. a pattern whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a pattern deleted and recreated under the same name can sit at the same `rev` with different content. the pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing. /docs/cli/patterns-delete"
+  },
+  {
+    "title": "Show output state",
+    "hint": "output",
+    "href": "/docs/cli/output-status",
+    "keywords": "show output state output shows the output state: power, brightness and warmth. /docs/cli/output-status"
+  },
+  {
     "title": "Pause the lighting",
     "hint": "output",
     "href": "/docs/cli/output-pause",
@@ -558,6 +810,18 @@
     "keywords": "resume the lighting output resumes the lighting. /docs/cli/output-resume"
   },
   {
+    "title": "Set output brightness",
+    "hint": "output",
+    "href": "/docs/cli/output-brightness",
+    "keywords": "set output brightness output sets the output brightness, from 0 to 100, and saves it. /docs/cli/output-brightness"
+  },
+  {
+    "title": "Set output warmth",
+    "hint": "output",
+    "href": "/docs/cli/output-warmth",
+    "keywords": "set output warmth output sets the output warmth in kelvin (1800 to 6500), or `off`. `output brightness` and `output warmth` patch one field of the output and save it into settings, bumping its rev; `settings set brightness=...` instead writes the whole settings document back under the rev it read. /docs/cli/output-warmth"
+  },
+  {
     "title": "Read fan status",
     "hint": "fans",
     "href": "/docs/cli/fans-status",
@@ -567,7 +831,67 @@
     "title": "Switch fan profile",
     "hint": "fans",
     "href": "/docs/cli/fans-profile",
-    "keywords": "switch fan profile fans switches to a fan profile. /docs/cli/fans-profile"
+    "keywords": "switch fan profile fans with a name, switches to that fan profile. with no name, prints the profile in force. /docs/cli/fans-profile"
+  },
+  {
+    "title": "Set a fan header",
+    "hint": "fans",
+    "href": "/docs/cli/fans-set",
+    "keywords": "set a fan header fans sets one header's mode. give exactly one of `--bios`, `--fixed` or `--curve`. the curve's source is `cpu`, `gpu` or `board:<name>`, with the name `fans status` shows, and `--point` repeats once per point, 2 to 8 points in rising temperature. the change is saved in the active profile, and the command prints that profile's name. the daemon and the service hold the floors and refuse a speed or a curve outside them. /docs/cli/fans-set"
+  },
+  {
+    "title": "Show a fan profile",
+    "hint": "fans",
+    "href": "/docs/cli/fans-profile-show",
+    "keywords": "show a fan profile fans shows one saved fan profile: every header it sets, with a curve's points written out. headers it does not list stay on bios. with `--json` the answer can be edited and given back to `profile-save --from`. /docs/cli/fans-profile-show"
+  },
+  {
+    "title": "Save a fan profile",
+    "hint": "fans",
+    "href": "/docs/cli/fans-profile-save",
+    "keywords": "save a fan profile fans creates or replaces a fan profile. `--from` reads a json file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. to save it under a new name, change `name` and remove `rev`. with no `--from`, the profile is a copy of the current one. with `--run`, saving over a profile that run did not make is refused, and saving over a profile the run made but that has changed since the run saved it is refused unless the `--from` document carries the profile's current `rev` (and, for a profile deleted and made again, that `rev` has passed the one the run saved); either refusal changes nothing, and a run-made profile is copied into the run's folder before a save over it. a successful `--run` save records the profile the run saved, with a fingerprint of its content taken from the daemon's answer, so that run can delete it later. /docs/cli/fans-profile-save"
+  },
+  {
+    "title": "Delete a fan profile",
+    "hint": "fans",
+    "href": "/docs/cli/fans-profile-delete",
+    "keywords": "delete a fan profile fans deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. the delete is refused when the profile's content has changed since the run saved it. `--dry-run` runs the checks and saves nothing. the daemon refuses to delete the active profile or the last one. /docs/cli/fans-profile-delete"
+  },
+  {
+    "title": "Set temperature limits",
+    "hint": "fans",
+    "href": "/docs/cli/fans-hot",
+    "keywords": "set temperature limits fans sets the temperatures not to exceed, in degrees c; `auto` returns one to its automatic value. a limit you do not name stays as it is. /docs/cli/fans-hot"
+  },
+  {
+    "title": "Set header availability",
+    "hint": "fans",
+    "href": "/docs/cli/fans-availability",
+    "keywords": "set header availability fans says whether a header is on your board. `hidden` is \"not on my board\", `shown` is \"show anyway\" and `auto` leaves it to the board's own list. /docs/cli/fans-availability"
+  },
+  {
+    "title": "List displays",
+    "hint": "displays",
+    "href": "/docs/cli/displays-list",
+    "keywords": "list displays displays lists numeric displays, their saved config and what they show now. /docs/cli/displays-list"
+  },
+  {
+    "title": "Save display settings",
+    "hint": "displays",
+    "href": "/docs/cli/displays-set",
+    "keywords": "save display settings displays saves what a numeric display shows. on a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. a `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking. /docs/cli/displays-set"
+  },
+  {
+    "title": "Delete display settings",
+    "hint": "displays",
+    "href": "/docs/cli/displays-delete",
+    "keywords": "delete display settings displays removes a display's saved config, stops writing and closes the device so its vendor app can take it back. /docs/cli/displays-delete"
+  },
+  {
+    "title": "Set display value",
+    "hint": "displays",
+    "href": "/docs/cli/displays-value",
+    "keywords": "set display value displays sets the number shown on a display using the `api` source, or clears it with `--clear` (sends `value: null`; the display holds what it shows). /docs/cli/displays-value"
   },
   {
     "title": "List peripherals",
@@ -579,13 +903,73 @@
     "title": "Show a peripheral",
     "hint": "peripherals",
     "href": "/docs/cli/peripherals-show",
-    "keywords": "show a peripheral peripherals shows one peripheral: what it has, what it holds and what the daemon may do with it. /docs/cli/peripherals-show"
+    "keywords": "show a peripheral peripherals shows one peripheral: what it has, what it holds and what the daemon may do with it. with `--fresh` the daemon reads the device now for its values, instead of answering with the values it holds; a failed fresh read answers with empty values and the problem. /docs/cli/peripherals-show"
   },
   {
     "title": "Set peripheral access",
     "hint": "peripherals",
     "href": "/docs/cli/peripherals-access",
     "keywords": "set peripheral access peripherals turns reads and config writes on or off for one device. at least one of `--reads` or `--writes` is required; a call with neither is refused. `--reads` off means the daemon never opens it. `--writes` needs reads on. /docs/cli/peripherals-access"
+  },
+  {
+    "title": "Write peripheral settings",
+    "hint": "peripherals",
+    "href": "/docs/cli/peripherals-set",
+    "keywords": "write peripheral settings peripherals writes settings to one peripheral. each value is typed from the schema in `peripherals show`. `--prop` repeats and is required. /docs/cli/peripherals-set"
+  },
+  {
+    "title": "Check peripheral read progress",
+    "hint": "peripherals",
+    "href": "/docs/cli/peripherals-read",
+    "keywords": "check peripheral read progress peripherals shows the stage of a peripheral read that is running now (`idle`, `opening`, `waking` or `reading`). /docs/cli/peripherals-read"
+  },
+  {
+    "title": "List audio sources",
+    "hint": "audio",
+    "href": "/docs/cli/audio-list",
+    "keywords": "list audio sources audio lists audio endpoints and what the current audio source resolved to. /docs/cli/audio-list"
+  },
+  {
+    "title": "Set the audio source",
+    "hint": "audio",
+    "href": "/docs/cli/audio-set",
+    "keywords": "set the audio source audio picks the audio source. pass `default` to follow the windows default output, or an endpoint id or name. names match without regard to case; an ambiguous name is refused and the matches are listed. /docs/cli/audio-set"
+  },
+  {
+    "title": "Start an audio test",
+    "hint": "audio",
+    "href": "/docs/cli/audio-test-start",
+    "keywords": "start an audio test audio starts a live audio test lease. a lease lasts 3 seconds unless it is read. pass `--listen` to open a picked microphone or line-in input. /docs/cli/audio-test-start"
+  },
+  {
+    "title": "Read audio test status",
+    "hint": "audio",
+    "href": "/docs/cli/audio-test-status",
+    "keywords": "read audio test status audio reads and renews a running audio test lease. an unknown or expired lease returns status 410. /docs/cli/audio-test-status"
+  },
+  {
+    "title": "Stop an audio test",
+    "hint": "audio",
+    "href": "/docs/cli/audio-test-stop",
+    "keywords": "stop an audio test audio stops a running audio test lease and releases capture at once. /docs/cli/audio-test-stop"
+  },
+  {
+    "title": "Save preview pictures",
+    "hint": "preview",
+    "href": "/docs/cli/preview-effect",
+    "keywords": "save preview pictures preview saves pictures of the scene's first group that plays something, as `frame_00000.png` and up in `--out`. a file that is already there is not written over. `--stack` reads the stack preview, which no light shows. a pattern has no picture: when that first group plays one, the command ends after 10 seconds. use `preview group` for another group, or `preview lights` for every led. the editor's own live picture keeps running beside this command. /docs/cli/preview-effect"
+  },
+  {
+    "title": "Read LED colours",
+    "hint": "preview",
+    "href": "/docs/cli/preview-lights",
+    "keywords": "read led colours preview prints the colour of every led, one line per light. with more than one frame, each frame starts with its number. /docs/cli/preview-lights"
+  },
+  {
+    "title": "Save group pictures",
+    "hint": "preview",
+    "href": "/docs/cli/preview-group",
+    "keywords": "save group pictures preview saves pictures of one group of the active scene, named by its id or name. the daemon keeps one group preview open and the newest one wins, so this can interrupt the one open in the app. /docs/cli/preview-group"
   },
   {
     "title": "Read colours back",
@@ -603,7 +987,7 @@
     "title": "Bundle logs and config",
     "hint": "diag",
     "href": "/docs/cli/diag-bundle",
-    "keywords": "bundle logs and config diag zips the logs and the config. `--out` names the zip, or a folder: when it names a folder, the zip gets a timestamped name inside it. with no `--out`, the zip goes into the current folder as `canvas-rgb-diag-<timestamp>.zip`. /docs/cli/diag-bundle"
+    "keywords": "bundle logs and config diag zips the logs and the config. with no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. with `--out`, or when no daemon is running, the command writes it itself. either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. a daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` asks the daemon what a bundle would hold and needs one; it cannot be given with `--out`. /docs/cli/diag-bundle"
   },
   {
     "title": "Fail a sensor",
@@ -621,13 +1005,67 @@
     "title": "Import the config",
     "hint": "config",
     "href": "/docs/cli/config-import",
-    "keywords": "import the config config imports a file that `config export` wrote. it replaces every saved setting, scene, light, fan, display, stack and pattern with the one the file carries. export the current configuration first to keep a copy. /docs/cli/config-import"
+    "keywords": "import the config config imports a file that `config export` wrote. it replaces every saved setting, scene, light, display, stack and pattern with the one the file carries. the file's fan profiles, active profile and hot limits replace the ones the fan service has. the fans stay as they were when the service is down or refuses the profiles, and when the file holds no fan settings, as every export made before 0.23.0 does; the command then says why. export the current configuration first to keep a copy. /docs/cli/config-import"
   },
   {
     "title": "Install an update",
     "hint": "update",
     "href": "/docs/cli/update",
     "keywords": "install an update update asks the fan and update service, which runs as system, to install a signed build with no permission prompt. both flags are required. the command prints the signed version it started. /docs/cli/update"
+  },
+  {
+    "title": "Show settings",
+    "hint": "settings",
+    "href": "/docs/cli/settings-show",
+    "keywords": "show settings settings shows the settings, one per line, with the `rev` they were read at. with `--json`, the settings document is printed unchanged. /docs/cli/settings-show"
+  },
+  {
+    "title": "Change settings",
+    "hint": "settings",
+    "href": "/docs/cli/settings-set",
+    "keywords": "change settings settings changes settings. the keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. an unknown key is refused by name, with the known keys listed, before anything is sent. only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a colour such as `#ff1000`, or `none` for black. with `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. give pairs or `--from`, not both. /docs/cli/settings-set"
+  },
+  {
+    "title": "Show build information",
+    "hint": "about",
+    "href": "/docs/cli/about",
+    "keywords": "show build information about shows the build: version, commit, build date, operating system, service version and last exit. with `--report`, prints the shareable support report instead; it is scrubbed by the daemon and holds no serials, device ids or private paths. /docs/cli/about"
+  },
+  {
+    "title": "Set safe start mode",
+    "hint": "safe-start",
+    "href": "/docs/cli/safe-start",
+    "keywords": "set safe start mode safe-start switches safe start on or off. the daemon restarts when that changes the mode; when the mode is already in force nothing happens, and the command says so. /docs/cli/safe-start"
+  },
+  {
+    "title": "Dismiss a hardware note",
+    "hint": "faults",
+    "href": "/docs/cli/faults-dismiss",
+    "keywords": "dismiss a hardware note faults hides a hardware note. the key is in `status --json`, under `faults`. a key that is not active is refused with the daemon's message. /docs/cli/faults-dismiss"
+  },
+  {
+    "title": "Restore a hardware note",
+    "hint": "faults",
+    "href": "/docs/cli/faults-restore",
+    "keywords": "restore a hardware note faults shows a hidden hardware note again. the key is in `status --json`, under `faults`. /docs/cli/faults-restore"
+  },
+  {
+    "title": "Dismiss the zone panel",
+    "hint": "setup",
+    "href": "/docs/cli/setup-dismiss-zone-panel",
+    "keywords": "dismiss the zone panel setup dismisses the first-run \"size your argb headers\" panel. /docs/cli/setup-dismiss-zone-panel"
+  },
+  {
+    "title": "Complete onboarding",
+    "hint": "setup",
+    "href": "/docs/cli/setup-complete",
+    "keywords": "complete onboarding setup says the first-run onboarding is complete. /docs/cli/setup-complete"
+  },
+  {
+    "title": "Quit the daemon",
+    "hint": "quit",
+    "href": "/docs/cli/quit",
+    "keywords": "quit the daemon quit quits the daemon. it applies the `on_quit` setting and ends. the daemon may close the connection as it answers; the command still exits 0 when the quit worked. /docs/cli/quit"
   },
   {
     "title": "Writing an effect",

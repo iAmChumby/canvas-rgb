@@ -139,7 +139,7 @@ import { wholeLightsCanvas } from "@/lib/groupCanvas";
 
 const BASE = "/api/v1";
 const DEMO_ONBOARDED_KEY = "canvas-rgb.demo-onboarded";
-const APP_VERSION = "0.22.0";
+const APP_VERSION = "0.23.0";
 const SCHEMA_VERSION = 1;
 /** `pattern:` + the name, as the spine writes it. */
 const PATTERN_ID_PREFIX = "pattern:";
@@ -1296,6 +1296,11 @@ function lightsRoute(s: DemoState, method: string, seg: string[], body: unknown)
       const device = s.devices.find((d) => d.id === view.light.device_id);
       const zone = device?.zones.find((z) => z.index === view.light.zone_index);
       view.label = name || (device && zone ? `${device.name} · ${zone.name}` : view.label);
+    }
+    // A kind brings its shape, unless the patch names one too, as in the daemon (#845).
+    if (patch.kind) {
+      view.light.kind = patch.kind;
+      view.light.arrangement = patch.kind === "fan" ? "ring" : "strip";
     }
     if (patch.arrangement) view.light.arrangement = patch.arrangement;
     if (typeof patch.reversed === "boolean") view.light.reversed = patch.reversed;

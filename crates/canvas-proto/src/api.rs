@@ -50,8 +50,9 @@ pub mod routes {
     /// `POST` with [`super::ImportEffect`], answers [`super::ImportEffectResponse`]. The daemon
     /// parses the file before it writes it; a file that does not parse is refused with the
     /// parser's message and nothing is written. `DELETE` on [`EFFECT`] removes a user effect's
-    /// file (built-ins refuse) and answers [`super::DeleteEffectResponse`]. Its presets go with
-    /// it unless the query says `?keep_presets=true` ([`super::DeleteEffectQuery`]).
+    /// file (built-ins refuse) and answers [`super::DeleteEffectResponse`]. Its starting values and
+    /// its favourite go with it, and so do its presets unless the query says
+    /// `?keep_presets=true` ([`super::DeleteEffectQuery`]).
     pub const EFFECTS_IMPORT: &str = "/api/v1/effects/import";
     /// `POST` with [`super::PresetCreate`]: saves a user preset for the effect. Answers
     /// [`super::PresetsResponse`]. 409 when the name equals, ignoring ASCII case, a built-in or
@@ -1144,6 +1145,27 @@ pub type PatchFanHeader = FanMode;
 #[ts(export)]
 pub struct FanProfileName {
     pub name: String,
+}
+
+/// `POST /api/v1/config/import`: the bundle's files were written, and what became of its fans.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConfigImported {
+    pub ok: bool,
+    pub fans: ImportedFans,
+}
+
+/// What a config import did with the bundle's fan profiles. The fan service holds the fans, and it
+/// can be down or refuse them, so the rest of the import stands either way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImportedFans {
+    /// `true` when the fan service holds the bundle's profiles, active profile and hot limits.
+    pub restored: bool,
+    /// Why they were not restored, as a sentence without its full stop. Absent when they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
 }
 
 /// `GET /fans` when the service is down returns 503; otherwise this.

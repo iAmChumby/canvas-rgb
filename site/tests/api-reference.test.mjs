@@ -833,7 +833,8 @@ const cliFresh = generateCli();
 
 test("the committed CLI reference matches a fresh generation from the clap definitions", () => {
   assert.equal(cliCommitted, serializeCli(cliFresh), "cli-reference.json is stale; run node site/scripts/gen-cli-reference.mjs");
-  assert.equal(Object.keys(cliDoc.commands).length, 33, "the CLI reference does not cover every command page");
+  const syntax = fs.readFileSync(path.join(site, "content", "docs", "cli.md"), "utf8").match(/^`canvas-rgb\s[^`]+`\s*$/gm);
+  assert.equal(Object.keys(cliDoc.commands).length, syntax.length, "the CLI reference does not cover every command page");
 });
 
 test("every command flag has its own meaning from the clap doc comment and default", () => {
@@ -855,7 +856,7 @@ test("every command flag has its own meaning from the clap doc comment and defau
       flags++;
     }
   }
-  assert.equal(flags, 41, `only ${flags} command flags were documented`);
+  assert.ok(flags >= 48, `only ${flags} command flags were documented`);
   const frames = cliDoc.commands["diag-dump-frames"].flags;
   const distinct = new Set(frames.filter((f) => ["--frames", "--fps", "--width", "--height"].includes(f.flag)).map((f) => f.meaning));
   assert.equal(distinct.size, 4, "the frame flags share one meaning");
@@ -904,15 +905,15 @@ test("only the two real global flags are called global", () => {
 
 test("no-daemon commands carry no API-listener exit code", () => {
   const bin = fs.readFileSync(path.join(repo, "crates", "canvas-daemon", "src", "bin", "cli.rs"), "utf8");
-  for (const [slug, handler] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"], ["diag-bundle", "diag_bundle"]]) {
+  for (const [slug, handler] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"]]) {
     const at = bin.indexOf(`fn ${handler}(`);
     assert.notEqual(at, -1, `no handler ${handler} in bin/cli.rs`);
-    assert.doesNotMatch(bin.slice(at, bin.indexOf("\n}", at)), /\bclient\s*\(/, `${slug} builds a daemon client`);
+    assert.doesNotMatch(bin.slice(at, bin.indexOf("\n}", at)), /\b(api|LazyClient|Client)\b/, `${slug} builds a daemon client`);
     const codes = cliDoc.commands[slug].exitCodes.map((c) => c.code);
     assert.deepEqual(codes, ["0", "1"], `${slug} has the wrong exit codes: ${codes}`);
   }
   for (const [slug, command] of Object.entries(cliDoc.commands)) {
-    if (["effects-check", "diag-dump-frames", "diag-bundle"].includes(slug)) continue;
+    if (["effects-check", "diag-dump-frames"].includes(slug)) continue;
     assert.equal(command.needsDaemon, true, `${slug} is marked as needing no daemon`);
     assert.deepEqual(command.exitCodes.map((c) => c.code), ["0", "1", "2"], `${slug} has the wrong exit codes`);
     assert.match(command.exitCodes.find((c) => c.code === "2").meaning, /no listener/);

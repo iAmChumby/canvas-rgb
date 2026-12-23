@@ -4,18 +4,19 @@
 //! The rig is the one `tests/api.rs` uses: the daemon's state built from the in-test fakes,
 //! a temporary home, and a router driven with `oneshot`. These tests never touch hardware.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use canvas_daemon::api;
+use canvas_daemon::cli::{Api, CliError, Output};
 use canvas_daemon::state::App;
 use canvas_daemon::storage::Store;
 use canvas_proto::api::{routes, ApiError, LightDeleted, LightsResponse, LightView};
 use canvas_proto::device::{DeviceId, DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
 use canvas_proto::layout::LedSlice;
 use canvas_proto::scene::{
-    Arrangement, Light, LightsFile, GROUP_NAME_MAX, LIGHTS_SCHEMA,
+    Arrangement, ChainPartKind, Light, LightsFile, GROUP_NAME_MAX, LIGHTS_SCHEMA,
 };
 use common::{FakeAdapter, FakeEngine};
 use std::sync::Arc;
@@ -981,6 +982,37 @@ async fn an_unknown_arrangement_is_refused_in_the_api_error_shape() {
     );
 }
 
+/// The Devices page sends `{"kind": ...}` when the person says what a chain part is. The kind was
+/// parsed and dropped, so the choice sprang back (#845).
+#[tokio::test]
+async fn a_kind_is_saved_with_its_shape_and_a_named_arrangement_wins() {
+    let devices = vec![device("fake:mb", "MSI B850", vec![zone(0, "JARGB 1", 12)])];
+    let mut part = light("fake:mb#z0", "fake:mb", 0, None, None);
+    part.kind = Some(ChainPartKind::Strip);
+    let (router, app, home) = build(lights_file(vec![part]), devices).await;
+
+    for (body, kind, arrangement) in [
+        (r#"{"kind":"fan"}"#, ChainPartKind::Fan, Arrangement::Ring),
+        (r#"{"kind":"strip"}"#, ChainPartKind::Strip, Arrangement::Strip),
+        (r#"{"kind":"other","arrangement":"ring"}"#, ChainPartKind::Other, Arrangement::Ring),
+        // An arrangement alone leaves the kind as it was.
+        (r#"{"arrangement":"strip"}"#, ChainPartKind::Other, Arrangement::Strip),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request_with_body("PATCH", &light_path("fake:mb#z0"), body))
+            .await
+            .expect("the router answers");
+        assert_eq!(response.status(), StatusCode::OK, "{body}");
+        let stored = app.store.read().await.lights.lights[0].clone();
+        assert_eq!((stored.kind, stored.arrangement), (Some(kind), arrangement), "{body}");
+        let saved: LightsFile =
+            serde_json::from_str(&std::fs::read_to_string(home.path.join("lights.json")).unwrap())
+                .expect("lights.json is a lights file");
+        assert_eq!(saved.lights[0], stored, "{body}: the file agrees");
+    }
+}
+
 /// A patch that changes nothing leaves the file on disk alone.
 #[tokio::test]
 async fn a_patch_that_changes_nothing_does_not_rewrite_the_lights_file() {
@@ -1253,4 +1285,123 @@ async fn a_light_of_a_zone_the_device_does_not_have_is_labelled_with_the_device_
     assert_eq!(answer.lights[0].label, "MSI B850", "{body}");
     assert_eq!(answer.lights[0].led_count, 0, "{body}");
     assert!(answer.lights[0].connected, "{body}");
+}
+
+/// An API that answers with what the real router answered, and records what the CLI asked for:
+/// the CLI tests shape lives on the daemon's own answers (#831).
+struct RouterAnswerApi {
+    answers: std::collections::BTreeMap<String, serde_json::Value>,
+    default: serde_json::Value,
+    calls: std::sync::Mutex<Vec<(String, String, Option<String>)>>,
+}
+
+impl Api for RouterAnswerApi {
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<serde_json::Value, CliError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), path.to_string(), body.map(str::to_string)));
+        Ok(self
+            .answers
+            .get(&format!("{method} {path}"))
+            .cloned()
+            .unwrap_or_else(|| self.default.clone()))
+    }
+}
+
+/// The new CLI commands against answers the real router gave: a white-balance PUT, then the
+/// list the CLI prints from it, and a light patch the CLI text names (#831).
+#[tokio::test]
+async fn the_cli_devices_and_lights_commands_speak_the_routers_answers() {
+    let devices = vec![device("fake:mb", "MSI B850", vec![zone(0, "JARGB 1", 12)])];
+    let lights = lights_file(vec![light("l1", "fake:mb", 0, None, None)]);
+    let (router, _app, _home) = build(lights, devices).await;
+
+    // The router's own white-balance answer, after a PUT through the router itself.
+    let put = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            &routes::DEVICE_WHITE_BALANCE.replace("{id}", "fake:mb"),
+            r#"{"red":0.5,"green":1.0,"blue":0.25}"#,
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(put.status(), StatusCode::OK);
+    let balances = json(put).await;
+
+    let api = RouterAnswerApi {
+        answers: std::collections::BTreeMap::from([(
+            format!("GET {}", routes::WHITE_BALANCE),
+            balances.clone(),
+        )]),
+        default: balances,
+        calls: std::sync::Mutex::new(Vec::new()),
+    };
+    let Output::Text(text) = canvas_daemon::cli::devices_white_balance_list(&api, false)
+        .expect("the list prints")
+    else {
+        panic!("the list is text");
+    };
+    assert_eq!(text, "fake:mb: red 0.5 green 1 blue 0.25\n", "{text}");
+
+    let Output::Text(text) =
+        canvas_daemon::cli::devices_white_balance_set(&api, "fake:mb", 0.5, 1.0, 0.25, false)
+            .expect("the set prints")
+    else {
+        panic!("the set is text");
+    };
+    assert_eq!(text, "fake:mb: red 0.5 green 1 blue 0.25\n", "{text}");
+    let calls = api.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, "PUT");
+    assert_eq!(calls[1].1, "/api/v1/devices/fake%3Amb/white-balance");
+    let sent: serde_json::Value =
+        serde_json::from_str(calls[1].2.as_deref().expect("a body")).expect("the body is JSON");
+    assert_eq!(sent, serde_json::json!({"red": 0.5, "green": 1.0, "blue": 0.25}));
+
+    // The router's own answer to a light patch, printed by `lights edit`.
+    let patch = router
+        .clone()
+        .oneshot(request_with_body(
+            "PATCH",
+            &routes::LIGHT.replace("{id}", "l1"),
+            r#"{"name":"Desk strip"}"#,
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(patch.status(), StatusCode::OK);
+    let view = json(patch).await;
+
+    let api = RouterAnswerApi {
+        answers: std::collections::BTreeMap::new(),
+        default: view,
+        calls: std::sync::Mutex::new(Vec::new()),
+    };
+    let Output::Text(text) = canvas_daemon::cli::lights_edit(
+        &api,
+        &canvas_daemon::cli::LightEditArgs {
+            id: "l1".to_string(),
+            name: Some("Desk strip".to_string()),
+            clear_name: false,
+            kind: None,
+            arrangement: None,
+            reversed: None,
+            first_led: None,
+        },
+        false,
+    )
+    .expect("the edit prints")
+    else {
+        panic!("the edit is text");
+    };
+    assert_eq!(text, "l1: Desk strip (12 LEDs, connected yes)\n", "{text}");
+    let calls = api.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), ("PATCH", "/api/v1/lights/l1"));
 }

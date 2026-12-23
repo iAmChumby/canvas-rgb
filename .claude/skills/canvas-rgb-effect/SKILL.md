@@ -114,8 +114,10 @@ canvas-rgb effects import my-effect.html --run <run>
 ```
 
 The run records the import, so the run can delete the effect later and nothing else. With
-`--run`, `--replace` overwrites only an effect that same run imported (the old file is copied
-into the run's folder first) and refuses any other. Without `--run`, `--replace` is a plain
+`--run`, `--replace` overwrites only an effect that same run imported, and only while its source
+is still what the run imported (the old file is copied into the run's folder first); it refuses
+any other, one someone else has changed since, one whose source cannot be read, and a file
+`effects list` does not show. Without `--run`, `--replace` is a plain
 overwrite: no record and no copy. Never pass `--replace` while a scene is being built.
 
 ## 5. Look at it in the app before calling it done

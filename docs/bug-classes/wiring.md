@@ -1,0 +1,209 @@
+# `cause:wiring`: a control built but never connected to the frame
+
+An effect declares a property, the editor draws a control for it, and no code reads it: the value
+is stored and never reaches the picture. The control looks alive and the setting does nothing.
+Every effect reads its own props in `init`, so nothing notices a declared control that nothing
+uses.
+
+- [#383](https://github.com/iAmChumby/canvas-rgb/issues/383): Rain's Trail Length resized a
+  `trail` buffer in `init` and `update` never read it; every streak came from a fixed 0.88 fade
+  (`crates/canvas-effects/src/rain.rs`). The control now sets how long a drop's light lingers:
+  the per-frame fade is derived from it (`per_frame_fade`), and the default (14) on the 1/30 s
+  frame gives exactly the old 0.88 at every Speed, so a saved scene or preset keeps its picture
+  at 30 frames a second (checked against a frame fingerprint recorded from the old code,
+  `the_default_trail_length_keeps_the_old_frames`). The unused buffer is gone.
+- **Class fix:** done (#383). One test over every built-in effect
+  (`crates/canvas-effects/src/lib.rs`, `every_numeric_or_choice_control_changes_the_frame`)
+  renders each effect at the two ends of every numeric, angle and choice control with the same
+  seed, keeps one fingerprint per frame, and fails naming the effect and the control when the
+  frames are identical. The capture effects get the crate's own input, and the screen changes
+  colour and the spectrum falls partway through so Smoothing, Decay and Peak Hold have something
+  to act on. It drives 31 controls over the 12 effects and found no other dead control; on the
+  pre-#383 code it fails only on Rain's Trail Length. The exception list (`KNOWN_DEAD`) is empty,
+  and the test fails on an entry that names no control. A colour control has no two ends and no
+  built-in has a bool control, so neither is driven; a control added later is covered without
+  editing the test.
+
+**A second mechanism, same cause: a log line wired to the target of the module it moved into.**
+
+A line that lived in the `canvas-rgbd` binary logs under the target `canvas_rgbd`, and a
+`RUST_LOG=canvas_rgbd=...` filter selects lines by that name. Move the same line into the
+`canvas_daemon` library and it is wired to `canvas_daemon::<module>` instead, which that filter
+does not select. Nothing errors: the line is still written, to a name the owner's filter never
+matches, so a narrowed log silently loses it.
+
+- [#87](https://github.com/iAmChumby/canvas-rgb/issues/87): the frame-write warning moved from the
+  binary into `crates/canvas-daemon/src/writer.rs` and became `canvas_daemon::writer`. The default
+  filter (`canvas_daemon=info,canvas_rgbd=info,warn`) still passed it, so only a narrowed
+  `RUST_LOG` lost it.
+- [#446](https://github.com/iAmChumby/canvas-rgb/issues/446): five more lines moved the same way,
+  three into `crates/canvas-daemon/src/device_sync.rs` (`78eeb8bb`) and two into
+  `crates/canvas-daemon/src/scenes.rs` (`9104caa8`). The issue counted one line in `scenes.rs`;
+  the history has two (`the active scene was restored` and the missing user effect file).
+- **Class fix:** done (#446). The target is one constant, `logging::LOG_TARGET`
+  (`crates/canvas-daemon/src/logging.rs`), which the default filter names and every moved line
+  passes as `target:`. One test over the crate,
+  `every_line_that_came_from_the_binary_keeps_the_daemon_target`, lists each line that moved with
+  the commit that moved it, finds its `tracing::` call in the source, and fails with `file:line`
+  when the call has no `target: LOG_TARGET`. The frame-write warning, which a test can drive, is
+  checked through `test_logs::captured` (`writer.rs`,
+  `the_frame_write_warning_keeps_the_daemon_target`: the line reads `WARN canvas_rgbd:`).
+  `the_daemon_log_target_is_spelled_once` fails when the string is written out in any file but
+  `logging.rs`.
+- **Sibling search (#446):** every log line in the `canvas_daemon` library was compared with the
+  binary's history (`git log -S` on `crates/canvas-daemon/src/main.rs`); the six above are the
+  complete set. Lines the library gained after the move, and the binaries' own lines, keep their
+  module target on purpose.
+- **How to check a new log line:** a line that lived in the `canvas-rgbd` binary sets
+  `target: crate::logging::LOG_TARGET`; `cargo test -p canvas-daemon` fails when a known moved
+  line logs without it.
+
+**A third mechanism, same cause: one rule written twice, so a mark and the lights disagree.**
+
+The editor shows a pattern's fit beside a group (`groupFit`/`lightFits` in
+`app/web/src/lib/patternFit.ts`), and the daemon shows its own in the group's list
+(`member_fits` in `crates/canvas-daemon/src/scenes.rs`). The second copy is wired to the
+editor's own reading of `GET /lights`, and a scene save or a scene edit carries the copy's
+answer onward, so a one-sided change makes the mark contradict the picture with no error
+anywhere.
+
+- [#504](https://github.com/iAmChumby/canvas-rgb/issues/504): the demo fitted each light on its
+  own where the daemon fitted the whole run, so it said "Fits" where the lights were Stretched;
+  the editor dropped a listed-but-unplugged light from the run and did not apply the 4096-LED
+  cap; and a `canvas-rgb scenes edit` rebuilt every group without its `sequence`, so a One ring
+  group came back as Each light.
+- **Class fix:** done (#504, #510, #516, and this). One function instead of a copy where the
+  rule can be shared: `canvas_core::arrangement::light_led_count` is what the engine plans,
+  what `member_fits` fits, and what `view` in `crates/canvas-daemon/src/api/lights.rs` answers
+  to the editor. Where a copy stays (the editor's `fitKind`/`runFit`, the demo's), it is pinned
+  by generated vectors: `app/web/src/lib/__tests__/patternFit.vectors.json` is printed by
+  `crates/canvas-daemon/examples/pattern_fit_vectors.rs` and written by
+  `tools/pattern-fit-vectors.ps1`, the editor's test runs its own rules over every row, and
+  `crates/canvas-daemon/tests/pattern_fit_vectors.rs` fails when the file is no longer what the
+  Rust rules make. A row carries the group's members with their stored slice, their zone and
+  the LED count the API answers, so the slice rule, the 4096 cap, a disconnected light and a
+  light with no LEDs each move a verdict.
+- **How to check a new fit rule:** write it once (in `light_led_count` or `fit_kind`), then add
+  a row per branch to the printer and run the script; a copy on the editor's side fails the
+  editor's test until it follows.
+
+**A fourth mechanism, same cause: a guard wired to a fixed value while the thing it guards is built from another.**
+
+- [#633](https://github.com/iAmChumby/canvas-rgb/issues/633): the tray built its API client from
+  `consts::api_base_url()`, which honours `CANVAS_RGB_TEST_API_PORT` in a debug build, while
+  `canvas_client::token::read_token` verified the listener on the fixed `consts::API_PORT`. A
+  debug run with the test port set checked 9430 and then sent the token to the test port's holder.
+  Fixed: `read_token_for_base(base)` is the only token read, it runs `peer::check_base` on the
+  base it is given, and the tray's client passes its own base. `get_api_config` builds the base
+  and reads the token from one value, and the tray's status poll checks the same `client.base()`.
+  Tests: `the_token_check_verifies_the_port_the_client_talks_to` (tray; red on the fixed-port
+  check, green after) and `the_owner_check_verifies_the_base_the_client_talks_to`
+  (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
+  check that gates a second value takes that value from its one producer, never a constant beside it.
+
+**A fifth mechanism, same cause: a document filled from a source that does not hold the values.**
+
+- [#835](https://github.com/iAmChumby/canvas-rgb/issues/835): the config export built the fan config from
+  the fan status, which lists the profiles by name only, and matched header ids against profile names. Every
+  profile was exported empty. The export now asks the service for the config it holds
+  (`base_fans_config` in `crates/canvas-daemon/src/api/fans.rs`), the read every whole-config write
+  already used, and refuses when the service cannot give it.
+  `the_export_carries_the_fan_config_the_service_holds` compares the whole document, so a field added
+  later is covered.
+- **Sibling search (#835):** nothing else in the daemon turns a status into a config file; the function that
+  did is gone.
+
+**A sixth mechanism, same cause: a sink stored and never submitted to.**
+
+- [#837](https://github.com/iAmChumby/canvas-rgb/issues/837): `set_preview` stored its sink in the
+  engine state and nothing ever submitted to it (`crates/canvas-core/src/engine.rs`). The old render
+  loop submitted to it; the switch to scenes (#310) removed that code, and no code path replaced it.
+  `GET /preview` opened and sent no picture, with or without `?stack=1`, so the stack builder's live
+  preview and the Effects page's live picture of a playing effect stayed blank, while the group
+  preview (`/preview/group`, #378) worked through its own sink. A probe on the real engine counted
+  0 main-preview pictures against 13 group pictures over 60 rendered frames.
+- **Fix:** the main preview is a second tap of the same kind as the group preview, resolved under
+  the lock before a frame's effects leave their slots: the first group in scene order that plays
+  something (an effect or a stack; not an Off group, not a failed one). The stack preview's engine
+  has one group, so it gets the stack. Both taps share the one rendering and the one rate cap in
+  `SceneRunner` (`tap_picture`, `tap_due`), each keeps its own rate state and its own delivery
+  guard, and a group that drew black (its effect panicked this frame) gets no main picture. Tests
+  on the real engine (`crates/canvas-core/src/tests.rs`, `the_main_preview_*`): the sink gets
+  pictures (red on the unfixed code: 0 pictures in 20 s), the first playing group's picture, an
+  Off or panicked first group skipped, both previews at once on the same and on different groups,
+  and a scene switch; plus the stack preview's engine in `crates/canvas-daemon/src/preview.rs`.
+- **Sibling search (#837):** every other `set_*` sink or source on the engine, and what reads
+  what it stores. `set_fps`, `set_power`, `set_brightness`, `set_warmth` and `set_white_balance`
+  are read every frame by the loop and the frame parameters; `add_sink`/`remove_sink` and
+  `write_solid` submit device frames; `set_input_source` reaches `read_captures`; `set_scene`
+  replaces the running scene; `set_group_effect` installs into its slot; `set_group_props` lands
+  in `pending_props` and is applied by `init` in the group's next frame; `set_group_brightness`
+  is the factor the LEDs and the picture get; `set_light_preview` gates the light frame;
+  `set_group_preview` resolves to the group tap. `set_preview` was the only one whose stored
+  value nothing read.
+- **How to check a new sink:** drive the real engine with it set and count what it receives; a
+  sink that is stored, logged and counted in stats can still be wired to nothing.
+
+**A seventh mechanism, same cause: a request field parsed and never read.**
+
+- [#845](https://github.com/iAmChumby/canvas-rgb/issues/845): `PATCH /lights/{id}` parsed `kind` and
+  `patch_light` (`crates/canvas-daemon/src/api/lights.rs`) never read it. The Devices page's Fan, Strip
+  and Other sent it, got a 200 with the light unchanged, and the choice sprang back. The editor's own
+  test checked what was sent; no test checked what the daemon did with it.
+- **Fix:** the kind is saved and sets the arrangement, unless the patch names one.
+  `a_kind_is_saved_with_its_shape_and_a_named_arrangement_wins` goes through the real router. The
+  handler takes the patch apart field by field (`let LightPatch { .. all fields .. } = patch;`), so a
+  field that is added and not used is a compiler warning, and CI refuses warnings.
+- **Sibling search (#845):** every field of every request body and query was looked up in the handler
+  that takes it. `kind` was the only one parsed and never read. The editor's demo backend
+  (`app/web/src/lib/demo.ts`) ignored it too, and now does what the daemon does. A `?device=` query for
+  the readback was written and never wired to its route; nothing sent it, so it is gone.
+  `Settings.boot_color` was saved and never sent to the service that uses it: fixed as the eighth
+  mechanism, below ([#847](https://github.com/iAmChumby/canvas-rgb/issues/847)).
+- **The rule:** a new patch handler takes its request apart by name, with no `..`.
+
+**An eighth mechanism, same cause: one choice stored in two places, written to only one.**
+
+The daemon's `Settings.boot_color` and the service's `FansFile.boot_color` are two stores of one
+choice. The editor writes the daemon's; the service paints from its own before anyone signs in.
+Nothing carried the value across: the save answered 200 and the settings page showed the colour,
+while the lights at boot stayed black. A `SetBootColor` request existed for this but only tests
+sent it, and it cannot express "none", so Clear had no path at all.
+
+- [#847](https://github.com/iAmChumby/canvas-rgb/issues/847): one sync function
+  (`sync_boot_color` in `crates/canvas-daemon/src/api/fans.rs`) reconciles the two stores. Under
+  the `fans_last` lock it reads the config the service holds (`base_fans_config`, as every
+  whole-config write does) and, only when the boot colour differs, sends the whole config back
+  with just that field changed — clearing included — then updates the daemon's copy as the other
+  whole-config writes do. It runs on its own task after a settings save that changed
+  `boot_color`, after a config import, and after every answered `Hello`
+  (`crates/canvas-daemon/src/pipe_client.rs`, `apply_hello`), so a service that was down catches
+  up on the next connection. It is best effort by construction: a down, slow or refusing service
+  never fails or slows the save that triggered it, the setting stays saved in the daemon, and the
+  store's lock is never held across a pipe exchange. No other field changes, and a concurrent fan
+  write cannot be lost: the sync holds the same lock the other whole-config writes hold.
+  Regression tests on the fake fan service (`issue847_*` in
+  `crates/canvas-daemon/tests/api.rs`): set, change and clear; an unchanged colour sends nothing;
+  a colour saved while the service is down, or already saved at start, reaches it on the next
+  connection; an imported setting wins over the bundle's fans copy; a slow service does not delay
+  the settings answer; a fan write inside the sync's window survives it.
+- **Sibling search (#847):** every field of `Settings`
+  (`crates/canvas-proto/src/config.rs`) was checked for a second store another process reads.
+  `fps`, `brightness`, `warmth` and `power` are applied to the engine in `put_settings`;
+  `black_on_lock` is read by the daemon's own lock watcher (`crates/canvas-daemon/src/power.rs`);
+  `on_quit` is read from the store at quit (`crates/canvas-daemon/src/main.rs`); `rev` is the
+  daemon's own counter. `boot_color` was the only field with a counterpart in the service's
+  config, and the only one nothing wrote to it. The service-native fields (`floor_percent`,
+  profiles, hot limits) are already written whole-config from the service's own base (#295).
+- [#864](https://github.com/iAmChumby/canvas-rgb/issues/864): a config import built `config.toml`
+  from the defaults and copied back two fields by name, so each field added later was reset by
+  every import: the welcome screen came back and the first-run setup ran again. The import now
+  starts from this machine's config and replaces the settings, the one part a bundle carries
+  (`crates/canvas-daemon/src/storage.rs`, `import_bundle_with_saved`). Its test names every field
+  of `ConfigFile`, so a new field does not compile until someone gives it a value there.
+  Sibling search: the import writes the other files whole from the bundle, and `fans.last.toml` is
+  put back to what the service holds (#862).
+- **How to check a new setting:** if another process holds a copy of the value, the save is only
+  half the wiring. Name the writer of the second store, call it from the save, the import and
+  the (re)connection, and prove it with a fake that holds its own copy: set it, change it, clear
+  it, and take the fake down during the save.

@@ -67,6 +67,7 @@ import type { Settings } from "@/proto/Settings";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
 import type { SetDisplayValue } from "@/proto/SetDisplayValue";
+import type { ConfigImported } from "@/proto/ConfigImported";
 import type { ExportBundle } from "@/proto/ExportBundle";
 import type { Stack } from "@/proto/Stack";
 import type { StackDetail } from "@/proto/StackDetail";
@@ -415,5 +416,5 @@ export const api = {
   putDisplayValue: (id: string, body: SetDisplayValue) => request<SetDisplayValue>("PUT", routes.displayValue(id), body),
 
   configExport: () => request<ExportBundle>("GET", routes.configExport),
-  configImport: (bundle: ExportBundle) => request<unknown>("POST", routes.configImport, bundle),
+  configImport: (bundle: ExportBundle) => request<ConfigImported>("POST", routes.configImport, bundle),
 };

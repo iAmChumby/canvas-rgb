@@ -43,6 +43,8 @@ No field list is published for this body.
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 

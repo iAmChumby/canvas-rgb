@@ -49,7 +49,7 @@ export function SettingsView() {
   const [renderErr, setRenderErr] = useState<Failure | null>(null);
   const [lockErr, setLockErr] = useState<Failure | null>(null);
   const [versionErr, setVersionErr] = useState<Failure | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [saved, setSaved] = useState(false);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -165,7 +165,7 @@ export function SettingsView() {
     setNote(null);
     try {
       const name = await exportConfig();
-      setNote(`Downloaded ${name}`);
+      setNote({ tone: "ok", text: `Downloaded ${name}` });
     } catch (e) {
       setErr(caught(e));
     }
@@ -175,10 +175,17 @@ export function SettingsView() {
     setErr(null);
     setNote(null);
     try {
-      await importConfigFile(file);
+      const { fans } = await importConfigFile(file);
       // The bundle carries every saved document (#733): the note says so, without
-      // pretending to list what an import replaces.
-      setNote(`Imported ${file.name}. Everything in it replaced what was here.`);
+      // pretending to list what an import replaces. The fans are the one part that can stay (#862).
+      setNote(
+        fans.restored
+          ? { tone: "ok", text: `Imported ${file.name}. Everything in it replaced what was here, your fan profiles too.` }
+          : {
+              tone: "warn",
+              text: `Imported ${file.name}. Your fans stayed as they were: ${fans.reason ?? "the fan service gave no reason"}.`,
+            },
+      );
       await refreshAll();
     } catch (e) {
       setErr(caught(e));
@@ -352,7 +359,7 @@ export function SettingsView() {
             </Field>
             {note && (
               <span role="status">
-                <StateDot tone="ok">{note}</StateDot>
+                <StateDot tone={note.tone}>{note.text}</StateDot>
               </span>
             )}
             {err && <ErrorState compact error={err} style={{ marginTop: 8 }} />}

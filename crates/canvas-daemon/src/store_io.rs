@@ -12,7 +12,7 @@
 //! state: it changes a copy, writes the copy, and swaps it in only after the write succeeded.
 //! [`store_edit`] covers the mutations that do not write at all.
 //!
-//! Three rules hold for every helper, and `docs/bug-classes.md` (`cause:blocking-io`) names them:
+//! Three rules hold for every helper, and `docs/bug-classes/blocking-io.md` names them:
 //!
 //! 1. **Read-modify-write is atomic.** The per-App writer mutex is taken first and held to the
 //!    commit, and the closure that decides what to change runs after it. A route finds its target

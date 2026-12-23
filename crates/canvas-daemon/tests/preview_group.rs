@@ -4,7 +4,7 @@
 //! as the engine's render thread would, and reads them off the socket. No device, no port 9430:
 //! the router is served over in-memory connections.
 
-mod common;
+use crate::common;
 
 use canvas_daemon::api;
 use canvas_daemon::state::App;

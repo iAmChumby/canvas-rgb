@@ -5,7 +5,7 @@
 //! The tests drive the daemon's own routes over an in-memory router: no socket, no port, no
 //! HID device is opened. The adapters are the fakes `canvas_daemon::fakes` wires in.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

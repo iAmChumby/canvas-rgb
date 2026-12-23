@@ -8,7 +8,7 @@
 // the listener is in place. Same shape in the effect editor
 // (`views/effects/EffectEditor.tsx` ~160-193), which pushes `{ canvasRgbEditor: "guard" }`.
 
-import { waitFor } from "@testing-library/react";
+import { cleanup, waitFor } from "@testing-library/react";
 
 /** Waits until the stack builder's history guard is installed. */
 export async function waitForStackGuard(): Promise<void> {
@@ -46,11 +46,24 @@ export async function waitForPatternGuard(): Promise<void> {
  * pushed (`History-impl.js` `pushState`), so the plain entry is pushed over the cleared one.
  *
  * Also: an editor that unmounts with its guard's entry up takes that entry back with a Back
- * (`strictEntry`), and a test's clean-up unmounts a dirty editor. Call this before the clean-up.
+ * (`strictEntry`), and a test's clean-up unmounts a dirty editor. A test that renders one cleans up
+ * with `cleanupHistory`.
  */
 export function plainEntry(): void {
   window.history.replaceState({}, "", window.location.href);
   window.history.pushState({}, "", window.location.href);
+}
+
+/**
+ * Unmounts what the test rendered and leaves the next test a plain history. The entry is made plain on
+ * both sides of the unmount: before, so the editor finds no guard entry of its own to take back; and
+ * after, because the unmount first runs effects that were still waiting, and a guard installed there
+ * queues a Back that would open this test's page in the next test (#826).
+ */
+export function cleanupHistory(): void {
+  plainEntry();
+  cleanup();
+  plainEntry();
 }
 
 /**

@@ -297,7 +297,7 @@ async fn cancel_the_setup(
     id: String,
     zone: u32,
     request: SetupEmpty,
-) -> ApiResult<serde_json::Value> {
+) -> ApiResult<u32> {
     // The session is checked under the step lock: a commit that finished while this waited has
     // closed it, and its parts must stay.
     let _step = app.chain_setup.lock().await;
@@ -309,8 +309,7 @@ async fn cancel_the_setup(
             "this chain setup session is not open any more; start it again",
         ));
     };
-    let leds = finish_setup_locked(app).await?;
-    Ok(serde_json::json!({ "ok": true, "leds": leds }))
+    finish_setup_locked(app).await
 }
 
 /// `POST /api/v1/chains/{device}/{zone}/setup/commit`: the parts, their groups and the header's
@@ -638,7 +637,7 @@ async fn empty_the_setup(
     id: String,
     zone: u32,
     request: SetupEmpty,
-) -> ApiResult<serde_json::Value> {
+) -> ApiResult<u32> {
     let _step = app.chain_setup.lock().await;
     check_session(app, &id, zone, &request.session).await?;
     // The setup ends with a resize back that waits on the device: served, so the ticker cannot
@@ -666,7 +665,7 @@ async fn empty_the_setup(
     .await?;
     crate::scenes::apply_for_devices(app).await;
     tracing::info!(device = %id, zone, "a chain is empty: its lights left the hardware map");
-    Ok(serde_json::json!({ "ok": true, "leds": leds }))
+    Ok(leds)
 }
 
 /// The restore every end of a setup runs, but a commit: the session ends, the header goes back to

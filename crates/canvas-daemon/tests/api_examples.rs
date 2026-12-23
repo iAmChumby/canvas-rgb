@@ -30,7 +30,7 @@
 //! Set CANVAS_RGB_API_REFERENCE to point the test at another copy of the reference. That is how
 //! the guard was shown to fail on a published body made invalid before it was restored.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -264,6 +264,8 @@ fn fixture(url: &str, method: &str, name: &str, lease: Option<&str>) -> String {
             "/api/v1/patterns/<id>" if name == "id" => return "pattern:Other".to_string(),
             "/api/v1/stacks/<id>" if name == "id" => return "stack:other".to_string(),
             "/api/v1/scenes/<id>" if name == "id" => return "scene:retired".to_string(),
+            // The active profile cannot be deleted.
+            "/api/v1/fans/profiles/<name>" if name == "name" => return "Quiet".to_string(),
             _ => {}
         }
     }

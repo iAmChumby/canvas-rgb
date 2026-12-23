@@ -1,4 +1,4 @@
-//! The `cause:timing-test` class check (docs/bug-classes.md; #36 #39 #45 #47 #51 #55 #59 #66).
+//! The `cause:timing-test` class check (docs/bug-classes/timing-test.md; #36 #39 #45 #47 #51 #55 #59 #66).
 //!
 //! A test that reads its verdict off a real clock fails when a busy machine delays it. This scan
 //! runs over the repo's own test code on every `cargo test --workspace` (so in CI) and flags two
@@ -55,7 +55,7 @@ const CLOCK_WORDS: &[&str] = &[
 
 // The ratio shape of #39 (`percent < 0.05`) is NOT in the list: a CPU percentage has no
 // distinctive word to match, and a bare `percent` or `ratio` would flag product maths. It is a
-// limit of the scan, listed in docs/bug-classes.md.
+// limit of the scan, listed in docs/bug-classes/timing-test.md.
 
 /// Accessors that may sit between the clock word and the comparison.
 const ACCESSORS: &[&str] = &[".as_millis()", ".as_secs_f64()", ".as_secs_f32()", ".as_secs()", ".as_micros()"];
@@ -64,13 +64,13 @@ const ACCESSORS: &[&str] = &[".as_millis()", ".as_secs_f64()", ".as_secs_f32()",
 ///
 /// Three kinds of reason: "hang guard" (the bound is many times the work, so only a hang fails it),
 /// "the property" (the bound is what the test is about), and "open" (a real sibling of the class,
-/// listed in docs/bug-classes.md and not yet fixed; deleting its entry is the fix's last step).
+/// listed in docs/bug-classes/timing-test.md and not yet fixed; deleting its entry is the fix's last step).
 const BOUND_ALLOWED: &[(&str, &str, &str)] = &[
     ("canvas-adapters/tests/openrgb_protocol6.rs", "started.elapsed() >= Duration::from_secs(15)", "safe: tokio's paused clock (start_paused) moves to the call's 15 s bound exactly and no further; the bound is the property under test (the call's bound only), #290"),
     ("canvas-adapters/tests/openrgb_protocol6.rs", "started.elapsed() < Duration::from_millis(100)", "safe: tokio's paused clock (start_paused) moves only when every task waits; the rescan ends on the ACK with no timer, so no virtual time passes, and protocol 5's 1.5 s window would fail it, #290"),
     ("canvas-adapters/tests/openrgb_protocol6.rs", "started.elapsed() < Duration::from_secs(1)", "safe: tokio's paused clock (start_paused); the ACK refuses the request at once, and the 5 s reply timeout it replaces would fail it, #290"),
     ("canvas-core/src/arrangement.rs", "elapsed < std::time::Duration::from_secs(5)", "hang guard: the map walk takes well under a millisecond; the old walk of 10^10 cells takes over a minute"),
-    ("canvas-daemon/src/cli.rs", "elapsed.as_millis() < 5_000", "hang guard: 5 s against a check that must stop at its first frame"),
+    ("canvas-daemon/src/cli/tests.rs", "elapsed.as_millis() < 5_000", "hang guard: 5 s against a check that must stop at its first frame"),
     ("canvas-daemon/src/user_effects.rs", "took < std::time::Duration::from_secs(5)", "hang guard: a 400 ms render budget against a 30 s frame budget; 5 s means the frame was not held to the budget"),
     ("canvas-daemon/src/user_effects.rs", "took < budget + std::time::Duration::from_secs_f64(frame_est)", "measured: the render is held to its budget plus one frame, where the frame is the built effect's own cost (best of three samples after a warm-up), so the slack follows the machine; a stall longer than that fails the test (#51)"),
     ("canvas-daemon/tests/scenes.rs", "start.elapsed() < Duration::from_secs(20)", "hang guard: a 20 s deadline on a poll loop for a brightness change that lands within one frame"),

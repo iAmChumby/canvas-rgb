@@ -3,7 +3,7 @@
 //!
 //! No hardware is touched: the peripheral is the fake in `common`, which records every read.
 
-mod common;
+use crate::common;
 
 use canvas_daemon::peripherals::{InputIdle, Peripheral, PeripheralHub};
 use canvas_proto::peripheral::PeripheralAccess;

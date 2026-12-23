@@ -3,9 +3,9 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use canvas_proto::api::OutputState;
+use canvas_proto::api::{ConfigImported, ImportedFans, OutputState};
 use canvas_proto::config::{ConfigFile, ExportBundle, Settings};
-use canvas_proto::fans::{FanProfile, FansStatus, HotKind, HotLimits};
+use canvas_proto::fans::HotKind;
 use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
 
@@ -89,6 +89,13 @@ pub async fn put_settings(
     app.stacks.set_fps(settings.fps);
     if settings.power != stored.power {
         crate::api::output::apply_power(&app, settings.power)?;
+    }
+
+    // The boot colour is the service's to paint before anyone signs in (#847): a changed
+    // setting is synced to it on its own task, so a slow or absent service never holds up
+    // this answer. The setting is saved either way and retried on the next connection.
+    if settings.boot_color != stored.boot_color {
+        crate::api::fans::spawn_boot_color_sync(&app);
     }
 
     Ok(Json(settings))
@@ -219,30 +226,16 @@ pub async fn complete_onboarding(State(app): State<Arc<App>>) -> ApiResult<Json<
 
 /// `GET /api/v1/config/export`.
 ///
-/// The fans come from the service when it is up, and from the last config the daemon
-/// pushed when it is down.
+/// The fans are the config the service holds when it is up (#835): the fan status lists the profiles
+/// by name only. A service that is up and cannot give its config refuses the export, because a
+/// bundle without the fans would look like a whole backup. A service that has not been seen since the
+/// daemon started is not asked: the fans are then the last config the daemon pushed.
 pub async fn config_export(State(app): State<Arc<App>>) -> ApiResult<Json<ExportBundle>> {
     let service_is_up = app.fans.read().await.is_some();
     let fans = if service_is_up {
-        // The service is up: ask it for the whole fan config.
-        match crate::pipe_client::send(
-            &app,
-            &canvas_proto::pipe::PipeRequest::FanStatus,
-        )
-        .await
-        {
-            Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) => {
-                fans_file_from_status(&status)
-            }
-            Ok(other) => {
-                tracing::debug!(response = ?other, "the service answered the fan status differently");
-                last_fans(&app).await
-            }
-            Err(e) => {
-                tracing::debug!(error = %e, "could not ask the service for the fan config");
-                last_fans(&app).await
-            }
-        }
+        crate::api::fans::base_fans_config(&app).await.map_err(|_| {
+            ApiFailure::service_unavailable("the service's fan config could not be read, so nothing was exported")
+        })?
     } else {
         last_fans(&app).await
     };
@@ -284,39 +277,6 @@ async fn last_fans(app: &Arc<App>) -> canvas_proto::config::FansFile {
                 })
         })
         .unwrap_or_default()
-}
-
-/// Turns a fan status into the config file shape.
-fn fans_file_from_status(status: &FansStatus) -> canvas_proto::config::FansFile {
-    // Issue #130: the user's hot limits travel with the export. A row the user set
-    // carries its value; an automatic row carries nothing.
-    let mut hot_limits = HotLimits::default();
-    for row in &status.hot {
-        let value = row.user_set.then_some(row.limit_c);
-        match row.kind {
-            HotKind::Cpu => hot_limits.cpu_c = value,
-            HotKind::Gpu => hot_limits.gpu_c = value,
-            HotKind::Board => hot_limits.board_c = value,
-        }
-    }
-    let mut fans = canvas_proto::config::FansFile {
-        schema_version: canvas_proto::config::FANS_SCHEMA,
-        floor_percent: status.floor_percent,
-        active_profile: status.active_profile.clone(),
-        profiles: Vec::new(),
-        boot_color: None,
-        hot_limits,
-    };
-    for name in &status.profiles {
-        let headers = status
-            .headers
-            .iter()
-            .filter(|h| &h.id == name)
-            .map(|h| (h.id.clone(), h.mode.clone()))
-            .collect();
-        fans.profiles.push(FanProfile { rev: 0, name: name.clone(), headers });
-    }
-    fans
 }
 
 /// A seam in the config import, for the tests.
@@ -362,11 +322,13 @@ impl ImportSeam {
 
 /// `POST /api/v1/config/import`.
 ///
-/// Validates the bundle and refuses fan values below the floors with 422.
+/// Validates the bundle and refuses fan values below the floors with 422. The bundle's fans go to
+/// the fan service once the import's own files are in place (#862); the answer says whether the
+/// service has them, and a service that is down or refuses them does not fail the import.
 pub async fn config_import(
     State(app): State<Arc<App>>,
     Json(bundle): Json<ExportBundle>,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<Json<ConfigImported>> {
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.
@@ -429,6 +391,14 @@ pub async fn config_import(
         let now = old_patterns.iter().find(|old| old.id == pattern.id).map(|old| old.rev);
         pattern.rev = crate::storage::bumped_rev(now, pattern.rev);
     }
+
+    // The fans the service holds go into the snapshot the import takes (#862). With no copy of them
+    // there is no way back, so the service's fans are then left alone.
+    let fans_kept = if crate::storage::carries_fan_settings(&bundle.fans) {
+        crate::api::fans::keep_service_fans(&app).await.map_err(|e| e.message)
+    } else {
+        Err("the file holds no fan settings, as every export made before 0.23.0 does".to_string())
+    };
 
     let home = app.store.read().await.home.clone();
     // The whole import runs on a blocking thread, because every write syncs to disk and the set
@@ -527,8 +497,29 @@ pub async fn config_import(
         crate::scenes::apply_active_ungated(&app, false).await;
     }
 
-    tracing::info!("the config was imported");
-    Ok(Json(serde_json::json!({ "ok": true })))
+    // Last, with everything else in place: the fans go to the service that owns them (#862).
+    let restored = match fans_kept {
+        Ok(()) => crate::api::fans::restore_fans(&app, &bundle.fans).await.map_err(|e| e.message),
+        Err(reason) => {
+            crate::api::fans::reload_fans_copy(&app).await;
+            Err(reason)
+        }
+    };
+    let fans = match restored {
+        Ok(()) => ImportedFans { restored: true, reason: None },
+        Err(reason) => {
+            tracing::warn!(%reason, "the config import left the fan service's profiles as they were");
+            ImportedFans { restored: false, reason: Some(reason) }
+        }
+    };
+
+    // The imported settings carry a boot colour of their own (#847): sync it to the service
+    // on its own task, as a settings save does. The store is swapped by now, so the sync
+    // reads the imported setting, not the bundle's fans copy.
+    crate::api::fans::spawn_boot_color_sync(&app);
+
+    tracing::info!(fans_restored = fans.restored, "the config was imported");
+    Ok(Json(ConfigImported { ok: true, fans }))
 }
 
 /// The output state after an import, for the CLI.

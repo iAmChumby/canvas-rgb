@@ -18,7 +18,7 @@ An effect is one HTML file. The runtime reads the head for the name and properti
 
 ## Start from a task
 
-The getting-started page covers the token and the guards. The reference lists all 68 routes with their request and answer shapes, checked against the route definitions. The CLI page lists the commands and flags. The effects page shows how to write and check a file.
+The getting-started page covers the token and the guards. The reference lists every route with its request and answer shapes, checked against the route definitions. The CLI page lists the commands and flags. The effects page shows how to write and check a file.
 
 ## Before the first request
 
@@ -130,7 +130,7 @@ The daemon's own failures use one JSON shape:
 { "error": "validation", "message": "the fan value is below the floor", "line": 3, "column": 12 }
 ```
 
-`error` is one of `unauthorized`, `forbidden_origin`, `bad_host`, `not_found`, `validation`, `service_unavailable`, `conflict`, `gone` or `internal`. A `gone` answer is HTTP 410 and means an audio test lease is unknown or expired. `line` and `column` appear only when a script runtime gave a position. A `service_unavailable` answer can carry `Retry-After` in seconds. The `error` field gives the reason; the HTTP code gives the class.
+`error` is one of `unauthorized`, `forbidden_origin`, `bad_host`, `not_found`, `validation`, `service_unavailable`, `request_timeout`, `daemon_busy`, `conflict`, `gone` or `internal`. A `gone` answer is HTTP 410 and means an audio test lease is unknown or expired. `line` and `column` appear only when a script runtime gave a position. A `service_unavailable` or `daemon_busy` answer can carry `Retry-After` in seconds. Every request runs under a time bound (#636): a handler that has not answered within it is given up on and the answer is 503 `request_timeout`; when the daemon is already serving its limit of requests at once, the next is answered at once with 503 `daemon_busy`, so a client is never queued without bound — the status health route is outside that cap and always answers, though it keeps the time bound. The request head has its own bound, 10 seconds: a client that connects and does not finish its request head in that time, or sends nothing at all, has its connection closed, and an idle connection is closed at the same bound, so the next request opens a new one. The slow jobs by design (the diagnostics bundle, the config import, an effect import, the effect thumbnails and the update install) keep the time their work needs and are exempt from the bound. The `error` field gives the reason; the HTTP code gives the class.
 
 Some failures never reach that code. A route that parses its body as a JSON object answers 415 when `Content-Type: application/json` is missing or wrong, 400 when the JSON is malformed, and 422 when it does not fit the request shape. Those answers are plain text with no `error` field. An oversized body on such a route gets a plain-text 413.
 
@@ -222,6 +222,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | PUT | `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET | `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH | `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET | `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT | `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE | `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -282,7 +283,9 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
 | GET | `/api/v1/config/export` | none | ExportBundle |
-| POST | `/api/v1/config/import` | ExportBundle | JSON object |
+| POST | `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST | `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE | `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST | `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST | `/api/v1/onboarding/complete` | none | JSON object |
 | GET | `/api/v1/settings` | none | Settings |
@@ -293,6 +296,8 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
+| GET | `/api/v1/diag/bundle` | none | DiagBundle |
+| POST | `/api/v1/diag/bundle` | none | DiagBundle |
 | POST | `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET | `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -683,6 +688,8 @@ No field list is published for this body.
 | `conflicts` | `array of Conflict` | The conflicts that need attention: SignalRGB is running and will fight canvas-rgb for the devices. The list is empty when SignalRGB is not running. |
 | `show_zone_panel` | `boolean` | True shows the editor's dismissible panel for sizing the ARGB headers. |
 | `onboarding_complete` | `boolean` | False until the person finishes the first-run onboarding. While it is false the tray opens the window by itself onto the onboarding. |
+| `safe_start` | `SafeStart or null` | Safe start. `null` (and a daemon from before it, which sends none) reads as not active Optional. |
+| `faults` | `array of Fault` | Hardware notes, dismissed ones included. Empty from an older daemon. |
 
 ## Route index
 
@@ -2894,6 +2901,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. |
@@ -2906,6 +2914,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. Optional. |
@@ -2916,10 +2925,15 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the pattern, made from `pattern:` and the name. A save never renames a pattern, and a body whose id does not match the path is refused. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `built_on` | `BuiltOn` | The device shape the pattern was built on. |
 | `frames` | `array of Frame` | The frames of the pattern, in order. |
 | `motion` | `Motion` | How the frames move: `none` holds the first frame, `spin` turns the pattern along its LEDs at `turns_per_s` laps a second. |
 | `playback` | `Playback` | How the frames play. Leave it out to loop. Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 
@@ -3162,6 +3176,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `layers` | `array of StackLayer` | The layers of the stack, bottom first: the first layer is painted first. Optional. |
 
 **Answer body**: `Stack`.
@@ -3169,7 +3184,12 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `layers` | `array of StackLayer` | The layers of the stack, bottom first: the first layer is painted first. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 
@@ -3420,8 +3440,11 @@ No field list is published for this body.
 | `temps` | `array of TempReading` | The temperature readings the fan service reports. |
 | `active_profile` | `string` | The fan profile in force. |
 | `profiles` | `array of string` | The names of the profiles the fan service knows. |
+| `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
 | `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 ## Route index
 
@@ -3433,6 +3456,7 @@ No field list is published for this body.
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3516,6 +3540,7 @@ The fields the daemon sends: the header whose mode changed and the mode that was
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3586,8 +3611,11 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `temps` | `array of JSON objects` | The temperature readings the service reports. |
 | `active_profile` | `string` | The profile in force. |
 | `profiles` | `array of strings` | The profiles the service knows. |
+| `profile_revs` | `JSON object` | Each saved profile's revision, by name, for the `expected_rev` of its next save. |
 | `floor_percent` | `number` | The lowest duty the service allows. |
 | `hot` | `array of JSON objects` | The hot line in force for each source kind. |
+| `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -3603,6 +3631,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3673,8 +3702,11 @@ const data = await response.json();
 | `temps` | `array of TempReading` | The temperature readings the fan service reports. |
 | `active_profile` | `string` | The fan profile in force. |
 | `profiles` | `array of string` | The names of the profiles the fan service knows. |
+| `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
 | `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 
 ## Route index
 
@@ -3686,6 +3718,7 @@ const data = await response.json();
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3793,6 +3826,7 @@ No field list is published for this body.
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
@@ -3820,11 +3854,30 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/api/fans-profiles-name.md
 
 # Fan profiles
 
-Method and path: PUT / DELETE /api/v1/fans/profiles/{name}.
+Method and path: GET / PUT / DELETE /api/v1/fans/profiles/{name}.
 
 Area: Fans.
 
 ## Request
+
+**GET /api/v1/fans/profiles/{name}**
+
+Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X GET -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/fans/profiles/<name>"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/fans/profiles/<name>", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
 
 **PUT /api/v1/fans/profiles/{name}**
 
@@ -3868,6 +3921,20 @@ const data = await response.json();
 
 ## Types
 
+**GET**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `FanProfile`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
+| `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
+
 **PUT**
 
 **Request body**: `FanProfile`.
@@ -3875,6 +3942,7 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
 
 **Answer body**: `FanProfile`.
@@ -3882,7 +3950,12 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 
@@ -3901,7 +3974,7 @@ The fields the daemon sends: the profile that was deleted.
 
 | Path | Type | What it holds |
 | --- | --- | --- |
-| `name` | `string` | The name of the fan profile to change. |
+| `name` | `string` | The name of the fan profile. |
 
 ## Route index
 
@@ -3913,10 +3986,17 @@ The fields the daemon sends: the profile that was deleted.
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
 | GET `/api/v1/fans/profile` | none | FanProfileName |
 | PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
 
 ## Example
+
+**GET**
+
+Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.
+
+This route takes no request body.
 
 **PUT**
 
@@ -6082,7 +6162,7 @@ Area: Displays and peripherals.
 
 **PUT /api/v1/peripherals/{id}/access**
 
-Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.
+Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -6141,7 +6221,7 @@ const data = await response.json();
 
 **PUT**
 
-Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported.
+Turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. A new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry.
 
 ```json
 {
@@ -6285,7 +6365,9 @@ No field list is published for this body.
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
-| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6314,7 +6396,7 @@ Area: Settings and update.
 
 **POST /api/v1/config/import**
 
-Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.
+Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles, active profile and hot limits replace the fan service's own, which keeps its floor. The fans stay as they were when the service is down or refuses the profiles, and when the bundle holds no fan settings, as every export made before 0.23.0 does; the rest of the import stands and `fans` in the answer says why.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -6355,20 +6437,21 @@ const data = await response.json();
 | `scenes` | `ScenesFile` | The saved scenes. They are absent in older bundles, as the lights are. Optional. |
 | `patterns` | `array of Pattern` | The saved patterns. They are absent in older bundles. Optional. |
 
-**Answer body**: `JSON object`.
-
-The fields the daemon sends: the bundle was imported.
+**Answer body**: `ConfigImported`.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `ok` | `boolean` | True when the bundle was imported. |
+| `fans` | `ImportedFans` | What became of the bundle's fan profiles. |
 
 ## Route index
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
-| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6379,7 +6462,7 @@ The fields the daemon sends: the bundle was imported.
 
 **POST**
 
-Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, fan, display, stack and pattern with the one it carries, so export the current configuration first.
+Validates and imports a configuration bundle. The bundle replaces every saved setting, scene, light, display, stack and pattern with the one it carries, so export the current configuration first. Its fan profiles, active profile and hot limits replace the fan service's own, which keeps its floor. The fans stay as they were when the service is down or refuses the profiles, and when the bundle holds no fan settings, as every export made before 0.23.0 does; the rest of the import stands and `fans` in the answer says why.
 
 ```json
 {
@@ -6562,6 +6645,118 @@ Validates and imports a configuration bundle. The bundle replaces every saved se
 }
 ```
 
+## Dismiss fault
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/faults-key-dismiss.md
+
+# Dismiss fault
+
+Method and path: POST / DELETE /api/v1/faults/{key}/dismiss.
+
+Area: Settings and update.
+
+## Request
+
+**POST /api/v1/faults/{key}/dismiss**
+
+Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/faults/<key>/dismiss"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/faults/<key>/dismiss", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+**DELETE /api/v1/faults/{key}/dismiss**
+
+Shows a hidden hardware note again while its condition is still active.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/faults/<key>/dismiss"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/faults/<key>/dismiss", {
+  method: "DELETE",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+## Types
+
+**POST**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `JSON object`.
+
+The fields the daemon sends: the hardware note was hidden.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `ok` | `boolean` | True when the note was hidden. |
+
+**DELETE**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `JSON object`.
+
+The fields the daemon sends: the hardware note was shown again.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `ok` | `boolean` | True when the note was shown again. |
+
+| Path | Type | What it holds |
+| --- | --- | --- |
+| `key` | `string` | The dismissal key of the note to hide, read from the status response. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/config/export` | none | ExportBundle |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
+| POST `/api/v1/onboarding/complete` | none | JSON object |
+| GET `/api/v1/settings` | none | Settings |
+| PUT `/api/v1/settings` | Settings | Settings |
+| POST `/api/v1/update/install` | InstallUpdateRequest | InstallUpdateResponse |
+
+## Example
+
+**POST**
+
+Hides one hardware note on every viewer. The note comes back when its cause clears and then returns.
+
+This route takes no request body.
+
+**DELETE**
+
+Shows a hidden hardware note again while its condition is still active.
+
+This route takes no request body.
+
 ## Dismiss zone panel
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/api/first-run-dismiss-zone-panel.md
@@ -6614,7 +6809,9 @@ The fields the daemon sends: the panel was dismissed.
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
-| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6681,7 +6878,9 @@ The fields the daemon sends: the flag was saved.
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
-| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6767,6 +6966,7 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **PUT**
 
@@ -6781,6 +6981,7 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. Optional. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **Answer body**: `Settings`.
 
@@ -6793,13 +6994,20 @@ No field list is published for this body.
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
 | `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 ## Route index
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
-| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6885,7 +7093,9 @@ const data = await response.json();
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/config/export` | none | ExportBundle |
-| POST `/api/v1/config/import` | ExportBundle | JSON object |
+| POST `/api/v1/config/import` | ExportBundle | ConfigImported |
+| POST `/api/v1/faults/{key}/dismiss` | none | JSON object |
+| DELETE `/api/v1/faults/{key}/dismiss` | none | JSON object |
 | POST `/api/v1/first-run/dismiss-zone-panel` | none | JSON object |
 | POST `/api/v1/onboarding/complete` | none | JSON object |
 | GET `/api/v1/settings` | none | Settings |
@@ -6904,6 +7114,111 @@ Installs a signed update package.
   "signature": "untrusted comment: minisign signature\nRWQf6X8s1m4n3p2q1r0s7t6u5v4w3x2y1z0a9b8c7d6e5f4g3h2j1k0l9m8n7p6q5r4s3t2u1"
 }
 ```
+
+## Diagnostics bundle
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/diag-bundle.md
+
+# Diagnostics bundle
+
+Method and path: GET / POST /api/v1/diag/bundle.
+
+Area: Diagnostics.
+
+## Request
+
+**GET /api/v1/diag/bundle**
+
+Lists the files and sizes a diagnostics zip would hold, before anything is written. Every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. Nothing is saved by this request.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X GET -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/diag/bundle"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/diag/bundle", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+**POST /api/v1/diag/bundle**
+
+Writes the diagnostics zip to the app's one diagnostics folder and answers with its path, the file list, how many names and device ids were replaced and why the service logs were included or not. A destination cannot be chosen in the body: an existing zip is never overwritten. The API token is never in the zip, and the machine-wide log folder is only read: never written, deleted or adopted.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X POST -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/diag/bundle"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/diag/bundle", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+## Types
+
+**GET**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `DiagBundle`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `path` | `string or null` | Where the zip was written. `null` for the `GET` preview Optional. |
+| `files` | `array of DiagFile` | The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything. |
+| `replaced` | `number` | How many names, paths and device ids the scrub replaced. 0 for the `GET` preview |
+| `service_logs` | `string or null` | Why the service logs are not included, when they are not (a refused folder, a reparse point, a read error). `null` when they are included Optional. |
+
+**POST**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `DiagBundle`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `path` | `string or null` | Where the zip was written. `null` for the `GET` preview Optional. |
+| `files` | `array of DiagFile` | The files in the zip, with their names inside it and their sizes before scrubbing. The GET answer lists them without writing anything. |
+| `replaced` | `number` | How many names, paths and device ids the scrub replaced. 0 for the `GET` preview |
+| `service_logs` | `string or null` | Why the service logs are not included, when they are not (a refused folder, a reparse point, a read error). `null` when they are included Optional. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
+| GET `/api/v1/diag/readback` | none | ReadbackResponse |
+
+## Example
+
+**GET**
+
+Lists the files and sizes a diagnostics zip would hold, before anything is written. Every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. Nothing is saved by this request.
+
+This route takes no request body.
+
+**POST**
+
+Writes the diagnostics zip to the app's one diagnostics folder and answers with its path, the file list, how many names and device ids were replaced and why the service logs were included or not. A destination cannot be chosen in the body: an existing zip is never overwritten. The API token is never in the zip, and the machine-wide log folder is only read: never written, deleted or adopted.
+
+This route takes no request body.
 
 ## Fail sensor
 
@@ -6965,6 +7280,8 @@ The fields the daemon sends: the temperature source that was told to fail and wh
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7030,6 +7347,8 @@ No field list is published for this body.
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7041,6 +7360,74 @@ Reads the colours the hardware reports back from the devices.
 
 This route takes no request body.
 
+## Safe start
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/safe-start.md
+
+# Safe start
+
+Method and path: PUT /api/v1/safe-start.
+
+Area: Other.
+
+## Request
+
+**PUT /api/v1/safe-start**
+
+Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"mode":"normal"}' "http://127.0.0.1:9430/api/v1/safe-start"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/safe-start", {
+  method: "PUT",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({"mode":"normal"}),
+});
+const data = await response.json();
+```
+
+## Types
+
+**PUT**
+
+**Request body**: `SafeStartPut`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `mode` | `SafeStartMode` | The mode to restart in: normal or safe. |
+
+**Answer body**: `SafeStartAnswer`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `mode` | `SafeStartMode` | The mode that was asked for |
+| `restarting` | `boolean` | True when the daemon is about to restart in that mode; false when it was already in force |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| PUT `/api/v1/safe-start` | SafeStartPut | SafeStartAnswer |
+
+## Example
+
+**PUT**
+
+Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing.
+
+```json
+{
+  "mode": "normal"
+}
+```
+
 ## CLI reference
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/cli.md
@@ -7048,13 +7435,13 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli.md
 # CLI reference
 
 The command is `canvas-rgb`. Install puts it on the PATH.
-Most commands talk to the daemon over the local API. The client checks who holds port 9430 before it reads the token file or sends anything. Three commands work without a daemon: `effects check`, `diag dump-frames` and `diag bundle`.
+Most commands talk to the daemon over the local API. The client checks who holds port 9430 before it reads the token file or sends anything. Two commands work without a daemon: `effects check` and `diag dump-frames`. `diag bundle` works without one too: with no `--out` it asks the daemon when one answers, and writes the bundle locally when none does or when `--out` is given.
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7065,12 +7452,13 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed, such as a file that cannot be read or parsed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. A wrong argument also exits with 2: the command prints how it is used and never asks the daemon. |
 
 ## JSON output
 
-With `--json`, `status` prints the raw status object. `effects list`, `diag readback` and `peripherals show` print the API's answer unchanged. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `config export`, `diag dump-frames` and `diag bundle` ignore `--json`: they write their files and print their own text.
-With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `preview lights` builds `{"frames": [{"lights": {"<light id>": ["#rrggbb"]}}]}`, and `preview effect` and `preview group` build `{"files": [{"file", "width", "height", "bytes"}]}`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `fans profile-save` with `--run` prints `saved`, `run`, `owned` and `profile`; `fans profile-delete` prints `saved`, `run` and `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `quit` prints `quitting` when the daemon closed before it answered. `config export` and `diag dump-frames` ignore `--json`: they write their files and print their own text.
+With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace`, `effects preset delete`, `stacks save`, `stacks delete`, `patterns save`, `patterns delete`, `fans profile-save` or `fans profile-delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
+With `--json`, every `chains` command prints the API's answer unchanged.
 
 ## Command groups
 
@@ -7080,55 +7468,134 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 
 ### devices
 
-- [`canvas-rgb devices list`](/docs/cli/devices-list)
+- [`canvas-rgb devices list [--rescan]`](/docs/cli/devices-list)
+- [`canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]`](/docs/cli/devices-identify)
+- [`canvas-rgb devices zone <id> <zone> --leds <n>`](/docs/cli/devices-zone)
+- [`canvas-rgb devices white-balance list`](/docs/cli/devices-white-balance-list)
+- [`canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>`](/docs/cli/devices-white-balance-set)
+- [`canvas-rgb devices white-balance clear <id>`](/docs/cli/devices-white-balance-clear)
 
 ### lights
 
 - [`canvas-rgb lights list`](/docs/cli/lights-list)
+- [`canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--kind <fan|strip|other>] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]`](/docs/cli/lights-edit)
+- [`canvas-rgb lights delete <id>`](/docs/cli/lights-delete)
+- [`canvas-rgb lights flash [<id>...] [--stop]`](/docs/cli/lights-flash)
 
 ### effects
 
 - [`canvas-rgb effects list`](/docs/cli/effects-list)
-- [`canvas-rgb effects activate <name-or-id> [--<prop> <value>]... [--group <name>]...`](/docs/cli/effects-activate)
+- [`canvas-rgb effects activate <name-or-id> [--preset <name>] [--<prop> <value>]... [--group <name>]...`](/docs/cli/effects-activate)
 - [`canvas-rgb effects import <file> [--replace] [--run <run>]`](/docs/cli/effects-import)
 - [`canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...`](/docs/cli/effects-check)
 - [`canvas-rgb effects source <id> [--out <file>]`](/docs/cli/effects-source)
 - [`canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`](/docs/cli/effects-delete)
+- [`canvas-rgb effects show <effect>`](/docs/cli/effects-show)
+- [`canvas-rgb effects edit <effect> --from <file>`](/docs/cli/effects-edit)
+- [`canvas-rgb effects defaults <effect> --prop <key=value>...`](/docs/cli/effects-defaults)
+- [`canvas-rgb effects favorite <effect> on|off`](/docs/cli/effects-favorite)
+- [`canvas-rgb effects thumbnail <effect> --out <file>`](/docs/cli/effects-thumbnail)
+- [`canvas-rgb effects preview <file.html> [--prop <key=value>]... [--out <file>]`](/docs/cli/effects-preview)
+- [`canvas-rgb effects draft show`](/docs/cli/effects-draft-show)
+- [`canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...`](/docs/cli/effects-draft-set)
+- [`canvas-rgb effects draft clear [--epoch <epoch>]`](/docs/cli/effects-draft-clear)
 - [`canvas-rgb effects preset list <effect>`](/docs/cli/effects-preset-list)
 - [`canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]`](/docs/cli/effects-preset-save)
+- [`canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]`](/docs/cli/effects-preset-replace)
 - [`canvas-rgb effects preset delete <effect> <name> --run <run> [--dry-run]`](/docs/cli/effects-preset-delete)
 
 ### scenes
 
 - [`canvas-rgb scenes list`](/docs/cli/scenes-list)
 - [`canvas-rgb scenes set <name>`](/docs/cli/scenes-set)
-- [`canvas-rgb scenes create <name> [--from <file>] [--run <run>] [--dry-run]`](/docs/cli/scenes-create)
+- [`canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]`](/docs/cli/scenes-create)
 - [`canvas-rgb scenes edit <scene> --from <file> --run <run> [--dry-run]`](/docs/cli/scenes-edit)
+- [`canvas-rgb scenes rename <scene> <new name> [--dry-run]`](/docs/cli/scenes-rename)
 - [`canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]`](/docs/cli/scenes-delete)
 - [`canvas-rgb scenes order <scene>... [--dry-run]`](/docs/cli/scenes-order)
 - [`canvas-rgb scenes group move <group> --from <scene> --to <scene> [--copy] [--dry-run]`](/docs/cli/scenes-group-move)
+- [`canvas-rgb scenes group props <scene> <group> --prop <key=value>...`](/docs/cli/scenes-group-props)
+- [`canvas-rgb scenes group brightness <scene> <group> <0-100>`](/docs/cli/scenes-group-brightness)
+- [`canvas-rgb scenes group order <scene> <group>...`](/docs/cli/scenes-group-order)
+
+### chains
+
+- [`canvas-rgb chains list`](/docs/cli/chains-list)
+- [`canvas-rgb chains setup start <device> <zone>`](/docs/cli/chains-setup-start)
+- [`canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...`](/docs/cli/chains-setup-light)
+- [`canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...`](/docs/cli/chains-setup-commit)
+- [`canvas-rgb chains setup empty <device> <zone> --session <session>`](/docs/cli/chains-setup-empty)
+- [`canvas-rgb chains setup cancel <device> <zone> --session <session>`](/docs/cli/chains-setup-cancel)
+
+### stacks
+
+- [`canvas-rgb stacks list`](/docs/cli/stacks-list)
+- [`canvas-rgb stacks show <stack>`](/docs/cli/stacks-show)
+- [`canvas-rgb stacks save <name> --from <file> [--run <run>]`](/docs/cli/stacks-save)
+- [`canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`](/docs/cli/stacks-delete)
+- [`canvas-rgb stacks preview start --from <file> [--group <group>]`](/docs/cli/stacks-preview-start)
+- [`canvas-rgb stacks preview stop [--epoch <epoch>]`](/docs/cli/stacks-preview-stop)
+
+### patterns
+
+- [`canvas-rgb patterns list`](/docs/cli/patterns-list)
+- [`canvas-rgb patterns show <pattern>`](/docs/cli/patterns-show)
+- [`canvas-rgb patterns save <name> --from <file> [--run <run>]`](/docs/cli/patterns-save)
+- [`canvas-rgb patterns delete <pattern> [--force] --run <run> [--dry-run]`](/docs/cli/patterns-delete)
 
 ### output
 
+- [`canvas-rgb output status`](/docs/cli/output-status)
 - [`canvas-rgb output pause`](/docs/cli/output-pause)
 - [`canvas-rgb output resume`](/docs/cli/output-resume)
+- [`canvas-rgb output brightness <0-100>`](/docs/cli/output-brightness)
+- [`canvas-rgb output warmth <kelvin|off>`](/docs/cli/output-warmth)
 
 ### fans
 
 - [`canvas-rgb fans status`](/docs/cli/fans-status)
-- [`canvas-rgb fans profile <name>`](/docs/cli/fans-profile)
+- [`canvas-rgb fans profile [<name>]`](/docs/cli/fans-profile)
+- [`canvas-rgb fans set <header> [--bios] [--fixed <percent>] [--curve <source>] [--point <temp>:<percent>]...`](/docs/cli/fans-set)
+- [`canvas-rgb fans profile-show <name>`](/docs/cli/fans-profile-show)
+- [`canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]`](/docs/cli/fans-profile-save)
+- [`canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`](/docs/cli/fans-profile-delete)
+- [`canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`](/docs/cli/fans-hot)
+- [`canvas-rgb fans availability <header> <shown|hidden|auto>`](/docs/cli/fans-availability)
+
+### displays
+
+- [`canvas-rgb displays list`](/docs/cli/displays-list)
+- [`canvas-rgb displays set <id> [--source <s>] [--unit <u>] [--decimals <n>] [--blink-above <v|off>]`](/docs/cli/displays-set)
+- [`canvas-rgb displays delete <id>`](/docs/cli/displays-delete)
+- [`canvas-rgb displays value <id> [<number>] [--clear]`](/docs/cli/displays-value)
 
 ### peripherals
 
 - [`canvas-rgb peripherals list`](/docs/cli/peripherals-list)
-- [`canvas-rgb peripherals show <id>`](/docs/cli/peripherals-show)
+- [`canvas-rgb peripherals show <id> [--fresh]`](/docs/cli/peripherals-show)
 - [`canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`](/docs/cli/peripherals-access)
+- [`canvas-rgb peripherals set <id> --prop <key=value>...`](/docs/cli/peripherals-set)
+- [`canvas-rgb peripherals read <id>`](/docs/cli/peripherals-read)
+
+### audio
+
+- [`canvas-rgb audio list`](/docs/cli/audio-list)
+- [`canvas-rgb audio set <target>`](/docs/cli/audio-set)
+- [`canvas-rgb audio test start [--listen]`](/docs/cli/audio-test-start)
+- [`canvas-rgb audio test status <lease>`](/docs/cli/audio-test-status)
+- [`canvas-rgb audio test stop <lease>`](/docs/cli/audio-test-stop)
+
+### preview
+
+- [`canvas-rgb preview effect --out <dir> [--frames <n>] [--stack]`](/docs/cli/preview-effect)
+- [`canvas-rgb preview lights [--frames <n>]`](/docs/cli/preview-lights)
+- [`canvas-rgb preview group <group> --out <dir> [--frames <n>]`](/docs/cli/preview-group)
 
 ### diag
 
 - [`canvas-rgb diag readback`](/docs/cli/diag-readback)
 - [`canvas-rgb diag dump-frames --effect <id> --out <dir> [--frames <n>] [--fps <n>] [--width <n>] [--height <n>] [--prop <key=value>]...`](/docs/cli/diag-dump-frames)
-- [`canvas-rgb diag bundle [--out <zip>]`](/docs/cli/diag-bundle)
+- [`canvas-rgb diag bundle [--out <zip>] [--list]`](/docs/cli/diag-bundle)
 - [`canvas-rgb diag fail-sensor <source> [--clear]`](/docs/cli/diag-fail-sensor)
 
 ### config
@@ -7139,6 +7606,33 @@ With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effect
 ### update
 
 - [`canvas-rgb update --file <installer> --sig <installer.sig>`](/docs/cli/update)
+
+### settings
+
+- [`canvas-rgb settings show`](/docs/cli/settings-show)
+- [`canvas-rgb settings set [<key=value>...] [--from <file>]`](/docs/cli/settings-set)
+
+### about
+
+- [`canvas-rgb about [--report]`](/docs/cli/about)
+
+### safe-start
+
+- [`canvas-rgb safe-start <on|off>`](/docs/cli/safe-start)
+
+### faults
+
+- [`canvas-rgb faults dismiss <key>`](/docs/cli/faults-dismiss)
+- [`canvas-rgb faults restore <key>`](/docs/cli/faults-restore)
+
+### setup
+
+- [`canvas-rgb setup dismiss-zone-panel`](/docs/cli/setup-dismiss-zone-panel)
+- [`canvas-rgb setup complete`](/docs/cli/setup-complete)
+
+### quit
+
+- [`canvas-rgb quit`](/docs/cli/quit)
 
 ## Read daemon status
 
@@ -7164,13 +7658,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7184,10 +7678,124 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-list.md
 ## Syntax
 
 ```sh
-canvas-rgb devices list
+canvas-rgb devices list [--rescan]
 ```
 
-Lists the devices OpenRGB found, with their zones and LED counts.
+Lists the devices OpenRGB found, with their zones and LED counts. `--rescan` asks OpenRGB to read the devices again, waits for the new list to apply (status, zones and frame sinks, as on every refresh) and answers with it; the scene keeps playing and frames do not wait on it, but a changed device set gives the lights new sinks. A failed rescan answers with the failure and leaves the held list alone.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--rescan` | `—` | Ask OpenRGB to read the devices again, wait for the new list to apply (status, zones and frame sinks, as on every refresh) and answer with it. The scene keeps playing and frames do not wait on it; a changed device set gives the lights new sinks. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Identify a device
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-identify.md
+
+# Identify a device
+
+## Syntax
+
+```sh
+canvas-rgb devices identify <id> [--zone <n> --led <n> [--count <n>] | --stop]
+```
+
+Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness, with every other LED black, so the owner can find it. One LED by default. It ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it lit. `--stop` ends it at once. Giving `--zone` and `--led` with `--stop`, or neither, is refused and nothing is sent.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--zone` | `<n>` | The zone to light the LED in. |
+| `--led` | `<n>` | The LED to light, from the start of the zone. |
+| `--count` | `<n>` | How many LEDs from `--led` to light. One by default. |
+| `--stop` | `—` | Stop identifying: put the normal scene back. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Resize a zone
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-zone.md
+
+# Resize a zone
+
+## Syntax
+
+```sh
+canvas-rgb devices zone <id> <zone> --leds <n>
+```
+
+Sets a resizable zone's LED count and saves it. The daemon refuses a zone that cannot be resized, a count outside its range, and a zone being set up as a chain.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--leds` | `<n>` | The zone's new LED count. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List white balances
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-white-balance-list.md
+
+# List white balances
+
+## Syntax
+
+```sh
+canvas-rgb devices white-balance list
+```
+
+Lists every device that carries a white balance, with its red, green and blue gains. A device not listed is neutral.
 
 ## Flags
 
@@ -7199,13 +7807,87 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set a white balance
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-white-balance-set.md
+
+# Set a white balance
+
+## Syntax
+
+```sh
+canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>
+```
+
+Sets one device's white-balance gains, each a number from 0 to 1. The device need not be connected. Neutral gains (1, 1, 1) store no entry.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--red` | `<f>` | The red gain, from 0 to 1. |
+| `--green` | `<f>` | The green gain, from 0 to 1. |
+| `--blue` | `<f>` | The blue gain, from 0 to 1. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Clear a white balance
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-white-balance-clear.md
+
+# Clear a white balance
+
+## Syntax
+
+```sh
+canvas-rgb devices white-balance clear <id>
+```
+
+Clears one device's white balance, back to neutral.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7234,13 +7916,127 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Edit a light
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/lights-edit.md
+
+# Edit a light
+
+## Syntax
+
+```sh
+canvas-rgb lights edit <id> [--name <n>] [--clear-name] [--kind <fan|strip|other>] [--arrangement <single|strip|ring|grid>] [--reversed <on|off>] [--first-led <n>]
+```
+
+Changes a light: its name, what it is, how its LEDs read the group's canvas, whether it runs backwards, or which LED is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. `--kind` sets the arrangement that goes with it, a ring for a fan and a strip for the others, unless `--arrangement` is given too. With no flag the command refuses and sends nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--name` | `<n>` | The light's new name. |
+| `--clear-name` | `—` | Clear the light's name, back to the device and zone name. |
+| `--kind` | `<fan\|strip\|other>` | What the part is. A fan reads the canvas as a ring, the others as a strip. |
+| `--arrangement` | `<single\|strip\|ring\|grid>` | How the light's LEDs read the group's canvas. Wins over the shape `--kind` brings. |
+| `--reversed` | `<on\|off>` | Run the light backwards, or forwards again. |
+| `--first-led` | `<n>` | Which LED is first. 0 puts it back to the start of the run. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Delete a light
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/lights-delete.md
+
+# Delete a light
+
+## Syntax
+
+```sh
+canvas-rgb lights delete <id>
+```
+
+Removes a light the daemon does not drive, and prints every group the delete left empty. A light on a driven device is refused: those go through chain setup.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Flash lights
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/lights-flash.md
+
+# Flash lights
+
+## Syntax
+
+```sh
+canvas-rgb lights flash [<id>...] [--stop]
+```
+
+Flashes the named lights white at full brightness, every other LED black. The flash ends by itself after about 4 seconds and the normal scene comes back; run the command again before then to keep it going. `--stop` ends it at once. With no id and no `--stop` the command refuses and sends nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--stop` | `—` | Stop flashing: put the normal scene back. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7269,13 +8065,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7289,16 +8085,17 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-activate.md
 ## Syntax
 
 ```sh
-canvas-rgb effects activate <name-or-id> [--<prop> <value>]... [--group <name>]...
+canvas-rgb effects activate <name-or-id> [--preset <name>] [--<prop> <value>]... [--group <name>]...
 ```
 
-Activates an effect. Names ignore case. Properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. With no `--group`, every group of the active scene plays the effect.
+Activates an effect. Names ignore case. Properties are `--color #ff0000` style pairs and form a trailing list, so a `--group` works before or after them. `--group` names a group of the active scene and can be repeated. With no `--group`, every group of the active scene plays the effect. `--preset` starts from one of the effect's presets, by name, in place of its saved values; properties go on top of it.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
 | `--group` | `<name>` | The groups of the active scene to play it on, by name. Repeatable. With no group, every group of the active scene plays it. |
+| `--preset` | `<name>` | Start from this preset of the effect, built-in or your own, by name. The properties go on top of it. Works before and after the properties, like `--group`. |
 
 ## Exit codes
 
@@ -7306,13 +8103,13 @@ Activates an effect. Names ignore case. Properties are `--color #ff0000` style p
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7329,13 +8126,13 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-import.md
 canvas-rgb effects import <file> [--replace] [--run <run>]
 ```
 
-Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
+Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. A file in the effects folder that `effects list` does not show (it does not load, or was added a moment ago) is never overwritten under `--run`. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--replace` | `—` | Overwrite an effect of the same name. With `--run`, a run may replace only an effect that same run imported: any other is refused, and the effect's whole content is copied into the run's folder before the import is sent. Without `--run` this is the plain overwrite a person at the keyboard uses, with no record and no copy. |
+| `--replace` | `—` | Overwrite an effect of the same name. With `--run`, a run may replace only an effect that same run imported and nobody changed since, and never a file `effects list` does not show: any other is refused, and the effect's whole content is copied into the run's folder before the import is sent. Without `--run` this is the plain overwrite a person at the keyboard uses, with no record and no copy. |
 | `--run` | `<run>` | The run this import belongs to: its record is `agent-runs/<run>.json`. |
 
 ## Exit codes
@@ -7344,13 +8141,13 @@ Imports a SignalRGB-format HTML effect. The file name is checked and the file is
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7388,7 +8185,7 @@ Checks an effect with the same parser the daemon uses and renders 120 frames. No
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7419,13 +8216,13 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7442,13 +8239,13 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-delete.md
 canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]
 ```
 
-Deletes an effect this run imported. `--run` is the run that imported it. `--keep-presets` leaves its presets in the library. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect. |
+| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favourite mark set since the import. |
 | `--run` | `<run>` | The run that imported the effect: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run every check and print what would happen; delete nothing. |
 
@@ -7458,13 +8255,344 @@ Deletes an effect this run imported. `--run` is the run that imported it. `--kee
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show an effect
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-show.md
+
+# Show an effect
+
+## Syntax
+
+```sh
+canvas-rgb effects show <effect>
+```
+
+Shows one effect: its id, name, description, whether it is a favourite, its values and its presets. `--json` prints the API's answer unchanged, which `effects edit --from` accepts.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Replace an effect
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-edit.md
+
+# Replace an effect
+
+## Syntax
+
+```sh
+canvas-rgb effects edit <effect> --from <file>
+```
+
+Replaces the effect's saved values, presets and favourite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | A JSON file holding the whole effect document, as `effects show <effect> --json` prints it. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set effect starting values
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-defaults.md
+
+# Set effect starting values
+
+## Syntax
+
+```sh
+canvas-rgb effects defaults <effect> --prop <key=value>...
+```
+
+Sets the effect's starting values, merging the given `--prop` pairs over the saved ones. A group already playing the effect keeps its own values. At least one `--prop` is required.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--prop` | `<key=value>` | A starting value for the property, as `key=value`. Repeatable; at least one is required. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Favorite an effect
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-favorite.md
+
+# Favorite an effect
+
+## Syntax
+
+```sh
+canvas-rgb effects favorite <effect> on|off
+```
+
+Marks the effect as a favourite, or removes it.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Write an effect thumbnail
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-thumbnail.md
+
+# Write an effect thumbnail
+
+## Syntax
+
+```sh
+canvas-rgb effects thumbnail <effect> --out <file>
+```
+
+Renders the effect's library tile and writes it to a new file: `.png` is a contact sheet of the tile's frames, `.gif` is the loop. Any other ending is refused before a request is made, and an existing file is never written over.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--out` | `<file>` | Write the tile to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Preview an effect draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-preview.md
+
+# Preview an effect draft
+
+## Syntax
+
+```sh
+canvas-rgb effects preview <file.html> [--prop <key=value>]... [--out <file>]
+```
+
+Renders an HTML draft headless through the daemon and lists its schema name and id, source hash, warnings and runtime errors. `--prop` repeats to render with those values. `--out` writes the loop to a new `.png` contact sheet or `.gif`, like `effects thumbnail`.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--prop` | `<key=value>` | A property to render with, as `key=value`. Repeatable. |
+| `--out` | `<file>` | Write the preview to this new file: `.png` for a contact sheet of its frames, `.gif` for the loop. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show the draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-show.md
+
+# Show the draft
+
+## Syntax
+
+```sh
+canvas-rgb effects draft show
+```
+
+Shows the draft that is on the lights, if any, with its lease left and values.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set the draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-set.md
+
+# Set the draft
+
+## Syntax
+
+```sh
+canvas-rgb effects draft set [--html <file>] [--stack <file>] [--pattern <file>] [--prop <key=value>]...
+```
+
+Puts a draft on the real lights for the lease (15 seconds); `effects draft clear` ends it and puts the previous effect back. Give exactly one of `--html` (an HTML file), `--stack` (a JSON stack document) or `--pattern` (a JSON pattern document). `--prop` repeats for an HTML draft, or as `<layer>.<key>` for a stack draft; a pattern has no properties. A stack or pattern draft's answer carries its epoch, and the text prints it: `effects draft clear --epoch <epoch>` ends only that draft. When the daemon answers that the draft was not applied (another page owns the lights), the command prints the reason and exits 1.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--html` | `<file>` | The HTML file to put on the lights. |
+| `--stack` | `<file>` | A JSON file holding a whole stack to put on the lights. |
+| `--pattern` | `<file>` | A JSON file holding a whole pattern to put on the lights. |
+| `--prop` | `<key=value>` | A property to run the draft with, as `key=value`. Repeatable; not with `--pattern`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Clear the draft
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-draft-clear.md
+
+# Clear the draft
+
+## Syntax
+
+```sh
+canvas-rgb effects draft clear [--epoch <epoch>]
+```
+
+Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--epoch` | `<epoch>` | End only the draft with this epoch (the one `effects draft set --json` reports), leaving another page's draft running. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7493,13 +8621,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7516,7 +8644,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-preset-save.md
 canvas-rgb effects preset save <effect> <name> [--prop <key=value>]... [--run <run>]
 ```
 
-Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to.
+Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` records the run the save belongs to, with a fingerprint of the preset's properties as saved, taken from the daemon's answer.
 
 ## Flags
 
@@ -7531,13 +8659,53 @@ Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` rec
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Replace a preset
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-preset-replace.md
+
+# Replace a preset
+
+## Syntax
+
+```sh
+canvas-rgb effects preset replace <effect> <name> [--rename-to <name>] [--prop <key=value>]... --run <run> [--dry-run]
+```
+
+Replaces a user preset this run saved, optionally renaming it. The old preset is copied into the run's folder before the write, and the `--prop` values become the preset's whole new set. A preset changed since the run saved it is refused, and one changed in another window while the command runs is a conflict; neither is overwritten. `--dry-run` runs the checks and saves nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--rename-to` | `<name>` | The preset's new name, or leave it out to keep the name. |
+| `--prop` | `<key=value>` | A property of the preset, as `key=value`. Repeatable; the preset's values are replaced by these. |
+| `--run` | `<run>` | The run that saved the preset: its record is `agent-runs/<run>.json`. |
+| `--dry-run` | `—` | Run every check and print what would happen; replace nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7554,7 +8722,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-preset-delete.md
 canvas-rgb effects preset delete <effect> <name> --run <run> [--dry-run]
 ```
 
-Deletes a preset this run saved. `--run` is the run that saved it. `--dry-run` runs the checks and saves nothing.
+Deletes a preset this run saved. `--run` is the run that saved it. The delete is refused when the preset's properties have changed since the run saved them. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
@@ -7569,13 +8737,13 @@ Deletes a preset this run saved. `--run` is the run that saved it. `--dry-run` r
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7604,13 +8772,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7639,13 +8807,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7659,16 +8827,17 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-create.md
 ## Syntax
 
 ```sh
-canvas-rgb scenes create <name> [--from <file>] [--run <run>] [--dry-run]
+canvas-rgb scenes create <name> [--from <file>] [--copy-of <scene>] [--run <run>] [--dry-run]
 ```
 
-Creates a scene. `--from` reads a JSON file of groups. `--run` records the run. `--dry-run` runs the checks and saves nothing.
+Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the groups of the scene named, by id or name; give `--from` or `--copy-of`, not both. `--run` records the run, with a fingerprint of the scene as the daemon saved it. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
 | `--from` | `<file>` | A JSON file holding the groups: an array of `NewGroup`, each with a `sequence` of `"ring"`, `"line"` or `"each"` when the group runs its effect as one. |
+| `--copy-of` | `<scene>` | Copy the groups of the scene named (by id or name) instead of giving `--from`. |
 | `--run` | `<run>` | The run this create belongs to: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run every check and print what would happen; save nothing. |
 
@@ -7678,13 +8847,13 @@ Creates a scene. `--from` reads a JSON file of groups. `--run` records the run. 
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7701,7 +8870,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-edit.md
 canvas-rgb scenes edit <scene> --from <file> --run <run> [--dry-run]
 ```
 
-Replaces a scene's groups from the JSON file. `--run` is the run that made the scene. `--dry-run` runs the checks and saves nothing.
+Replaces a scene's groups from the JSON file. `--run` is the run that made the scene. An edit over a scene the person has changed since the run saved it is still saved — but the run record then marks the scene as changed by someone else, so a later `scenes delete --run` for it is refused for good, even after more saves by the run. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
@@ -7717,13 +8886,50 @@ Replaces a scene's groups from the JSON file. `--run` is the run that made the s
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Rename a scene
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-rename.md
+
+# Rename a scene
+
+## Syntax
+
+```sh
+canvas-rgb scenes rename <scene> <new name> [--dry-run]
+```
+
+Renames a scene, keeping its groups. The scene is named by id or name, and may be a scene a person made: rename takes no `--run`. The scene as read goes back through the save with the rev it was read at, so a scene another window changed is a conflict and nothing is overwritten. `--dry-run` runs the checks and saves nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--dry-run` | `—` | Run every check and print what would happen; save nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7740,7 +8946,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-delete.md
 canvas-rgb scenes delete <scene> --run <run> [--force] [--dry-run]
 ```
 
-Deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. `--dry-run` runs the checks and saves nothing.
+Deletes a scene this run made. `--force` deletes it even when it changed since the run made it. `--run` is required. Without `--force`, the delete is refused when the scene's content has changed since the run last saved it — a matching `rev` is not enough, because a scene deleted and recreated under the same name can sit at the same `rev` with different content. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
@@ -7756,13 +8962,13 @@ Deletes a scene this run made. `--force` deletes it even when it changed since t
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7793,13 +8999,13 @@ Puts every scene in a new order. Name each scene once, by id or name. `--dry-run
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7833,13 +9039,744 @@ Moves one group to another scene in one save. `--copy` leaves the group in the s
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set group properties
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-group-props.md
+
+# Set group properties
+
+## Syntax
+
+```sh
+canvas-rgb scenes group props <scene> <group> --prop <key=value>...
+```
+
+Sets properties on one group of a scene. The scene and the group are named by id or by name; a name that matches several groups is refused and the matches are listed. `--prop` repeats, at least one is required, and each property is given once. With `--json`, the scene the daemon saved is printed unchanged.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--prop` | `<key=value>` | One property to set, as `key=value`; repeat it for each property. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set group brightness
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-group-brightness.md
+
+# Set group brightness
+
+## Syntax
+
+```sh
+canvas-rgb scenes group brightness <scene> <group> <0-100>
+```
+
+Sets one group's brightness, 0 to 100. The scene and the group are named by id or by name. With `--json`, the scene the daemon saved is printed unchanged.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Order scene groups
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/scenes-group-order.md
+
+# Order scene groups
+
+## Syntax
+
+```sh
+canvas-rgb scenes group order <scene> <group>...
+```
+
+Puts a scene's groups in a new order. Name every group of the scene once, by id or name. The scene is read, reordered and saved with the revision that was read, so a scene changed since is refused. With `--json`, the scene the daemon saved is printed unchanged. The `scenes group` commands take no `--run` and change the scene, so a scene a run made and later changed through `scenes group` no longer matches what the run saved: a later `scenes delete --run` for it is refused as changed since the run saved it. Delete the scene in the app instead, or use `scenes delete --force`, which deletes a scene even though it changed since the run made it.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List chains
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-list.md
+
+# List chains
+
+## Syntax
+
+```sh
+canvas-rgb chains list
+```
+
+Lists the chains: the resizable headers, with their state, length and parts. With `--json`, the API's answer is printed unchanged.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Start a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-start.md
+
+# Start a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup start <device> <zone>
+```
+
+Starts a setup on one header: the header is raised to its maximum length and the lights are held while the parts are walked. The answer carries the session the other setup commands need. `commit`, `cancel` or `empty` ends the setup. A setup also cancels itself 6 seconds after it starts or after the last `light`, so send `light` again to keep it open.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Light a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-light.md
+
+# Light a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...
+```
+
+Shows coloured runs on the header while its setup is open, and keeps the session alive. Each `--run` is `start:count:#rrggbb` by LED index inside the zone; `--run` repeats and at least one is required.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
+| `--run` | `<start:count:color>` | One coloured run, `start:count:#rrggbb`; repeat it for each run. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Commit a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-commit.md
+
+# Commit a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...
+```
+
+Saves the parts in chain order, resizes the header to their total length and ends the setup. Each `--part` is `name:leds:kind`, or `name:leds:copies:kind` when the header shows this run more than once; the kind is `fan`, `strip` or `other`, and a part name holds no `:`. At least one part is required.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
+| `--part` | `<name:leds[:copies` | One part, `name:leds:kind` or `name:leds:copies:kind`, in chain order; repeat it. The kind is `fan`, `strip` or `other`, and the name holds no `:`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Mark a chain empty
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-empty.md
+
+# Mark a chain empty
+
+## Syntax
+
+```sh
+canvas-rgb chains setup empty <device> <zone> --session <session>
+```
+
+Ends the setup and records that nothing is plugged into the header. The header goes back to its earlier length and is driven black.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Cancel a chain setup
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-cancel.md
+
+# Cancel a chain setup
+
+## Syntax
+
+```sh
+canvas-rgb chains setup cancel <device> <zone> --session <session>
+```
+
+Ends the setup and puts the header's earlier length and the scene back. With `--json`, every `chains` command prints the API's answer unchanged.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--session` | `<session>` | The setup session `chains setup start` answered with. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List stacks
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-list.md
+
+# List stacks
+
+## Syntax
+
+```sh
+canvas-rgb stacks list
+```
+
+Lists the saved stacks with their names, layer counts, HTML layer counts and ids. When a layer's effect is missing, the layer's id is listed after its stack, as `(missing <id>)`.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show a stack
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-show.md
+
+# Show a stack
+
+## Syntax
+
+```sh
+canvas-rgb stacks show <stack>
+```
+
+Shows one stack and what each of its layers is doing: its id, rev, each layer's effect, area, blend and opacity, and its status. `<stack>` is the id (`stack:<name>`) or the name.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Save a stack
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-save.md
+
+# Save a stack
+
+## Syntax
+
+```sh
+canvas-rgb stacks save <name> --from <file> [--run <run>]
+```
+
+Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. Saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev` (and, for a stack deleted and made again, that `rev` has passed the one the run saved); that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | The stack document as JSON, in the API's shape: what `stacks show --json` prints. |
+| `--run` | `<run>` | The run this save belongs to: its record is `agent-runs/<run>.json`. A run may replace only a stack it made, and the old stack is copied into the run's folder first. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Delete a stack
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-delete.md
+
+# Delete a stack
+
+## Syntax
+
+```sh
+canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]
+```
+
+Deletes a stack this run made. `--run` is required, and only a stack that run's record lists may be deleted. A stack whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a stack deleted and recreated under the same name can sit at the same `rev` with different content. The stack is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--force` | `—` | Delete it even though it changed since the run last saved it, or a scene plays it: that group goes dark. |
+| `--run` | `<run>` | The run that made the stack: its record is `agent-runs/<run>.json`. |
+| `--dry-run` | `—` | Run every check and print what would happen; delete nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Start a stack preview
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-preview-start.md
+
+# Start a stack preview
+
+## Syntax
+
+```sh
+canvas-rgb stacks preview start --from <file> [--group <group>]
+```
+
+Shows a stack on the builder's preview engine, which has no device output, so no light changes. `--group` names a group of the active scene by id; with no group the preview is one temporary group of every light. Each start makes a new session epoch and sends sequence 1; the answer carries the epoch. The preview has no lease: it stays until `stacks preview stop`, another preview replaces it, or the daemon restarts. When the daemon answers that the preview was not applied (another page owns it), the command prints the reason and exits 1.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | The stack document as JSON, in the API's shape. |
+| `--group` | `<group>` | The group of the active scene to show, by id. With no group, one temporary group of every light. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Stop a stack preview
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/stacks-preview-stop.md
+
+# Stop a stack preview
+
+## Syntax
+
+```sh
+canvas-rgb stacks preview stop [--epoch <epoch>]
+```
+
+Stops the preview, and says whether there was one. With `--epoch`, only the preview with that epoch stops; another page's preview keeps running. With no epoch it drops whatever preview is running.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--epoch` | `<epoch>` | Stop only the preview with this epoch (the one `stacks preview start` reports), leaving another page's preview running. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List patterns
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/patterns-list.md
+
+# List patterns
+
+## Syntax
+
+```sh
+canvas-rgb patterns list
+```
+
+Lists the saved patterns with their names, LED counts, frame counts and ids.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show a pattern
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/patterns-show.md
+
+# Show a pattern
+
+## Syntax
+
+```sh
+canvas-rgb patterns show <pattern>
+```
+
+Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Save a pattern
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/patterns-save.md
+
+# Save a pattern
+
+## Syntax
+
+```sh
+canvas-rgb patterns save <name> --from <file> [--run <run>]
+```
+
+Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev` (and, for a pattern deleted and made again, that `rev` has passed the one the run saved); that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | The pattern document as JSON, in the API's shape: what `patterns show --json` prints. |
+| `--run` | `<run>` | The run this save belongs to: its record is `agent-runs/<run>.json`. A run may replace only a pattern it made, and the old pattern is copied into the run's folder first. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Delete a pattern
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/patterns-delete.md
+
+# Delete a pattern
+
+## Syntax
+
+```sh
+canvas-rgb patterns delete <pattern> [--force] --run <run> [--dry-run]
+```
+
+Deletes a pattern this run made. `--run` is required, and only a pattern that run's record lists may be deleted. A pattern whose content has changed since the run last saved it is refused — a matching `rev` is not enough, because a pattern deleted and recreated under the same name can sit at the same `rev` with different content. The pattern is copied into the run's folder before the delete. `--force` deletes it even though it changed, or even though a scene plays it, and that group goes dark. `--dry-run` runs the checks and deletes nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--force` | `—` | Delete it even though it changed since the run last saved it, or a scene plays it: that group goes dark. |
+| `--run` | `<run>` | The run that made the pattern: its record is `agent-runs/<run>.json`. |
+| `--dry-run` | `—` | Run every check and print what would happen; delete nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show output state
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/output-status.md
+
+# Show output state
+
+## Syntax
+
+```sh
+canvas-rgb output status
+```
+
+Shows the output state: power, brightness and warmth.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7868,13 +9805,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7903,13 +9840,83 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set output brightness
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/output-brightness.md
+
+# Set output brightness
+
+## Syntax
+
+```sh
+canvas-rgb output brightness <0-100>
+```
+
+Sets the output brightness, from 0 to 100, and saves it.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set output warmth
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/output-warmth.md
+
+# Set output warmth
+
+## Syntax
+
+```sh
+canvas-rgb output warmth <kelvin|off>
+```
+
+Sets the output warmth in kelvin (1800 to 6500), or `off`. `output brightness` and `output warmth` patch one field of the output and save it into Settings, bumping its rev; `settings set brightness=...` instead writes the whole Settings document back under the rev it read.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7938,13 +9945,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7958,10 +9965,10 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile.md
 ## Syntax
 
 ```sh
-canvas-rgb fans profile <name>
+canvas-rgb fans profile [<name>]
 ```
 
-Switches to a fan profile.
+With a name, switches to that fan profile. With no name, prints the profile in force.
 
 ## Flags
 
@@ -7973,13 +9980,385 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set a fan header
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-set.md
+
+# Set a fan header
+
+## Syntax
+
+```sh
+canvas-rgb fans set <header> [--bios] [--fixed <percent>] [--curve <source>] [--point <temp>:<percent>]...
+```
+
+Sets one header's mode. Give exactly one of `--bios`, `--fixed` or `--curve`. The curve's source is `cpu`, `gpu` or `board:<name>`, with the name `fans status` shows, and `--point` repeats once per point, 2 to 8 points in rising temperature. The change is saved in the active profile, and the command prints that profile's name. The daemon and the service hold the floors and refuse a speed or a curve outside them.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--bios` | `—` | Give the header back to the BIOS. |
+| `--fixed` | `<percent>` | Hold the header at this percent. |
+| `--curve` | `<source>` | Follow a curve on this temperature: `cpu`, `gpu` or `board:<name>`. |
+| `--point` | `<temp>:<percent>` | One point of the curve, in rising temperature. Give it once per point, 2 to 8 times. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-show.md
+
+# Show a fan profile
+
+## Syntax
+
+```sh
+canvas-rgb fans profile-show <name>
+```
+
+Shows one saved fan profile: every header it sets, with a curve's points written out. Headers it does not list stay on BIOS. With `--json` the answer can be edited and given back to `profile-save --from`.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Save a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-save.md
+
+# Save a fan profile
+
+## Syntax
+
+```sh
+canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]
+```
+
+Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev`. With no `--from`, the profile is a copy of the current one. With `--run`, saving over a profile that run did not make is refused, and saving over a profile the run made but that has changed since the run saved it is refused unless the `--from` document carries the profile's current `rev` (and, for a profile deleted and made again, that `rev` has passed the one the run saved); either refusal changes nothing, and a run-made profile is copied into the run's folder before a save over it. A successful `--run` save records the profile the run saved, with a fingerprint of its content taken from the daemon's answer, so that run can delete it later.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | A fan profile as JSON, as `profile-show --json` prints it. Without it, the current profile is copied. |
+| `--run` | `<run>` | The run this save belongs to: its record is `agent-runs/<run>.json`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Delete a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-delete.md
+
+# Delete a fan profile
+
+## Syntax
+
+```sh
+canvas-rgb fans profile-delete <name> --run <run> [--dry-run]
+```
+
+Deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. The delete is refused when the profile's content has changed since the run saved it. `--dry-run` runs the checks and saves nothing. The daemon refuses to delete the active profile or the last one.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--run` | `<run>` | The run that saved the profile: its record is `agent-runs/<run>.json`. |
+| `--dry-run` | `—` | Run the checks and print what would happen; delete nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set temperature limits
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-hot.md
+
+# Set temperature limits
+
+## Syntax
+
+```sh
+canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]
+```
+
+Sets the temperatures not to exceed, in degrees C; `auto` returns one to its automatic value. A limit you do not name stays as it is.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--cpu` | `<c\|auto>` | The CPU limit in degrees C, or `auto`. |
+| `--gpu` | `<c\|auto>` | The GPU limit in degrees C, or `auto`. |
+| `--board` | `<c\|auto>` | The limit for every board sensor in degrees C, or `auto`. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set header availability
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-availability.md
+
+# Set header availability
+
+## Syntax
+
+```sh
+canvas-rgb fans availability <header> <shown|hidden|auto>
+```
+
+Says whether a header is on your board. `hidden` is "not on my board", `shown` is "show anyway" and `auto` leaves it to the board's own list.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List displays
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/displays-list.md
+
+# List displays
+
+## Syntax
+
+```sh
+canvas-rgb displays list
+```
+
+Lists numeric displays, their saved config and what they show now.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Save display settings
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/displays-set.md
+
+# Save display settings
+
+## Syntax
+
+```sh
+canvas-rgb displays set <id> [--source <s>] [--unit <u>] [--decimals <n>] [--blink-above <v|off>]
+```
+
+Saves what a numeric display shows. On a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. A `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--source` | `<s>` | Source: `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. |
+| `--unit` | `<u>` | Temperature unit: `celsius` (`c`) or `fahrenheit` (`f`). |
+| `--decimals` | `<n>` | Decimal digits to show: 0 or 1. A `fan-rpm` source takes 0, which it gets when this is not given. |
+| `--blink-above` | `<v\|off>` | Blink while the shown value is at or above this number, or `off` to stop blinking. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Delete display settings
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/displays-delete.md
+
+# Delete display settings
+
+## Syntax
+
+```sh
+canvas-rgb displays delete <id>
+```
+
+Removes a display's saved config, stops writing and closes the device so its vendor app can take it back.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set display value
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/displays-value.md
+
+# Set display value
+
+## Syntax
+
+```sh
+canvas-rgb displays value <id> [<number>] [--clear]
+```
+
+Sets the number shown on a display using the `api` source, or clears it with `--clear` (sends `value: null`; the display holds what it shows).
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--clear` | `—` | Clear the value (sends `null`; the display holds what it shows). |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8008,13 +10387,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8028,14 +10407,16 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/peripherals-show.md
 ## Syntax
 
 ```sh
-canvas-rgb peripherals show <id>
+canvas-rgb peripherals show <id> [--fresh]
 ```
 
-Shows one peripheral: what it has, what it holds and what the daemon may do with it.
+Shows one peripheral: what it has, what it holds and what the daemon may do with it. With `--fresh` the daemon reads the device now for its values, instead of answering with the values it holds; a failed fresh read answers with empty values and the problem.
 
 ## Flags
 
-No command-specific flags. Global flags still apply.
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--fresh` | `—` | Read the device now for its values, instead of the values it holds. |
 
 ## Exit codes
 
@@ -8043,13 +10424,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8081,13 +10462,376 @@ Turns reads and config writes on or off for one device. At least one of `--reads
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Write peripheral settings
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/peripherals-set.md
+
+# Write peripheral settings
+
+## Syntax
+
+```sh
+canvas-rgb peripherals set <id> --prop <key=value>...
+```
+
+Writes settings to one peripheral. Each value is typed from the schema in `peripherals show`. `--prop` repeats and is required.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--prop` | `<key=value>` | A setting to write, as `key=value`. Repeatable. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Check peripheral read progress
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/peripherals-read.md
+
+# Check peripheral read progress
+
+## Syntax
+
+```sh
+canvas-rgb peripherals read <id>
+```
+
+Shows the stage of a peripheral read that is running now (`idle`, `opening`, `waking` or `reading`).
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List audio sources
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/audio-list.md
+
+# List audio sources
+
+## Syntax
+
+```sh
+canvas-rgb audio list
+```
+
+Lists audio endpoints and what the current audio source resolved to.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set the audio source
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/audio-set.md
+
+# Set the audio source
+
+## Syntax
+
+```sh
+canvas-rgb audio set <target>
+```
+
+Picks the audio source. Pass `default` to follow the Windows default output, or an endpoint id or name. Names match without regard to case; an ambiguous name is refused and the matches are listed.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Start an audio test
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/audio-test-start.md
+
+# Start an audio test
+
+## Syntax
+
+```sh
+canvas-rgb audio test start [--listen]
+```
+
+Starts a live audio test lease. A lease lasts 3 seconds unless it is read. Pass `--listen` to open a picked microphone or line-in input.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--listen` | `—` | Open a picked input (microphone or line-in) for the test. Without this, only outputs are opened. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Read audio test status
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/audio-test-status.md
+
+# Read audio test status
+
+## Syntax
+
+```sh
+canvas-rgb audio test status <lease>
+```
+
+Reads and renews a running audio test lease. An unknown or expired lease returns status 410.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Stop an audio test
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/audio-test-stop.md
+
+# Stop an audio test
+
+## Syntax
+
+```sh
+canvas-rgb audio test stop <lease>
+```
+
+Stops a running audio test lease and releases capture at once.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Save preview pictures
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/preview-effect.md
+
+# Save preview pictures
+
+## Syntax
+
+```sh
+canvas-rgb preview effect --out <dir> [--frames <n>] [--stack]
+```
+
+Saves pictures of the scene's first group that plays something, as `frame_00000.png` and up in `--out`. A file that is already there is not written over. `--stack` reads the stack preview, which no light shows. A pattern has no picture: when that first group plays one, the command ends after 10 seconds. Use `preview group` for another group, or `preview lights` for every LED. The editor's own live picture keeps running beside this command.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--frames` | `<n>` | How many pictures to save before the command stops. Defaults to 1. |
+| `--out` | `<dir>` | The folder for the PNGs, made when it is missing. A file already there is not written over. |
+| `--stack` | `—` | Read the stack preview engine, which no light shows, instead of the scene. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Read LED colours
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/preview-lights.md
+
+# Read LED colours
+
+## Syntax
+
+```sh
+canvas-rgb preview lights [--frames <n>]
+```
+
+Prints the colour of every LED, one line per light. With more than one frame, each frame starts with its number.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--frames` | `<n>` | How many frames of LED colours to read before the command stops. Defaults to 1. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Save group pictures
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/preview-group.md
+
+# Save group pictures
+
+## Syntax
+
+```sh
+canvas-rgb preview group <group> --out <dir> [--frames <n>]
+```
+
+Saves pictures of one group of the active scene, named by its id or name. The daemon keeps one group preview open and the newest one wins, so this can interrupt the one open in the app.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--frames` | `<n>` | How many pictures of the group to save before the command stops. Defaults to 1. |
+| `--out` | `<dir>` | The folder for the group's PNGs, made when it is missing. A file already there is kept. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8116,13 +10860,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8164,7 +10908,7 @@ Renders frames locally, without the daemon. `--effect` takes a built-in effect i
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8178,29 +10922,31 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/diag-bundle.md
 ## Syntax
 
 ```sh
-canvas-rgb diag bundle [--out <zip>]
+canvas-rgb diag bundle [--out <zip>] [--list]
 ```
 
-Zips the logs and the config. `--out` names the zip, or a folder: when it names a folder, the zip gets a timestamped name inside it. With no `--out`, the zip goes into the current folder as `canvas-rgb-diag-<timestamp>.zip`.
+Zips the logs and the config. With no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. With `--out`, or when no daemon is running, the command writes it itself. Either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. A daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` asks the daemon what a bundle would hold and needs one; it cannot be given with `--out`.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--out` | `<zip>` | Where to write the zip. |
+| `--out` | `<zip>` | Write the bundle without asking the daemon. It always goes to the app's own diagnostics folder, whatever this path says, and the command prints where. |
+| `--list` | `—` | List what the bundle would hold, from the daemon. Needs a daemon. |
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | The command succeeded. |
-| 1 | A local check failed: a file could not be read or parsed, or an effect or property was unknown. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8231,13 +10977,13 @@ Makes a temperature source look failed, as a safety test. The source is `cpu`, `
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8266,13 +11012,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8289,7 +11035,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/config-import.md
 canvas-rgb config import <file>
 ```
 
-Imports a file that `config export` wrote. It replaces every saved setting, scene, light, fan, display, stack and pattern with the one the file carries. Export the current configuration first to keep a copy.
+Imports a file that `config export` wrote. It replaces every saved setting, scene, light, display, stack and pattern with the one the file carries. The file's fan profiles, active profile and hot limits replace the ones the fan service has. The fans stay as they were when the service is down or refuses the profiles, and when the file holds no fan settings, as every export made before 0.23.0 does; the command then says why. Export the current configuration first to keep a copy.
 
 ## Flags
 
@@ -8301,13 +11047,13 @@ No command-specific flags. Global flags still apply.
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8339,13 +11085,332 @@ Asks the fan and update service, which runs as SYSTEM, to install a signed build
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
 
 ## Global flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export, diag dump-frames and diag bundle. |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show settings
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/settings-show.md
+
+# Show settings
+
+## Syntax
+
+```sh
+canvas-rgb settings show
+```
+
+Shows the settings, one per line, with the `rev` they were read at. With `--json`, the settings document is printed unchanged.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Change settings
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/settings-set.md
+
+# Change settings
+
+## Syntax
+
+```sh
+canvas-rgb settings set [<key=value>...] [--from <file>]
+```
+
+Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. An unknown key is refused by name, with the known keys listed, before anything is sent. Only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a colour such as `#ff1000`, or `none` for black. With `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. Give pairs or `--from`, not both.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--from` | `<file>` | A JSON file holding the whole settings document, as `settings show --json` prints it. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Show build information
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/about.md
+
+# Show build information
+
+## Syntax
+
+```sh
+canvas-rgb about [--report]
+```
+
+Shows the build: version, commit, build date, operating system, service version and last exit. With `--report`, prints the shareable support report instead; it is scrubbed by the daemon and holds no serials, device ids or private paths.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--report` | `—` | Print the shareable support report instead of the build facts. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Set safe start mode
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/safe-start.md
+
+# Set safe start mode
+
+## Syntax
+
+```sh
+canvas-rgb safe-start <on|off>
+```
+
+Switches safe start on or off. The daemon restarts when that changes the mode; when the mode is already in force nothing happens, and the command says so.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Dismiss a hardware note
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/faults-dismiss.md
+
+# Dismiss a hardware note
+
+## Syntax
+
+```sh
+canvas-rgb faults dismiss <key>
+```
+
+Hides a hardware note. The key is in `status --json`, under `faults`. A key that is not active is refused with the daemon's message.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Restore a hardware note
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/faults-restore.md
+
+# Restore a hardware note
+
+## Syntax
+
+```sh
+canvas-rgb faults restore <key>
+```
+
+Shows a hidden hardware note again. The key is in `status --json`, under `faults`.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Dismiss the zone panel
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/setup-dismiss-zone-panel.md
+
+# Dismiss the zone panel
+
+## Syntax
+
+```sh
+canvas-rgb setup dismiss-zone-panel
+```
+
+Dismisses the first-run "size your ARGB headers" panel.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Complete onboarding
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/setup-complete.md
+
+# Complete onboarding
+
+## Syntax
+
+```sh
+canvas-rgb setup complete
+```
+
+Says the first-run onboarding is complete.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Quit the daemon
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/quit.md
+
+# Quit the daemon
+
+## Syntax
+
+```sh
+canvas-rgb quit
+```
+
+Quits the daemon. It applies the `on_quit` setting and ends. The daemon may close the connection as it answers; the command still exits 0 when the quit worked.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |

@@ -1,6 +1,6 @@
 {
   "name": "canvas-rgb-editor",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "private": true,
   "description": "canvas-rgb editor: Next.js static export loaded by the Tauri tray shell from app/web/out.",
   "scripts": {
@@ -20,12 +20,12 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/lint": "6.9.8",
     "@codemirror/state": "6.7.6",
-    "@codemirror/view": "6.44.2",
+    "@codemirror/view": "6.44.3",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@fontsource-variable/schibsted-grotesk": "5.3.1",
     "@lezer/highlight": "1.2.5",
     "@phosphor-icons/react": "2.1.10",
-    "next": "16.5.1",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sonner": "2.0.8"
@@ -33,12 +33,12 @@
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "eslint": "10.16.0",
-    "eslint-config-next": "16.5.1",
-    "jsdom": "31.0.1",
+    "eslint": "10.17.0",
+    "eslint-config-next": "16.5.3",
+    "jsdom": "31.3.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

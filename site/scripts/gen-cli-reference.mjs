@@ -2,7 +2,7 @@
 // No dependencies. Run `node site/scripts/gen-cli-reference.mjs` to write the file, or
 // `node site/scripts/gen-cli-reference.mjs --check` to fail if it is stale.
 //
-// A flag's meaning is its own `///` doc comment in crates/canvas-daemon/src/cli.rs, with its
+// A flag's meaning is its own `///` doc comment in crates/canvas-daemon/src/cli/, with its
 // clap default added. A flag with no doc comment must have a hand-written meaning in FLAG_MEANINGS,
 // keyed by command and flag. Nothing here scrapes a sentence from a command's description: that
 // made `--fps`, `--width`, `--height` and `--frames` share one sentence and left `--out` on
@@ -14,14 +14,23 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.resolve(here, "..");
 const repo = path.resolve(site, "..");
-const CLI_RS = path.join(repo, "crates", "canvas-daemon", "src", "cli.rs");
+const CLI_DIR = path.join(repo, "crates", "canvas-daemon", "src", "cli");
 const BIN_RS = path.join(repo, "crates", "canvas-daemon", "src", "bin", "cli.rs");
 const CLI_MD = path.join(site, "content", "docs", "cli.md");
 const OUT = path.join(site, "content", "docs", "cli-reference.json");
 
+/** The clap definitions: one module per area, read as one text. The tests define no command. */
+function readCliSource() {
+  return fs.readdirSync(CLI_DIR)
+    .filter((name) => name.endsWith(".rs") && !/(^|_)tests\.rs$|^parity\.rs$/.test(name))
+    .sort()
+    .map((name) => fs.readFileSync(path.join(CLI_DIR, name), "utf8"))
+    .join("\n");
+}
+
 /** The commands that never build a daemon client, read from bin/cli.rs's dispatch. Their errors
  * are all CliError::Other, which exits 1; they cannot reach the exit-2 transport errors. */
-const NO_DAEMON = new Set(["effects-check", "diag-dump-frames", "diag-bundle"]);
+const NO_DAEMON = new Set(["effects-check", "diag-dump-frames"]);
 
 /** A hand-written meaning for a flag with no doc comment, keyed by command and flag. A flag with
  * neither a doc comment nor an entry here fails generation: there is no fallback sentence. */
@@ -31,30 +40,90 @@ const FLAG_MEANINGS = {};
 const COMMAND_TITLES = {
   status: "Read daemon status",
   "devices-list": "List devices",
+  "devices-identify": "Identify a device",
+  "devices-zone": "Resize a zone",
+  "devices-white-balance-list": "List white balances",
+  "devices-white-balance-set": "Set a white balance",
+  "devices-white-balance-clear": "Clear a white balance",
   "lights-list": "List lights",
+  "lights-edit": "Edit a light",
+  "lights-delete": "Delete a light",
+  "lights-flash": "Flash lights",
   "effects-list": "List effects",
+  "effects-show": "Show an effect",
+  "effects-edit": "Replace an effect",
+  "effects-defaults": "Set effect starting values",
+  "effects-favorite": "Favorite an effect",
+  "effects-thumbnail": "Write an effect thumbnail",
   "effects-activate": "Activate an effect",
   "effects-import": "Import an effect",
   "effects-check": "Check an effect",
   "effects-source": "Read effect source",
   "effects-delete": "Delete an effect",
+  "effects-preview": "Preview an effect draft",
+  "effects-draft-show": "Show the draft",
+  "effects-draft-set": "Set the draft",
+  "effects-draft-clear": "Clear the draft",
   "effects-preset-list": "List presets",
   "effects-preset-save": "Save a preset",
+  "effects-preset-replace": "Replace a preset",
   "effects-preset-delete": "Delete a preset",
   "scenes-list": "List scenes",
   "scenes-set": "Set the active scene",
   "scenes-create": "Create a scene",
   "scenes-edit": "Edit a scene",
+  "scenes-rename": "Rename a scene",
   "scenes-delete": "Delete a scene",
   "scenes-order": "Order scenes",
   "scenes-group-move": "Move a group",
+  "scenes-group-props": "Set group properties",
+  "scenes-group-brightness": "Set group brightness",
+  "scenes-group-order": "Order scene groups",
+  "chains-list": "List chains",
+  "chains-setup-start": "Start a chain setup",
+  "chains-setup-cancel": "Cancel a chain setup",
+  "chains-setup-light": "Light a chain setup",
+  "chains-setup-commit": "Commit a chain setup",
+  "chains-setup-empty": "Mark a chain empty",
+  "stacks-list": "List stacks",
+  "stacks-show": "Show a stack",
+  "stacks-save": "Save a stack",
+  "stacks-delete": "Delete a stack",
+  "stacks-preview-start": "Start a stack preview",
+  "stacks-preview-stop": "Stop a stack preview",
+  "patterns-list": "List patterns",
+  "patterns-show": "Show a pattern",
+  "patterns-save": "Save a pattern",
+  "patterns-delete": "Delete a pattern",
   "output-pause": "Pause the lighting",
   "output-resume": "Resume the lighting",
+  "output-brightness": "Set output brightness",
+  "output-warmth": "Set output warmth",
   "fans-status": "Read fan status",
   "fans-profile": "Switch fan profile",
+  "displays-list": "List displays",
+  "displays-set": "Save display settings",
+  "displays-delete": "Delete display settings",
+  "displays-value": "Set display value",
+  "fans-set": "Set a fan header",
+  "fans-profile-show": "Show a fan profile",
+  "fans-profile-save": "Save a fan profile",
+  "fans-profile-delete": "Delete a fan profile",
+  "fans-hot": "Set temperature limits",
+  "fans-availability": "Set header availability",
   "peripherals-list": "List peripherals",
   "peripherals-show": "Show a peripheral",
   "peripherals-access": "Set peripheral access",
+  "peripherals-set": "Write peripheral settings",
+  "peripherals-read": "Check peripheral read progress",
+  "audio-list": "List audio sources",
+  "audio-set": "Set the audio source",
+  "audio-test-start": "Start an audio test",
+  "audio-test-status": "Read audio test status",
+  "audio-test-stop": "Stop an audio test",
+  "preview-effect": "Save preview pictures",
+  "preview-lights": "Read LED colours",
+  "preview-group": "Save group pictures",
   "diag-readback": "Read colours back",
   "diag-dump-frames": "Render effect frames",
   "diag-bundle": "Bundle logs and config",
@@ -62,33 +131,85 @@ const COMMAND_TITLES = {
   "config-export": "Export the config",
   "config-import": "Import the config",
   update: "Install an update",
+  "settings-show": "Show settings",
+  "settings-set": "Change settings",
+  about: "Show build information",
+  "output-status": "Show output state",
+  "safe-start": "Set safe start mode",
+  "faults-dismiss": "Dismiss a hardware note",
+  "faults-restore": "Restore a hardware note",
+  "setup-dismiss-zone-panel": "Dismiss the zone panel",
+  "setup-complete": "Complete onboarding",
+  quit: "Quit the daemon",
 };
 
 /** The clap structs and inline enum variants that own each command's flags. */
 const FLAG_SOURCES = {
+  "effects-edit": ["struct EffectEditArgs"],
+  "effects-defaults": ["struct EffectDefaultsArgs"],
+  "effects-favorite": ["struct EffectFavoriteArgs"],
+  "effects-thumbnail": ["struct EffectThumbnailArgs"],
   "effects-activate": ["struct ActivateArgs"],
   "effects-import": ["struct ImportArgs"],
   "effects-check": ["struct CheckArgs"],
   "effects-source": ["struct SourceArgs"],
   "effects-delete": ["struct EffectDeleteArgs"],
+  "effects-preview": ["struct EffectPreviewArgs"],
+  "effects-draft-set": ["struct DraftSetArgs"],
+  "effects-draft-clear": ["struct DraftClearArgs"],
+  "scenes-rename": ["struct RenameArgs"],
+  "devices-list": ["variant DevicesCommand::List"],
+  "peripherals-show": ["variant PeripheralsCommand::Show"],
+  "output-brightness": ["variant OutputCommand::Brightness"],
+  "output-warmth": ["variant OutputCommand::Warmth"],
+  "stacks-preview-stop": ["struct StackPreviewStopArgs"],
   "effects-preset-save": ["struct PresetSaveArgs"],
+  "effects-preset-replace": ["struct PresetReplaceArgs"],
   "effects-preset-delete": ["struct PresetDeleteArgs"],
   "scenes-create": ["struct CreateArgs"],
   "scenes-edit": ["struct EditArgs"],
   "scenes-delete": ["struct DeleteArgs"],
   "scenes-order": ["struct OrderArgs"],
   "scenes-group-move": ["struct GroupMoveArgs"],
+  "displays-set": ["struct DisplaySetArgs"],
+  "displays-value": ["struct DisplayValueArgs"],
+  "devices-identify": ["variant DevicesCommand::Identify"],
+  "devices-zone": ["variant DevicesCommand::Zone"],
+  "devices-white-balance-set": ["variant WhiteBalanceCommand::Set"],
+  "lights-edit": ["struct LightEditArgs"],
+  "lights-flash": ["variant LightsCommand::Flash"],
+  "scenes-group-props": ["struct GroupPropsArgs"],
+  "chains-setup-cancel": ["struct SetupCancelArgs"],
+  "chains-setup-light": ["struct SetupLightArgs"],
+  "chains-setup-commit": ["struct SetupCommitArgs"],
+  "chains-setup-empty": ["struct SetupEmptyArgs"],
+  "stacks-save": ["struct StackSaveArgs"],
+  "stacks-delete": ["struct StackDeleteArgs"],
+  "stacks-preview-start": ["struct StackPreviewStartArgs"],
+  "patterns-save": ["struct PatternSaveArgs"],
+  "patterns-delete": ["struct PatternDeleteArgs"],
+  "fans-set": ["struct FanSetArgs"],
+  "fans-profile-save": ["struct FanProfileSaveArgs"],
+  "fans-profile-delete": ["struct FanProfileDeleteArgs"],
+  "fans-hot": ["struct FanHotArgs"],
   "peripherals-access": ["variant PeripheralsCommand::Access"],
+  "peripherals-set": ["struct PeripheralSetArgs"],
+  "audio-test-start": ["struct AudioTestStartArgs"],
+  "preview-effect": ["struct PreviewEffectArgs"],
+  "preview-lights": ["struct PreviewLightsArgs"],
+  "preview-group": ["struct PreviewGroupArgs"],
   "diag-dump-frames": ["struct DumpFramesArgs"],
   "diag-bundle": ["variant DiagCommand::Bundle"],
   "diag-fail-sensor": ["variant DiagCommand::FailSensor"],
   update: ["struct UpdateArgs"],
+  "settings-set": ["struct SettingsSetArgs"],
+  about: ["struct AboutArgs"],
 };
 
 const EXIT_OK = { code: "0", meaning: "The command succeeded." };
 const EXIT_LOCAL = { code: "1", meaning: "A local check failed: a file could not be read or parsed, or an effect or property was unknown." };
 const EXIT_API = { code: "1", meaning: "The API refused the request, or a local check failed." };
-const EXIT_PORT = { code: "2", meaning: "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit." };
+const EXIT_PORT = { code: "2", meaning: "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2." };
 
 /** The index of the matching close bracket, counting the open one. */
 function matchBracket(src, start, open, close) {
@@ -105,7 +226,9 @@ function matchBracket(src, start, open, close) {
 
 /** The `{ ... }` body after a declaration, or an empty string when it is not found. */
 function blockAfter(src, header) {
-  const at = src.indexOf(header);
+  // The whole name: `pub struct Cli` is not the start of `pub struct Client`.
+  let at = src.indexOf(header);
+  while (at !== -1 && /\w/.test(src[at + header.length] ?? "")) at = src.indexOf(header, at + 1);
   if (at === -1) return "";
   const brace = src.indexOf("{", at + header.length);
   if (brace === -1) return "";
@@ -145,7 +268,7 @@ function readFields(body) {
   for (const raw of body.split(/\r?\n/)) {
     const doc = /^\s*\/\/\/\s?(.*)$/.exec(raw);
     if (doc) { docs.push(doc[1]); continue; }
-    const attr = /^\s*#\[([^\]]*)\]\s*$/.exec(raw);
+    const attr = /^\s*#\[(.*)\]\s*$/.exec(raw);
     if (attr) { attrs.push(attr[1]); continue; }
     const field = /^\s*(?:pub\s+)?(\w+)\s*:\s*[^\n]+,?\s*$/.exec(raw);
     if (field) {
@@ -245,7 +368,7 @@ function flagValues() {
 
 /** The published document. Pure: the same Rust sources in, the same object out. */
 export function generate() {
-  const cliRs = fs.readFileSync(CLI_RS, "utf8");
+  const cliRs = readCliSource();
   const binRs = fs.readFileSync(BIN_RS, "utf8");
   const values = flagValues();
   const globalFlags = flagsOf(blockAfter(cliRs, "pub struct Cli"), "global").map((flag) => ({
@@ -256,11 +379,11 @@ export function generate() {
     throw new Error(`the global flags are not exactly --json and --api: ${globalFlags.map((f) => f.flag).join(", ")}`);
   }
   // A command marked as needing no daemon must really have no client in its handler.
-  for (const [slug, fn] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"], ["diag-bundle", "diag_bundle"]]) {
+  for (const [slug, fn] of [["effects-check", "effects_check"], ["diag-dump-frames", "diag_dump_frames"]]) {
     const start = binRs.indexOf(`fn ${fn}(`);
     if (start === -1) throw new Error(`no handler ${fn} in bin/cli.rs for ${slug}`);
     const body = binRs.slice(start, binRs.indexOf("\n}", start));
-    if (/\bclient\s*\(/.test(body)) throw new Error(`${slug} calls the daemon client but is marked no-daemon`);
+    if (/\b(api|LazyClient|Client)\b/.test(body)) throw new Error(`${slug} calls the daemon client but is marked no-daemon`);
   }
   const commands = {};
   const slugs = commandSlugs();
@@ -281,6 +404,11 @@ export function generate() {
       if (byMeaning.has(key)) throw new Error(`${slug}: ${flag.flag} and ${byMeaning.get(key)} share a meaning`);
       byMeaning.set(key, flag.flag);
     }
+    // The syntax line in cli.md and the clap definition name the same flags.
+    const named = [...values.keys()].filter((key) => key.startsWith(`${slug} --`)).map((key) => key.slice(slug.length + 1));
+    const defined = flags.map((flag) => flag.flag);
+    for (const flag of named) if (!defined.includes(flag)) throw new Error(`${slug}: cli.md names ${flag}, and no clap field was read for it`);
+    for (const flag of defined) if (!named.includes(flag)) throw new Error(`${slug}: ${flag} is missing from its syntax line in cli.md`);
     const needsDaemon = !NO_DAEMON.has(slug);
     const title = COMMAND_TITLES[slug];
     if (!title) throw new Error(`no published title for command ${slug}`);

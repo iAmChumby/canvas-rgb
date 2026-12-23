@@ -4,7 +4,7 @@
 //! fake records every connect, read and write, so the tests can check that the daemon opened
 //! nothing it was not told to.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -1602,9 +1602,10 @@ async fn the_cli_prints_the_peripherals_and_the_detail() {
     let list = json(call(&router, "GET", routes::PERIPHERALS).await).await;
     let detail = json(call(&router, "GET", &path_of(&id)).await).await;
 
+    let encoded = id.replace(':', "%3A");
     let api = FakeApi::new(serde_json::Value::Null)
         .with(&format!("GET {}", routes::PERIPHERALS), list)
-        .with(&format!("GET {}/{id}", routes::PERIPHERALS), detail);
+        .with(&format!("GET {}/{encoded}", routes::PERIPHERALS), detail);
 
     let Output::Text(text) = canvas_daemon::cli::peripherals_list(&api, false)
         .expect("the list prints")
@@ -1615,7 +1616,7 @@ async fn the_cli_prints_the_peripherals_and_the_detail() {
     assert!(text.contains("Fake Mouse"), "{text}");
     assert!(text.contains(&id), "{text}");
 
-    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false)
+    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false, false)
         .expect("the detail prints")
     else {
         panic!("the detail is text");
@@ -1637,8 +1638,8 @@ async fn the_cli_prints_the_peripherals_and_the_detail() {
     // A read has to happen first; Read again (fresh) is the one that does it (#127).
     let detail = json(call(&router, "GET", &format!("{}?fresh=true", path_of(&id))).await).await;
     let api = FakeApi::new(serde_json::Value::Null)
-        .with(&format!("GET {}/{id}", routes::PERIPHERALS), detail);
-    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false)
+        .with(&format!("GET {}/{encoded}", routes::PERIPHERALS), detail);
+    let Output::Text(text) = canvas_daemon::cli::peripherals_show(&api, &id, false, false)
         .expect("the detail prints")
     else {
         panic!("the detail is text");
@@ -1663,7 +1664,7 @@ async fn the_cli_access_command_asks_the_daemon_for_the_right_thing() {
     let calls = api.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "PUT");
-    assert_eq!(calls[0].1, format!("{}/{id}/access", routes::PERIPHERALS));
+    assert_eq!(calls[0].1, format!("{}/{}/access", routes::PERIPHERALS, id.replace(':', "%3A")));
     let body: serde_json::Value =
         serde_json::from_str(calls[0].2.as_deref().expect("the body")).expect("the body is JSON");
     assert_eq!(body.get("reads").and_then(|v| v.as_bool()), Some(true));
@@ -1675,7 +1676,7 @@ async fn the_cli_access_command_keeps_the_other_flag_when_only_one_is_given() {
     let id = "fake-peripheral:0001:0001";
     let detail = serde_json::json!({"access": {"reads": true, "writes": false}});
     let api = FakeApi::new(serde_json::json!({"reads": false, "writes": false}))
-        .with(&format!("GET {}/{id}", routes::PERIPHERALS), detail);
+        .with(&format!("GET {}/{}", routes::PERIPHERALS, id.replace(':', "%3A")), detail);
     let Output::Text(text) =
         canvas_daemon::cli::peripherals_access(&api, id, None, Some(true), false)
             .expect("the access prints")
@@ -1701,6 +1702,131 @@ async fn the_cli_refuses_writes_without_reads() {
         .expect_err("writes without reads are refused");
     assert!(error.to_string().contains("reads"), "{error}");
     assert!(api.calls.lock().unwrap().is_empty(), "nothing is asked for");
+}
+
+/// An [`Api`] that drives the real axum router in-process (no listening socket, no hardware).
+struct RouterApi {
+    router: axum::Router,
+    handle: tokio::runtime::Handle,
+}
+
+impl Api for RouterApi {
+    fn call(&self, method: &str, path: &str, body: Option<&str>) -> Result<serde_json::Value, CliError> {
+        let req = match body {
+            Some(text) => request_with_body(method, path, text),
+            None => request(method, path),
+        };
+        let router = self.router.clone();
+        let response = tokio::task::block_in_place(|| {
+            self.handle.block_on(async move { router.oneshot(req).await.expect("the router answers") })
+        });
+        let status = response.status().as_u16();
+        let value = tokio::task::block_in_place(|| self.handle.block_on(json(response)));
+        if status >= 400 {
+            let message = value
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("request failed")
+                .to_string();
+            return Err(CliError::Api { status, message, body: Some(value) });
+        }
+        Ok(value)
+    }
+}
+
+/// #831: drives the real daemon router with `displays`, `peripherals set|read` and `audio` CLI commands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_cli_drives_the_real_router_for_displays_peripherals_and_audio() {
+    let fake = FakePeripheral::default();
+    let home = TempHome::new();
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    let engine = Arc::new(FakeEngine::default());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::with_displays(
+        store,
+        engine,
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+        Box::new(canvas_daemon::displays::NoDisplays),
+    )
+    .with_peripherals(vec![
+        Box::new(fake.clone()) as Box<dyn canvas_daemon::peripherals::Peripheral>
+    ]);
+    app.inputs = Arc::new(canvas_daemon::capture::DaemonInputs::disabled());
+    let router = api::router(Arc::new(app));
+    let cli_api = RouterApi { router, handle: tokio::runtime::Handle::current() };
+
+    // Peripherals: read progress is idle, set refuses while writes are off, then succeeds after enabling.
+    let id = fake.id().0.clone();
+    let Output::Text(read_text) = canvas_daemon::cli::peripherals_read(&cli_api, &id, false).unwrap() else {
+        panic!("expected text");
+    };
+    assert_eq!(read_text, format!("{id}: idle\n"));
+
+    let set_args = canvas_daemon::cli::PeripheralSetArgs {
+        id: id.clone(),
+        props: vec!["dpi-stage-1=1600".to_string()],
+    };
+    let err = canvas_daemon::cli::peripherals_set(&cli_api, &set_args, false).unwrap_err();
+    assert!(err.to_string().contains("Changes are off"), "{err}");
+
+    canvas_daemon::cli::peripherals_access(&cli_api, &id, Some(true), Some(true), false).unwrap();
+    let Output::Json(written) = canvas_daemon::cli::peripherals_set(&cli_api, &set_args, true).unwrap() else {
+        panic!("expected json");
+    };
+    assert_eq!(written["dpi-stage-1"], serde_json::json!({ "type": "number", "value": 1600.0 }));
+
+    // Displays: set, list, value, clear, delete.
+    let display_id = "test-disp:1";
+    let disp_args = canvas_daemon::cli::DisplaySetArgs {
+        id: display_id.to_string(),
+        source: Some("api".to_string()),
+        unit: Some("celsius".to_string()),
+        decimals: Some(0),
+        blink_above: None,
+    };
+    canvas_daemon::cli::displays_set(&cli_api, &disp_args, false).unwrap();
+    let Output::Text(list_text) = canvas_daemon::cli::displays_list(&cli_api, false).unwrap() else {
+        panic!("expected text");
+    };
+    assert!(list_text.contains(display_id) && list_text.contains("api"), "{list_text}");
+
+    let val_args = canvas_daemon::cli::DisplayValueArgs {
+        id: display_id.to_string(),
+        value: Some(42.0),
+        clear: false,
+    };
+    let Output::Json(val_json) = canvas_daemon::cli::displays_value(&cli_api, &val_args, true).unwrap() else {
+        panic!("expected json");
+    };
+    assert_eq!(val_json["value"], 42.0);
+    canvas_daemon::cli::displays_delete(&cli_api, display_id, false).unwrap();
+
+    // Audio: list, set default, test start/status/stop, expired status.
+    let Output::Json(sources) = canvas_daemon::cli::audio_list(&cli_api, true).unwrap() else {
+        panic!("expected json");
+    };
+    assert!(sources.get("endpoints").is_some());
+    canvas_daemon::cli::audio_set(&cli_api, "default", false).unwrap();
+
+    let Output::Json(lease_json) = canvas_daemon::cli::audio_test_start(
+        &cli_api,
+        &canvas_daemon::cli::AudioTestStartArgs { listen: false },
+        true,
+    )
+    .unwrap() else {
+        panic!("expected json");
+    };
+    let lease = lease_json["lease_id"].as_str().unwrap().to_string();
+    let Output::Json(status_json) = canvas_daemon::cli::audio_test_status(&cli_api, &lease, true).unwrap() else {
+        panic!("expected json");
+    };
+    assert!(status_json.get("status").is_some());
+    canvas_daemon::cli::audio_test_stop(&cli_api, &lease, false).unwrap();
+    let expired = canvas_daemon::cli::audio_test_status(&cli_api, &lease, false).unwrap_err();
+    assert!(expired.to_string().contains("410"), "{expired}");
 }
 
 

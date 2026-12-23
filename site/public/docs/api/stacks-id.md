@@ -87,6 +87,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `layers` | `array of StackLayer` | The layers of the stack, bottom first: the first layer is painted first. Optional. |
 
 **Answer body**: `Stack`.
@@ -94,7 +95,12 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `id` | `string` | The id of the stack, made from `stack:` and the name. The name is the id without the prefix, so there is one string. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 | `layers` | `array of StackLayer` | The layers of the stack, bottom first: the first layer is painted first. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 

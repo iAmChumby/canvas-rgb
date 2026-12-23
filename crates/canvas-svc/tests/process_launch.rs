@@ -1,4 +1,4 @@
-//! The `cause:process-launch` class check (docs/bug-classes.md; #6 and #28).
+//! The `cause:process-launch` class check (docs/bug-classes/process-launch.md; #6 and #28).
 //!
 //! Four rules, run over the repo's own source on every `cargo test --workspace` (so in CI):
 //!

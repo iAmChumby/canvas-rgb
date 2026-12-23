@@ -366,6 +366,46 @@ fn shipped_sources(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// ureq takes a proxy from the environment unless it is told otherwise, and a request for the
+/// local API then carries the API token to that proxy (#855). So every ureq client in shipped code
+/// turns the proxy off, except the one that asks GitHub for the update feed.
+#[test]
+fn every_ureq_client_turns_the_proxy_off_or_is_the_update_feeds() {
+    const ASKS_GITHUB: &str = "app/src-tauri/src/update/mod.rs";
+    let root = Path::new(ROOT);
+    let (mut clients, mut bad) = (0, Vec::new());
+    for path in shipped_sources(root) {
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let name = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        let text = fs::read_to_string(&path).unwrap();
+        let lines = shipped_lines(&text, "rs");
+        for (at, (number, line)) in lines.iter().enumerate() {
+            // The free functions and the other ways to an agent, whatever the method is called.
+            let code = line.split("//").next().unwrap_or_default();
+            let free_call = code.split("ureq::").skip(1).any(|rest| {
+                let name = rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or_default();
+                name.starts_with(|c: char| c.is_ascii_lowercase()) && rest[name.len()..].starts_with('(')
+            });
+            let other_agent = ["new_with_defaults", "new_with_config", "ureq::Config", "ureq::config::", "use ureq::"];
+            if free_call || other_agent.iter().any(|t| code.contains(t)) {
+                bad.push(format!("{name}:{number} must build its agent with ureq::Agent::config_builder, where this check can see the proxy"));
+            }
+            if !line.contains("Agent::config_builder") {
+                continue;
+            }
+            clients += 1;
+            let built = lines[at..].iter().take_while(|(_, l)| !l.contains(".build()"));
+            if name != ASKS_GITHUB && !built.clone().any(|(_, l)| l.trim() == ".proxy(None)") {
+                bad.push(format!("{name}:{number} needs .proxy(None)"));
+            }
+        }
+    }
+    assert!(clients >= 3, "the scan saw {clients} clients");
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
 #[test]
 fn every_outbound_host_and_client_is_in_the_privacy_table() {
     let allow = read_allow_list();
@@ -374,6 +414,7 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
     let mut unexpected = Vec::new();
     let mut found_hosts = BTreeSet::new();
     let mut found_tokens = BTreeSet::new();
+    let mut found_pairs = BTreeSet::new();
 
     for path in &files {
         let relative = path
@@ -417,6 +458,7 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
             for token in CONNECTION_TOKENS {
                 if line.contains(token) {
                     found_tokens.insert((*token).to_string());
+                    found_pairs.insert(((*token).to_string(), relative.clone()));
                     if !allow.tokens.contains(&((*token).to_string(), relative.clone())) {
                         unexpected.push(format!(
                             "{relative}:{}: connection constructor {token:?} is not allowed in this file by docs/privacy-allowlist.txt",
@@ -434,37 +476,14 @@ fn every_outbound_host_and_client_is_in_the_privacy_table() {
         found_hosts.len(),
         found_tokens.len()
     );
-    // #574 added scrub.rs, api/about.rs, HelpView.tsx and Receipt.tsx, so the set grew by five;
-    // the docs site is a sixth host named in source and opened only by the browser (row 5).
-    // #577 added safe_start.rs in the service and api/safe_start.rs in the daemon; #578 added
-    // CreditsView.tsx, LicenceDisclosure.tsx, credits/page.tsx and lib/licenceText.ts. Six more
-    // files, with no new outbound host or connection constructor.
-    // #580 added faults.rs in the daemon, FaultNote.tsx and DeviceChecklist.tsx in components,
-    // and lib/supportedDevices.ts in the editor: four more files, still no new network access.
-    // #579 added lib/previewMode.ts, lib/storage.ts, lib/setup.ts, shell/PreviewMarker.tsx and
-    // three files in views/setup: seven files, with no new network access.
-    // #575/#576 added the diagnostics bundle, the report and the error anatomy: thirteen
-    // files, with no new network access. 490 on main + 7 (#579) + 13 (#575/#576), +1 (#586, shell/barFit.ts).
-    // #570 added link.rs in the adapters (the shared io_failure helper): one file, no network access.
-    // #595 added lib/releaseHistory.ts and lib/updateFrom.ts in the editor: two files, no network access.
-    // #473 added rev.rs in the spine (the shared conflict check): one file, no network access.
-    // #203 removed gpui_editor.rs from the tray: one file fewer.
-    // #473 added lib/staleWrite.ts in the editor (the shared stale-write check): one file, no network access.
-    // #641 added lib/browserGuard.ts in the editor (the browser-behaviour guard): one file, no network access.
-    // #638 added state_file.rs in the tray (the shared unreadable-state-file read): one file, no network access.
-    // #634 added nvml_load.rs in the service (the one NVML loader): one file, no network access.
-    // #659 added pawnio_load.rs in the service (the one PawnIO loader): one file, no network access.
-    // #643 added fuzz_support.rs, fuzz_protocol.rs and fuzz_decoders.rs in the adapters (test-only fuzz
-    // modules): three files, no network access.
-    // #636 added api/bounds.rs in the daemon (the router's time bound and concurrency cap): one
-    // file, no network access.
-    // #636 added api/serve.rs (the daemon's own accept loop with the header-read bound): one
-    // file, no network access.
-    // #723 added lib/useRovingList.ts in the editor (the one roving-tabindex helper): one file, no
-    // network access.
-    // #740 added lib/keepaliveLight.ts and views/patterns/useLightOrder.ts: two files; the close-time
-    // PATCH goes through the existing sendAndLeave in lib/endpoints.ts, so no new connection constructor.
-    assert_eq!(files.len(), 534, "the set of scanned source files moved");
+    // The scan reached the code it is about: every file the allow-list names was scanned and still
+    // builds the connection its row says. A plain new source file needs no edit here (#694); one that
+    // names a host or a constructor is caught above.
+    let unseen: Vec<_> = allow.tokens.difference(&found_pairs).collect();
+    assert!(
+        unseen.is_empty(),
+        "docs/privacy-allowlist.txt names connections the scan did not find; remove the stale rows or fix the scan: {unseen:?}"
+    );
     assert_eq!(found_hosts.len(), 4, "the set of outbound hosts moved");
     assert_eq!(found_tokens.len(), 8, "the set of connection constructors moved");
     assert!(
