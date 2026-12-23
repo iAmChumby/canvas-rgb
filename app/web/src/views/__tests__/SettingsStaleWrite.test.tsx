@@ -179,3 +179,40 @@ describe("the Settings page and settings another window saved (#473)", () => {
     expect(screen.queryByText(CONFLICT_MESSAGE)).toBeNull();
   });
 });
+
+describe("quick changes while a save is out (#473)", () => {
+  it("writes all of them, each on the revision the one before returned, and blames no other window", async () => {
+    page(4);
+    let daemon: Settings = { ...INITIAL_SETTINGS, rev: 4 };
+    const waiting: (() => void)[] = [];
+    let refused = 0;
+    vi.spyOn(api, "putSettings").mockImplementation(
+      (next, rev) =>
+        new Promise((resolve, reject) =>
+          waiting.push(() => {
+            if (rev !== daemon.rev && ++refused)
+              return reject(
+                new ApiFailure(409, "stale", "stale", undefined, undefined, { error: "stale", message: "stale", current: daemon }),
+              );
+            daemon = { ...next, rev: (daemon.rev ?? 0) + 1 };
+            resolve(daemon);
+          }),
+        ),
+    );
+    vi.spyOn(api, "settings").mockImplementation(async () => daemon);
+    const quit = screen.getByRole("radio", { name: INITIAL_SETTINGS.on_quit === "black" ? "Leave last frame" : "Black" });
+    fireEvent.click(blackOnLock());
+    fireEvent.click(quit);
+    fireEvent.click(blackOnLock());
+    fireEvent.click(blackOnLock());
+    for (let i = 0; i < 8; i += 1) {
+      await act(() => new Promise<void>((r) => setTimeout(r, 10)));
+      waiting.shift()?.();
+    }
+    await waitFor(() => expect(daemon.black_on_lock).toBe(!INITIAL_SETTINGS.black_on_lock));
+    expect(daemon.on_quit).not.toBe(INITIAL_SETTINGS.on_quit);
+    // A refusal is what says "Changed in another window": there is none.
+    expect(refused).toBe(0);
+    expect(getSnap().settings).toEqual(daemon);
+  });
+});

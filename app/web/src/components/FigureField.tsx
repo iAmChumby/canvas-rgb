@@ -11,6 +11,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { clamp } from "@/lib/format";
 import { ErrorState } from "@/components/ErrorState";
+import { useTypedPending } from "@/lib/typedPending";
 import styles from "./FigureField.module.css";
 
 export function FigureField({
@@ -36,6 +37,9 @@ export function FigureField({
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  /** The person typed in the open field: not yet committed. */
+  const [typed, setTyped] = useState(false);
+  useTypedPending(open && typed);
   /** One field one commit: Enter and the blur that follows it must not both write. */
   const settled = useRef(false);
   /** The field closed by a key: focus goes back to the readout, where the keyboard was. */
@@ -67,6 +71,7 @@ export function FigureField({
     refocus.current = byKey;
     setOpen(false);
     setDraft("");
+    setTyped(false);
   };
 
   const commit = (byKey: boolean) => {
@@ -138,7 +143,10 @@ export function FigureField({
         value={draft}
         disabled={disabled}
         autoFocus
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          setTyped(true);
+          setDraft(event.target.value);
+        }}
         onFocus={(event) => event.currentTarget.select()}
         onBlur={() => commit(false)}
         onKeyDown={onKey}

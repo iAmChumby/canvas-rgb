@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { api } from "@/lib/endpoints";
@@ -196,5 +196,74 @@ describe("a new pattern", () => {
     );
     const left = (await api.patterns()).patterns.map((pattern) => pattern.id);
     expect(left).not.toContain("pattern:Intake");
+  });
+});
+
+// #473: the panel closes on a save; a stroke made while the write was out must keep it open.
+describe("painting while a new pattern's save is out", () => {
+  it("keeps the editor open with the later stroke, and the next Save takes it", async () => {
+    const editor = await editorOn();
+    const real = api.putPattern;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const write = vi.spyOn(api, "putPattern").mockImplementationOnce(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(editor).getByRole("button", { name: "Fill all" }));
+    await act(async () => go());
+    await act(() => new Promise<void>((r) => setTimeout(r, 100)));
+    expect(screen.getByLabelText(/, a pattern$/)).toBeTruthy();
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(await screen.findByText("Saved. You made more changes since, so this page is still open.")).toBeTruthy();
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
+    write.mockRestore();
+  });
+});
+
+describe("a new pattern renamed while its save is out", () => {
+  it("stays open with the name, says a second Save makes a copy, and then makes it", async () => {
+    const editor = await editorOn();
+    const real = api.putPattern;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const write = vi.spyOn(api, "putPattern").mockImplementationOnce(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    const first = nameField().value;
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    fireEvent.change(nameField(), { target: { value: "Renamed" } });
+    await act(async () => go());
+    await act(() => new Promise<void>((r) => setTimeout(r, 100)));
+    expect(nameField().value).toBe("Renamed");
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(screen.getByText(`${first} is saved. Saving as Renamed makes a second pattern.`)).toBeTruthy();
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
+    const ids = (await api.patterns()).patterns.map((pattern) => pattern.id);
+    expect(ids).toContain(`pattern:${first}`);
+    expect(ids).toContain("pattern:Renamed");
+    write.mockRestore();
+  });
+});
+
+describe("a new pattern's Save with a reply of the daemon's own (#473)", () => {
+  it("closes the panel when nothing was edited since", async () => {
+    const editor = await editorOn();
+    const real = api.putPattern;
+    const write = vi.spyOn(api, "putPattern").mockImplementationOnce(async (...args) => ({
+      ...structuredClone(await real(...args)),
+      motion: { type: "none" },
+      rev: 41,
+    }));
+    fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByLabelText(/, a pattern$/)).toBeNull());
+    write.mockRestore();
   });
 });

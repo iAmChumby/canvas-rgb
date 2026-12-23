@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "@/lib/errors";
+import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { continueNavigation, requestNavigation } from "@/lib/navigationGuard";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
@@ -11,10 +12,16 @@ import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 // Flow F8 of #473: Displays and Peripherals hold edits until Save, and leaving them dropped the
 // edits without asking. `requestNavigation` is what a rail link and the palette call.
 
-const world = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
+// The mock store can publish, as the real one does when a read lands: `onRefresh` is that read.
+const world = vi.hoisted(() => ({
+  state: {} as Record<string, unknown>,
+  listeners: new Set<() => void>(),
+  onRefresh: null as null | (() => void),
+}));
 const { api } = vi.hoisted(() => ({
   api: {
     putDisplay: vi.fn(),
+    deleteDisplay: vi.fn(),
     peripherals: vi.fn(),
     peripheral: vi.fn(),
     patchPeripheral: vi.fn(),
@@ -22,12 +29,27 @@ const { api } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/store", () => ({
-  useSnap: (sel: (s: Record<string, unknown>) => unknown) => sel(world.state),
-  refreshDisplays: vi.fn(async () => {}),
+vi.mock("@/lib/store", async () => {
+  const { useEffect, useState } = await import("react");
+  return {
+  useSnap: (sel: (s: Record<string, unknown>) => unknown) => {
+    const [, set] = useState(0);
+    useEffect(() => {
+      const again = () => set((n) => n + 1);
+      world.listeners.add(again);
+      return () => void world.listeners.delete(again);
+    }, []);
+    return sel(world.state);
+  },
+  refreshDisplays: vi.fn(async () => {
+    world.onRefresh?.();
+    for (const again of world.listeners) again();
+    await new Promise((r) => setTimeout(r, 0));
+  }),
   retryDisplays: vi.fn(),
   SLOW_POLL_MS: 30_000,
-}));
+  };
+});
 vi.mock("@/lib/endpoints", () => ({ api }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
@@ -54,6 +76,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   cleanup();
+  act(() => dismissNotifications());
   // A guard entry taken back on the way out moves the history a tick later.
   await new Promise((r) => setTimeout(r, 20));
 });
@@ -106,6 +129,7 @@ const held: PeripheralDetail = {
 };
 
 beforeEach(() => {
+  world.onRefresh = null;
   for (const fn of Object.values(api)) fn.mockReset();
   world.state = {
     displays: [row],
@@ -147,6 +171,7 @@ const framed = (view: React.ReactNode) =>
       {view}
     </StripSlotsProvider>,
   );
+const STAYED = "Saved. You made more changes since, so this page is still open.";
 const prompt = () => screen.queryByRole("alertdialog", { name: "Unsaved changes" });
 const key = (name: string) => within(prompt()!).getByRole("button", { name: new RegExp(`^${name}`) });
 const warns = () => {
@@ -302,6 +327,22 @@ describe.each(pages)("$name: the Save of the leave prompt is slow", ({ view, sav
     expect(await checked(saved)).toBe("true");
   });
 
+  it("says why it stayed", async () => {
+    const answer = slow(write());
+    render(
+      <>
+        <NotifyHost />
+        {view}
+      </>,
+    );
+    await click(radio(edited));
+    ask();
+    await click(key("Save"));
+    await click(radio(saved));
+    await answer.land();
+    expect(await screen.findByText(STAYED)).toBeTruthy();
+  });
+
   it("asks once and follows the page change asked for last", async () => {
     const { answer, go } = await start();
     const later = ask();
@@ -404,5 +445,170 @@ describe("Peripherals: the refused device is not the one on screen", () => {
     await click(key("Save"));
     await answer.fail();
     await stillThere();
+  });
+});
+
+describe("Displays: a second edit while the card's Save is out", () => {
+  it("drops the note about nothing to forget once the card is saved", async () => {
+    world.state.displays = [{ ...row, shown: null }];
+    api.deleteDisplay.mockRejectedValue(new ApiFailure(404, "not_found", "nothing saved"));
+    api.putDisplay.mockResolvedValue({});
+    const page = render(<DisplaysView />);
+    await click(screen.findByRole("button", { name: "Stop driving" }));
+    await click(screen.findByRole("button", { name: /Stop and forget/ }));
+    expect(await screen.findByText(/nothing to forget/)).toBeTruthy();
+    await click(radio("°F"));
+    world.state.displays = [{ ...row, config: { ...row.config, unit: "fahrenheit" } }];
+    await click(screen.findByRole("button", { name: "Save" }));
+    page.rerender(<DisplaysView />);
+    expect(screen.queryByText(/nothing to forget/)).toBeNull();
+  });
+
+  it("stays on screen, marked unsaved, when the saved config arrives", async () => {
+    const answer = slow(api.putDisplay);
+    const page = render(<DisplaysView />);
+    await click(radio("°F"));
+    await click(screen.findByRole("button", { name: "Save" }));
+    await click(radio("1"));
+    // The daemon now holds what was sent; the list read after the write brings it.
+    world.state.displays = [{ ...row, config: { ...row.config, unit: "fahrenheit" } }];
+    await answer.land();
+    page.rerender(<DisplaysView />);
+    expect(await checked("1")).toBe("true");
+    expect(await checked("°F")).toBe("true");
+    expect(warns()).toBe(true);
+  });
+
+  it("follows the daemon's config when nothing was edited since", async () => {
+    const page = render(<DisplaysView />);
+    await radio("°C");
+    world.state.displays = [{ ...row, config: { ...row.config, unit: "fahrenheit" } }];
+    page.rerender(<DisplaysView />);
+    expect(await checked("°F")).toBe("true");
+    expect(warns()).toBe(false);
+  });
+});
+
+// A number is committed on Enter or blur; Back and closing the window do neither.
+describe("a typed number that is not committed yet", () => {
+  const fixed = { ...row, config: { ...row.config, source: { kind: "fixed" as const, value: 5 } } };
+  const sized = {
+    ...held,
+    schema: {
+      ...held.schema,
+      sections: [
+        {
+          id: "s",
+          title: "Sensor",
+          properties: [{ key: "dpi", label: "Sensitivity", kind: { type: "number", min: 100, max: 3200, step: 100, default: 800 } }],
+        },
+      ],
+    } as unknown as PeripheralDetail["schema"],
+    values: { dpi: { type: "number" as const, value: 800 } },
+  };
+
+  const cases = [
+    {
+      name: "Displays",
+      view: <DisplaysView />,
+      field: async () => (await screen.findByRole("textbox", { name: "The fixed number" })) as HTMLInputElement,
+      write: () => api.putDisplay,
+    },
+    {
+      name: "Peripherals",
+      view: <PeripheralsView />,
+      field: async () => {
+        const readout = screen.queryByRole("button", { name: /^Edit Sensitivity/ });
+        if (readout) fireEvent.click(readout);
+        return (await screen.findByRole("textbox", { name: /^Sensitivity/ })) as HTMLInputElement;
+      },
+      write: () => api.patchPeripheral,
+    },
+  ];
+
+  beforeEach(() => {
+    world.state.displays = [fixed];
+    api.peripheral.mockResolvedValue(sized);
+  });
+
+  const type = async (field: () => Promise<HTMLInputElement>) => {
+    await screen.findByText(/Polling|Source|Sensor/);
+    const input = await field();
+    await act(async () => {
+      input.focus();
+      fireEvent.change(input, { target: { value: "900" } });
+    });
+  };
+
+  it.each(cases)("$name: closing the window warns", async ({ view, field }) => {
+    render(view);
+    await type(field);
+    expect(warns()).toBe(true);
+  });
+
+  it.each(cases)("$name: Back asks, and Save writes the number", async ({ view, field, write }) => {
+    write().mockResolvedValue({});
+    render(view);
+    await type(field);
+    act(() => window.history.back());
+    await waitFor(() => expect(prompt()).toBeTruthy());
+    await settle();
+    await click(key("Save"));
+    await waitFor(() => expect(write()).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(write().mock.calls[0])).toContain("900");
+  });
+});
+
+// The read after a write hands the page new objects: "did the person change something since" must
+// not be answered by comparing objects (#473).
+describe.each(pages)("$name: the Save of the leave prompt, with a fresh reply", ({ name, view, saved, edited, write }) => {
+  const start = async (stored: (sent: Record<string, unknown>) => Record<string, unknown>) => {
+    let answer!: () => void;
+    write().mockImplementation(
+      (_id: string, sent: Record<string, unknown>) =>
+        new Promise((resolve) => {
+          answer = () => {
+            const kept = stored(structuredClone(sent));
+            world.onRefresh = () => {
+              if (name === "Displays") world.state = { ...world.state, displays: [{ ...row, config: kept }] };
+            };
+            api.peripheral.mockImplementation(async () => structuredClone(held));
+            resolve({});
+          };
+        }),
+    );
+    render(
+      <>
+        <NotifyHost />
+        {view}
+      </>,
+    );
+    await click(radio(edited));
+    const go = ask();
+    await click(key("Save"));
+    return { go, land: () => act(async () => answer()) };
+  };
+
+  it("leaves when nothing was edited since", async () => {
+    const { go, land } = await start((sent) => sent);
+    await land();
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(STAYED)).toBeNull();
+  });
+
+  it("stays, and says so, when something was", async () => {
+    const { go, land } = await start((sent) => sent);
+    await click(radio(saved));
+    await land();
+    expect(await screen.findByText(STAYED)).toBeTruthy();
+    expect(go).not.toHaveBeenCalled();
+    expect(await checked(saved)).toBe("true");
+  });
+
+  it("leaves when the daemon stored a value of its own", async () => {
+    const { go, land } = await start((sent) => ({ ...sent, blink_above: 61 }));
+    await land();
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(STAYED)).toBeNull();
   });
 });

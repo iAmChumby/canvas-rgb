@@ -39,6 +39,7 @@ import { UnreadValue } from "@/components/UnreadValue";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
 import { POLL_MS, usePoll } from "@/lib/usePoll";
+import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import {
   choiceWord,
@@ -665,8 +666,9 @@ export function PeripheralsView() {
     }
     return Object.keys(out).length > 0 ? [[id, out]] : [];
   });
+  const typing = useAnyTyped();
   const leavePrompt = useUnsavedPage({
-    dirty: unsent.length > 0,
+    dirty: unsent.length > 0 || typing,
     sentinel: "canvasRgbPeripheralsGuard",
     subject: "peripheral",
     save: async () => {
@@ -688,11 +690,11 @@ export function PeripheralsView() {
           setDetailError(null);
           setSelectedId(id);
           setSaving(false);
-          return false;
+          return "failed";
         }
       }
       setSaving(false);
-      return edits() === before;
+      return edits() === before ? "saved" : "edited";
     },
     discard: () => setStagedBy({}),
   });
