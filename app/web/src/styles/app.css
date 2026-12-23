@@ -9836,7 +9836,12 @@ button.chip:active:not(:disabled) {
   outline-offset: 2px;
 }
 
+/* The readout wears the entry's box (`.num`) on a span. An input centres its own text; a span
+   has to be told, or the digits sit at the top of the box. */
 .fig-field .num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   font-size: var(--t14);
 }
 

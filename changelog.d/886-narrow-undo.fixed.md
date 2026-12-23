@@ -1,0 +1,1 @@
+- Ctrl+Z and the other keys of the stack builder work in a narrow window. (#886)
