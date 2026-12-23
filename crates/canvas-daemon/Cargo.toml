@@ -110,6 +110,11 @@ path = "tests/it.rs"
 name = "api_fuzz"
 path = "tests/api_fuzz.rs"
 
+# parks a save, which holds the save lock of the whole process
+[[test]]
+name = "output_drag"
+path = "tests/output_drag.rs"
+
 # holds the process-wide write gate
 [[test]]
 name = "blocking_saves"

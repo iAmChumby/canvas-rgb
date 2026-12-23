@@ -3075,3 +3075,38 @@ fn the_status_carries_each_profiles_rev_473() {
     let after = fans.status();
     assert_eq!(after.profile_revs[&after.active_profile], before + 1);
 }
+
+/// #473: a `fans.toml` that cannot be written leaves the running config, and so the fans, as the
+/// file has them. Every command that saves is tried.
+#[test]
+fn a_failed_fans_save_changes_neither_the_config_nor_the_chip() {
+    let t0 = Instant::now();
+    let mut two = FansFile::default();
+    let mut extra = two.profiles[0].clone();
+    extra.name = "Extra".into();
+    two.profiles.push(extra.clone());
+    let mut r = rig(two.clone(), t0);
+    // A folder where the file goes: every write of it fails.
+    let path = paths::fans_path(r.dir.path());
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    let before = r.fans.config().clone();
+    let writes = r.chip.writes();
+
+    let fixed = FanMode::Fixed { percent: 50 };
+    let mut changed = before.profiles[0].clone();
+    changed.headers.insert("sys_fan1".into(), fixed.clone());
+    let mut whole = before.clone();
+    whole.profiles[0] = changed.clone();
+
+    assert!(r.fans.set_header_mode("sys_fan1", fixed, t0).is_err());
+    assert!(r.fans.put_profile(changed, t0).is_err());
+    assert!(r.fans.set_profile("Extra", t0).is_err());
+    assert!(r.fans.delete_profile("Extra").is_err());
+    assert!(r.fans.put_config(whole, t0).is_err());
+
+    assert_eq!(r.fans.config(), &before);
+    r.fans.tick(t0);
+    assert!(!r.chip.manual(SYS_FAN1), "the header stays as the saved profile has it");
+    assert_eq!(r.chip.writes(), writes);
+}

@@ -11,6 +11,7 @@ mod common;
 
 mod api;
 mod thumbnail_disk;
+mod save_through;
 mod api_examples;
 mod app_cli;
 mod capture_wiring;

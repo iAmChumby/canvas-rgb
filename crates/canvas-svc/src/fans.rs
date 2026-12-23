@@ -1513,6 +1513,13 @@ impl FanController {
         Ok(())
     }
 
+    /// Writes `next`, and makes it the running config only once it is saved (#473): a failed save
+    /// leaves the config, and so the fans, as the file has them.
+    fn commit(&mut self, next: FansFile) -> Result<(), FanError> {
+        let before = std::mem::replace(&mut self.config, next);
+        self.persist().inspect_err(|_| self.config = before)
+    }
+
     fn persist(&self) -> Result<(), FanError> {
         if let Some(why) = &self.fans_write_refused {
             return Err(FanError::Store(StoreError::Refused {
@@ -1544,8 +1551,9 @@ impl FanController {
         if !self.config.profiles.iter().any(|p| p.name == name) {
             return Err(FanError::NotFound(format!("no profile named {name}")));
         }
-        self.config.active_profile = name.to_string();
-        self.persist()?;
+        let mut next = self.config.clone();
+        next.active_profile = name.to_string();
+        self.commit(next)?;
         self.apply_profile(now);
         Ok(())
     }
@@ -1567,11 +1575,12 @@ impl FanController {
             .map_or(1, |saved| saved.rev.saturating_add(1));
         let mut profile = profile;
         profile.rev = rev;
-        match self.config.profiles.iter_mut().find(|p| p.name == profile.name) {
+        let mut next = self.config.clone();
+        match next.profiles.iter_mut().find(|p| p.name == profile.name) {
             Some(existing) => *existing = profile,
-            None => self.config.profiles.push(profile),
+            None => next.profiles.push(profile),
         }
-        self.persist()?;
+        self.commit(next)?;
         if active {
             self.apply_profile(now);
         }
@@ -1589,8 +1598,9 @@ impl FanController {
         if self.config.profiles.len() <= 1 {
             return Err(FanError::Conflict("the last fan profile can't be removed".into()));
         }
-        self.config.profiles.retain(|p| p.name != name);
-        self.persist()?;
+        let mut next = self.config.clone();
+        next.profiles.retain(|p| p.name != name);
+        self.commit(next)?;
         tracing::info!(profile = name, "fan profile deleted");
         Ok(())
     }
@@ -1615,8 +1625,8 @@ impl FanController {
         let single = BTreeMap::from([(header.to_string(), mode.clone())]);
         self.check_headers(&single)?;
         let active = self.config.active_profile.clone();
-        let profile = self
-            .config
+        let mut next = self.config.clone();
+        let profile = next
             .profiles
             .iter_mut()
             .find(|p| p.name == active)
@@ -1626,7 +1636,7 @@ impl FanController {
         // profile PUT made from the rev before it is refused as stale instead of putting the old
         // header back.
         profile.rev = profile.rev.saturating_add(1);
-        self.persist()?;
+        self.commit(next)?;
         if let Some(ch) = self.chip.as_ref().and_then(|c| c.channels().iter().position(|s| s.id == header)) {
             self.apply_header(ch, now);
         }
@@ -1654,10 +1664,9 @@ impl FanController {
         // Issue #255 review: a header whose hot line moved starts its closed loop again; the
         // heat built against the old line says nothing about the new one.
         let previous_limits = self.config.hot_limits;
-        self.config = file;
-        let new_limits = self.config.hot_limits;
+        let new_limits = file.hot_limits;
+        self.commit(file)?;
         self.reset_boost_for_changed_limits(&previous_limits, &new_limits);
-        self.persist()?;
         self.apply_profile(now);
         Ok(())
     }

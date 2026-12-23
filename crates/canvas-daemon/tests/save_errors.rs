@@ -148,7 +148,9 @@ async fn a_half_written_import_says_which_settings_changed() {
     // and its snapshot write, so each count is tried on a fresh home.
     let mut answers = Vec::new();
     for write in 1..60 {
-        let (home, router) = build(&format!("import-{write}"), |_| {});
+        let engine = Arc::new(FakeEngine::default());
+        let lights = engine.clone();
+        let (home, router) = build(&format!("import-{write}"), |app| app.engine = lights);
         canvas_daemon::storage::write_toml(&home.join("config.toml"), &canvas_proto::config::ConfigFile::default())
             .expect("config.toml");
         let request = Request::builder()
@@ -162,12 +164,20 @@ async fn a_half_written_import_says_which_settings_changed() {
         let gate = write_gate_in(&home);
         gate.fail_rename_of(home.join("zones.json"));
         gate.fail_write_at(write);
-        let bundle = String::from_utf8(bundle.to_vec()).expect("the bundle is text");
+        let mut bundle: serde_json::Value = serde_json::from_slice(&bundle).expect("the bundle is json");
+        bundle["settings"]["brightness"] = serde_json::json!(40);
+        let bundle = bundle.to_string();
         let (_, message) = send(&router, "POST", "/api/v1/config/import", &bundle).await;
+        // #473: what the daemon holds is what the file holds, so a later save cannot write the
+        // old settings back over the imported ones.
+        let held = answer(&router, "GET", "/api/v1/settings", "").await.1;
+        let file = canvas_daemon::storage::Store::load_from(&home).config.settings;
         let _ = std::fs::remove_dir_all(&home);
         assert!(!message.contains("os error") && !message.contains("injected"), "{message}");
         if message.starts_with("The import is only half done.") {
             assert!(message.contains("general settings"), "{message}");
+            assert_eq!(held, serde_json::to_value(file).expect("the settings serialise"), "memory is behind the file");
+            assert_eq!(engine.brightness.load(std::sync::atomic::Ordering::SeqCst), 40, "the lights are behind the file");
             return;
         }
         answers.push(format!("{write}: {message}"));

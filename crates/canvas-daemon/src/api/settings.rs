@@ -437,6 +437,9 @@ pub async fn config_import(
     };
 
     let home = app.store.read().await.home.clone();
+    // Set when the files were left part imported, or nobody can say how they were left.
+    let half = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let half_flag = Arc::clone(&half);
     // The whole import runs on a blocking thread, because every write syncs to disk and the set
     // must not hold a runtime worker (#241).
     let written = {
@@ -464,88 +467,38 @@ pub async fn config_import(
                 ))
                 .logged(&e),
                 crate::storage::ImportError::Scenes(_) => ApiFailure::validation(e.to_string()),
-                crate::storage::ImportError::Io(io) => ApiFailure::internal(import_stopped(io)).logged(&e),
+                crate::storage::ImportError::Io(io) => {
+                    if io.get_ref().is_some_and(|inner| inner.is::<crate::storage::HalfWritten>()) {
+                        half_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    ApiFailure::internal(import_stopped(io)).logged(&e)
+                }
                 _ => ApiFailure::internal(e.to_string()),
             })?;
             Ok(())
         })
         .await
     };
-    written.map_err(|e| {
+    let written = written.map_err(|e| {
+        half.store(true, std::sync::atomic::Ordering::SeqCst);
         ApiFailure::internal("The import stopped part way. Restart canvas-rgb, then import the file again.")
             .logged(e)
-    })??;
-
-    // A draft on the lights holds the layout's effect from before the import as its prior,
-    // and the import brings a layout of its own. The draft ends here, before the store is
-    // swapped: its prior effect goes back on the lights the normal way (the layout in
-    // force now still names it), and the draft's slot, lease and epoch are gone, so the
-    // draft cannot end later and put the pre-import effect back over the imported one
-    // (#94).
-    //
-    // The draft gate is held from here across the swap of the store and the layout that
-    // goes with it. A PUT that starts in the gap between the end of the draft and the swap
-    // would read its prior from the store that is about to go, and its later restore would
-    // put the pre-import effect back over the imported one (#94). Holding the gate makes
-    // the end of the draft, the swap and the layout one step: the PUT waits for the import
-    // and reads the layout the import brought in.
-    //
-    // The order is the gate, then the store, the order `put` uses (the gate, then
-    // `store.read()`), so nothing inverts.
-    {
-        let _gate = app.draft.gate().lock().await;
-        let ended = crate::draft::stop_locked(&app, None).await;
-        if ended.ended.is_some() {
-            tracing::info!("the config import ended the draft on the lights");
+    });
+    if let Err(failure) = written.and_then(|result| result) {
+        // Some files hold the imported values now: memory and the lights take them, so a later
+        // save does not write the old values back over them (#473).
+        if half.load(std::sync::atomic::Ordering::SeqCst) {
+            // The person hears that the import is half done, whether or not the files read back.
+            if let Err(e) = take_the_files(&app, &home, &known).await {
+                tracing::warn!(error = %e.message, "a half-done import's files could not be read back");
+            }
+            crate::api::fans::reload_fans_copy(&app).await;
+            crate::api::fans::spawn_boot_color_sync(&app);
         }
-
-        // The seam: the import waits here, between the end of the draft and the swap of the
-        // store, so a test can put a draft PUT in that gap (#94).
-        if let Some(seam) = app.import_seam() {
-            seam.reached();
-            seam.wait_for_go().await;
-        }
-
-        // Reload the store from disk and apply it.
-        let reload_from = home.clone();
-        let loaded = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from))
-            .await
-            .map_err(|e| {
-                ApiFailure::internal(
-                    "The files were imported, but canvas-rgb could not read them back. Restart \
-                     canvas-rgb to use them.",
-                )
-                .logged(e)
-            })?;
-        crate::store_io::store_edit(&app, |guard| *guard = loaded).await;
-        // The stacks are read again from the file the import wrote, so the library shows them at
-        // once and the next frame resolves them against the new layout.
-        app.stacks.reload_with(&known);
-        // The patterns too: the file the import wrote is what every group builds from now.
-        app.patterns.reload();
-        // The import keeps this machine's audio-source pick (B1): the daemon
-        // matches the kept-on-disk pick, like a restart does.
-        let audio_source = app.store.read().await.config.audio_source.clone();
-        app.inputs.set_requested(audio_source);
-        // The display task reads the saved configs on its next pass; wake it so it does not wait.
-        app.displays.changed();
-        let settings = app.store.read().await.config.settings.clone();
-        let (power, brightness) = if crate::scenes::safe_mode(&app) {
-            app.raise_safe_output(&settings)
-        } else {
-            (settings.power, settings.brightness)
-        };
-        app.engine.set_fps(settings.fps);
-        app.engine.set_brightness(brightness);
-        app.engine.set_warmth(settings.warmth);
-        app.engine.set_power(power);
-        let balances = crate::api::devices::white_balance_map(&app.store.read().await.config);
-        app.engine.set_white_balance(balances);
-        app.stacks.set_fps(settings.fps);
-        // The scene goes on again (Scenes, 0.14.0): the import brought a store of its own, and
-        // the active scene is what plays now.
-        crate::scenes::apply_active_ungated(&app, false).await;
+        return Err(failure);
     }
+
+    take_the_files(&app, &home, &known).await?;
 
     // Last, with everything else in place: the fans go to the service that owns them (#862).
     let restored = match fans_kept {
@@ -570,6 +523,85 @@ pub async fn config_import(
 
     tracing::info!(fans_restored = fans.restored, "the config was imported");
     Ok(Json(ConfigImported { ok: true, fans }))
+}
+
+/// Puts what the store's files hold into memory and on the lights, after an import wrote them.
+async fn take_the_files(
+    app: &Arc<App>,
+    home: &std::path::Path,
+    known: &crate::stacks::KnownEffects,
+) -> ApiResult<()> {
+    // A draft on the lights holds the layout's effect from before the import as its prior,
+    // and the import brings a layout of its own. The draft ends here, before the store is
+    // swapped: its prior effect goes back on the lights the normal way (the layout in
+    // force now still names it), and the draft's slot, lease and epoch are gone, so the
+    // draft cannot end later and put the pre-import effect back over the imported one
+    // (#94).
+    //
+    // The draft gate is held from here across the swap of the store and the layout that
+    // goes with it. A PUT that starts in the gap between the end of the draft and the swap
+    // would read its prior from the store that is about to go, and its later restore would
+    // put the pre-import effect back over the imported one (#94). Holding the gate makes
+    // the end of the draft, the swap and the layout one step: the PUT waits for the import
+    // and reads the layout the import brought in.
+    //
+    // The order is the gate, then the store, the order `put` uses (the gate, then
+    // `store.read()`), so nothing inverts.
+    {
+        let _gate = app.draft.gate().lock().await;
+        let ended = crate::draft::stop_locked(app, None).await;
+        if ended.ended.is_some() {
+            tracing::info!("the config import ended the draft on the lights");
+        }
+
+        // The seam: the import waits here, between the end of the draft and the swap of the
+        // store, so a test can put a draft PUT in that gap (#94).
+        if let Some(seam) = app.import_seam() {
+            seam.reached();
+            seam.wait_for_go().await;
+        }
+
+        // Reload the store from disk and apply it.
+        let reload_from = home.to_path_buf();
+        let loaded = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from))
+            .await
+            .map_err(|e| {
+                ApiFailure::internal(
+                    "The files were imported, but canvas-rgb could not read them back. Restart \
+                     canvas-rgb to use them.",
+                )
+                .logged(e)
+            })?;
+        crate::store_io::store_edit(app, |guard| *guard = loaded).await;
+        // The stacks are read again from the file the import wrote, so the library shows them at
+        // once and the next frame resolves them against the new layout.
+        app.stacks.reload_with(known);
+        // The patterns too: the file the import wrote is what every group builds from now.
+        app.patterns.reload();
+        // The import keeps this machine's audio-source pick (B1): the daemon
+        // matches the kept-on-disk pick, like a restart does.
+        let audio_source = app.store.read().await.config.audio_source.clone();
+        app.inputs.set_requested(audio_source);
+        // The display task reads the saved configs on its next pass; wake it so it does not wait.
+        app.displays.changed();
+        let settings = app.store.read().await.config.settings.clone();
+        let (power, brightness) = if crate::scenes::safe_mode(app) {
+            app.raise_safe_output(&settings)
+        } else {
+            (settings.power, settings.brightness)
+        };
+        app.engine.set_fps(settings.fps);
+        app.engine.set_brightness(brightness);
+        app.engine.set_warmth(settings.warmth);
+        app.engine.set_power(power);
+        let balances = crate::api::devices::white_balance_map(&app.store.read().await.config);
+        app.engine.set_white_balance(balances);
+        app.stacks.set_fps(settings.fps);
+        // The scene goes on again (Scenes, 0.14.0): the import brought a store of its own, and
+        // the active scene is what plays now.
+        crate::scenes::apply_active_ungated(app, false).await;
+    }
+    Ok(())
 }
 
 /// The output state after an import, for the CLI.

@@ -140,23 +140,20 @@ pub async fn clear_if_healthy(app: &Arc<App>, dismissed_key: &str) {
     let wrote = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&wrote);
     let key = dismissed_key.to_string();
-    let result = crate::store_io::store_save(
+    // Memory drops the key whether or not the write lands: the healthy state was observed, not
+    // asked for. A key kept after a failed write would hide the fault when it comes back, and
+    // every later healthy poll would write again (#473).
+    let result = crate::store_io::store_save_rolled(
         app,
         move |store| {
             if store.config.dismissed_faults.iter().any(|k| k == &key) {
                 store.config.dismissed_faults.retain(|k| k != &key);
                 flag.store(true, Ordering::SeqCst);
             }
-            Ok(())
+            Ok(((), ()))
         },
-        move |store| {
-            if !wrote.load(Ordering::SeqCst) {
-                return Ok(());
-            }
-            store
-                .save_config()
-                .map_err(|e| crate::api::ApiFailure::internal(format!("could not save the config: {e}")))
-        },
+        move |store| if wrote.load(Ordering::SeqCst) { store.save_config() } else { Ok(()) },
+        |(), _store, e, ()| crate::api::ApiFailure::internal(format!("could not save the config: {e}")),
     )
     .await;
     if let Err(e) = result {

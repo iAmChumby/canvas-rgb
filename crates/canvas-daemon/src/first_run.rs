@@ -722,8 +722,14 @@ async fn run(app: &std::sync::Arc<crate::state::App>) {
         },
     )
     .await;
+    if saved.is_err() {
+        // The flag is not on disk, so the next start runs the first run again. This start does
+        // not: the next device list would put the header sizes and the scene back over whatever
+        // was changed since (#473).
+        app.first_run_attempted.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     crate::logging::warn_if_err(
-        "the first run could not save first_run_done; it will run again",
+        "the first run could not save first_run_done; it will run again on the next start",
         saved.map_err(|e| e.message),
     );
     tracing::info!("the first run is done");

@@ -287,3 +287,15 @@ async fn show_again_removes_a_dismissal_key() {
     assert_eq!(faults.len(), 1);
     assert!(!faults[0].dismissed);
 }
+
+/// #473 review: a dismissal that cannot be cleared on disk is still cleared in memory, so a fault
+/// that comes back is shown and no later healthy poll writes again.
+#[tokio::test]
+async fn a_clear_that_cannot_be_saved_still_lets_the_note_come_back() {
+    let (_router, app, home) = build();
+    let openrgb_key = key(FaultKind::OpenRgbDown, None, "down");
+    app.store.write().await.config.dismissed_faults.push(openrgb_key.clone());
+    canvas_daemon::storage::write_gate_in(&home.path).fail_next();
+    clear_openrgb_if_healthy(&app, LinkState::Connected).await;
+    assert!(app.store.read().await.config.dismissed_faults.is_empty());
+}
