@@ -9231,8 +9231,10 @@ button.chip:active:not(:disabled) {
 
 .layer-row {
   list-style: none;
-  display: grid;
-  grid-template-columns: 28px auto minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-wrap: wrap;
+  /* The list scrolls; a row is never squashed under its own keys. */
+  flex: none;
   align-items: center;
   gap: var(--s2);
   min-height: 54px;
@@ -9287,7 +9289,15 @@ button.chip:active:not(:disabled) {
   color: var(--dim);
 }
 
+.layer-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: auto;
+}
+
 .layer-text {
+  flex: 1 1 100px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -9835,9 +9845,15 @@ button.chip:active:not(:disabled) {
 
 .preset-save {
   display: flex;
-  align-items: center;
+  /* The key sits level with the field, under its label. */
+  align-items: flex-end;
   gap: var(--s2);
   margin-top: var(--s2);
+}
+
+.preset-save .layer-field {
+  flex: 1 1 auto;
+  max-width: 320px;
 }
 
 /* ---------- the area picker ---------- */

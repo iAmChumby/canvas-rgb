@@ -226,48 +226,51 @@ export function LayerList({
                   {words ?? `${blendOf(layer.blend)} ${layer.opacity}% · ${areaName(layer.area, canvas, devices)}`}
                 </span>
               </span>
-              {!layer.mask && (
-                <Button
+              {/* One group, so a narrow list wraps the keys under the name, never over it. */}
+              <span className="layer-keys">
+                {!layer.mask && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<CircleHalf size={15} />}
+                    aria-label={`Add a mask to ${layer.name}`}
+                    title={`Add a mask to ${layer.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onPick(layer.id);
+                      onOpenMaskPicker(layer.id, event.currentTarget);
+                    }}
+                  >
+                    <span className="rd-btn-text" data-short="Mask">Add mask</span>
+                  </Button>
+                )}
+                <IconButton
+                  label={`Rename layer ${layer.name}`}
                   size="sm"
-                  variant="ghost"
-                  icon={<CircleHalf size={15} />}
-                  aria-label={`Add a mask to ${layer.name}`}
-                  title={`Add a mask to ${layer.name}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onPick(layer.id);
-                    onOpenMaskPicker(layer.id, event.currentTarget);
-                  }}
-                >
-                  <span className="rd-btn-text" data-short="Mask">Add mask</span>
-                </Button>
-              )}
-              <IconButton
-                label={`Rename layer ${layer.name}`}
-                size="sm"
-                icon={<PencilSimple size={14} />}
-                onClick={() => onBeginRename(layer)}
-              />
-              <IconButton
-                label={`Move ${layer.name} up`}
-                size="sm"
-                disabled={index >= count - 1}
-                icon={<ArrowUp size={14} />}
-                onClick={() => onReorder(layer.id, index + 1)}
-              />
-              <IconButton
-                label={`Move ${layer.name} down`}
-                size="sm"
-                disabled={index <= 0}
-                icon={<ArrowDown size={14} />}
-                onClick={() => onReorder(layer.id, index - 1)}
-              />
-              <IconButton
-                label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
-                icon={layer.visible ? <Eye size={16} /> : <EyeSlash size={16} />}
-                pressed={!layer.visible}
-                onClick={() => onToggleVisible(layer.id)}
-              />
+                  icon={<PencilSimple size={14} />}
+                  onClick={() => onBeginRename(layer)}
+                />
+                <IconButton
+                  label={`Move ${layer.name} up`}
+                  size="sm"
+                  disabled={index >= count - 1}
+                  icon={<ArrowUp size={14} />}
+                  onClick={() => onReorder(layer.id, index + 1)}
+                />
+                <IconButton
+                  label={`Move ${layer.name} down`}
+                  size="sm"
+                  disabled={index <= 0}
+                  icon={<ArrowDown size={14} />}
+                  onClick={() => onReorder(layer.id, index - 1)}
+                />
+                <IconButton
+                  label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+                  icon={layer.visible ? <Eye size={16} /> : <EyeSlash size={16} />}
+                  pressed={!layer.visible}
+                  onClick={() => onToggleVisible(layer.id)}
+                />
+              </span>
             </li>
           </Fragment>
         );

@@ -216,8 +216,13 @@ export function GroupRow({
             value={group.brightness}
             onChange={(n) => onBrightness(group.id, n)}
           />
+          {/* The word and the figure stack in the slider's own cell, two 16 px lines, so the
+              row is no taller. The slider's own name says it to a screen reader (#799). */}
           <span className={`${s.pct} fig`}>
-            <AnimatedNumber value={group.brightness} />%
+            <span aria-hidden="true">Bright</span>
+            <span>
+              <AnimatedNumber value={group.brightness} />%
+            </span>
           </span>
         </div>
       </div>

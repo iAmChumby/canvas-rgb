@@ -1,9 +1,9 @@
 "use client";
 
 // The builder's page strip (#257 phase 4), moved out of StackBuilder.tsx unchanged: the back key,
-// the stack's name and layer count, Unsaved, Revert and Save.
+// the stack's name and layer count, Unsaved, Undo, Redo, Revert and Save.
 
-import { ArrowCounterClockwise, ArrowLeft, FilmSlate, FloppyDisk } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, ArrowLeft, ArrowUUpLeft, FilmSlate, FloppyDisk } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle, useContextInBody } from "@/shell/PageHeader";
 import type { RefObject } from "react";
@@ -19,6 +19,12 @@ export function BuilderHeader({
   groupName,
   backRef,
   onBack,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  undoLabel,
+  redoLabel,
   onRevert,
   onSave,
 }: {
@@ -33,6 +39,14 @@ export function BuilderHeader({
   groupName?: string | null;
   backRef: RefObject<HTMLSpanElement | null>;
   onBack: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  /** What the undo key would take back ("delete Sparkles"): the plain name when unknown. */
+  undoLabel?: string;
+  /** What the redo key would put back ("opacity of Heat"): the plain name when unknown. */
+  redoLabel?: string;
   onRevert: () => void;
   onSave: () => void;
 }) {
@@ -85,11 +99,28 @@ export function BuilderHeader({
         )}
         {/* R7: Save is always in the bar and is disabled when there is nothing to save. R2: the
             Unsaved words become a dot on Save, with those words kept in its accessible name. */}
+        {/* #797: never `rd-secondary`, so a phone keeps them in the bar. */}
+        <IconButton
+          label={undoLabel ? `Undo ${undoLabel}` : "Undo the last change"}
+          shortcut="Ctrl+Z"
+          size="sm"
+          icon={<ArrowCounterClockwise size={16} />}
+          disabled={!canUndo}
+          onClick={onUndo}
+        />
+        <IconButton
+          label={redoLabel ? `Redo ${redoLabel}` : "Redo the change that was undone"}
+          shortcut="Ctrl+Shift+Z"
+          size="sm"
+          icon={<ArrowClockwise size={16} />}
+          disabled={!canRedo}
+          onClick={onRedo}
+        />
         <Button
           className="rd-secondary"
           size="sm"
           variant="ghost"
-          icon={<ArrowCounterClockwise size={14} />}
+          icon={<ArrowUUpLeft size={14} />}
           disabled={!dirty || saveState === "saving"}
           title="Discard every unsaved change. Undo brings them back."
           onClick={onRevert}
@@ -120,7 +151,7 @@ export function BuilderHeader({
               <span className="rd-btn-text">{groupName ? `Back to ${groupName}` : "Back to the scene"}</span>
             </ButtonLink>
           )}
-          <Button variant="ghost" size="sm" icon={<ArrowCounterClockwise size={14} />} disabled={!dirty || saveState === "saving"} title="Discard every unsaved change. Undo brings them back." onClick={onRevert}>
+          <Button variant="ghost" size="sm" icon={<ArrowUUpLeft size={14} />} disabled={!dirty || saveState === "saving"} title="Discard every unsaved change. Undo brings them back." onClick={onRevert}>
             <span className="rd-btn-text">Revert</span>
           </Button>
         </BarOverflow>

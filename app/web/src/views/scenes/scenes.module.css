@@ -391,8 +391,12 @@
 
 .pct {
   /* A fixed column, right-aligned: "5%", "80%" and "100%" leave the slider track the same
-     length, so the tracks line up down the list (#754). */
-  min-width: 4.5ch;
+     length, so the tracks line up down the list (#754). Its word sits above the figure. */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 6ch;
+  line-height: 16px;
   color: var(--dim);
   font-size: var(--t14);
   text-align: right;
@@ -582,7 +586,7 @@
   }
 
   .controls {
-    grid-template-columns: minmax(0, 1fr) 110px auto;
+    grid-template-columns: minmax(0, 1fr) 124px auto;
     column-gap: var(--s3);
   }
 }

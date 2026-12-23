@@ -12,7 +12,7 @@
 // never re-renders the picture.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { ArrowClockwise, ArrowCounterClockwise, Pause, Play } from "@phosphor-icons/react";
+import { Pause, Play } from "@phosphor-icons/react";
 import { cancelPress, refuseDragStart } from "@/lib/pressDrag";
 import { EDGE_HANDLE_MIN_PX, hitTest, type HandleDef, type HitPart, type PartRef, type PointerKind } from "@/lib/hitTest";
 import type { DropTarget } from "@/lib/dropTargets";
@@ -94,29 +94,15 @@ type Drag =
   | { mode: "resize"; id: number; from: { x: number; y: number }; start: Bounds; handle: HandleDef; run: string };
 
 /**
- * The stage's own keys, in its panel head (#257): undo and redo for the draft, the Parts switch
- * that draws the desk's outlines under the frames, and the picture's own size and rate.
+ * The stage's own keys, in its panel head (#257): the preview's pause, the Parts switch that
+ * draws the desk's outlines under the frames, and the picture's own size and rate.
  */
 export function StageTools({
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
-  undoLabel,
-  redoLabel,
   parts,
   onParts,
   paused,
   onPause,
 }: {
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
-  /** What the undo key would take back ("delete Sparkles"): the plain name when unknown. */
-  undoLabel?: string;
-  /** What the redo key would put back ("opacity of Heat"): the plain name when unknown. */
-  redoLabel?: string;
   parts: boolean;
   onParts: (next: boolean) => void;
   /** The preview is stopped by hand: the key plays it again. */
@@ -126,22 +112,6 @@ export function StageTools({
   return (
     <span className="rd-stage-meta">
       <span className="rd-stage-tools">
-        <IconButton
-          label={undoLabel ? `Undo ${undoLabel}` : "Undo the last change"}
-          shortcut="Ctrl+Z"
-          size="sm"
-          icon={<ArrowCounterClockwise size={16} />}
-          disabled={!canUndo}
-          onClick={onUndo}
-        />
-        <IconButton
-          label={redoLabel ? `Redo ${redoLabel}` : "Redo the change that was undone"}
-          shortcut="Ctrl+Shift+Z"
-          size="sm"
-          icon={<ArrowClockwise size={16} />}
-          disabled={!canRedo}
-          onClick={onRedo}
-        />
         {onPause && (
           <IconButton
             label={paused ? "Play preview" : "Pause preview"}
