@@ -933,7 +933,7 @@
     "title": "Set the audio source",
     "hint": "audio",
     "href": "/docs/cli/audio-set",
-    "keywords": "set the audio source audio picks the audio source. pass `default` to follow the windows default output, or an endpoint id or name. names match without regard to case; an ambiguous name is refused and the matches are listed. /docs/cli/audio-set"
+    "keywords": "set the audio source audio picks the audio source. pass `default` to follow the windows default output, or an endpoint id or name. names match without regard to case; an ambiguous name is refused and the matches are listed. when a connected device and the saved device that is not connected share a name, the connected one is picked. /docs/cli/audio-set"
   },
   {
     "title": "Start an audio test",

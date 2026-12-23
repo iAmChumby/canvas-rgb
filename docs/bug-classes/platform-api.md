@@ -66,7 +66,16 @@ APIs, so the tests pass.
   `MoveFileExW` and no replace flag, which still fails when the name is taken. Test:
   `a_new_file_can_be_replaced_every_time`. **Sibling search:** no other product code makes a hard
   link; every other save is a rename.
-- **Class fix:** due (second bug). Each capture path logs a WARN when it fails to start
+- [#878](https://github.com/iAmChumby/canvas-rgb/issues/878): the audio source list named every
+  device by its raw id. The property key was typed by hand with a wrong id
+  (`crates/canvas-daemon/src/capture/audio.rs`), so both name lookups came back empty. #875 was
+  the same mistake with the two display-state ids in `crates/canvas-daemon/src/power.rs`. A wrong
+  id compiles and finds nothing. Fixed: the `windows` crate's constants, and a name must be
+  non-empty text. A saved raw id in `name_hint` is replaced when the device is next listed.
+  **Class fix:** take a Windows id from the `windows` crate, never type it.
+  `crates/canvas-svc/tests/guid_source.rs` fails on a hand-typed GUID outside its allow list. A
+  constant that must be typed gets a test comparing it with the crate's.
+- **Class fix for discarded results:** still due. Each capture path logs a WARN when it fails to start
   (`crates/canvas-daemon/src/capture/mod.rs`), but a capture that starts and then gets no data stays
   silent, and a failed power registration leaves no trace. Candidate: no Windows API result is
   discarded with `let _ =`; every one is logged, and every subscription logs its first event.

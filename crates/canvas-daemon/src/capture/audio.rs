@@ -313,6 +313,8 @@ pub struct Inner {
     pub failed: std::sync::atomic::AtomicBool,
     /// Whether the first packet of this capture has been logged.
     pub first_packet: std::sync::atomic::AtomicBool,
+    /// The source the capture thread opened, until the daemon takes it (#880).
+    switched: std::sync::Mutex<Option<canvas_proto::audio::ResolvedAudioSource>>,
 }
 
 impl Shared {
@@ -323,6 +325,7 @@ impl Shared {
                 running: std::sync::atomic::AtomicBool::new(false),
                 failed: std::sync::atomic::AtomicBool::new(false),
                 first_packet: std::sync::atomic::AtomicBool::new(false),
+                switched: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -330,6 +333,17 @@ impl Shared {
     /// Whether the capture is running.
     pub fn running(&self) -> bool {
         self.inner.running.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The capture thread says which source it opened: it chooses again by itself when a
+    /// device goes, comes or stops being the default (#880).
+    pub fn publish_switch(&self, resolved: canvas_proto::audio::ResolvedAudioSource) {
+        *self.inner.switched.lock().unwrap_or_else(|e| e.into_inner()) = Some(resolved);
+    }
+
+    /// The source published since the last call.
+    pub fn take_switch(&self) -> Option<canvas_proto::audio::ResolvedAudioSource> {
+        self.inner.switched.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Whether the capture thread died after `open` returned `Ok` (B3: the
@@ -641,6 +655,45 @@ pub fn resolve_from(
     }
 }
 
+/// The words for a saved device whose name was never learned.
+pub const UNNAMED_DEVICE: &str = "Saved device";
+
+/// Whether a `name_hint` names nothing: absent, the raw id (#878), or our own placeholder.
+fn is_unnamed(id: &str, name_hint: &str) -> bool {
+    name_hint.trim().is_empty() || name_hint == id || name_hint == UNNAMED_DEVICE
+}
+
+/// Adds the saved device to the picker list when it is not among the active ones, so the pick
+/// stays visible as not connected (#880). Only the saved one: other unplugged devices are not
+/// listed.
+pub fn list_saved_missing(
+    endpoints: &mut Vec<canvas_proto::audio::AudioEndpoint>,
+    requested: &canvas_proto::audio::AudioSource,
+) {
+    use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioSource};
+    let AudioSource::Endpoint { id, flow, name_hint } = requested else { return };
+    if endpoints.iter().any(|e| &e.id == id) {
+        return;
+    }
+    let name = if is_unnamed(id, name_hint) { UNNAMED_DEVICE.to_string() } else { name_hint.clone() };
+    endpoints.push(AudioEndpoint { id: id.clone(), flow: *flow, name, is_default: false, state: AudioEndpointState::NotConnected });
+}
+
+/// The saved pick with its `name_hint` repaired, or `None` when there is nothing to repair.
+///
+/// Before #878 an endpoint was named by its raw id, so that is what a pick saved then. The
+/// name replaces it once the device is listed with one.
+pub fn healed_pick(
+    requested: &canvas_proto::audio::AudioSource,
+    endpoints: &[canvas_proto::audio::AudioEndpoint],
+) -> Option<canvas_proto::audio::AudioSource> {
+    use canvas_proto::audio::AudioSource;
+    let AudioSource::Endpoint { id, flow, name_hint } = requested else { return None };
+    // A device whose own name is our placeholder has nothing to repair (N5).
+    let ep = endpoints.iter().find(|e| &e.id == id && &e.name != id && &e.name != name_hint)?;
+    is_unnamed(id, name_hint).then(|| AudioSource::Endpoint { id: id.clone(), flow: *flow, name_hint: ep.name.clone() })
+}
+
 /// The endpoint ids the notification callbacks watch for a resolved source
 /// (N3): both the *requested* pick (so the pick's return posts an event and
 /// the capture can switch back from a fallback) and the endpoint it actually
@@ -678,6 +731,8 @@ pub struct FakeBackend {
     /// `enumerate` (a `GET /audio/sources`) or `invalidate_cache` (a device
     /// event) refreshes it. `None` means no cache yet.
     cached: std::sync::Mutex<Option<Vec<canvas_proto::audio::AudioEndpoint>>>,
+    /// The handle of the last opened capture.
+    opened: std::sync::Mutex<Option<Shared>>,
 }
 
 #[derive(Debug, Clone)]
@@ -712,6 +767,7 @@ impl FakeBackend {
     pub fn new() -> Self {
         Self {
             cached: std::sync::Mutex::new(Some(Vec::new())),
+            opened: std::sync::Mutex::new(None),
             script: std::sync::Mutex::new(FakeScript {
                 endpoints: Vec::new(),
                 open: FakeOpen::Ok,
@@ -739,6 +795,12 @@ impl FakeBackend {
     /// `enumerate` or `invalidate_cache` runs (S5/N1).
     pub fn set_endpoints(&self, endpoints: Vec<canvas_proto::audio::AudioEndpoint>) {
         self.script.lock().unwrap_or_else(|e| e.into_inner()).endpoints = endpoints;
+    }
+    /// The running capture moves to `resolved` on its own, as the real thread does.
+    pub fn switch_to(&self, resolved: canvas_proto::audio::ResolvedAudioSource) {
+        if let Some(shared) = self.opened.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            shared.publish_switch(resolved);
+        }
     }
     pub fn set_open(&self, open: FakeOpen) { self.script.lock().unwrap_or_else(|e| e.into_inner()).open = open; }
     /// The open fails with `AUDCLNT_E_DEVICE_IN_USE`.
@@ -793,6 +855,7 @@ impl AudioBackend for FakeBackend {
         use canvas_proto::audio::AudioTestStatus;
         let script = self.script.lock().unwrap_or_else(|e| e.into_inner()).clone();
         shared.inner.running.store(true, std::sync::atomic::Ordering::SeqCst);
+        *self.opened.lock().unwrap_or_else(|e| e.into_inner()) = Some(shared.clone());
         let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
         snap.sample_rate = Some(script.format.sample_rate);
         snap.channels = Some(script.format.channels);
@@ -863,6 +926,14 @@ impl Default for FakeBackend {
 pub mod wasapi {
     use super::*;
     use std::sync::atomic::Ordering;
+    use windows::Win32::Devices::FunctionDiscovery::{PKEY_Device_DeviceDesc, PKEY_Device_FriendlyName};
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Media::KernelStreaming::KSDATAFORMAT_SUBTYPE_PCM;
+    use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::STGM_READ;
+    use windows::Win32::System::Variant::{VT_BSTR, VT_LPWSTR};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
         AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -874,50 +945,50 @@ pub mod wasapi {
     };
 
     /// `WAVE_FORMAT_PCM`: integer samples.
-    const WAVE_FORMAT_PCM: u16 = 1;
+    const WAVE_FORMAT_PCM: u16 = windows::Win32::Media::Audio::WAVE_FORMAT_PCM as u16;
     /// `WAVE_FORMAT_IEEE_FLOAT`: float samples.
-    const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+    const WAVE_FORMAT_IEEE_FLOAT: u16 = windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT as u16;
     /// `WAVE_FORMAT_EXTENSIBLE`: the real format is in the extension.
-    const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
-    /// `KSDATAFORMAT_SUBTYPE_PCM`.
-    const KSDATAFORMAT_SUBTYPE_PCM: windows::core::GUID =
-        windows::core::GUID::from_u128(0x0000_0001_0000_0010_8000_00aa_0038_9b71);
-    /// `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT`.
-    const KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: windows::core::GUID =
-        windows::core::GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
-    /// The endpoint's friendly name, as Windows shows it ("Speakers (Realtek Audio)").
-    ///
-    /// The name comes from the device's property store. An endpoint without one has no
-    /// name to give.
-    fn friendly_name(device: &IMMDevice) -> Option<String> {
-        use windows::Win32::Foundation::PROPERTYKEY;
-        use windows::Win32::System::Com::STGM_READ;
-        use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-        // `PKEY_Device_FriendlyName`: the device's name as the user sees it.
-        let key = PROPERTYKEY {
-            fmtid: windows::core::GUID::from_u128(0xa45c_255e_fd1c_4efd_8020_67d1_46a8_50e0),
-            pid: 14,
-        };
-        // SAFETY: the property store is opened for reading only, and the value it gives
-        // is read before it is dropped.
-        unsafe {
-            let store: IPropertyStore = device.OpenPropertyStore(STGM_READ).ok()?;
-            let value = store.GetValue(&key).ok()?;
-            let name = value.to_string();
-            if name.is_empty() {
-                None
-            } else {
-                Some(name)
-            }
+    const WAVE_FORMAT_EXTENSIBLE: u16 = windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE as u16;
+
+    /// The properties that name an endpoint, best first: the name Windows shows
+    /// ("Speakers (Realtek Audio)"), then the bare description ("Speakers").
+    const NAME_KEYS: [PROPERTYKEY; 2] = [PKEY_Device_FriendlyName, PKEY_Device_DeviceDesc];
+
+    /// A property's text. A missing property reads as empty and a property of another type
+    /// would stringify as something that is no name, so both give `None`.
+    fn name_from_property(value: &PROPVARIANT) -> Option<String> {
+        if value.vt() != VT_LPWSTR && value.vt() != VT_BSTR {
+            return None;
         }
+        Some(value.to_string()).filter(|name| !name.trim().is_empty())
+    }
+
+    /// The first of [`NAME_KEYS`] that `read` answers with a name.
+    fn name_from_properties(read: impl Fn(&PROPERTYKEY) -> Option<PROPVARIANT>) -> Option<String> {
+        NAME_KEYS.iter().find_map(|key| read(key).as_ref().and_then(name_from_property))
+    }
+
+    /// The endpoint's name from its property store, or its id when it has none.
+    fn endpoint_name(device: &IMMDevice) -> String {
+        // SAFETY: the property store is opened for reading only, and each value is read
+        // before it is dropped.
+        let store: Option<IPropertyStore> = unsafe { device.OpenPropertyStore(STGM_READ).ok() };
+        store
+            .and_then(|store| name_from_properties(|key| unsafe { store.GetValue(key).ok() }))
+            .unwrap_or_else(|| device_id(device))
     }
 
     /// The endpoint's id, as Windows names it.
     fn device_id(device: &IMMDevice) -> String {
-        // SAFETY: the id is a string the endpoint owns; it is copied out here.
+        // SAFETY: `GetId` allocates the string for the caller, who copies it out and frees it.
         unsafe {
             match device.GetId() {
-                Ok(id) => id.to_string().unwrap_or_default(),
+                Ok(id) => {
+                    let text = id.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(id.0 as *const std::ffi::c_void));
+                    text
+                }
                 Err(_) => String::new(),
             }
         }
@@ -1018,25 +1089,6 @@ pub mod wasapi {
             }
         }
 
-        fn device_desc(device: &IMMDevice) -> Option<String> {
-            use windows::Win32::Foundation::PROPERTYKEY;
-            use windows::Win32::System::Com::STGM_READ;
-            use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-            let key = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c_255e_fd1c_4efd_8020_67d1_46a8_50e0), pid: 2 };
-            unsafe {
-                let store: IPropertyStore = device.OpenPropertyStore(STGM_READ).ok()?;
-                let value = store.GetValue(&key).ok()?;
-                if value.vt() == windows::Win32::System::Variant::VT_EMPTY { return None; }
-                let name = value.to_string();
-                if name.is_empty() { None } else { Some(name) }
-            }
-        }
-
-        fn endpoint_name(device: &IMMDevice) -> String {
-            let id = device_id(device);
-            friendly_name(device).or_else(|| Self::device_desc(device)).unwrap_or_else(|| id.clone())
-        }
-
         fn enumerator() -> Result<IMMDeviceEnumerator, String> {
             let _hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             unsafe {
@@ -1064,7 +1116,7 @@ pub mod wasapi {
                 for i in 0..count {
                     let Ok(device) = (unsafe { collection.Item(i) }) else { continue };
                     let id = device_id(&device);
-                    endpoints.push(AudioEndpoint { id: id.clone(), flow, name: Self::endpoint_name(&device), is_default: default_id.as_deref() == Some(id.as_str()), state: AudioEndpointState::Active });
+                    endpoints.push(AudioEndpoint { id: id.clone(), flow, name: endpoint_name(&device), is_default: default_id.as_deref() == Some(id.as_str()), state: AudioEndpointState::Active });
                 }
             }
             *self.inner.cached.lock().unwrap_or_else(|e| e.into_inner()) = endpoints.clone();
@@ -1265,6 +1317,7 @@ pub mod wasapi {
                     return Err(OpenError::OpenFailed { message: format!("could not start the audio client: {e}") });
                 }
                 shared.inner.running.store(true, Ordering::SeqCst);
+                shared.publish_switch(current_resolved.clone());
                 {
                     let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
                     snap.sample_rate = Some(mix.sample_rate);
@@ -1422,6 +1475,87 @@ pub mod wasapi {
         }
         fn OnPropertyValueChanged(&self, _pwstrdeviceid: &windows::core::PCWSTR, _key: &windows::Win32::Foundation::PROPERTYKEY) -> windows::core::Result<()> {
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod name_tests {
+        use super::*;
+
+        fn store<'a>(props: &'a [(PROPERTYKEY, PROPVARIANT)]) -> impl Fn(&PROPERTYKEY) -> Option<PROPVARIANT> + 'a {
+            // Like Windows, a key the store does not hold reads as an empty value.
+            |key| Some(props.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default())
+        }
+
+        #[test]
+        fn a_device_is_named_by_the_properties_windows_stores() {
+            let both = [
+                (PKEY_Device_DeviceDesc, PROPVARIANT::from("Speakers")),
+                (PKEY_Device_FriendlyName, PROPVARIANT::from("Speakers (Some Audio)")),
+            ];
+            assert_eq!(name_from_properties(store(&both)).as_deref(), Some("Speakers (Some Audio)"));
+            assert_eq!(name_from_properties(store(&both[..1])).as_deref(), Some("Speakers"));
+            assert_eq!(name_from_properties(store(&[])), None);
+        }
+
+        #[test]
+        fn an_empty_or_non_text_property_falls_through() {
+            for unusable in [PROPVARIANT::from(""), PROPVARIANT::from("  "), PROPVARIANT::from(7u32), PROPVARIANT::default()] {
+                let props = [
+                    (PKEY_Device_FriendlyName, unusable),
+                    (PKEY_Device_DeviceDesc, PROPVARIANT::from("Speakers")),
+                ];
+                assert_eq!(name_from_properties(store(&props)).as_deref(), Some("Speakers"));
+                assert_eq!(name_from_properties(store(&props[..1])), None);
+            }
+        }
+
+        /// The process's private bytes.
+        fn private_bytes() -> usize {
+            use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+            use windows::Win32::System::Threading::GetCurrentProcess;
+            let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+            // SAFETY: the `_EX` struct starts with the plain one, and `cb` says how large it is.
+            unsafe {
+                GetProcessMemoryInfo(
+                    GetCurrentProcess(),
+                    (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+                    std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                )
+            }
+            .expect("the process reads its own memory");
+            counters.PrivateUsage
+        }
+
+        /// The editor lists every 2 s while a device is picked, so a listing must free what
+        /// Windows gives it. Read-only, like the test below.
+        #[test]
+        #[ignore = "lists the real devices thousands of times; run by hand"]
+        fn listing_devices_does_not_grow_the_process() {
+            const LISTINGS: usize = 5000;
+            let backend = WasapiBackend::new();
+            for _ in 0..200 {
+                backend.enumerate();
+            }
+            let before = private_bytes();
+            for _ in 0..LISTINGS {
+                backend.enumerate();
+            }
+            let after = private_bytes();
+            let grown = after.saturating_sub(before);
+            println!("{} endpoints, {LISTINGS} listings: private bytes {before} -> {after} (+{grown})", backend.enumerate().len());
+            assert!(grown < 4 * 1024 * 1024, "grew by {grown} bytes");
+        }
+
+        /// Reads this PC's sound device list and nothing else: no capture, no change.
+        #[test]
+        #[ignore = "reads the real device list; run by hand"]
+        fn every_device_on_this_pc_has_a_name() {
+            let endpoints = WasapiBackend::new().enumerate();
+            let raw = endpoints.iter().filter(|e| e.name == e.id || e.name.is_empty()).count();
+            println!("{} endpoints, {raw} named by id", endpoints.len());
+            assert!(!endpoints.is_empty());
+            assert_eq!(raw, 0);
         }
     }
 
@@ -1689,6 +1823,23 @@ mod tests {
 
     /// S6: a 24-in-32 container delivers its valid bits left-justified; the
     /// decode reads exactly that level, without the padding noise.
+    /// #880: a device whose own name is the placeholder gives nothing to repair, so listing it
+    /// saves nothing.
+    #[test]
+    fn a_device_really_named_like_the_placeholder_is_left_alone() {
+        use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioFlow, AudioSource};
+        let pick = |name_hint: &str| AudioSource::Endpoint { id: "a".into(), flow: AudioFlow::Render, name_hint: name_hint.into() };
+        let listed = [AudioEndpoint {
+            id: "a".into(),
+            flow: AudioFlow::Render,
+            name: UNNAMED_DEVICE.into(),
+            is_default: false,
+            state: AudioEndpointState::Active,
+        }];
+        assert_eq!(healed_pick(&pick(UNNAMED_DEVICE), &listed), None);
+        assert_eq!(healed_pick(&pick("a"), &listed), Some(pick(UNNAMED_DEVICE)));
+    }
+
     #[test]
     fn valid_bits_inside_the_container_are_read_at_their_alignment() {
         // 24 valid bits, value at +0.5 of full scale, left-justified in a

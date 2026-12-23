@@ -205,7 +205,7 @@ mod real {
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT,
     };
-    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSID};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, GetFileInformationByHandle, ReadFile, BY_HANDLE_FILE_INFORMATION,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -242,7 +242,9 @@ mod real {
     /// Reads the owner SID from an already-open handle: `GetSecurityInfo` needs `READ_CONTROL`.
     fn owner_from_handle(handle: HANDLE) -> Result<String, String> {
         let mut sid: PSID = PSID::default();
-        // SAFETY: the handle is open and `sid` receives a pointer into the security descriptor.
+        // `sid` points into the descriptor, which Windows allocates and the caller frees.
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: the handle is open; the out-pointers are valid locals.
         let status = unsafe {
             GetSecurityInfo(
                 handle,
@@ -252,7 +254,7 @@ mod real {
                 None,
                 None,
                 None,
-                None,
+                Some(&mut descriptor),
             )
         };
         if status.0 != 0 {
@@ -267,6 +269,8 @@ mod real {
             if !text.is_null() {
                 LocalFree(Some(HLOCAL(text.0.cast())));
             }
+            // After the last use of `sid`.
+            LocalFree(Some(HLOCAL(descriptor.0)));
         }
         result
     }
