@@ -197,3 +197,54 @@ describe("a row's Details (#715)", () => {
     expect(within(panels()[0]!).getByText(/The daemon is away/)).toBeTruthy();
   });
 });
+
+describe("a panel that opens below the list's foot (#715)", () => {
+  /** jsdom lays nothing out: the list is 0 to 600, the row and its panel sit where the case puts them. */
+  async function open(rowTop: number, panelHeight: number, motion: "full" | "reduced" = "full") {
+    if (motion === "reduced") document.documentElement.setAttribute("data-motion", "reduced");
+    const box = (top: number, height: number) => ({ top, bottom: top + height, height }) as DOMRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches("[data-row]")) return box(rowTop, 52);
+      if (this.matches('[role="region"]')) return box(rowTop + 52, panelHeight);
+      if (this.matches(".rd-dev-list")) return box(0, 600);
+      return box(0, 0);
+    });
+    const d = device();
+    await show([d], [lightOf(d)]);
+    const list = document.querySelector<HTMLElement>(".rd-dev-list")!;
+    list.style.overflowY = "auto";
+    Object.defineProperty(list, "scrollHeight", { value: 2000 });
+    Object.defineProperty(list, "clientHeight", { value: 600 });
+    const scrollBy = vi.fn();
+    list.scrollBy = scrollBy;
+    key(d).focus();
+    fireEvent.click(key(d));
+    const grown = () => fireEvent.animationEnd(panels()[0]!);
+    return { d, scrollBy, grown };
+  }
+  afterEach(() => document.documentElement.removeAttribute("data-motion"));
+
+  it("scrolls just enough, once the panel has grown, and leaves the focus on the key", async () => {
+    const { d, scrollBy, grown } = await open(500, 200);
+    grown();
+    expect(scrollBy.mock.calls).toEqual([[{ top: 152, behavior: "smooth" }]]);
+    expect(document.activeElement).toBe(key(d));
+  });
+
+  it("stops with the pressed row at the top when the panel is taller than the list", async () => {
+    const { scrollBy, grown } = await open(500, 900);
+    grown();
+    expect(scrollBy.mock.calls).toEqual([[{ top: 500, behavior: "smooth" }]]);
+  });
+
+  it("does not scroll when the panel already fits", async () => {
+    const { scrollBy, grown } = await open(100, 200);
+    grown();
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+
+  it("scrolls at once with reduced motion", async () => {
+    const { scrollBy } = await open(500, 200, "reduced");
+    expect(scrollBy.mock.calls).toEqual([[{ top: 152, behavior: "auto" }]]);
+  });
+});

@@ -1,7 +1,7 @@
 # `cause:state-token`: a state token taken before an await and given back only on the happy path
 
 A route or task marks something as busy or in flight before it awaits, and takes the mark away at the
-end of the success path only. Every other exit — an error, a panic, a join error, a cancelled or
+end of the success path only. Every other exit — an error, a panic, a join error, a canceled or
 dropped task — leaves the mark set. The next caller reads the mark as true, so it either joins work
 that is already dead or is refused, and nothing can clear it until a restart.
 
@@ -18,7 +18,7 @@ that is already dead or is refused, and nothing can clear it until a restart.
 - **Class fix:** done for this PR's routes, with the drop guard as the pattern the sibling guards
   already use (`peripherals::ReadingGuard`, `thumbnail::GiveUpAtGuard`). Sibling search, same PR:
   `api/preview.rs` `run` gave the subscriber count and the engine's preview sink back only at the end
-  of its loop (a cancelled socket left the engine rendering for nobody) — now `Session`'s drop;
+  of its loop (a canceled socket left the engine rendering for nobody) — now `Session`'s drop;
   `StackPreview::engine` set `configured` before reading the layout (a caller dropped in that window
   left the engine unconfigured for good) — the flag is now set last; `first_run::maybe_run` cleared
   `RUNNING` after `run` returns, so a panic in the task left the first run off for the daemon's life —

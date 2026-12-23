@@ -8,7 +8,7 @@
 // binaries are handled by `platformExclusion` below, for every OS alike.
 export const buildOnly = new Map([
   ["sharp", "build-time image optimizer; images.unoptimized is on"],
-  ["@img/colour", "sharp's build-time colour helper"],
+  ["@img/colour", "sharp's build-time color helper"],
   ["@img/sharp-wasm32", "sharp's wasm binary; never in a static export"],
   ["@emnapi/core", "wasm shim for the native compiler binary"],
   ["@emnapi/runtime", "wasm shim for the native compiler binary"],
@@ -38,7 +38,7 @@ export function platformExclusion(meta) {
 function licenceOf(component, pkg) {
   const listed = (component.licenses ?? []).map((l) => l.license?.id ?? l.expression).filter(Boolean);
   const declared = listed.length > 0 ? listed.join(" AND ") : pkg.license;
-  if (!declared) throw new Error(`${component.name}@${component.version}: no licence in the SBOM or package.json`);
+  if (!declared) throw new Error(`${component.name}@${component.version}: no license in the SBOM or package.json`);
   // The SBOM uses "AND" when a package bundles several licences. All branches
   // must be accepted; we record the expression as the group key unchanged.
   return declared.replace(/^LicenseRef-.*$/, (m) => m);
@@ -61,7 +61,7 @@ function licenceOf(component, pkg) {
 export const knownPlatformFamilies = [/^@img\/sharp-/, /^@next\/swc-/, /^@next\/safe-image-optimization-/];
 
 export function buildNotices({ components = [], lock = {}, manifest = {}, readPackage, readLicense, accepted, generatedAt }) {
-  if (!readPackage || !readLicense || !accepted) throw new Error("buildNotices needs readers and an accepted-licence set");
+  if (!readPackage || !readLicense || !accepted) throw new Error("buildNotices needs readers and an accepted-license set");
   const excluded = new Map(buildOnly);
   // Record every platform-gated package from the committed lock file, not just
   // the variants npm sbom happened to list on this OS. The exclusion catalog is
@@ -99,7 +99,7 @@ export function buildNotices({ components = [], lock = {}, manifest = {}, readPa
     const locked = lock.packages?.[rel];
     if (!locked) throw new Error(`${name}: direct dependency missing from package-lock.json`);
     const licence = locked.license ?? readPackage(rel).license;
-    if (!licence) throw new Error(`${name}: no licence in package-lock.json`);
+    if (!licence) throw new Error(`${name}: no license in package-lock.json`);
     const notice = readLicense(rel, name, locked.version);
     packages.push({ name, version: locked.version, licence, file: notice.file, text: notice.text });
     seen.add(name);
@@ -108,7 +108,7 @@ export function buildNotices({ components = [], lock = {}, manifest = {}, readPa
   const groups = new Map();
   for (const p of packages.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!accepted.has(p.licence)) {
-      throw new Error(`${p.name}@${p.version}: licence '${p.licence}' is not in tools/accepted-licenses.json`);
+      throw new Error(`${p.name}@${p.version}: license '${p.licence}' is not in tools/accepted-licenses.json`);
     }
     if (!groups.has(p.licence)) groups.set(p.licence, { licence: p.licence, packages: [], texts: [] });
     const group = groups.get(p.licence);

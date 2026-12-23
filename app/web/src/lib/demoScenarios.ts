@@ -47,6 +47,12 @@ export const DAEMON_DOWN = "daemon-down";
  * and every other route answers as it always does: the daemon is running.
  */
 export const ENGINE_DOWN = "engine-down";
+/**
+ * `?state=page-crash` and `?state=app-crash`: an answer no view can draw, so the editor's own crash
+ * screens (#886) can be seen. The first breaks the Displays page, the second the frame around it.
+ */
+export const PAGE_CRASH = "page-crash";
+export const APP_CRASH = "app-crash";
 export const OPENRGB_DOWN = "openrgb-down";
 export const DEVICE_EMPTY = "device-empty";
 export const SLOW = "slow";
@@ -277,6 +283,7 @@ export function applyFanScenarios(status: FansStatus): FansStatus {
 export function applyStatusScenarios(status: Status): Status {
   let next = status;
   if (openRgbDown()) next = { ...next, openrgb: "down" };
+  if (has(APP_CRASH)) next = { ...next, active_effects: {} as unknown as string[] };
   if (slowFps()) next = { ...next, fps_measured: 12 };
   if (linksConnecting()) next = { ...next, openrgb: "connecting", service: "connecting" };
   if (openRgbConnecting()) next = { ...next, openrgb: "connecting" };
@@ -284,6 +291,11 @@ export function applyStatusScenarios(status: Status): Status {
   // The lights are paused (#378): the engine sends nothing, so the stage says so.
   if (has(STAGE_PAUSED)) next = { ...next, power: "paused" };
   return next;
+}
+
+/** Applies the display scenarios. */
+export function applyDisplayScenarios<T>(displays: T[]): T[] {
+  return has(PAGE_CRASH) ? [null as T] : displays;
 }
 
 /** Applies the device scenarios: the first device reports no zones. */

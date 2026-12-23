@@ -8,7 +8,7 @@ Area: Scenes and chains.
 
 **POST /api/v1/chains/{device}/{zone}/setup/light**
 
-Shows the coloured runs used to measure a header.
+Shows the colored runs used to measure a header.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -37,11 +37,11 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `session` | `string` | The id the setup answered with. |
-| `runs` | `array of SetupRun` | The coloured runs to show. |
+| `runs` | `array of SetupRun` | The colored runs to show. |
 
 **Answer body**: `JSON object`.
 
-The fields the daemon sends: the coloured runs were shown.
+The fields the daemon sends: the colored runs were shown.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ The fields the daemon sends: the coloured runs were shown.
 
 **POST**
 
-Shows the coloured runs used to measure a header.
+Shows the colored runs used to measure a header.
 
 ```json
 {

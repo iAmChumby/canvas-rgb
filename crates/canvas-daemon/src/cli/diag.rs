@@ -5,7 +5,7 @@ use super::*;
 /// `canvas-rgb diag ...`
 #[derive(Debug, Subcommand)]
 pub enum DiagCommand {
-    /// Dump the colours as the hardware reports them.
+    /// Dump the colors as the hardware reports them.
     Readback,
     /// Render frames locally, without the daemon.
     DumpFrames(DumpFramesArgs),

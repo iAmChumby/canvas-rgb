@@ -124,7 +124,7 @@ No field list is published for this body.
 | --- | --- | --- |
 | `ok` | `boolean` | True when the pattern was deleted. |
 | `id` | `string` | The id of the pattern that was deleted. |
-| `favorite_removed` | `boolean` | True when the delete also removed the pattern from the favourites. |
+| `favorite_removed` | `boolean` | True when the delete also removed the pattern from the favorites. |
 | `note` | `string` | The sentence about the group that went dark, when a group played the pattern: `pattern:Example was deleted while a group played it, so that group is dark`. It is left out when no group played the pattern. Optional. |
 
 | Query | Type | What it holds |

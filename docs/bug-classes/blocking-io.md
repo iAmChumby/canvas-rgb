@@ -222,7 +222,7 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
      blocking thread, so no two writes to one target share the temp name. Nothing awaits between
      the mutation and the spawn. One helper call is cancel-safe on its own; a route that makes
      two of them in a row has a cancel point between them. `DELETE /patterns/{id}` and
-     `DELETE /stacks/{id}` (a favourite or presets in `effects.json`, then the pattern or stack
+     `DELETE /stacks/{id}` (a favorite or presets in `effects.json`, then the pattern or stack
      file) therefore run the whole delete as one detached task the handler awaits through its
      join handle, as `commit_setup` does for a chain commit: a client that leaves gets both
      halves or neither. A new route that makes two saves does the same.
@@ -238,14 +238,14 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
      to the saved length. An import left half done is read back from the files before it answers.
      The fan service follows the same rule (`FanController::commit`). Until #473, `store_save` changed
      the live store first and never took it back, so settings, output, the audio source, effect
-     defaults, favourites and the first-run flags showed a change the file did not hold.
+     defaults, favorites and the first-run flags showed a change the file did not hold.
   Each route's own rollback text and its 5xx or 503 are unchanged. `GET /api/v1/settings` and the
   other readers take only the store lock. The same class holds for every other write an async
   handler makes, and each runs on `spawn_blocking`, never under a store guard: the snapshots and
   the chain records (`chain_records::*_async`, used by every `api/chains.rs` call), the pattern
   and stack `put`s and deletes, the config import's set write and its read-back, its writes of
   `fans.last.toml` around them (#862, under the `fans_last` lock as every fan write is), the first
-  run's zone sizes, the peripheral hub's kept values (`save_kept`, serialised by the hub's `kept_writer`: it takes
+  run's zone sizes, the peripheral hub's kept values (`save_kept`, serialized by the hub's `kept_writer`: it takes
   the mutex first, builds the snapshot of the values after that, and writes in a spawned task that
   owns the guard, so a dropped caller cannot free the mutex mid-write, two writes never overlap and
   the last writer holds the newest values), the effect import and delete, and the
@@ -271,7 +271,7 @@ error: a slow or stalled disk looked exactly like a dead daemon (#241).
   right light, of two replaces with the same `expected` one is refused, a failed displays save and
   a failed peripheral-access save change nothing, and a dropped preset create whose write fails
   leaves memory equal to disk. The same file parks the first write of a pattern delete and of a
-  stack delete, aborts the request, releases the write, and asserts the favourite (or the presets)
+  stack delete, aborts the request, releases the write, and asserts the favorite (or the presets)
   and the pattern (or the stack) are both there or both gone. The chain commit needs no such
   test: `commit_setup` already runs on its own task (#457), and `tests/chain_detach.rs` covers it.
 - **How to check a new store write:** it goes through `store_save` (or `store_edit` when it does

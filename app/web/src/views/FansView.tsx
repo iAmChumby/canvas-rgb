@@ -1011,7 +1011,7 @@ function StatusReason({ text, warn, quiet }: { text: string | null; warn: boolea
     return () => ro.disconnect();
   }, [text, open]);
   // Open, the box closes on a press outside it, on Escape anywhere, and when focus leaves it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const press = (e: PointerEvent) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);

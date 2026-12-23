@@ -3,7 +3,7 @@
 Date: 2026-11-12. Status: draft for Luke's approval. Target release: 0.14.0 (breaking).
 
 This is project 1 of 3. Project 2 (chain setup, 0.15.0) and project 3 (patterns, 0.16.0) get
-their own designs. Each is summarised under "Later projects" so this one leaves room for them.
+their own designs. Each is summarized under "Later projects" so this one leaves room for them.
 
 ## Intent
 
@@ -33,7 +33,7 @@ These words are settled. Use them in the UI, the API, the CLI, the docs and the 
 | **Scene** | A named collection of groups, applied in one go. One scene is active at a time. The word follows Philips Hue and Govee. |
 | **Group** | 1 to n devices plus one chosen effect, shared among them. A group lives inside its scene. Its effect settings belong to the group. |
 | **Device** | A thing the owner would point at: a fan, a RAM stick, the microphone, the keyboard. A device owns its LEDs. A group never holds LEDs directly. |
-| **Effect** | What a group plays: an animation, a solid colour, an audio-reactive effect, or Off. |
+| **Effect** | What a group plays: an animation, a solid color, an audio-reactive effect, or Off. |
 | **Flow across** | The group's effect sweeps through its devices as one picture, in the owner's order. |
 | **Each its own** | Every device in the group plays the whole effect by itself. |
 
@@ -167,11 +167,11 @@ New: the engine runs the active scene.
     as wide as that member's share of the group's LEDs.
   - Each its own: every member's slot is the whole canvas.
   - Inside a slot: a strip runs left to right at mid-height and each LED averages a square
-    cell centred on it (a square of at most 7 units on a side: an LED is a point on the
+    cell centered on it (a square of at most 7 units on a side: an LED is a point on the
     picture, not a column through it), a ring
-    is the largest circle that fits and each LED averages a square cell centred on it (at most
+    is the largest circle that fits and each LED averages a square cell centered on it (at most
     7 units on a side), a grid fills the slot, a single LED reads the slot's
-    centre. Reversed flips the order.
+    center. Reversed flips the order.
 - **Frames merge per adapter device.** Lights from different groups can share one adapter device
   (two fans on one header). The engine builds each device's frame from all the groups that own
   its LEDs. LEDs that no group owns are black.
@@ -238,7 +238,7 @@ reading a layout.
 | `status.active_layout` (banners, Effects view, rail, CLI) | Names the layout | Replaced by the active scene. No compatibility field: 0.14.0 is breaking. |
 | Page id `"layout"` (`crates/canvas-proto/src/tauri.rs:38`) | Tray and navigation target | `"scenes"` |
 | Settings bundle (`bundle.rs`, `api/settings.rs`) | Exports and imports `layouts.json` | See Storage and migration |
-| Preview feed (`PreviewSink`, `PreviewStage.tsx`) | One 320x200 picture; the browser samples it per LED | Per-light colours, sampled by the engine, after group brightness and before global brightness, warmth and white balance, at today's 15 fps cap |
+| Preview feed (`PreviewSink`, `PreviewStage.tsx`) | One 320x200 picture; the browser samples it per LED | Per-light colors, sampled by the engine, after group brightness and before global brightness, warmth and white balance, at today's 15 fps cap |
 | Demo and fixtures (`app/web/src/lib/demo.ts`, `demoScenarios.ts`, `fixtures.ts`) | Layout-shaped demo data | Rewritten as scenes |
 
 Displays and Fans do not read the layout.
@@ -253,7 +253,7 @@ the spine. The surface must cover:
 - add, remove and reorder a group's members
 - set a group's effect, props, mode and brightness
 - read and edit the hardware map (name, arrangement, reversed)
-- a live feed of each light's current colours, for the page
+- a live feed of each light's current colors, for the page
 - flash one light or one group, so the owner can tell which is which (today's identify)
 
 Every write applies to the lights at once and is saved at once. Conflicting writes from two
@@ -279,10 +279,10 @@ Unassigned  ▯▯▯▯                 1 device     dark
 ```
 
 - **Scene strip.** One key per scene; the active one is lit. Pressing a key sets that scene.
-- **Group rows.** Each row shows the group's real LEDs in their live colours, in member order,
+- **Group rows.** Each row shows the group's real LEDs in their live colors, in member order,
   with a small gap between devices. Then: member summary, effect name, mode, brightness.
 - **The live LEDs are the main information.** The page is a picture of what the lights are
-  doing right now, organised the way the owner organised it.
+  doing right now, organized the way the owner organized it.
 - **Unassigned** appears only when it has members.
 
 ### The flow
@@ -362,7 +362,7 @@ become two lines: name and lights, then effect and controls; the open group is a
 ## Later projects
 
 - **Chain setup (0.15.0).** Three actions: drag a slider while the chain lights up to set its
-  length, type how many parts are on it, confirm the coloured split. First run brings it to the
+  length, type how many parts are on it, confirm the colored split. First run brings it to the
   owner; afterwards it lives in Devices. It writes lights into the hardware map. It replaces the
   walker and the rest of the old onboarding.
 - **Patterns (0.16.0).** A second kind of effect, built LED by LED on one device and played

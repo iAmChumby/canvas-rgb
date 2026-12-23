@@ -8,32 +8,32 @@ This is project 3 of 3. It builds on Scenes (`2026-11-12-scenes-design.md`) and 
 ## Intent
 
 Every effect today is a moving picture that devices sample. That cannot say "LED 1 of each fan
-is red and the rest are off", and it cannot let the owner choose the colour of each LED.
+is red and the rest are off", and it cannot let the owner choose the color of each LED.
 
 Luke's principle: a free app that sells itself on being customizable does not get to decide how
 the lights run. The owner chooses what runs and how. His 30-second test case: mark each case fan
-by role (intake, exhaust, radiator) with a colour. Nobody builds that as a feature. The tools
+by role (intake, exhaust, radiator) with a color. Nobody builds that as a feature. The tools
 must make it possible.
 
 A **pattern** is a second kind of effect. The owner builds it on one device, LED by LED, and it
 plays identically on every device of that kind in a group.
 
 Luke's scope call, 2026-11-12: "start small but very extensible by nature". This design reads
-that as: the first release paints still colours, and the format and the editor are shaped so
+that as: the first release paints still colors, and the format and the editor are shaped so
 motion and a timeline are later additions that change nothing already saved.
 
 ## Language
 
 | Term | Meaning |
 |---|---|
-| **Pattern** | An effect made of chosen colours per LED, built on one kind of device. |
+| **Pattern** | An effect made of chosen colors per LED, built on one kind of device. |
 | **Canvas effect** | Every other effect: a picture the devices sample. The name is for docs and code. The UI says "effect" for both and tags patterns as patterns. |
 | **Kind of device** | Same LED count and same arrangement (ring, strip, grid, single). Both are read from the hardware map. The count is the hardware's or chain setup's. The arrangement defaults from what the hardware reports (single, strip or grid) and is ring where the owner or chain setup said so. Building a pattern never asks for either. |
-| **Frame** | One full set of colours for the device. A still pattern has one frame. |
+| **Frame** | One full set of colors for the device. A still pattern has one frame. |
 
 ## Goals
 
-1. The owner can set every LED of a device to its own colour, including off.
+1. The owner can set every LED of a device to its own color, including off.
 2. A pattern built on one fan plays on every fan of that kind in a group, identically.
 3. Building is direct: the device is drawn as its LEDs, the owner paints them, and the real
    device shows each stroke as it lands.
@@ -64,7 +64,7 @@ for them.
 ## Constraints
 
 - An effect today is code that draws a 320x200 canvas (`Effect::update` in
-  `crates/canvas-proto/src/traits.rs`). A pattern has no picture. It gives a colour per LED.
+  `crates/canvas-proto/src/traits.rs`). A pattern has no picture. It gives a color per LED.
 - A group in Scenes plays `Off` or an effect. Scenes left room for a new kind.
 - Saved stacks give the convention for a saved, owner-made effect: an id with a prefix
   (`stack:`), one file beside the others (`stacks.json`), a schema version.
@@ -73,10 +73,10 @@ for them.
 ## Approaches
 
 **A. A pattern is its own kind of effect, with per-LED output (picked).** The engine asks a
-pattern for colours by LED and skips the canvas for that group. The format is a list of frames.
+pattern for colors by LED and skips the canvas for that group. The format is a list of frames.
 Exact, cheap to run, and it grows into motion and timelines by adding frames and a motion field.
 
-**B. A pattern is a generated canvas effect.** Draw the colours onto the canvas where the
+**B. A pattern is a generated canvas effect.** Draw the colors onto the canvas where the
 arrangement will sample them. No engine change. It depends on the sampler landing exactly on
 each painted spot, breaks when the arrangement rules change, and makes "stretch to another LED
 count" a side effect of picture scaling.
@@ -93,7 +93,7 @@ Frame    { colors[led_count], hold }
 motion   = none            (the only value in 0.16.0)
 ```
 
-- A colour may be off (black).
+- A color may be off (black).
 - In 0.16.0 a pattern has exactly one frame, `hold` is unused and `motion` is `none`. All three
   fields are in the file from the first release.
 - Patterns are saved in one file beside the stacks file, with a schema version.
@@ -108,10 +108,10 @@ When a group plays a pattern, each device in the group is checked against `built
 
 | Device | Result |
 |---|---|
-| Same LED count and arrangement | Exact: LED n gets colour n. |
-| Same arrangement, different count | **Stretched**: each LED takes the colour of the pattern LED at the same position along the ring, strip or grid. A red LED at the top stays at the top. The device is flagged "stretched" in the group. |
+| Same LED count and arrangement | Exact: LED n gets color n. |
+| Same arrangement, different count | **Stretched**: each LED takes the color of the pattern LED at the same position along the ring, strip or grid. A red LED at the top stays at the top. The device is flagged "stretched" in the group. |
 | Different arrangement | Stretched by position in LED order, and flagged "built for a different shape". |
-| One LED | Takes the first colour that is not off, or off if every colour is off. Flagged. |
+| One LED | Takes the first color that is not off, or off if every color is off. Flagged. |
 
 Nothing is refused. Every flag is visible on the device's entry in the open group. (Luke was
 asked stretch or refuse; stretch-and-flag is the design's call, which he can overturn.)
@@ -125,8 +125,8 @@ Patterns are made on the Effects page. "New effect" already offers choices
    kind ("Front fan 1 · ring of 12"). Devices of the same kind are one entry ("6 fans · ring of
    12"). There is no list of abstract shapes.
 2. **Paint.** The device is drawn large as its LEDs: a ring of dots, a line, a grid. Each dot
-   shows its colour. The owner picks a colour and clicks or drags across dots. Tools: paint,
-   off, pick a colour from a dot, fill all. Undo and redo cover every stroke.
+   shows its color. The owner picks a color and clicks or drags across dots. Tools: paint,
+   off, pick a color from a dot, fill all. Undo and redo cover every stroke.
 3. **See it for real.** While the editor is open, every device of that kind shows the pattern
    live and every other light is dimmed, using the same takeover the effect editor's draft
    uses. Leaving puts the active scene back.
@@ -158,14 +158,14 @@ A builder read this design against the code on 2026-11-12. These rules answer wh
   has no zone boundaries in it.
 - **This project assumes Scenes has shipped.** The many-group engine is Scenes' work. Patterns
   add only the path with no canvas.
-- **Where the colours enter the pipeline.** A pattern's per-LED colours take the place of
-  sampled colours. Group brightness, then global brightness, warmth and white balance apply
+- **Where the colors enter the pipeline.** A pattern's per-LED colors take the place of
+  sampled colors. Group brightness, then global brightness, warmth and white balance apply
   after, exactly as for a canvas effect.
 - **Sending frames.** The group runs on the engine's existing frame loop with a cached frame.
   There is no separate keepalive.
 - **The editor takeover is new work.** Today's draft holds an `Effect`
   (`crates/canvas-daemon/src/draft.rs`, kinds Html and Stack). Patterns add a third kind that
-  takes colour updates stroke by stroke, lights every light of the pattern's kind, and dims the
+  takes color updates stroke by stroke, lights every light of the pattern's kind, and dims the
   rest.
 - **`built_on` is a snapshot.** A saved pattern never changes when devices change, disappear or
   are resized. Only the fit is worked out again.
@@ -174,7 +174,7 @@ A builder read this design against the code on 2026-11-12. These rules answer wh
     and, for a pattern, `built_on`. The picker's fit marks read that.
   - The library tile is the pattern drawn as its dots. It does not go through the canvas
     thumbnail renderer.
-  - Favourites work as for any effect and are cleaned up on delete.
+  - Favorites work as for any effect and are cleaned up on delete.
   - A pattern needs no screen or audio input and has no presets in 0.16.0, because it has no
     settings.
 - **The chooser.** Today's "New from code" chooser offers only HTML. It is restructured so
@@ -211,15 +211,15 @@ A later step may add fields. It may never change the meaning of a field written 
 ## Left to the builder
 
 - The dot layout for large grids and long strips (hundreds of LEDs) and how painting scales.
-- The colour picker, within the existing component layer.
+- The color picker, within the existing component layer.
 - How the editor takeover dims other lights.
 - The trait or type that gives per-LED output (through the main agent, who owns the spine).
 
 ## Calls made without Luke
 
-1. 0.16.0 is still colours only; motion is the next step after it.
+1. 0.16.0 is still colors only; motion is the next step after it.
 2. Stretch and flag, never refuse.
 3. Patterns are built on the owner's own devices, with no abstract shape list.
 4. The UI says "effect" for both kinds and tags patterns.
 5. Editing a saved pattern changes it everywhere it plays.
-6. A one-LED device takes the first colour that is not off.
+6. A one-LED device takes the first color that is not off.

@@ -4,7 +4,7 @@
 // activates it, a taken name asks to replace, Revert restores the loaded stack, and leaving with
 // changes goes through the prompt and the history guard. Moved out of StackBuilder.tsx unchanged.
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
@@ -248,7 +248,7 @@ export function useSaveAndLeave({
     target?.focus();
   }, [leaving, backRef, tuneRef, libraryRef, promptRef]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!leaving) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {

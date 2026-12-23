@@ -61,10 +61,10 @@ No field list is published for this body.
 | `fps` | `number` | The frame rate target, from 10 to 60. |
 | `black_on_lock` | `boolean` | True turns the lights off while the screen is locked. It is off by default. |
 | `on_quit` | `OnQuit` | The lighting to leave on at exit: `black` or `leave_last_frame`. |
-| `boot_color` | `Rgb8 or null` | The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
+| `boot_color` | `Rgb8 or null` | The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
-| `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `warmth` | `number` | The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
 | `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **PUT**
@@ -76,10 +76,10 @@ No field list is published for this body.
 | `fps` | `number` | The frame rate target, from 10 to 60. |
 | `black_on_lock` | `boolean` | True turns the lights off while the screen is locked. It is off by default. |
 | `on_quit` | `OnQuit` | The lighting to leave on at exit: `black` or `leave_last_frame`. |
-| `boot_color` | `Rgb8 or null` | The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black. Optional. |
+| `boot_color` | `Rgb8 or null` | The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black. Optional. |
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
-| `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. Optional. |
+| `warmth` | `number` | The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. Optional. |
 | `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **Answer body**: `Settings`.
@@ -89,10 +89,10 @@ No field list is published for this body.
 | `fps` | `number` | The frame rate target, from 10 to 60. |
 | `black_on_lock` | `boolean` | True turns the lights off while the screen is locked. It is off by default. |
 | `on_quit` | `OnQuit` | The lighting to leave on at exit: `black` or `leave_last_frame`. |
-| `boot_color` | `Rgb8 or null` | The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
+| `boot_color` | `Rgb8 or null` | The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
-| `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `warmth` | `number` | The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
 | `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 | Query | Type | What it holds |

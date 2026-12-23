@@ -483,7 +483,7 @@ function ConvertTo-SpdxTokens {
             [void]$tokens.Add([pscustomobject]@{ Kind = $kind; Value = $word })
             continue
         }
-        throw "unexpected character '$c' in the licence expression"
+        throw "unexpected character '$c' in the license expression"
     }
     return @($tokens)
 }
@@ -521,7 +521,7 @@ function Test-SpdxExpression {
         [bool]$BuildTimeOnly = $false
     )
     $tokens = @(ConvertTo-SpdxTokens -Text $Expression)
-    if ($tokens.Count -eq 0) { throw 'the licence expression is empty' }
+    if ($tokens.Count -eq 0) { throw 'the license expression is empty' }
 
     $output = New-Object System.Collections.ArrayList  # the terms and the operators, in order
     $ops = New-Object System.Collections.ArrayList     # the operators still to read
@@ -532,7 +532,7 @@ function Test-SpdxExpression {
             $term = $t.Value
             if ($i + 1 -lt $tokens.Count -and $tokens[$i + 1].Kind -eq 'with') {
                 if ($i + 2 -ge $tokens.Count -or $tokens[$i + 2].Kind -ne 'id') {
-                    throw 'a WITH needs a licence exception after it'
+                    throw 'a WITH needs a license exception after it'
                 }
                 $term = $t.Value + ' WITH ' + $tokens[$i + 2].Value
                 $i += 3
@@ -568,14 +568,14 @@ function Test-SpdxExpression {
             [void]$output.Add([pscustomobject]@{ Operator = [string]$ops[$ops.Count - 1]; Term = '' })
             [void]$ops.RemoveAt($ops.Count - 1)
         }
-        if ($ops.Count -eq 0) { throw 'the licence expression has a ")" without a "("' }
+        if ($ops.Count -eq 0) { throw 'the license expression has a ")" without a "("' }
         [void]$ops.RemoveAt($ops.Count - 1)
         $i++
     }
     while ($ops.Count -gt 0) {
         $top = [string]$ops[$ops.Count - 1]
         [void]$ops.RemoveAt($ops.Count - 1)
-        if ($top -eq '(') { throw 'the licence expression has a "(" without a ")"' }
+        if ($top -eq '(') { throw 'the license expression has a "(" without a ")"' }
         [void]$output.Add([pscustomobject]@{ Operator = $top; Term = '' })
     }
 
@@ -585,12 +585,12 @@ function Test-SpdxExpression {
             [void]$stack.Add((Test-SpdxTermAllowed -Term $item.Term -BuildTimeOnly $BuildTimeOnly))
             continue
         }
-        if ($stack.Count -lt 2) { throw 'the licence expression is malformed' }
+        if ($stack.Count -lt 2) { throw 'the license expression is malformed' }
         $right = [bool]$stack[$stack.Count - 1]; [void]$stack.RemoveAt($stack.Count - 1)
         $left = [bool]$stack[$stack.Count - 1]; [void]$stack.RemoveAt($stack.Count - 1)
         if ($item.Operator -eq 'and') { [void]$stack.Add($left -and $right) } else { [void]$stack.Add($left -or $right) }
     }
-    if ($stack.Count -ne 1) { throw 'the licence expression is malformed' }
+    if ($stack.Count -ne 1) { throw 'the license expression is malformed' }
     return [bool]$stack[0]
 }
 

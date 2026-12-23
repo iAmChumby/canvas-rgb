@@ -42,6 +42,7 @@ export function ErrorState({
   onReport,
   logsEnabled,
   retryLabel = "Try again",
+  retryIcon: RetryGlyph = ArrowClockwise,
   busy = false,
   compact = false,
   context,
@@ -72,6 +73,8 @@ export function ErrorState({
   logsEnabled?: boolean;
   /** The retry key's words, when the retry is a different step ("Start again"). */
   retryLabel?: string;
+  /** The full card's retry key icon, when the step is not doing it again. */
+  retryIcon?: Icon;
   /** The retry is running: the key shows the wait and takes no second press. */
   busy?: boolean;
   /** An inline error in a row or a modal: the same anatomy, one line. */
@@ -192,7 +195,7 @@ export function ErrorState({
       {showRaw && raw ? <p className={s.raw}>{raw}</p> : null}
       <div className={s.keys}>
         {onRetry ? (
-          <Button size="sm" icon={<ArrowClockwise size={15} />} onClick={onRetry} busy={busy}>
+          <Button size="sm" icon={<RetryGlyph size={15} />} onClick={onRetry} busy={busy}>
             {retryLabel}
           </Button>
         ) : null}

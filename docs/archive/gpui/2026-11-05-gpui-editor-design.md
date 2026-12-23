@@ -3,7 +3,7 @@ Date: 2026-11-05 | Status: specced
 
 ## Goal
 canvas-rgb has a second editor written in Rust with GPUI. It shows every view the React editor shows, with the same
-design system and the same behaviour, and reads and writes the same daemon. The React editor stays the default and
+design system and the same behavior, and reads and writes the same daemon. The React editor stays the default and
 keeps working. A user on the new **Experimental builds** update channel gets builds that carry the GPUI editor and
 can switch between the two editors from Settings in either editor or from the tray. Every view has a parity
 checklist that passes, and a set of paired screenshots and measured numbers (memory, CPU, startup, drag frame time)
@@ -87,7 +87,7 @@ Anti-criteria
   `app/src-tauri/src/peer.rs` and `api.rs`, plus a small HTTP and event-stream client for GPUI.
 - Tray: `app/src-tauri/src/tray.rs`, `editor.rs`, `commands.rs`, `update/` (channel, editor choice, launching the GPUI exe).
 - Spine: `crates/canvas-proto` (editor choice, channel enum, tray-pref file shape). Main agent only; regenerate TS types.
-- Daemon on fakes: `crates/canvas-daemon` (startup flags for port and data folder, honoured in debug and test
+- Daemon on fakes: `crates/canvas-daemon` (startup flags for port and data folder, honored in debug and test
   builds only), `crates/canvas-adapters/examples/fake_server.rs`.
 - Release: `.github/workflows/test-build.yml` or a new `experimental.yml`, `tools/make-update-manifest.ps1`, `docs/releasing.md`.
 - Capture and metrics: `tools/ui-capture/`, `docs/gpui-metrics.md`.
@@ -220,13 +220,13 @@ It compares the 24 screenshot pairs and the metrics. The builder gets 3 fix roun
 the grind and go to Luke; a pass continues to step 4.
 
 ### G9. gpui waits for Luke's yes, other work does not
-The audit is written from crates.io, docs.rs, upstream's `Cargo.lock`, OSV and the licence files, compiling nothing.
+The audit is written from crates.io, docs.rs, upstream's `Cargo.lock`, OSV and the license files, compiling nothing.
 No code that depends on gpui is written or built before Luke's yes. Meanwhile the shared client crate, the daemon on
 fakes, the capture tool (React side), the parity checklists and the channel go ahead. This narrows step 1 of
 "Order of work": step 2 and the channel no longer wait on the yes.
 
 ### G10. Fonts are embedded
-The Schibsted Grotesk and JetBrains Mono variable files and their OFL licences go in `app/gpui/assets/fonts/`, loaded
+The Schibsted Grotesk and JetBrains Mono variable files and their OFL licenses go in `app/gpui/assets/fonts/`, loaded
 with `include_bytes!`. A test hashes them against the pinned fontsource files.
 
 ### G11. Tonight's target is foundation, channel, and the Fans checkpoint
@@ -252,7 +252,7 @@ whichever session holds the spine. Tests never hardcode a version, since `patch+
 - Experimental builds share the release key or get their own -> Luke
 - Keep porting if the Fans metrics show no gain -> Luke
 - The first real experimental publish -> Luke
-- gpui honours variable-font weight on Windows -> one render at 400 and 700 after the yes
+- gpui honors variable-font weight on Windows -> one render at 400 and 700 after the yes
 - The daemon takes a port and data-folder override today -> read `crates/canvas-daemon/src/main.rs` and `paths.rs`
 - Which capture API grabs GPUI's DirectX frames -> one capture of each editor
 

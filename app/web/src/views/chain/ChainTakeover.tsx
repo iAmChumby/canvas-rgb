@@ -196,7 +196,7 @@ function ChainVisit({
 
   // Escape leaves the flow: the header on screen goes away, which unmounts `ChainSetup` and so
   // ends its session and puts the length back. A name field stops Escape for itself.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shown === null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;

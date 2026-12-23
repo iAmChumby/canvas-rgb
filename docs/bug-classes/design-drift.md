@@ -11,16 +11,19 @@ loads no stylesheet, so no unit test of a component sees any of this.
   stack on the toast lane; the code pane asked for `--mono` and `--sans`, which do not exist, so
   code was drawn in the proportional face; a tooltip inherited the mono, spaced capitals of the row
   it hung in; the report preview named `"JetBrains Mono"`, not the face the app loads.
+- [#886](https://github.com/iAmChumby/canvas-rgb/issues/886): Next.js drew its own crash and 404
+  screens, in a system face and its own colors. The app draws its own
+  (`app/web/src/app/error.tsx`, `app/web/src/app/global-error.tsx`,
+  `app/web/src/app/not-found.tsx`), and `tools/font-check.mjs` opens all three.
 - **Class fix:** done for fonts (#714). `tools/font-check.mjs` (the `editor-layout` CI job) walks the
   views and overlays of the built editor in headless Chromium and fails when text, a field or a
   placeholder computes a face other than `--fu` or `--fm`, when code is not in `--fm`, or when a
   tooltip or the toast lane is not in `--fu`. A state it does not open is not covered: add a row for
   a new overlay. `app/web/src/test/designTokenGuard.test.ts` reads the source and fails on a `var()`
-  nothing defines, a named face in a stylesheet, and a new colour literal outside `tokens.css`.
-- **What neither sees:** a library's colours, radii, shadows and focus ring; named colours,
-  `oklch()` and the other colour functions, radii, shadows, spacing and durations in our own code;
-  one colour literal swapped for another; and Windows' own drawing, such as `title` tooltips
+  nothing defines, a named face in a stylesheet, and a new color literal outside `tokens.css`.
+- **What neither sees:** a library's colors, radii, shadows and focus ring; named colors,
+  `oklch()` and the other color functions, radii, shadows, spacing and durations in our own code;
+  one color literal swapped for another; and Windows' own drawing, such as `title` tooltips
   ([#882](https://github.com/iAmChumby/canvas-rgb/issues/882)). Sizes and the raw values are
-  [#883](https://github.com/iAmChumby/canvas-rgb/issues/883), and Next.js's own crash and 404
-  screens are [#886](https://github.com/iAmChumby/canvas-rgb/issues/886). When you add a
+  [#883](https://github.com/iAmChumby/canvas-rgb/issues/883). When you add a
   third-party component, read its stylesheet and override each of these in tokens.

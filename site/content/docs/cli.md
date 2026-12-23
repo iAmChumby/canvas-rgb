@@ -14,7 +14,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 | Flag | What it does |
 | --- | --- |
-| `--json` | Print the answer as JSON. Honoured by every command except `config export` and `diag dump-frames`. |
+| `--json` | Print the answer as JSON. Honored by every command except `config export` and `diag dump-frames`. |
 | `--api <URL>` | The API base URL. Defaults to `http://127.0.0.1:9430`. Also read from `CANVAS_RGB_API`. |
 | `-h`, `--help` | Print help. No daemon needed. |
 | `-V`, `--version` | Print the version. |
@@ -23,7 +23,7 @@ With `--json`, a command prints the API's answer unchanged, unless this paragrap
 
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace`, `effects preset delete`, `stacks save`, `stacks delete`, `patterns save`, `patterns delete`, `fans profile-save` or `fans profile-delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 
-A `--run` record keeps, for every scene, effect, preset, stack, pattern and fan profile the run saved, a fingerprint of the thing as the daemon holds it after the run's last write, next to the `rev` the run already kept. A later `delete --run` or a save over that thing under the same run first reads what is there now: when its content differs from what the run saved — in its `rev` or not, because a thing deleted and recreated under the same name can sit at the same `rev` with different content — the command refuses and changes nothing, naming the run, the thing and that it changed since the run saved it. `--dry-run` refuses the same cases. A `scenes edit`, and a stack, pattern or fan profile save whose file carries the current `rev`, go ahead over a changed thing and mark it as changed by someone else. A thing deleted and made again starts its `rev` over: until that `rev` passes the one the run saved, a save over it is refused, because the file may be from before the delete. Commands of one run take turns: each waits up to 60 seconds for the one before it, so parallel commands all land in the record. Without `--run`, nothing here changes. A run record written before fingerprints existed keeps the older checks: the `rev` where the kind had one, and the behaviour the kind had before where it did not.
+A `--run` record keeps, for every scene, effect, preset, stack, pattern and fan profile the run saved, a fingerprint of the thing as the daemon holds it after the run's last write, next to the `rev` the run already kept. A later `delete --run` or a save over that thing under the same run first reads what is there now: when its content differs from what the run saved — in its `rev` or not, because a thing deleted and recreated under the same name can sit at the same `rev` with different content — the command refuses and changes nothing, naming the run, the thing and that it changed since the run saved it. `--dry-run` refuses the same cases. A `scenes edit`, and a stack, pattern or fan profile save whose file carries the current `rev`, go ahead over a changed thing and mark it as changed by someone else. A thing deleted and made again starts its `rev` over: until that `rev` passes the one the run saved, a save over it is refused, because the file may be from before the delete. Commands of one run take turns: each waits up to 60 seconds for the one before it, so parallel commands all land in the record. Without `--run`, nothing here changes. A run record written before fingerprints existed keeps the older checks: the `rev` where the kind had one, and the behavior the kind had before where it did not.
 
 ## Exit codes
 
@@ -106,15 +106,15 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 
 `canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`
 
-Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favorite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favorite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb effects show <effect>`
 
-Shows one effect: its id, name, description, whether it is a favourite, its values and its presets. `--json` prints the API's answer unchanged, which `effects edit --from` accepts.
+Shows one effect: its id, name, description, whether it is a favorite, its values and its presets. `--json` prints the API's answer unchanged, which `effects edit --from` accepts.
 
 `canvas-rgb effects edit <effect> --from <file>`
 
-Replaces the effect's saved values, presets and favourite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
+Replaces the effect's saved values, presets and favorite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
 
 `canvas-rgb effects defaults <effect> --prop <key=value>...`
 
@@ -122,7 +122,7 @@ Sets the effect's starting values, merging the given `--prop` pairs over the sav
 
 `canvas-rgb effects favorite <effect> on|off`
 
-Marks the effect as a favourite, or removes it.
+Marks the effect as a favorite, or removes it.
 
 `canvas-rgb effects thumbnail <effect> --out <file>`
 
@@ -239,7 +239,7 @@ Starts a setup on one header: the header is raised to its maximum length and the
 
 `canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...`
 
-Shows coloured runs on the header while its setup is open, and keeps the session alive. Each `--run` is `start:count:#rrggbb` by LED index inside the zone; `--run` repeats and at least one is required.
+Shows colored runs on the header while its setup is open, and keeps the session alive. Each `--run` is `start:count:#rrggbb` by LED index inside the zone; `--run` repeats and at least one is required.
 
 `canvas-rgb chains setup commit <device> <zone> --session <session> --part <name:leds[:copies]:kind>...`
 
@@ -289,7 +289,7 @@ Lists the saved patterns with their names, LED counts, frame counts and ids.
 
 `canvas-rgb patterns show <pattern>`
 
-Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
+Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's color count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
 
 `canvas-rgb patterns save <name> --from <file> [--run <run>]`
 
@@ -426,7 +426,7 @@ Saves pictures of the scene's first group that plays something, as `frame_00000.
 
 `canvas-rgb preview lights [--frames <n>]`
 
-Prints the colour of every LED, one line per light. With more than one frame, each frame starts with its number.
+Prints the color of every LED, one line per light. With more than one frame, each frame starts with its number.
 
 `canvas-rgb preview group <group> --out <dir> [--frames <n>]`
 
@@ -436,7 +436,7 @@ Saves pictures of one group of the active scene, named by its id or name. The da
 
 `canvas-rgb diag readback`
 
-Dumps the colours as the hardware reports them.
+Dumps the colors as the hardware reports them.
 
 `canvas-rgb diag dump-frames --effect <id> --out <dir> [--frames <n>] [--fps <n>] [--width <n>] [--height <n>] [--prop <key=value>]...`
 
@@ -474,7 +474,7 @@ Shows the settings, one per line, with the `rev` they were read at. With `--json
 
 `canvas-rgb settings set [<key=value>...] [--from <file>]`
 
-Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. An unknown key is refused by name, with the known keys listed, before anything is sent. Only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a colour such as `#ff1000`, or `none` for black. With `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. Give pairs or `--from`, not both.
+Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. An unknown key is refused by name, with the known keys listed, before anything is sent. Only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a color such as `#ff1000`, or `none` for black. With `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. Give pairs or `--from`, not both.
 
 ## about
 

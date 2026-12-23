@@ -163,7 +163,7 @@ $sorted = {
 $lines = New-Object System.Collections.ArrayList
 [void]$lines.Add('### Rust: direct dependencies')
 [void]$lines.Add('')
-[void]$lines.Add('| Dependency | Kind | Version | Licence | Status |')
+[void]$lines.Add('| Dependency | Kind | Version | License | Status |')
 [void]$lines.Add('| --- | --- | --- | --- | --- |')
 foreach ($r in (@($rustRows) | Sort-Object -Property Name)) {
     [void]$lines.Add("| $($r.Name) | $($r.Kind) | $($r.Version) | $($r.Licence) | $($r.Status) |")
@@ -171,7 +171,7 @@ foreach ($r in (@($rustRows) | Sort-Object -Property Name)) {
 [void]$lines.Add('')
 [void]$lines.Add('### npm: direct dependencies')
 [void]$lines.Add('')
-[void]$lines.Add('| Dependency | Kind | Version | Licence | Status |')
+[void]$lines.Add('| Dependency | Kind | Version | License | Status |')
 [void]$lines.Add('| --- | --- | --- | --- | --- |')
 foreach ($r in (@($npmRows) | Sort-Object -Property Name)) {
     [void]$lines.Add("| $($r.Name) | $($r.Kind) | $($r.Version) | $($r.Licence) | $($r.Status) |")
@@ -179,7 +179,7 @@ foreach ($r in (@($npmRows) | Sort-Object -Property Name)) {
 [void]$lines.Add('')
 [void]$lines.Add('### npm: packages with an install script')
 [void]$lines.Add('')
-[void]$lines.Add('| Package | Kind | Version | Licence | Project | Status |')
+[void]$lines.Add('| Package | Kind | Version | License | Project | Status |')
 [void]$lines.Add('| --- | --- | --- | --- | --- | --- |')
 foreach ($r in (@($scriptRows) | Sort-Object -Property Name, Project)) {
     [void]$lines.Add("| $($r.Name) | $($r.Kind) | $($r.Version) | $($r.Licence) | $($r.Project) | $($r.Status) |")

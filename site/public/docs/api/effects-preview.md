@@ -45,7 +45,7 @@ const data = await response.json();
 | `schema` | `PropertySchema` | The draft's property schema. |
 | `source_hash` | `string` | The hash of the exact HTML the preview was rendered from. |
 | `errors` | `array of EffectError` | What the runtime reported while the draft was parsed and drawn. A preview with errors still carries the loop, so the last good frame stays drawn. |
-| `warnings` | `array of string` | The check's warnings: a picture that does not move, one that is one flat colour, and anything the file declared that the loader ignored. |
+| `warnings` | `array of string` | The check's warnings: a picture that does not move, one that is one flat color, and anything the file declared that the loader ignored. |
 | `thumbnail` | `string` | The 64 by 40, 24-frame loop rendered with the editor's property values, as base64. Decoded it is the thumbnail format: three 16-bit little-endian counts (width, height, frame count) followed by the raw RGB frames. |
 
 ## Route index

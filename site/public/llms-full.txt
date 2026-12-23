@@ -42,7 +42,7 @@ The daemon creates a 256-bit token on first start. It stores 64 lowercase hex ch
 
 The daemon checks the file's permissions on every start, not only when it first creates it. A file that was copied in, restored from a backup or made by an older build is locked down to the calling user and SYSTEM before the token is handed out, and the token value is never changed. If the permissions cannot be put right, the daemon refuses to start and names the file in its log.
 
-The CLI and the daemon honour `CANVAS_RGB_HOME`. The editor uses the default config folder. With the override set, the CLI and the daemon read the token from the folder it names, and a client that uses the override should look in the same folder.
+The CLI and the daemon honor `CANVAS_RGB_HOME`. The editor uses the default config folder. With the override set, the CLI and the daemon read the token from the folder it names, and a client that uses the override should look in the same folder.
 
 Two groups of routes take their credential another way. `GET /api/v1/status` is open, so the tray can read it without a token. The three preview routes are WebSockets. A browser cannot set a header on a WebSocket handshake, so they take `?token=<token>` in the query string. The host and origin checks still apply to them. A token in a URL can end up in browser history and server logs, so keep these URLs local to the machine.
 
@@ -937,7 +937,7 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `an object keyed by text, with WhiteBalance values` | The colour gains of each device, by device id. |
+| `devices` | `an object keyed by text, with WhiteBalance values` | The color gains of each device, by device id. |
 
 **DELETE**
 
@@ -949,7 +949,7 @@ No field list is published for this body.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `an object keyed by text, with WhiteBalance values` | The colour gains of each device, by device id. |
+| `devices` | `an object keyed by text, with WhiteBalance values` | The color gains of each device, by device id. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -1367,7 +1367,7 @@ Area: Devices and lights.
 
 **GET /api/v1/white-balance**
 
-Lists each device's current colour gains.
+Lists each device's current color gains.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -1396,7 +1396,7 @@ No field list is published for this body.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `an object keyed by text, with WhiteBalance values` | The colour gains of each device, by device id. |
+| `devices` | `an object keyed by text, with WhiteBalance values` | The color gains of each device, by device id. |
 
 ## Route index
 
@@ -1417,7 +1417,7 @@ No field list is published for this body.
 
 **GET**
 
-Lists each device's current colour gains.
+Lists each device's current color gains.
 
 This route takes no request body.
 
@@ -1531,7 +1531,7 @@ const data = await response.json();
 
 **PUT /api/v1/effects/{id}**
 
-Saves an effect's property values, user presets and favourite; the effect must already exist.
+Saves an effect's property values, user presets and favorite; the effect must already exist.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -1582,7 +1582,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `schema` | `PropertySchema` | The effect's property schema. |
-| `favorite` | `boolean` | True marks the effect as a favourite. |
+| `favorite` | `boolean` | True marks the effect as a favorite. |
 | `user_presets` | `array of Preset` | The user's saved presets for this effect. The built-in ones are in the schema. |
 | `props` | `an object keyed by text, with PropValue values` | The values the effect runs with when it is active, or its saved values, or the schema's defaults. |
 
@@ -1593,7 +1593,7 @@ No field list is published for this body.
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `schema` | `PropertySchema` | The effect's property schema. |
-| `favorite` | `boolean` | True marks the effect as a favourite. |
+| `favorite` | `boolean` | True marks the effect as a favorite. |
 | `user_presets` | `array of Preset` | The user's saved presets for this effect. The built-in ones are in the schema. |
 | `props` | `an object keyed by text, with PropValue values` | The values the effect runs with when it is active, or its saved values, or the schema's defaults. |
 
@@ -1661,7 +1661,7 @@ This route takes no request body.
 
 **PUT**
 
-Saves an effect's property values, user presets and favourite; the effect must already exist.
+Saves an effect's property values, user presets and favorite; the effect must already exist.
 
 ```json
 {
@@ -1894,11 +1894,11 @@ Changes the starting property values of an effect.
 }
 ```
 
-## Effect favourite
+## Effect favorite
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/api/effects-id-favorite.md
 
-# Effect favourite
+# Effect favorite
 
 Method and path: PUT /api/v1/effects/{id}/favorite.
 
@@ -1908,7 +1908,7 @@ Area: Effects.
 
 **PUT /api/v1/effects/{id}/favorite**
 
-Marks an effect as a favourite or clears the mark.
+Marks an effect as a favorite or clears the mark.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -1935,17 +1935,17 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `favorite` | `boolean` | True marks the effect as a favourite. |
+| `favorite` | `boolean` | True marks the effect as a favorite. |
 
 **Answer body**: `JSON object`.
 
-The fields the daemon sends: the effect that was marked and whether it is a favourite now.
+The fields the daemon sends: the effect that was marked and whether it is a favorite now.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `ok` | `boolean` | True when the mark was saved. |
 | `id` | `string` | The effect that was marked. |
-| `favorite` | `boolean` | True when the effect is a favourite now. |
+| `favorite` | `boolean` | True when the effect is a favorite now. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -1977,7 +1977,7 @@ The fields the daemon sends: the effect that was marked and whether it is a favo
 
 **PUT**
 
-Marks an effect as a favourite or clears the mark.
+Marks an effect as a favorite or clears the mark.
 
 ```json
 {
@@ -2711,7 +2711,7 @@ const data = await response.json();
 | `schema` | `PropertySchema` | The draft's property schema. |
 | `source_hash` | `string` | The hash of the exact HTML the preview was rendered from. |
 | `errors` | `array of EffectError` | What the runtime reported while the draft was parsed and drawn. A preview with errors still carries the loop, so the last good frame stays drawn. |
-| `warnings` | `array of string` | The check's warnings: a picture that does not move, one that is one flat colour, and anything the file declared that the loader ignored. |
+| `warnings` | `array of string` | The check's warnings: a picture that does not move, one that is one flat color, and anything the file declared that the loader ignored. |
 | `thumbnail` | `string` | The 64 by 40, 24-frame loop rendered with the editor's property values, as base64. Decoded it is the thumbnail format: three 16-bit little-endian counts (width, height, frame count) followed by the raw RGB frames. |
 
 ## Route index
@@ -2947,7 +2947,7 @@ No field list is published for this body.
 | --- | --- | --- |
 | `ok` | `boolean` | True when the pattern was deleted. |
 | `id` | `string` | The id of the pattern that was deleted. |
-| `favorite_removed` | `boolean` | True when the delete also removed the pattern from the favourites. |
+| `favorite_removed` | `boolean` | True when the delete also removed the pattern from the favorites. |
 | `note` | `string` | The sentence about the group that went dark, when a group played the pattern: `pattern:Example was deleted while a group played it, so that group is dark`. It is left out when no group played the pattern. Optional. |
 
 | Query | Type | What it holds |
@@ -3204,7 +3204,7 @@ No field list is published for this body.
 | `ok` | `boolean` | True when the stack was deleted. |
 | `id` | `string` | The id of the stack that was deleted. |
 | `presets_removed` | `number` | How many presets of the stack went with it. |
-| `favorite_removed` | `boolean` | True when the stack was one of the person's favourites. |
+| `favorite_removed` | `boolean` | True when the stack was one of the person's favorites. |
 | `note` | `string` | Set when the deleted stack was on the lights and they went black. The text says the stack was deleted while a group played it, so that group is dark. Optional. |
 
 | Query | Type | What it holds |
@@ -4418,7 +4418,7 @@ Area: Scenes and chains.
 
 **POST /api/v1/chains/{device}/{zone}/setup/light**
 
-Shows the coloured runs used to measure a header.
+Shows the colored runs used to measure a header.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -4447,11 +4447,11 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `session` | `string` | The id the setup answered with. |
-| `runs` | `array of SetupRun` | The coloured runs to show. |
+| `runs` | `array of SetupRun` | The colored runs to show. |
 
 **Answer body**: `JSON object`.
 
-The fields the daemon sends: the coloured runs were shown.
+The fields the daemon sends: the colored runs were shown.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
@@ -4486,7 +4486,7 @@ The fields the daemon sends: the coloured runs were shown.
 
 **POST**
 
-Shows the coloured runs used to measure a header.
+Shows the colored runs used to measure a header.
 
 ```json
 {
@@ -6962,10 +6962,10 @@ No field list is published for this body.
 | `fps` | `number` | The frame rate target, from 10 to 60. |
 | `black_on_lock` | `boolean` | True turns the lights off while the screen is locked. It is off by default. |
 | `on_quit` | `OnQuit` | The lighting to leave on at exit: `black` or `leave_last_frame`. |
-| `boot_color` | `Rgb8 or null` | The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
+| `boot_color` | `Rgb8 or null` | The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
-| `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `warmth` | `number` | The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
 | `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **PUT**
@@ -6977,10 +6977,10 @@ No field list is published for this body.
 | `fps` | `number` | The frame rate target, from 10 to 60. |
 | `black_on_lock` | `boolean` | True turns the lights off while the screen is locked. It is off by default. |
 | `on_quit` | `OnQuit` | The lighting to leave on at exit: `black` or `leave_last_frame`. |
-| `boot_color` | `Rgb8 or null` | The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black. Optional. |
+| `boot_color` | `Rgb8 or null` | The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black. Optional. |
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
-| `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. Optional. |
+| `warmth` | `number` | The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. Optional. |
 | `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 **Answer body**: `Settings`.
@@ -6990,10 +6990,10 @@ No field list is published for this body.
 | `fps` | `number` | The frame rate target, from 10 to 60. |
 | `black_on_lock` | `boolean` | True turns the lights off while the screen is locked. It is off by default. |
 | `on_quit` | `OnQuit` | The lighting to leave on at exit: `black` or `leave_last_frame`. |
-| `boot_color` | `Rgb8 or null` | The colour shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
+| `boot_color` | `Rgb8 or null` | The color shown before the daemon connects, as a hex string such as #1b2c3d; null means black. |
 | `brightness` | `number` | The brightness of the output, from 0 to 100. |
 | `power` | `Power` | Whether the render loop runs or pauses. |
-| `warmth` | `number` | The colour temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
+| `warmth` | `number` | The color temperature in kelvin, from 1800 to 6500; 6500 leaves the picture unchanged. |
 | `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
 
 | Query | Type | What it holds |
@@ -7312,7 +7312,7 @@ Area: Diagnostics.
 
 **GET /api/v1/diag/readback**
 
-Reads the colours the hardware reports back from the devices.
+Reads the colors the hardware reports back from the devices.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -7341,7 +7341,7 @@ No field list is published for this body.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `devices` | `array of ReadbackDevice` | The devices with the colours read back from their LEDs. |
+| `devices` | `array of ReadbackDevice` | The devices with the colors read back from their LEDs. |
 
 ## Route index
 
@@ -7356,7 +7356,7 @@ No field list is published for this body.
 
 **GET**
 
-Reads the colours the hardware reports back from the devices.
+Reads the colors the hardware reports back from the devices.
 
 This route takes no request body.
 
@@ -7441,7 +7441,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7664,7 +7664,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7701,7 +7701,7 @@ Lists the devices OpenRGB found, with their zones and LED counts. `--rescan` ask
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7741,7 +7741,7 @@ Lights `--count` LEDs from `--led` in `--zone` of the device, at full brightness
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7778,7 +7778,7 @@ Sets a resizable zone's LED count and saves it. The daemon refuses a zone that c
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7813,7 +7813,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7852,7 +7852,7 @@ Sets one device's white-balance gains, each a number from 0 to 1. The device nee
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7887,7 +7887,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7922,7 +7922,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7964,7 +7964,7 @@ Changes a light: its name, what it is, how its LEDs read the group's canvas, whe
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -7999,7 +7999,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8036,7 +8036,7 @@ Flashes the named lights white at full brightness, every other LED black. The fl
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8071,7 +8071,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8109,7 +8109,7 @@ Activates an effect. Names ignore case. Properties are `--color #ff0000` style p
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8147,7 +8147,7 @@ Imports a SignalRGB-format HTML effect. The file name is checked and the file is
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8185,7 +8185,7 @@ Checks an effect with the same parser the daemon uses and renders 120 frames. No
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8222,7 +8222,7 @@ Prints an effect's HTML source, or writes it to a new file. An existing `--out` 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8239,13 +8239,13 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-delete.md
 canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]
 ```
 
-Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favourite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favourite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favorite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favorite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favourite mark set since the import. |
+| `--keep-presets` | `—` | Keep the effect's presets in the library. Without it they go with the effect. A delete is refused while the effect has starting values or a favorite mark set since the import. |
 | `--run` | `<run>` | The run that imported the effect: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run every check and print what would happen; delete nothing. |
 
@@ -8261,7 +8261,7 @@ Deletes an effect this run imported. `--run` is the run that imported it. Its st
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8278,7 +8278,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-show.md
 canvas-rgb effects show <effect>
 ```
 
-Shows one effect: its id, name, description, whether it is a favourite, its values and its presets. `--json` prints the API's answer unchanged, which `effects edit --from` accepts.
+Shows one effect: its id, name, description, whether it is a favorite, its values and its presets. `--json` prints the API's answer unchanged, which `effects edit --from` accepts.
 
 ## Flags
 
@@ -8296,7 +8296,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8313,7 +8313,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-edit.md
 canvas-rgb effects edit <effect> --from <file>
 ```
 
-Replaces the effect's saved values, presets and favourite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
+Replaces the effect's saved values, presets and favorite as a whole with the JSON document in the file, as `effects show <effect> --json` prints it. A value or preset left out of the file is gone; edit the document before saving.
 
 ## Flags
 
@@ -8333,7 +8333,7 @@ Replaces the effect's saved values, presets and favourite as a whole with the JS
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8370,7 +8370,7 @@ Sets the effect's starting values, merging the given `--prop` pairs over the sav
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8387,7 +8387,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-favorite.md
 canvas-rgb effects favorite <effect> on|off
 ```
 
-Marks the effect as a favourite, or removes it.
+Marks the effect as a favorite, or removes it.
 
 ## Flags
 
@@ -8405,7 +8405,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8442,7 +8442,7 @@ Renders the effect's library tile and writes it to a new file: `.png` is a conta
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8480,7 +8480,7 @@ Renders an HTML draft headless through the daemon and lists its schema name and 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8515,7 +8515,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8555,7 +8555,7 @@ Puts a draft on the real lights for the lease (15 seconds); `effects draft clear
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8592,7 +8592,7 @@ Ends the draft on the lights and puts the previous effect back. With `--epoch`, 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8627,7 +8627,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8665,7 +8665,7 @@ Saves a preset. The name is at most 40 characters. `--prop` repeats; `--run` rec
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8705,7 +8705,7 @@ Replaces a user preset this run saved, optionally renaming it. The old preset is
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8743,7 +8743,7 @@ Deletes a preset this run saved. `--run` is the run that saved it. The delete is
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8778,7 +8778,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8813,7 +8813,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8853,7 +8853,7 @@ Creates a scene. `--from` reads a JSON file of groups. `--copy-of` copies the gr
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8892,7 +8892,7 @@ Replaces a scene's groups from the JSON file. `--run` is the run that made the s
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8929,7 +8929,7 @@ Renames a scene, keeping its groups. The scene is named by id or name, and may b
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -8968,7 +8968,7 @@ Deletes a scene this run made. `--force` deletes it even when it changed since t
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9005,7 +9005,7 @@ Puts every scene in a new order. Name each scene once, by id or name. `--dry-run
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9045,7 +9045,7 @@ Moves one group to another scene in one save. `--copy` leaves the group in the s
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9082,7 +9082,7 @@ Sets properties on one group of a scene. The scene and the group are named by id
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9117,7 +9117,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9152,7 +9152,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9187,7 +9187,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9222,7 +9222,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9239,14 +9239,14 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/chains-setup-light.md
 canvas-rgb chains setup light <device> <zone> --session <session> --run <start:count:color>...
 ```
 
-Shows coloured runs on the header while its setup is open, and keeps the session alive. Each `--run` is `start:count:#rrggbb` by LED index inside the zone; `--run` repeats and at least one is required.
+Shows colored runs on the header while its setup is open, and keeps the session alive. Each `--run` is `start:count:#rrggbb` by LED index inside the zone; `--run` repeats and at least one is required.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
 | `--session` | `<session>` | The setup session `chains setup start` answered with. |
-| `--run` | `<start:count:color>` | One coloured run, `start:count:#rrggbb`; repeat it for each run. |
+| `--run` | `<start:count:color>` | One colored run, `start:count:#rrggbb`; repeat it for each run. |
 
 ## Exit codes
 
@@ -9260,7 +9260,7 @@ Shows coloured runs on the header while its setup is open, and keeps the session
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9298,7 +9298,7 @@ Saves the parts in chain order, resizes the header to their total length and end
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9335,7 +9335,7 @@ Ends the setup and records that nothing is plugged into the header. The header g
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9372,7 +9372,7 @@ Ends the setup and puts the header's earlier length and the scene back. With `--
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9407,7 +9407,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9442,7 +9442,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9480,7 +9480,7 @@ Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --jso
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9519,7 +9519,7 @@ Deletes a stack this run made. `--run` is required, and only a stack that run's 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9557,7 +9557,7 @@ Shows a stack on the builder's preview engine, which has no device output, so no
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9594,7 +9594,7 @@ Stops the preview, and says whether there was one. With `--epoch`, only the prev
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9629,7 +9629,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9646,7 +9646,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/patterns-show.md
 canvas-rgb patterns show <pattern>
 ```
 
-Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's colour count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
+Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it loops, and each frame's color count, hold and transition. `<pattern>` is the id (`pattern:<name>`) or the name.
 
 ## Flags
 
@@ -9664,7 +9664,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9702,7 +9702,7 @@ Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> -
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9741,7 +9741,7 @@ Deletes a pattern this run made. `--run` is required, and only a pattern that ru
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9776,7 +9776,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9811,7 +9811,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9846,7 +9846,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9881,7 +9881,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9916,7 +9916,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9951,7 +9951,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -9986,7 +9986,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10026,7 +10026,7 @@ Sets one header's mode. Give exactly one of `--bios`, `--fixed` or `--curve`. Th
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10061,7 +10061,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10099,7 +10099,7 @@ Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `head
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10137,7 +10137,7 @@ Deletes a fan profile this run saved, after copying it into the run's folder. `-
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10176,7 +10176,7 @@ Sets the temperatures not to exceed, in degrees C; `auto` returns one to its aut
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10211,7 +10211,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10246,7 +10246,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10286,7 +10286,7 @@ Saves what a numeric display shows. On a display that already has a saved config
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10321,7 +10321,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10358,7 +10358,7 @@ Sets the number shown on a display using the `api` source, or clears it with `--
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10393,7 +10393,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10430,7 +10430,7 @@ Shows one peripheral: what it has, what it holds and what the daemon may do with
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10468,7 +10468,7 @@ Turns reads and config writes on or off for one device. At least one of `--reads
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10505,7 +10505,7 @@ Writes settings to one peripheral. Each value is typed from the schema in `perip
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10540,7 +10540,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10575,7 +10575,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10610,7 +10610,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10647,7 +10647,7 @@ Starts a live audio test lease. A lease lasts 3 seconds unless it is read. Pass 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10682,7 +10682,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10717,7 +10717,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10756,16 +10756,16 @@ Saves pictures of the scene's first group that plays something, as `frame_00000.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
 
-## Read LED colours
+## Read LED colors
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/cli/preview-lights.md
 
-# Read LED colours
+# Read LED colors
 
 ## Syntax
 
@@ -10773,13 +10773,13 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/preview-lights.md
 canvas-rgb preview lights [--frames <n>]
 ```
 
-Prints the colour of every LED, one line per light. With more than one frame, each frame starts with its number.
+Prints the color of every LED, one line per light. With more than one frame, each frame starts with its number.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--frames` | `<n>` | How many frames of LED colours to read before the command stops. Defaults to 1. |
+| `--frames` | `<n>` | How many frames of LED colors to read before the command stops. Defaults to 1. |
 
 ## Exit codes
 
@@ -10793,7 +10793,7 @@ Prints the colour of every LED, one line per light. With more than one frame, ea
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10831,16 +10831,16 @@ Saves pictures of one group of the active scene, named by its id or name. The da
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
 
-## Read colours back
+## Read colors back
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/cli/diag-readback.md
 
-# Read colours back
+# Read colors back
 
 ## Syntax
 
@@ -10848,7 +10848,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/diag-readback.md
 canvas-rgb diag readback
 ```
 
-Dumps the colours as the hardware reports them.
+Dumps the colors as the hardware reports them.
 
 ## Flags
 
@@ -10866,7 +10866,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10908,7 +10908,7 @@ Renders frames locally, without the daemon. `--effect` takes a built-in effect i
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10946,7 +10946,7 @@ Zips the logs and the config. With no `--out` and a daemon running, the daemon w
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -10983,7 +10983,7 @@ Makes a temperature source look failed, as a safety test. The source is `cpu`, `
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11018,7 +11018,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11053,7 +11053,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11091,7 +11091,7 @@ Asks the fan and update service, which runs as SYSTEM, to install a signed build
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11126,7 +11126,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11143,7 +11143,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/settings-set.md
 canvas-rgb settings set [<key=value>...] [--from <file>]
 ```
 
-Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. An unknown key is refused by name, with the known keys listed, before anything is sent. Only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a colour such as `#ff1000`, or `none` for black. With `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. Give pairs or `--from`, not both.
+Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, `brightness`, `power` and `warmth`. An unknown key is refused by name, with the known keys listed, before anything is sent. Only the named keys change; the whole document goes back with the `rev` it was read at, so a save from an older `rev` is refused as a conflict and nothing is written. `boot_color` takes a color such as `#ff1000`, or `none` for black. With `--from`, the file holds the whole document as `settings show --json` prints it (the wrapped form under `settings` works too), and the `rev` in the file goes when it has one, else the `rev` just read. Give pairs or `--from`, not both.
 
 ## Flags
 
@@ -11163,7 +11163,7 @@ Changes settings. The keys are `fps`, `black_on_lock`, `on_quit`, `boot_color`, 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11200,7 +11200,7 @@ Shows the build: version, commit, build date, operating system, service version 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11235,7 +11235,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11270,7 +11270,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11305,7 +11305,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11340,7 +11340,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11375,7 +11375,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11410,7 +11410,7 @@ No command-specific flags. Global flags still apply.
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honoured by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
@@ -11459,20 +11459,20 @@ Each property is one `<meta>` tag with a `property` key, a `label` and a `type`.
 
 | Type | What it is |
 | --- | --- |
-| `color` | A colour. The default is a hex string. |
+| `color` | A color. The default is a hex string. |
 | `number` | A number. `min`, `max` and `step` default to 0, 100 and 1. A step of zero or below is replaced by 1 with a warning. |
 | `boolean` | A switch. The default is `true` or `1`. |
 | `combobox` | A list of choices in `values`, separated by commas. |
 | `hue` | A hue in degrees, shown from 0 to 360. The default must be a finite number. |
 | `textfield` | A free-form string. |
 
-`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the runtime does not know is read as a text field. A colour default may be `#rgb` or `#rrggbb`. Every numeric attribute of a property (a number's `min`, `max`, `step` and default, and a hue's default) must be a finite number, and a non-finite one makes the property be ignored with a warning: the effect still loads, and the editor shows one property less. A `step` of zero or below is kept: the step becomes 1 and the warning names the property.
+`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the runtime does not know is read as a text field. A color default may be `#rgb` or `#rrggbb`. Every numeric attribute of a property (a number's `min`, `max`, `step` and default, and a hue's default) must be a finite number, and a non-finite one makes the property be ignored with a warning: the effect still loads, and the editor shows one property less. A `step` of zero or below is kept: the step becomes 1 and the warning names the property.
 
 The file's type names and the names the API uses for the same values differ. The API sends each value as an object with a `type` and a `value`; the table gives the API name for each file type:
 
 | File `type` | API kind | Value in the API |
 | --- | --- | --- |
-| `color` | `color` | A colour. |
+| `color` | `color` | A color. |
 | `number` | `number` | A number. |
 | `boolean` | `bool` | True or false. |
 | `combobox` | `choice` | The chosen string. |
@@ -11509,8 +11509,8 @@ The 2D context has these properties:
 
 | Name | What it holds |
 | --- | --- |
-| `fillStyle` | A colour string or a gradient. |
-| `strokeStyle` | A colour string or a gradient. |
+| `fillStyle` | A color string or a gradient. |
+| `strokeStyle` | A color string or a gradient. |
 | `globalAlpha` | A number from 0 to 1. |
 | `lineWidth` | A number. |
 | `globalCompositeOperation` | `source-over` (the default), `lighter`, `copy`, `source`, `destination`, `destination-over`, `source-in`, `destination-in`, `source-out`, `destination-out`, `source-atop`, `destination-atop`, `xor`. |
@@ -11547,7 +11547,7 @@ It has these methods:
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Draws nothing. It writes a line to the log. |
 
-A colour may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)`, `hsla(h, s%, l%, a)`, or a name: black, silver, gray, grey, white, maroon, red, purple, fuchsia, magenta, green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold, indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred, khaki, lavender, salmon, tan, turquoise, beige, ivory, azure. A colour the runtime cannot read is drawn as black.
+A color may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)`, `hsla(h, s%, l%, a)`, or a name: black, silver, gray, `grey`, white, maroon, red, purple, fuchsia, magenta, green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold, indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred, khaki, lavender, salmon, tan, turquoise, beige, ivory, azure. A color the runtime cannot read is drawn as black.
 
 A browser call the context does not have is `undefined`, so calling it throws "not a function". The runtime reports the error and keeps the last good frame. These calls and state are absent:
 
@@ -11584,7 +11584,7 @@ An effect that builds up slowly, has a period of its own, or looks poor at its d
 
 `loop` is simulated time, so a 16 second loop plays about 8.3 times faster than the effect runs on the lights: the tile shows 24 frames in 1.92 seconds. A tag that does not parse is ignored with a warning: the effect loads and runs with the default tile, and `effects check` lists the warning.
 
-A pixel counts as lit when its lightness, the CIE L* of its colour, is at least 12 of 100. A near-black grey is dark; a vivid blue or violet counts for what it looks like. The tile has to pass every one of these bars, measured on the 24 frames:
+A pixel counts as lit when its lightness, the CIE L* of its color, is at least 12 of 100. A near-black gray is dark; a vivid blue or violet counts for what it looks like. The tile has to pass every one of these bars, measured on the 24 frames:
 
 - At least 60% of the pixels lit on average, unless `dark_on_purpose` is set.
 - Every row and every column is lit at some point over the loop: a pixel counts for its row and column when any frame lights it, and at least 25% of the row's or the column's pixels must be lit.
@@ -11600,7 +11600,7 @@ A pixel counts as lit when its lightness, the CIE L* of its colour, is at least 
 canvas-rgb effects check sample-effect.html
 ```
 
-The check needs no daemon. It uses the same parser the daemon uses, renders 120 frames and prints the name, the properties, the frame times, and whether the picture moves or is one flat colour. It also renders the library tile and prints its scores. The command exits non-zero when the file does not parse, when a load warning is reported, when a script reports an error while frames are rendered, when every frame is the same, when the picture is one flat colour, or when the tile is under the bar.
+The check needs no daemon. It uses the same parser the daemon uses, renders 120 frames and prints the name, the properties, the frame times, and whether the picture moves or is one flat color. It also renders the library tile and prints its scores. The command exits non-zero when the file does not parse, when a load warning is reported, when a script reports an error while frames are rendered, when every frame is the same, when the picture is one flat color, or when the tile is under the bar.
 
 ```
 canvas-rgb effects check sample-effect.html --png frame.png
@@ -11675,7 +11675,7 @@ canvas-rgb effects check blue-breath.html
 
 ## Patterns
 
-A pattern is the other kind of effect. It holds colours for the LEDs of a device. A group plays it on every device of that kind. `PUT /api/v1/patterns/{id}` creates a pattern and updates one that already exists.
+A pattern is the other kind of effect. It holds colors for the LEDs of a device. A group plays it on every device of that kind. `PUT /api/v1/patterns/{id}` creates a pattern and updates one that already exists.
 
 Patterns live in one file in the data folder, beside `scenes.json` and `stacks.json`:
 
@@ -11703,19 +11703,19 @@ The file holds every pattern:
 
 - `id` is `pattern:` and the name. A save keeps the id it was given, so a new name creates a new pattern. The routes that take an id accept the id or the bare name, ignoring case.
 - `built_on` is the kind of device the pattern was built on: `led_count` and `arrangement` (`ring`, `strip`, `grid` or `single`), plus `grid` (`{ "width": 5, "height": 4 }`) for a grid. It is a snapshot; resizing or removing the device later does not change it.
-- `frames` is a list of frames. A frame holds `colors`, one colour per LED in the order you see the device in, and `hold` in milliseconds. A frame may also hold `transition`, the way it passes to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces the colours when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms. The easing may be `linear`, `ease_in`, `ease_out` or `ease_in_out`. On the last frame of a looping pattern, the next frame is the first.
-- `motion` says how the frames move. `{ "type": "none" }` holds the first frame. `{ "type": "spin", "turns_per_s": 0.25 }` turns the pattern along its LEDs at 0.25 laps a second: a positive speed moves the picture towards higher LED numbers and a negative speed the other way. The speed counts laps, so one lap takes the same time on a ring of 8 and on a ring of 40. A speed beyond 5 laps a second in either direction, a speed of 0 and a speed that is not a number all play as `none`. A motion of another kind is kept as it is and plays as `none`.
+- `frames` is a list of frames. A frame holds `colors`, one color per LED in the order you see the device in, and `hold` in milliseconds. A frame may also hold `transition`, the way it passes to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces the colors when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms. The easing may be `linear`, `ease_in`, `ease_out` or `ease_in_out`. On the last frame of a looping pattern, the next frame is the first.
+- `motion` says how the frames move. `{ "type": "none" }` holds the first frame. `{ "type": "spin", "turns_per_s": 0.25 }` turns the pattern along its LEDs at 0.25 laps a second: a positive speed moves the picture toward higher LED numbers and a negative speed the other way. The speed counts laps, so one lap takes the same time on a ring of 8 and on a ring of 40. A speed beyond 5 laps a second in either direction, a speed of 0 and a speed that is not a number all play as `none`. A motion of another kind is kept as it is and plays as `none`.
 - `playback` is optional. Its `loop` value defaults to true: after the last frame the pattern goes back to the first. Set it to false to leave the last frame on the lights.
 - An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file written by a later version still plays.
 - Fields this version does not know are kept as they are, in a pattern and in the file, so a file a later version wrote keeps every field when this version saves it again.
 
 Every device of a group is checked against `built_on` when the group plays the pattern. The rules apply in this order:
 
-1. **Exact**: the same LED count and the same arrangement. LED n gets colour n.
-2. **One LED**: the device has one LED. It takes the first colour that is on, and stays off when every colour is off. A pattern built on one LED of the same arrangement is Exact and copies.
-3. **Stretched**: the same arrangement and another count. Each LED takes the colour of the pattern LED at the same position. On a ring, LED 0 stays at the top and a LED a quarter of the way round stays a quarter of the way round. On a strip, the first LED takes the first colour and the last takes the last. A grid with another count is stretched in LED order.
+1. **Exact**: the same LED count and the same arrangement. LED n gets color n.
+2. **One LED**: the device has one LED. It takes the first color that is on, and stays off when every color is off. A pattern built on one LED of the same arrangement is Exact and copies.
+3. **Stretched**: the same arrangement and another count. Each LED takes the color of the pattern LED at the same position. On a ring, LED 0 stays at the top and a LED a quarter of the way round stays a quarter of the way round. On a strip, the first LED takes the first color and the last takes the last. A grid with another count is stretched in LED order.
 4. **Other shape**: another arrangement. Laid along the LED order by the strip rule, whatever the two shapes are. Equal counts copy, LED for LED.
 
-Every device gets one of these fits. The open group says how each device landed: "Stretched", "Built for a different shape" or "One LED shows the first colour". A group plays a pattern as it plays any effect: its effect is the pattern's id. Every device of the group shows the whole pattern, so the group's mode does nothing while a pattern plays. Group brightness, then global brightness, warmth and white balance apply as they do to a canvas effect. Editing a saved pattern changes every group that plays it at once.
+Every device gets one of these fits. The open group says how each device landed: "Stretched", "Built for a different shape" or "One LED shows the first color". A group plays a pattern as it plays any effect: its effect is the pattern's id. Every device of the group shows the whole pattern, so the group's mode does nothing while a pattern plays. Group brightness, then global brightness, warmth and white balance apply as they do to a canvas effect. Editing a saved pattern changes every group that plays it at once.
 
-A pattern a group plays is only deleted with `?force=true`. Without it the delete answers 409 and names the scenes that play the pattern. A successful delete leaves those groups dark until they are set to another effect, and the answer's `note` says which group went dark. The answer's `favorite_removed` is true when the delete also removed the pattern from the favourites.
+A pattern a group plays is only deleted with `?force=true`. Without it the delete answers 409 and names the scenes that play the pattern. A successful delete leaves those groups dark until they are set to another effect, and the answer's `note` says which group went dark. The answer's `favorite_removed` is true when the delete also removed the pattern from the favorites.

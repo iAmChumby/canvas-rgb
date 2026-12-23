@@ -192,6 +192,8 @@ export function useLightOrder(): {
   elsewhere: string[];
   putBack(): Promise<void>;
   keep(): void;
+  /** Takes a failed restore's reason off the row, once the person has moved on. */
+  dismiss(): void;
 } {
   const lights = useSnap((state) => state.lights);
   const lightsRef = useRef(lights);
@@ -406,6 +408,8 @@ export function useLightOrder(): {
     setDirty((records.current?.size ?? 0) > 0);
   }, [offer]);
 
+  const dismiss = useCallback(() => setProblem(null), []);
+
   // A closed window cannot wait for a write: the restore goes with the last request, keepalive.
   useEffect(() => {
     const leave = () => {
@@ -428,5 +432,5 @@ export function useLightOrder(): {
     };
   }, [restore]);
 
-  return { write, settle, restore, clear, dirty, restoring: restoringNow, problem, offer, elsewhere, putBack, keep };
+  return { write, settle, restore, clear, dirty, restoring: restoringNow, problem, offer, elsewhere, putBack, keep, dismiss };
 }

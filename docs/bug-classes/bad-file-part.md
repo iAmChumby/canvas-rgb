@@ -6,7 +6,7 @@ the file with it. A part that is ignored is reported as a warning, and the effec
 runs without it.
 
 - [#16](https://github.com/iAmChumby/canvas-rgb/issues/16): a `<meta property>` tag the file
-  describes badly (a colour with no default or a bad one, a combobox with no values) made
+  describes badly (a color with no default or a bad one, a combobox with no values) made
   `HtmlEffect::from_source` fail, so the effect was gone from the library and from the
   lights, with only a warning in the log (`crates/canvas-html/src/lib.rs`). The same class
   had already taken a `<meta thumbnail>` tag with a bad attribute away.

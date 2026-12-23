@@ -16,6 +16,7 @@ vi.mock("@/lib/endpoints", () => ({ api }));
 
 import { ApiFailure } from "@/lib/errors";
 import { requestNavigation } from "@/lib/navigationGuard";
+import { listenForWindowClose } from "@/lib/windowClose";
 import type { ChainView } from "@/proto/ChainView";
 import { ChainSetup } from "@/views/chain/ChainSetup";
 
@@ -385,5 +386,125 @@ describe("leaving the header setup halfway", () => {
       window.dispatchEvent(new Event("pagehide"));
     });
     expect(api.chains.cancel).toHaveBeenCalledWith(DEVICE, 1, { session: "s1" }, { keepalive: true });
+  });
+});
+
+// The installed app's window (#889): the shell destroys it, which runs neither `beforeunload` nor
+// `pagehide`, so the page ends its own session before it lets the window go.
+describe("closing the app's window during the header setup", () => {
+  let ask: () => void;
+  const invoke = vi.fn(async () => null);
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    for (const fn of Object.values(api.chains)) fn.mockReset();
+    api.chains.start.mockResolvedValue({ session: "s1", restore_to: 120, raised_to: 300 });
+    api.chains.light.mockResolvedValue({ ok: true });
+    api.chains.cancel.mockResolvedValue({ ok: true });
+    api.chains.list.mockResolvedValue({ chains: [] });
+    api.lights.list.mockResolvedValue({ lights: [] });
+    window.localStorage.clear();
+    invoke.mockClear();
+    window.__TAURI__ = {
+      core: { invoke },
+      event: {
+        listen: async (_event, handler) => {
+          ask = () => handler({ payload: { ask: 1 } });
+          return () => undefined;
+        },
+      },
+    };
+    await listenForWindowClose();
+  });
+
+  afterEach(() => {
+    cleanup();
+    delete window.__TAURI__;
+    vi.useRealTimers();
+  });
+
+  const close = async () => {
+    await act(async () => {
+      ask();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+  };
+  const cancels = () => api.chains.cancel.mock.calls;
+  const goes = () => invoke.mock.calls.filter((c) => (c as unknown[])[1] && !(c as unknown as [string, { held: boolean }])[1].held);
+
+  it("with nothing answered, puts the lights back and goes at once", async () => {
+    await show();
+    await press("Start");
+    await close();
+    expect(question()).toBeNull();
+    expect(cancels()).toEqual([[DEVICE, 1, { session: "s1" }, { keepalive: true }]]);
+    expect(goes()).toHaveLength(1);
+  });
+
+  it("with an answer, asks and keeps the lights until Leave setup", async () => {
+    await answer();
+    await close();
+    expect(question()).toBeTruthy();
+    expect(cancels()).toHaveLength(0);
+    expect(goes()).toHaveLength(0);
+    await press("Leave setup");
+    await flush(50);
+    expect(cancels()).toHaveLength(1);
+    expect(goes()).toHaveLength(1);
+  });
+
+  it("Stay in setup keeps the window and the session", async () => {
+    await answer();
+    await close();
+    await press("Stay in setup");
+    await flush(3000);
+    expect(cancels()).toHaveLength(0);
+    expect(goes()).toHaveLength(0);
+  });
+});
+
+describe("closing the app's window while the setup is saving", () => {
+  it("goes on closing once the save has landed", async () => {
+    vi.useFakeTimers();
+    for (const fn of Object.values(api.chains)) fn.mockReset();
+    api.chains.start.mockResolvedValue({ session: "s1", restore_to: 120, raised_to: 300 });
+    api.chains.light.mockResolvedValue({ ok: true });
+    api.chains.cancel.mockResolvedValue({ ok: true });
+    api.chains.list.mockResolvedValue({ chains: [] });
+    api.lights.list.mockResolvedValue({ lights: [] });
+    let land: (v: unknown) => void = () => {};
+    api.chains.commit.mockReturnValue(new Promise((r) => (land = r)));
+    window.localStorage.clear();
+    let ask: () => void = () => {};
+    const invoke = vi.fn(async (_cmd: string, _args?: Record<string, unknown>) => null);
+    window.__TAURI__ = {
+      core: { invoke },
+      event: {
+        listen: async (_event, handler) => {
+          ask = () => handler({ payload: { ask: 1 } });
+          return () => undefined;
+        },
+      },
+    };
+    await listenForWindowClose();
+    const goes = () => invoke.mock.calls.filter((c) => c[1]?.held === false);
+
+    await answer();
+    for (let i = 0; i < 6 && screen.queryByRole("button", { name: /^Save/ }) === null; i++) await press("Next");
+    await press("Save");
+    await act(async () => {
+      ask();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(screen.getByRole("alertdialog", { name: "Leave the setup" })).toBeTruthy();
+    expect(goes()).toHaveLength(0);
+    await act(async () => {
+      land({ lights: [], final_leds: 1 });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(goes()).toHaveLength(1);
+    cleanup();
+    delete window.__TAURI__;
+    vi.useRealTimers();
   });
 });

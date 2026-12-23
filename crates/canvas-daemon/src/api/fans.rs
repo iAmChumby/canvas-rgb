@@ -361,7 +361,7 @@ pub(crate) async fn sync_boot_color(app: &Arc<App>) {
     loop {
         let want = app.store.read().await.config.settings.boot_color;
         if let Err(e) = push_boot_color(app, want).await {
-            tracing::warn!(message = %e.message, "the boot colour was not synced; it is retried on the next service connection");
+            tracing::warn!(message = %e.message, "the boot color was not synced; it is retried on the next service connection");
             return;
         }
         if app.store.read().await.config.settings.boot_color == want {
@@ -390,7 +390,7 @@ async fn push_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Re
         crate::storage::save_fans_last(&home, &next, fans_last_blocked),
     );
     *guard = Some(next);
-    tracing::info!(boot_color = ?want, "the boot colour reached the fan service");
+    tracing::info!(boot_color = ?want, "the boot color reached the fan service");
     Ok(())
 }
 

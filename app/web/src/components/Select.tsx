@@ -156,7 +156,7 @@ export function Select({
   }, [open]);
 
   // A click anywhere else closes the list.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;

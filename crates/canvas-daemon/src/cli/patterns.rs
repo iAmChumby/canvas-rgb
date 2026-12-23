@@ -148,7 +148,7 @@ pub(super) fn pattern_text(pattern: &serde_json::Value) -> String {
             .and_then(|v| v.as_str())
             .unwrap_or("cut");
         text.push_str(&format!(
-            "  frame {:<3} {colours:>4} colours  hold {hold} ms  {transition}\n",
+            "  frame {:<3} {colours:>4} colors  hold {hold} ms  {transition}\n",
             n + 1
         ));
     }

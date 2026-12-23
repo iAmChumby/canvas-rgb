@@ -22,6 +22,7 @@ import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { notify } from "@/components/Notify";
 import { MissingDeviceKey } from "@/components/MissingDeviceKey";
 import { identifyLed } from "@/lib/ledOrder";
+import { motionOffNow } from "@/lib/motion";
 import { effectiveFirstLed } from "@/lib/ledOrder";
 import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
 import { Panel, StateDot } from "@/components/Panel";
@@ -131,6 +132,14 @@ function RowCells({ row, tone, Glyph, lamps }: { row: DeviceRow; tone: string; G
       <RowCount row={row} />
     </>
   );
+}
+
+/**
+ * How far the list has to scroll, after a panel opened, to show all of it under its row - or as much
+ * as fits with the row still at the top. 0 when it already fits.
+ */
+export function revealBy(row: { top: number }, foot: number, view: { top: number; bottom: number }): number {
+  return Math.max(0, Math.min(foot - view.bottom, row.top - view.top));
 }
 
 /** What the Details panel says about the hardware itself. */
@@ -517,7 +526,33 @@ export function DevicesView() {
     anchor.current = null;
     if (!at) return;
     const moved = at.el.getBoundingClientRect().top - at.top;
-    if (moved !== 0) scrollerOf(at.el).scrollTop += moved;
+    const scroller = scrollerOf(at.el);
+    if (moved !== 0) scroller.scrollTop += moved;
+    if (openKey === null) return;
+    const row = document.querySelector(`[data-row="${CSS.escape(openKey)}"]`);
+    const panel = document.querySelector<HTMLElement>('.rd-dev-list [role="region"]');
+    if (!row || !panel) return;
+    const still = motionOffNow();
+    const reveal = () => {
+      const page = scroller === document.scrollingElement || scroller === document.documentElement;
+      const rect = scroller.getBoundingClientRect();
+      // On a phone the page scrolls, and the dock of views lies over its foot.
+      const dock = document.querySelector("nav.rail")?.getBoundingClientRect().top ?? 0;
+      const bottom = dock > window.innerHeight / 2 ? dock : window.innerHeight;
+      const view = page ? { top: 0, bottom } : { top: rect.top, bottom: rect.bottom };
+      const by = revealBy(row.getBoundingClientRect(), panel.getBoundingClientRect().bottom, view);
+      if (by > 0) scroller.scrollBy({ top: by, behavior: still ? "auto" : "smooth" });
+    };
+    if (still) return reveal();
+    // The panel grows as it opens: it has its foot, and the list its new length, once it is done.
+    // An animation inside the panel ends on its own time.
+    const ended = (event: Event) => {
+      if (event.target !== panel) return;
+      panel.removeEventListener("animationend", ended);
+      reveal();
+    };
+    panel.addEventListener("animationend", ended);
+    return () => panel.removeEventListener("animationend", ended);
   }, [openKey]);
   const close = useCallback(() => {
     if (openKey === null) return;
