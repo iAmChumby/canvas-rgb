@@ -417,20 +417,24 @@ After the upload the keyboard stays in mode 13. canvas-rgb's own mode is `direct
 ### Reading the mode back (#309)
 
 A board that leaves the mode the app set (an Fn lighting key or its own timeout; which one did it is UNKNOWN)
-keeps accepting colour reports and shows nothing. Every 5 s (`MODE_POLL`) the adapter sends the query
-`00 87 00 00 00 00 00 00 78` and, on its next frame (30 ms or more later), reads the feature report:
-`00 87 <mode> ...`. The answer was `checked on the device` (2026-11-13, `royuan_check read`, below); that the
-report id sits in front of it is read from the key map reply there, not noted for `87` itself. A mode other than the
-one the adapter set sends that mode again: direct mode, or light mode 13 for a picture still current, under
-the 12-an-hour cap and with no upload. The query is not a `SET_LEDPARAM`, so it stores nothing.
+keeps accepting colour reports and shows nothing. While it holds the board in direct mode with live off, the
+adapter sends the query `00 87 00 00 00 00 00 00 78` every 5 s (`MODE_POLL`) and reads the feature report before
+its next frame, at least 30 ms after the query (a sooner frame waits out the rest, then goes out; none is
+dropped): `00 87 <mode> ...`. The answer was `checked on the device` (2026-11-13, `royuan_check read`, below); that the
+report id sits in front of it is read from the key map reply there, not noted for `87` itself. A mode other than
+direct sends the direct-mode report again. The query is not a `SET_LEDPARAM`, so it stores nothing.
 
+- Nothing is asked in light mode 13 (a stored picture on show) or with live per-key on: what `87` answers there
+  was never checked on the device, and a wrong answer would blink the keys. A board that leaves mode 13 stays
+  dark until the frame moves or it reconnects.
 - At most 4 resends in a rolling hour (`MODE_RESENDS_PER_HOUR_MAX`), across reconnects; then it logs once and
   stops asking until a slot frees. A daemon restart resets the count.
 - Three unusable answers in a row (an error, a short reply, another command's, the query echoed) stop the
   asking until the keyboard connects again. None of them changes what the keyboard gets.
 - Nothing is asked while a picture uploads or settles.
-- It runs on the live per-key path too. What `87` answers while `0x0F` frames stream is UNKNOWN.
-- Cost: one report and one read every 5 s; the time they take on the board is UNKNOWN.
+- Cost: one report and one read every 5 s; the time they take on the board is UNKNOWN. The wait of under 30 ms
+  happens only when a frame follows the query that closely (above about 33 fps, or a one-off write); it holds the
+  adapter lock, so other writes through it wait that long. OpenRGB frames do not take that lock.
 
 ### Key map
 
