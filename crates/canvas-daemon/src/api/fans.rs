@@ -311,10 +311,10 @@ pub(crate) async fn base_fans_config(app: &Arc<App>) -> Result<FansFile, ApiFail
     let response = match answer {
         Ok(Ok(response)) => response,
         Ok(Err(e)) => {
-            tracing::warn!(error = %e, "the service did not answer for its fans config; nothing was sent");
             return Err(ApiFailure::service_unavailable(
                 "the service's fan config could not be read, so nothing was changed",
-            ));
+            )
+            .logged(e));
         }
         Err(_) => {
             tracing::warn!(limit = ?app.fans_pipe_limit, "the service did not answer for its fans config in time; nothing was sent");

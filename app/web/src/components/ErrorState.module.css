@@ -30,6 +30,15 @@
   overflow-wrap: anywhere;
 }
 
+/* The raw error in an opened Details card: smaller than the words above it, and selectable. */
+.raw {
+  margin: 6px 0 0;
+  color: var(--mute);
+  font-size: var(--t14);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .keys {
   display: flex;
   flex-wrap: wrap;

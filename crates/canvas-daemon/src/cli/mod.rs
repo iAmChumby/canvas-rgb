@@ -179,8 +179,8 @@ pub enum Command {
 /// create|edit|delete`, `effects import|delete`, `effects preset save|replace|delete`, `stacks
 /// save|delete`, `patterns save|delete`, `fans profile-save|profile-delete`), or one of `effects
 /// check`, `effects source` and `effects preset list`: one document, `{"saved": false, "run":
-/// <run or null>, "error": "<text>"}`, for every kind of failure. Any other command answers
-/// `None` and keeps its own output.
+/// <run or null>, "error": "<text>"}`, for every kind of failure. `details` follows when the
+/// daemon sent the raw error (#794). Any other command answers `None` and keeps its own output.
 pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_json::Value> {
     let run = match command {
         Command::Scenes(ScenesCommand::Create(args)) => args.run.as_deref(),
@@ -201,5 +201,9 @@ pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_jso
         Command::Fans(FansCommand::ProfileDelete(args)) => Some(args.run.as_str()),
         _ => return None,
     };
-    Some(serde_json::json!({ "saved": false, "run": run, "error": error.to_string() }))
+    let mut document = serde_json::json!({ "saved": false, "run": run, "error": error.to_string() });
+    if let Some(details) = error.details() {
+        document["details"] = details.into();
+    }
+    Some(document)
 }

@@ -206,11 +206,13 @@ pub struct ApiFailure {
     pub line: Option<u32>,
     /// The column, when the runtime gave one.
     pub column: Option<u32>,
+    /// The raw error behind the message, set by [`ApiFailure::logged`] only.
+    pub details: Option<String>,
 }
 
 impl ApiFailure {
     pub fn new(status: axum::http::StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Self { status, code, message: message.into(), retry_after: None, line: None, column: None }
+        Self { status, code, message: message.into(), retry_after: None, line: None, column: None, details: None }
     }
 
     /// Adds `Retry-After: <seconds>` to the answer.
@@ -268,8 +270,9 @@ impl ApiFailure {
 }
 
 impl ApiFailure {
-    /// Writes the raw error (an OS code, a path) to the log. It never goes into the message: the
-    /// message is a sentence for the person (#801).
+    /// Writes the raw error (an OS code, a path) to the log and puts it in the answer's `details`,
+    /// for a problem report (#794). It never goes into the message: the message is a sentence for
+    /// the person (#801).
     ///
     /// A file the store could not read at start is never written over until the next start, so
     /// a sentence that ends in [`WRITE_NEXT_STEP`] asks for the restart instead.
@@ -279,6 +282,7 @@ impl ApiFailure {
         if error.contains("could not be read at start") {
             self.message = self.message.replace(WRITE_NEXT_STEP, RESTART_STEP);
         }
+        self.details = Some(error);
         self
     }
 }
@@ -305,6 +309,7 @@ impl axum::response::IntoResponse for ApiFailure {
             column: self.column,
             // #576: the next step, in plain words. The response layer scrubs it with the message.
             hint: Some(scrub_errors::hint_for(self.code).to_string()),
+            details: self.details,
         };
         let mut response = (self.status, axum::Json(body)).into_response();
         if let Some(seconds) = self.retry_after {

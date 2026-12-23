@@ -281,6 +281,11 @@ pub struct ApiError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hint: Option<String>,
+    /// The raw error behind `message` (an OS error, a path), for a problem report. It is never the
+    /// main text. Left out when there is none. Scrubbed before it leaves the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub details: Option<String>,
 }
 
 /// One file the diagnostics zip holds, or would hold (#575).

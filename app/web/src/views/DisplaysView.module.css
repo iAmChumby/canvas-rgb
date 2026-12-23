@@ -21,3 +21,8 @@
 .saveError {
   margin-bottom: var(--s3);
 }
+
+/* What the error line and its Details card are placed against. */
+.errorHost {
+  position: relative;
+}

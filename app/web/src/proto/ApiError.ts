@@ -18,4 +18,9 @@ column?: number,
  * The next step, in plain words (#576): what the person can do about it. `message` says what
  * happened. Both are scrubbed before they leave the daemon.
  */
-hint?: string, };
+hint?: string, 
+/**
+ * The raw error behind `message` (an OS error, a path), for a problem report. It is never the
+ * main text. Left out when there is none. Scrubbed before it leaves the daemon.
+ */
+details?: string, };

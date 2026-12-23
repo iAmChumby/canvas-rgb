@@ -22,7 +22,7 @@ fn main() -> ExitCode {
                     print_json(&cli, body);
                 }
             }
-            eprintln!("error: {e}");
+            eprintln!("{}", e.stderr_text());
             ExitCode::from(e.exit_code() as u8)
         }
     }

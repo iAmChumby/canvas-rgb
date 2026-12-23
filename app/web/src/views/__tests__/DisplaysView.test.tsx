@@ -187,6 +187,24 @@ describe("Stop driving (#737)", () => {
     await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(world.refreshDisplays).toHaveBeenCalled());
   });
+
+  it("keeps the raw error behind Details and on Copy error, never on the line (#794)", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const failure = new ApiFailure(500, "internal", "Couldn't save this display's settings.", undefined, undefined, {
+      details: "Access is denied. (os error 5)",
+    });
+    (api as unknown as Record<string, unknown>).putDisplay = vi.fn().mockRejectedValue(failure);
+    page([display({}, null)]);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Save failed:/)).toBeTruthy();
+    expect(screen.queryByText(/os error/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(screen.getByText("Access is denied. (os error 5)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Copy error" }));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText.mock.calls[0]![0]).toContain("Access is denied. (os error 5)");
+  });
 });
 
 describe("the empty list (#747)", () => {

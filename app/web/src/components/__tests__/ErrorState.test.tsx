@@ -92,3 +92,33 @@ describe("what a view stores (#576, F8/F9)", () => {
     expect(presetFailure(clash, "save")).toBe(clash);
   });
 });
+
+describe("the raw error behind a sentence (#794)", () => {
+  const raw = "could not write displays.json: Access is denied. (os error 5)";
+  const failed = new ApiFailure(500, "internal", "Couldn't save the preset.", undefined, undefined, { details: raw });
+  const copied = async (error: unknown) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<ErrorState error={error} version="1.0" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy error" }));
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+    return writeText.mock.calls[0]![0] as string;
+  };
+
+  it("is on the clipboard and not on the card", async () => {
+    expect(await copied(failed)).toBe(`Couldn't save the preset.\n${raw}\n1.0`);
+    expect(screen.queryByText(raw)).toBeNull();
+  });
+
+  it("adds nothing when the daemon sent none", async () => {
+    expect(await copied(new ApiFailure(500, "internal", "Couldn't save.", undefined, undefined, {}))).toBe(
+      "Couldn't save.\n1.0",
+    );
+  });
+
+  it("stays with the error when a view rewords it", async () => {
+    expect(await copied(presetFailure(failed, "save"))).toContain(raw);
+    cleanup();
+    expect(await copied(inContext("Saved, but it did not start:", failed))).toContain(raw);
+  });
+});

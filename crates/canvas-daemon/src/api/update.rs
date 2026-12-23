@@ -89,7 +89,11 @@ fn pipe_failure(e: crate::pipe_client::PipeError) -> ApiFailure {
             )
             .logged(e)
         }
-        _ => bad_gateway(format!("the service exchange broke: {e}")),
+        _ => bad_gateway(
+            "Couldn't tell whether the update started: the canvas-rgb service stopped answering \
+             part way. Wait a minute and check the version before you install it again.",
+        )
+        .logged(e),
     }
 }
 

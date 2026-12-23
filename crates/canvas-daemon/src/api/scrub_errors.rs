@@ -3,7 +3,7 @@
 //! An error is built in many places — an `ApiFailure`, the auth guard, and axum's plain-text
 //! extractor rejections — and none of them has the `App` that owns the scrubber. This layer
 //! holds `Arc<App>` and rewrites every non-2xx response body at the edge: a JSON error has its
-//! `message`, `error`, `note`, `hint` and `problem` fields scrubbed at any depth, and a plain-text
+//! `message`, `error`, `note`, `hint`, `problem` and `details` fields scrubbed at any depth, and a plain-text
 //! rejection has its whole body scrubbed. A 2xx body is never rewritten: it may hold user-authored
 //! text that a later save writes back (G4). Those fields are scrubbed where the daemon builds them.
 
@@ -100,7 +100,7 @@ pub fn scrub_json_value(value: &mut serde_json::Value, scrubber: &crate::scrub::
     match value {
         serde_json::Value::Object(map) => {
             for (key, child) in map.iter_mut() {
-                let person_field = matches!(key.as_str(), "message" | "error" | "note" | "hint" | "problem");
+                let person_field = matches!(key.as_str(), "message" | "error" | "note" | "hint" | "problem" | "details");
                 if person_field && child.is_string() {
                     let text = child.as_str().unwrap_or_default();
                     *child = serde_json::Value::String(scrub_error_text(scrubber, text));
@@ -167,6 +167,7 @@ pub fn error_body(status: StatusCode, code: &str, message: &str) -> Response {
         line: None,
         column: None,
         hint: Some(hint_for(code).to_string()),
+        details: None,
     };
     (status, axum::Json(body)).into_response()
 }
