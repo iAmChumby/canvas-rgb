@@ -33,6 +33,7 @@ import { Slider } from "@/components/Slider";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { DeviceListShape } from "@/components/LoadShapes";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure, toastText } from "@/lib/errors";
 import { ledWord } from "@/lib/format";
 import { SLOW_POLL_MS, refreshLights, refreshStatus, retryDevices, useSnap } from "@/lib/store";
@@ -587,6 +588,9 @@ export function DevicesView() {
   const openrgbFault = useSnap((s) => s.status?.faults?.find((f) => f.kind === "open_rgb_down") ?? null);
   const [dismissing, setDismissing] = useState(false);
   const [dismissError, setDismissError] = useState<Failure | null>(null);
+  const inPlace = useInlinePlace();
+  // The line belongs to the note it was pressed on: it never waits for a later fault.
+  if (dismissError && (!openrgbFault || openrgbFault.dismissed)) setDismissError(null);
   const dismiss = async () => {
     if (!openrgbFault) return;
     setDismissing(true);
@@ -595,7 +599,7 @@ export function DevicesView() {
       await api.dismissFault(openrgbFault.key);
       await refreshStatus();
     } catch (e) {
-      setDismissError(caught(e));
+      inPlace("The note was not dismissed:", e, () => setDismissError(caught(e)));
     } finally {
       setDismissing(false);
     }
@@ -879,7 +883,7 @@ export function DevicesView() {
           </ButtonLink>
         </FaultNote>
       )}
-      {dismissError && openrgbFault && !openrgbFault.dismissed && (
+      {dismissError && (
         <ErrorState compact error={dismissError} context="The note was not dismissed:" next="Press Dismiss again." />
       )}
       {openrgb === "down" && !openrgbFault && (

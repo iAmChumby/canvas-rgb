@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Plus, Trash } from "@phosphor-icons/react";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button, IconButton } from "@/components/Button";
 import { notify } from "@/components/Notify";
@@ -98,6 +99,11 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
   /** The light whose delete request is in flight. */
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<{ id: string; error: Failure } | null>(null);
+  const removePlace = useInlinePlace();
+  const asked = useRef(confirming);
+  useEffect(() => {
+    asked.current = confirming;
+  }, [confirming]);
 
   /**
    * Removes a light the daemon never drives (#414). The daemon takes a snapshot before it writes,
@@ -120,11 +126,16 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
       notify(text);
       setConfirming(null);
     } catch (e) {
-      setRemoveError({ id: light.light.id, error: caught(e) });
+      removePlace(
+        "The light was not removed:",
+        e,
+        () => setRemoveError({ id: light.light.id, error: caught(e) }),
+        () => asked.current === light.light.id,
+      );
     } finally {
       setRemoving(null);
     }
-  }, []);
+  }, [removePlace]);
 
   /**
    * The picks: the caller's when controlled (a new group), this list's own otherwise. A pick

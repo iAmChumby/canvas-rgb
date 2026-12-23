@@ -61,6 +61,13 @@ const faulted = (kind: string) =>
     conflicts: [],
   }) as unknown as Status;
 
+const dismissKey = () =>
+  waitFor(() => {
+    const key = document.querySelector<HTMLElement>(".fault-note button");
+    expect(key?.textContent).toContain("Dismiss");
+    return key!;
+  });
+
 const noToast = () => expect(document.querySelector(".notify-body")).toBeNull();
 
 describe.each([
@@ -145,5 +152,32 @@ describe("a preset that cannot be saved", () => {
     act(() => hook.result.current.setPresetName("Mine 2"));
     view.rerender(strip());
     await waitFor(() => expect(screen.queryByText(/The preset was not saved/)).toBeNull());
+  });
+});
+
+describe("a failure that arrives after its place is gone", () => {
+  it("is a toast, and a later fault shows no old line", async () => {
+    await act(async () => {
+      await refreshDevices();
+    });
+    patchSnap({ status: faulted("open_rgb_down") });
+    let reject!: (e: Error) => void;
+    const dismiss = vi.spyOn(api, "dismissFault").mockImplementationOnce(() => new Promise((_r, no) => (reject = no)));
+    render(<NotifyHost />);
+    const page = render(<DevicesView />);
+    fireEvent.click(await dismissKey());
+    page.unmount();
+    await act(async () => reject(new Error("the daemon is busy")));
+    await waitFor(() =>
+      expect(document.querySelector(".notify-body")?.textContent).toContain("The note was not dismissed"),
+    );
+
+    dismiss.mockRejectedValueOnce(new Error("still busy"));
+    render(<DevicesView />);
+    fireEvent.click(await dismissKey());
+    await screen.findByText("The note was not dismissed: still busy");
+    act(() => patchSnap({ status: { ...faulted("open_rgb_down"), faults: [] } as Status }));
+    act(() => patchSnap({ status: faulted("open_rgb_down") }));
+    expect(screen.queryByText(/still busy/)).toBeNull();
   });
 });

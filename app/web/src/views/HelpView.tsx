@@ -21,6 +21,7 @@ import { Panel, StateDot } from "@/components/Panel";
 import { Receipt } from "@/components/Receipt";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { openExternal } from "@/lib/host";
 import { previewActive } from "@/lib/previewMode";
@@ -46,6 +47,8 @@ const CREDITS = "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/thanks.m
 function shown(value: string | null | undefined): string {
   return value ?? "unknown";
 }
+
+const LINK_FAILED = "The link could not be opened in your browser. Press it again.";
 
 /** The enum's wire text is not a sentence (#574). */
 function lastExitWords(exit: LastExit | null | undefined): string {
@@ -80,10 +83,11 @@ export function HelpView() {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [linkFailed, setLinkFailed] = useState(false);
+  const linkPlace = useInlinePlace();
   // An address outside the app is opened by the OS, never fetched by the editor.
   const openAway = (href: string) => {
     setLinkFailed(false);
-    void openExternal(href).catch(() => setLinkFailed(true));
+    void openExternal(href).catch(() => linkPlace(undefined, LINK_FAILED, () => setLinkFailed(true)));
   };
   const textRef = useRef<string | null>(null);
   const live = useRef(true);
@@ -370,7 +374,7 @@ export function HelpView() {
                 />
               </div>
               {linkFailed && (
-                <ErrorState compact message="The link could not be opened in your browser. Press it again." />
+                <ErrorState compact message={LINK_FAILED} />
               )}
             </Panel>
           </div>

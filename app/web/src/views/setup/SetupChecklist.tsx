@@ -10,6 +10,7 @@ import { useAltHeld } from "@/lib/useAltHeld";
 import { ErrorState } from "@/components/ErrorState";
 import { Figure } from "@/components/Readout";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { doneCount, setupFinished, setupRows, type SetupRow } from "@/lib/setup";
 import { getSnap, refreshStatus, useSnap } from "@/lib/store";
@@ -126,6 +127,7 @@ export function SetupChecklist({
   const signalConflict = (status?.conflicts?.length ?? 0) > 0;
   const [busy, setBusy] = useState(false);
   const [finishError, setFinishError] = useState<Failure | null>(null);
+  const finishPlace = useInlinePlace();
   // The checklist's two ways out under Alt (#796, AK-25): N is Not now, F is Finish setup,
   // underlined only while Alt is held. The checklist is the surface SetupLayout shows, beside
   // the page or in its phone sheet, so its keys answer in either place.
@@ -144,7 +146,7 @@ export function SetupChecklist({
       closeSetup();
       onLeave?.();
     } catch (e) {
-      setFinishError(caught(e));
+      finishPlace("Setup was not finished:", e, () => setFinishError(caught(e)));
     } finally {
       setBusy(false);
     }

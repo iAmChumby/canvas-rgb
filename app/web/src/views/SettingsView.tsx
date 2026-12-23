@@ -14,6 +14,7 @@ import { NumberField } from "@/components/NumberField";
 import { Slider } from "@/components/Slider";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { exportConfig, importConfigFile } from "@/lib/config-transfer";
@@ -51,6 +52,7 @@ export function SettingsView() {
   const [renderErr, setRenderErr] = useState<Failure | null>(null);
   const [lockErr, setLockErr] = useState<Failure | null>(null);
   const [versionErr, setVersionErr] = useState<Failure | null>(null);
+  const savePlace = useInlinePlace();
   const [note, setNote] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [saved, setSaved] = useState(false);
   /** Settings writes go one at a time, so each names the revision the one before returned (#473). */
@@ -134,7 +136,8 @@ export function SettingsView() {
         // its unsent changes on the scene that won: both windows' changes survive.
         // The note about the other window is said only when the change lands on top of theirs; a
         // change that is not saved stands beside its controls, and is not said twice.
-        if (!stale.current) failError(`${removedMessage("settings document")}. Your change was not saved.`);
+        const lost = `${removedMessage("settings document")}. Your change was not saved.`;
+        if (!stale.current) savePlace(undefined, lost, () => failError(lost));
         if (stale.current) {
           patchSnap({ settings: stale.current });
           try {

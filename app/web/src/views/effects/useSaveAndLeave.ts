@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import {
@@ -23,6 +24,9 @@ import type { Stack } from "@/proto/Stack";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** The id of the builder's save card. */
+export const SAVE_ERROR_ID = "stack-save-error";
 
 export function useSaveAndLeave({
   isNew,
@@ -80,6 +84,11 @@ export function useSaveAndLeave({
 }) {
   const [saveState, setSaveState] = useState<"idle" | "saving">("idle");
   const [saveError, setSaveError] = useState<Failure | null>(null);
+  const savePlace = useInlinePlace();
+  // The card stands at the top of the builder; on a phone the Save key in the header is far from it.
+  useEffect(() => {
+    if (saveError) document.getElementById(SAVE_ERROR_ID)?.scrollIntoView?.({ block: "nearest" });
+  }, [saveError]);
   /** The stack last saved and started on the lights: what the lights show now, named in the foot
    *  instead of "Preview only" (ST-45). */
   const [onLights, setOnLights] = useState<string | null>(null);
@@ -334,11 +343,10 @@ export function useSaveAndLeave({
         // check against, so the next Save makes it again from the draft rather than stalling.
         setClash(null);
         setBase(stale.current);
-        setSaveError(
-          stale.current
-            ? `${CONFLICT_MESSAGE}. Press Try again to save yours over it.`
-            : `${removedMessage("stack")}. Press Try again to make it again.`,
-        );
+        const said = stale.current
+          ? `${CONFLICT_MESSAGE}. Press Try again to save yours over it.`
+          : `${removedMessage("stack")}. Press Try again to make it again.`;
+        savePlace("The stack was not saved:", said, () => setSaveError(said));
         return;
       }
       if (e instanceof ApiFailure && e.status === 409) {

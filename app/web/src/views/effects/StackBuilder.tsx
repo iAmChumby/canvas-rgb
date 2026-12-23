@@ -62,7 +62,7 @@ import { useMaskDrop } from "@/views/effects/useMaskDrop";
 import { useDragSession } from "@/views/effects/useDragSession";
 import { usePreview } from "@/views/effects/usePreview";
 import { useDraftOnLights } from "@/views/effects/useDraftOnLights";
-import { useSaveAndLeave } from "@/views/effects/useSaveAndLeave";
+import { SAVE_ERROR_ID, useSaveAndLeave } from "@/views/effects/useSaveAndLeave";
 import { useSheetFocus } from "@/views/effects/useSheetFocus";
 import { useBuilderKeys } from "@/views/effects/useBuilderKeys";
 import { useAreaPicker } from "@/views/effects/useAreaPicker";
@@ -189,6 +189,11 @@ export function StackBuilder({
   });
 
   const edits = useStackEdits({
+    // Where a refusal's line can be read: the inspector (a sheet on a phone) and the library.
+    shown: {
+      inspector: !narrow || sheetOpen,
+      list: !narrow || phoneTab === "library" || draft.layers.length === 0,
+    },
     draft,
     picked,
     canvas,
@@ -453,6 +458,7 @@ export function StackBuilder({
               )}
               {saver.saveError && (
                 <ErrorState
+                  id={SAVE_ERROR_ID}
                   className="panel"
                   message="The stack could not be saved"
                   hint={

@@ -4,6 +4,7 @@ import { useId, useMemo, useState, type CSSProperties, type MouseEvent } from "r
 import { ErrorState } from "@/components/ErrorState";
 import { Panel } from "@/components/Panel";
 import { openExternal } from "@/lib/host";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import {
   groupByArea,
   issueUrl,
@@ -29,6 +30,8 @@ function sectionTone(title: string): string {
  * The person pressed a link and nothing opened, so the item says so under itself.
  */
 type Open = (url: string) => void;
+
+const LINK_FAILED = "The link could not be opened in your browser. Press it again.";
 
 /** An issue reference: the address is real, and a press opens it in the person's browser. */
 function issueLink(open: Open, number: number, className: string, text: string, key: string | number) {
@@ -90,9 +93,10 @@ function Runs({ parts, open }: { parts: Inline[]; open: Open }) {
  */
 function NoteRow({ item }: { item: NoteItem }) {
   const [failed, setFailed] = useState(false);
+  const inPlace = useInlinePlace();
   const open: Open = (url) => {
     setFailed(false);
-    void openExternal(url).catch(() => setFailed(true));
+    void openExternal(url).catch(() => inPlace(undefined, LINK_FAILED, () => setFailed(true)));
   };
   return (
     <li className="notes-item">
@@ -105,10 +109,7 @@ function NoteRow({ item }: { item: NoteItem }) {
         </span>
       )}
       {failed && (
-        <ErrorState
-          compact
-          message="The link could not be opened in your browser. Press it again."
-        />
+        <ErrorState compact message={LINK_FAILED} />
       )}
     </li>
   );

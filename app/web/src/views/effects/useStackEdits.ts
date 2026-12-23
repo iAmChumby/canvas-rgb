@@ -4,7 +4,7 @@
 // duplicate, reorder and rename. Moved out of StackBuilder.tsx unchanged; every change is one
 // draft step, and an add waits its turn so two fast clicks cannot share an id or pass the HTML cap.
 
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import type { StarterStack } from "@/lib/demoStacks";
@@ -47,7 +47,9 @@ export function useStackEdits({
   pick,
   setSheetOpen,
   setSchemas,
+  shown = { inspector: false, list: false },
 }: {
+  shown?: { inspector: boolean; list: boolean };
   draft: Stack;
   picked: string | null;
   canvas: GroupCanvas | null;
@@ -64,6 +66,11 @@ export function useStackEdits({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
   const [renameProblem, setRenameProblem] = useState<string | null>(null);
+  // Read after an await too, so it is the screen as it is when the refusal is said.
+  const onScreen = useRef(shown);
+  useEffect(() => {
+    onScreen.current = shown;
+  });
   // One add and one effect choice at a time: adds wait their turn in `addChain`, so two fast
   // clicks cannot share a layer id or pass the HTML cap twice.
   const addChain = useRef<Promise<void>>(Promise.resolve());
@@ -96,13 +103,13 @@ export function useStackEdits({
     );
   };
 
-  /**
-   * A refusal from a key on the stage: the inspector shows it where it always has, but the
-   * inspector may be off screen (a short window, a phone), so it is also a note.
-   */
+  /** A refusal: its line stands in the inspector or the library; a note only when that is off screen. */
+  const sayUnless = (where: "inspector" | "list", words: string) => {
+    if (!onScreen.current[where]) notify(words, "warn");
+  };
   const refuse = (words: string) => {
     setLayerProblem(words);
-    notify(words, "warn");
+    sayUnless("inspector", words);
   };
 
   /** The picked layer's area made into the rectangle it covers now, by its own key's name (#257). */
@@ -155,7 +162,7 @@ export function useStackEdits({
     const refusal = addLayerRefusal(draftRef.current.layers, effect);
     if (refusal) {
       setAddProblem(refusal);
-      notify(refusal, "warn");
+      sayUnless("list", refusal);
       return;
     }
     setAddProblem(null);
@@ -176,7 +183,7 @@ export function useStackEdits({
     const lateRefusal = addLayerRefusal(layers, effect);
     if (lateRefusal) {
       setAddProblem(lateRefusal);
-      notify(lateRefusal, "warn");
+      sayUnless("list", lateRefusal);
       return;
     }
     const id = nextLayerId(layers);
@@ -233,7 +240,7 @@ export function useStackEdits({
         if (starter.layers.length > room) {
           const refusal = `A stack holds ${MAX_LAYERS} layers`;
           setAddProblem(refusal);
-          notify(refusal, "warn");
+          sayUnless("list", refusal);
           return;
         }
         if (historyMoves.current !== moves) return;
@@ -262,7 +269,7 @@ export function useStackEdits({
         if (starter.layers.length > MAX_LAYERS - layers.length) {
           const refusal = `A stack holds ${MAX_LAYERS} layers`;
           setAddProblem(refusal);
-          notify(refusal, "warn");
+          sayUnless("list", refusal);
           return;
         }
         let working = [...layers];

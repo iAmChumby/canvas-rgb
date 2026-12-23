@@ -405,3 +405,21 @@ describe("a refused key on the deck (#798)", () => {
     expect(document.querySelector(".notify-body")).toBeNull();
   });
 });
+
+describe("the deck's line goes with news from elsewhere (#798)", () => {
+  it.each([
+    ["another effect", { active_effects: ["fire"] }],
+    ["another scene", { active_scene: { id: "other", name: "Other" } }],
+    ["another brightness", { brightness: 3 }],
+  ])("clears on %s, and stays cleared on the way back", async (_what, over) => {
+    show([group("g1", ["a"], "rain")], [lightView("a", 4)]);
+    vi.spyOn(api, "activateEffect").mockRejectedValueOnce(new Error("the daemon is busy"));
+    render(<RailDeck />);
+    fireEvent.click(screen.getByRole("button", { name: "Next effect" }));
+    await screen.findByText("The effect did not change: the daemon is busy");
+    act(() => patchSnap({ status: { ...status(), ...over } as Status }));
+    expect(screen.queryByText(/The effect did not change/)).toBeNull();
+    act(() => patchSnap({ status: status() }));
+    expect(screen.queryByText(/The effect did not change/)).toBeNull();
+  });
+});

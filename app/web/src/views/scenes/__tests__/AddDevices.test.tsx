@@ -460,3 +460,24 @@ describe("a light that could not be removed (#798)", () => {
     expect(screen.queryByText(/The light was not removed/)).toBeNull();
   });
 });
+
+describe("a removal that fails after its row's question closed (#798)", () => {
+  it.each(["Cancel", "the list"])("is a toast when %s closed", async (how) => {
+    const raw = "openrgb:HID: hid#VID_3151&PID_4015&MI_02#7&abc";
+    const gone: LightView = { ...clone(DEMO_LIGHTS[0]!), connected: false, led_count: 0, label: "Old strip" };
+    gone.light = { ...gone.light, id: `${raw}#z0`, device_id: raw };
+    let reject!: (e: Error) => void;
+    api.lights.remove.mockImplementationOnce(() => new Promise((_r, no) => (reject = no)));
+    const view = render(
+      <AddDevices groupId="g-one" lights={[...clone(DEMO_LIGHTS), gone]} use={fake()} onClose={() => {}} />,
+    );
+    fireEvent.click(screen.getByLabelText("Remove Old strip"));
+    fireEvent.click(within(screen.getByTestId("remove-confirm")).getByRole("button", { name: "Remove" }));
+    if (how === "Cancel") fireEvent.click(within(screen.getByTestId("remove-confirm")).getByRole("button", { name: "Cancel" }));
+    else view.unmount();
+    reject(new Error("the file is locked"));
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith("The light was not removed: the file is locked", "down"),
+    );
+  });
+});

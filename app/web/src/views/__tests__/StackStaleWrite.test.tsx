@@ -281,3 +281,27 @@ describe("the stack builder's Save and leave, with a reply of the daemon's own (
     expect(screen.queryByText(STAYED)).toBeNull();
   });
 });
+
+describe("a refused layer (#798)", () => {
+  const full = async () => {
+    await openBuilder();
+    for (let i = 0; i < 5; i++) duplicate();
+  };
+  it("is one line in the inspector, and no toast, while the inspector is on screen", async () => {
+    await full();
+    duplicate();
+    expect((await screen.findAllByText(/A stack holds/)).length).toBeGreaterThan(0);
+    expect(document.querySelector(".notify-body")).toBeNull();
+  });
+});
+
+describe("a refused stack Save (#798)", () => {
+  it("brings its card into view", async () => {
+    await openBuilder();
+    const seen = vi.spyOn(Element.prototype, "scrollIntoView");
+    vi.spyOn(api, "putStack").mockRejectedValueOnce(new ApiFailure(500, "internal", "Couldn't save the stack."));
+    fireEvent.click(saveKey());
+    await screen.findByText("The stack could not be saved");
+    await waitFor(() => expect(seen.mock.contexts.some((el) => (el as Element).id === "stack-save-error")).toBe(true));
+  });
+});

@@ -60,6 +60,13 @@ export function RailDeck() {
   // A refused step or brightness change. It stands at the top of the deck, which grows upward, so
   // the keys under the pointer stay where they are.
   const [failed, setFailed] = useState<{ error: Failure; context: string; next: string } | null>(null);
+  // A change of effect, scene or brightness from anywhere makes the line old news.
+  const lit = `${status?.active_effects?.join()}|${status?.active_scene?.id}|${status?.brightness}`;
+  const [litWas, setLitWas] = useState(lit);
+  if (litWas !== lit) {
+    setLitWas(lit);
+    setFailed(null);
+  }
 
   // The effect before and the effect after: the neighbours in the effects list, in its order.
   const step = useCallback(
@@ -184,8 +191,9 @@ function LightsPanel({
         await refreshAfterOutput();
       } catch (e) {
         setDraft(null);
-        onFail({ error: caught(e), context: "Brightness was not changed:", next: "Move the slider again." });
+        // The line is said after the status is read again, so that read does not clear it.
         await refreshStatus();
+        onFail({ error: caught(e), context: "Brightness was not changed:", next: "Move the slider again." });
       }
     },
     [onFail],

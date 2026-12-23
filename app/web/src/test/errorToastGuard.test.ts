@@ -15,7 +15,8 @@ const ROOT = process.env.TOAST_ERROR_ROOT ?? resolve(process.cwd(), "src");
 /** An Undo's own `notify(...)` inside another call: it is counted by itself, not on the outer one. */
 const NESTED = /(?<![\w.])notify\((?:[^()]|\([^()]*\))*\)/g;
 
-const CARRIES_ERROR = /toastText\(|messageOf\(|removedMessage\(|CONFLICT_MESSAGE|["'](?:down|warn)["']/;
+const CARRIES_ERROR =
+  /toastText\(|messageOf\(|hintOf\(|\.message\b|String\((?:e|err|error)\b|removedMessage\(|CONFLICT_MESSAGE|["'](?:down|warn)["']/;
 
 /** File, a piece of the call that names it, how many calls it names, and why it stays a toast. */
 const ALLOWED: [string, string, number, string][] = [
@@ -27,9 +28,8 @@ const ALLOWED: [string, string, number, string][] = [
   ["views/FanBulk.tsx", "summaryOf", 1, "the selection bar has left the page"],
   ["views/SettingsView.tsx", "CONFLICT_MESSAGE", 1, "another window's change; this one was saved"],
   ["views/effects/useSaveAndLeave.ts", "did not start", 1, "Save and leave: the builder is closing"],
-  ["views/effects/useStackEdits.ts", "words", 1, "a key on the stage, with the inspector off screen"],
-  ["views/effects/useStackEdits.ts", "lateRefusal", 1, "the same add, refused after its read"],
-  ["views/effects/useStackEdits.ts", "refusal", 3, "a drop or a library add, with the list off screen"],
+  ["views/effects/useStackEdits.ts", "words", 1, "a refused layer while the inspector or list is off screen"],
+  ["lib/useInlinePlace.ts", "toastText(e, lead)", 1, "the surface closed while the request ran"],
   ["views/scenes/ScenesView.tsx", "was not saved:", 1, "live writes from any control, a finished drag included"],
   ["views/scenes/ScenesView.tsx", 'text,\n        "warn"', 1, "an offer to undo a delete; the row is gone"],
   ["views/scenes/ScenesView.tsx", "groupGoneMessage", 1, "the group is gone"],
@@ -93,6 +93,9 @@ describe("an error is said beside its control, not in the corner (#798)", () => 
       'notify("The report could not be copied.", "warn");',
       "notify(messageOf(e));",
       'notify(stale ? CONFLICT_MESSAGE : other, "down");',
+      "notify(e.message);",
+      "notify(String(e));",
+      "notify(hintOf(e));",
     ]) {
       expect(errorToasts(bad), bad).toHaveLength(1);
     }
