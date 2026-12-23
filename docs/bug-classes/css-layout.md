@@ -109,6 +109,11 @@ scroll, so the content was clipped and unreachable.
   that holds a 120 px panel and fails when a row does not report it. Settings has rows for the
   states that make a panel taller (`settings-mic`, `settings-listen`, `settings-update`,
   `settings-dev`, `settings-failed`).
+- **The third mechanism runs in CI** (#886, the `editor-layout` job, in shards). Until then it ran by
+  hand and drifted to 200 hits. A pane that is honestly taller than a short window is declared in the
+  script's `TALL` list, per view and size, with its reason: it must scroll, show a cut at its foot and
+  take a Tab stop (`lib/scrollFocus.ts`), and the entry fails once the content fits. The Devices rows
+  are left out until #715's list fits.
 - A fourth mechanism, same cause: a box whose size comes from its content, and the content changes
   with the state. **The rule: a control keeps one size when its content changes.** A panel that is
   as wide as its content moves whenever that content changes, so the panel gets one width, and a

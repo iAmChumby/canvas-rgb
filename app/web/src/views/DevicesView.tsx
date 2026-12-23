@@ -21,7 +21,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
 import { notify } from "@/components/Notify";
 import { MissingDeviceKey } from "@/components/MissingDeviceKey";
-import { identifyLed } from "@/lib/ledOrder";
+import { identifyLed, noBlinkReason } from "@/lib/ledOrder";
 import { motionOffNow } from "@/lib/motion";
 import { effectiveFirstLed } from "@/lib/ledOrder";
 import { historyOf, record as recordStep, undo as undoStep, type History } from "@/lib/draftHistory";
@@ -503,6 +503,10 @@ export function DevicesView() {
   if (order !== held) setHeld(order);
   // A Blink: the whole light (or LED 1) in the room's only light, until the daemon's watchdog.
   const [blinking, setBlinking] = useState<string | null>(null);
+  // Every press is numbered: only the newest one's answer counts, and white on the lights gives way.
+  const [blinks, setBlinks] = useState(0);
+  const press = useRef(0);
+  const [blinkFailed, setBlinkFailed] = useState<{ key: string; error: Failure } | null>(null);
   const blinkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -510,17 +514,25 @@ export function DevicesView() {
     },
     [],
   );
-  // Not a message leaving: the daemon has just stopped lighting.
-  const watchdogEnded = useCallback(() => setBlinking(null), []);
   const identify = useCallback((lightId: string, deviceId: string, request: IdentifyRequest) => {
     if (blinkTimer.current !== null) clearTimeout(blinkTimer.current);
+    const mine = ++press.current;
+    setBlinks(mine);
+    setBlinkFailed(null);
     setBlinking(lightId);
-    blinkTimer.current = setTimeout(watchdogEnded, BLINK_MS);
-    void api.identify(deviceId, request).catch(() => {
-      // Nothing lit up, so nothing is blinking.
-      setBlinking((cur) => (cur === lightId ? null : cur));
+    blinkTimer.current = setTimeout(() => setBlinking(null), BLINK_MS);
+    void api.identify(deviceId, request).catch((e: unknown) => {
+      // An older press that failed says nothing about the Blink running now.
+      if (mine !== press.current) return;
+      setBlinking(null);
+      setBlinkFailed({ key: lightId, error: caught(e) });
     });
-  }, [watchdogEnded]);
+  }, []);
+  const whiteTookOver = useCallback(() => {
+    press.current += 1;
+    setBlinking(null);
+    setBlinkFailed(null);
+  }, []);
   // Identify addresses a LED of the zone; a light's own count starts at its slice.
   const blink = (view: LightView) =>
     identify(view.light.id, view.light.device_id, {
@@ -530,6 +542,7 @@ export function DevicesView() {
       stop: false,
     });
   const blinkLed = (view: LightView, led: number) =>
+    noBlinkReason(view.light.device_id) === null &&
     identify(view.light.id, view.light.device_id, {
       zone: view.light.zone_index,
       led: identifyLed(view.light.leds, led),
@@ -828,7 +841,7 @@ export function DevicesView() {
                   size="sm"
                   icon={<Lightbulb size={14} />}
                   aria-label={`Blink ${row.name}`}
-                  disabled={!lit}
+                  disabled={!lit || noBlinkReason(d.id) !== null}
                   onClick={() => {
                     if (view) blink(view);
                     // A header: every LED on it.
@@ -857,6 +870,7 @@ export function DevicesView() {
                         Not answering. Check it is plugged in; the app looks again every {SLOW_POLL_MS / 1000} seconds.
                       </p>
                     )}
+                    {noBlinkReason(d.id) && <p className={s.facts}>{noBlinkReason(d.id)}</p>}
                     {d.zones.length === 0 && (
                       <p className={s.facts}>OpenRGB lists this device but no zones for it yet. Look again once it is lit.</p>
                     )}
@@ -918,6 +932,8 @@ export function DevicesView() {
                           onRecord={onRecord}
                           onReset={wbReset}
                           onRetry={retryWb}
+                          blinks={blinks}
+                          onWhite={whiteTookOver}
                           error={wbFailed[d.id] ?? (whiteBalances === null ? wbError : null)}
                         />
                       )}
@@ -956,6 +972,9 @@ export function DevicesView() {
                     </span>
                     {more}
                   </div>
+                  {blinkFailed && blinkFailed.key === (view?.light.id ?? row.key) && (
+                    <ErrorState compact error={blinkFailed.error} context="The light did not blink:" />
+                  )}
                   {panel}
                 </>
               );

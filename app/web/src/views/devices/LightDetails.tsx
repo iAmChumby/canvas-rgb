@@ -13,7 +13,7 @@ import { ShapePicker, shapesFor } from "@/components/ShapePicker";
 import { Segmented, type SegOption } from "@/components/Segmented";
 import { Toggle } from "@/components/Toggle";
 import type { Failure } from "@/lib/errors";
-import { directionPatch, effectiveFirstLed } from "@/lib/ledOrder";
+import { directionPatch, effectiveFirstLed, noBlinkReason } from "@/lib/ledOrder";
 import type { Arrangement } from "@/proto/Arrangement";
 import type { ChainPartKind } from "@/proto/ChainPartKind";
 import type { LightPatch } from "@/proto/LightPatch";
@@ -180,6 +180,7 @@ export function LightDetails({
             label={`LED order of ${view.label}`}
             onFirstLed={(led) => onFirstLed(led, first)}
             onIdentify={() => onBlinkFirst(first)}
+            identifyOff={noBlinkReason(light.device_id) !== null}
           />
           <p>
             Drag the {ring ? "ring" : "marker"}, or use the arrows, until LED 1 is where the light should begin.

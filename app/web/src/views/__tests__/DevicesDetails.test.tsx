@@ -248,3 +248,66 @@ describe("a panel that opens below the list's foot (#715)", () => {
     expect(scrollBy.mock.calls).toEqual([[{ top: 152, behavior: "auto" }]]);
   });
 });
+
+describe("Blink where identify cannot light, and beside white (#715)", () => {
+  const blinkKey = (d: DeviceInfo) => screen.getByRole("button", { name: `Blink ${d.name}` }) as HTMLButtonElement;
+
+  it("is off on a stick ring, says why in Details, and Blink LED 1 is off too", async () => {
+    const d = device({ id: "ring:pad", name: "Left stick" });
+    await show([d], [lightOf(d, { arrangement: "ring" })]);
+    const identify = vi.spyOn(api, "identify");
+
+    expect(blinkKey(d).disabled).toBe(true);
+    fireEvent.click(key(d));
+    expect(screen.getByText(/does not flash the controller's stick rings/)).toBeTruthy();
+    expect((screen.getByTestId("led-order-identify") as HTMLButtonElement).disabled).toBe(true);
+    expect(identify).not.toHaveBeenCalled();
+  });
+
+  it("only the newest Blink's failure clears Blinking, and says why on the row", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    let fail!: (e: Error) => void;
+    vi.spyOn(api, "identify")
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValueOnce({ ok: true } as never)
+      .mockRejectedValueOnce(new Error("a header is being set up"));
+
+    fireEvent.click(blinkKey(d));
+    fireEvent.click(blinkKey(d));
+    await act(async () => fail(new Error("too late")));
+    expect(screen.getByText("Blinking")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(blinkKey(d));
+    });
+    expect(screen.queryByText("Blinking")).toBeNull();
+    expect(screen.getByText(/a header is being set up/)).toBeTruthy();
+  });
+
+  it("the newest press wins between Blink and white on all lights", async () => {
+    const d = device();
+    await show([d], [lightOf(d)]);
+    vi.spyOn(api, "identify").mockResolvedValue({ ok: true } as never);
+    const flash = vi.spyOn(api.lights, "flash").mockResolvedValue({ ok: true });
+    fireEvent.click(key(d));
+    const white = screen.getByRole("button", { name: "Show white on all lights" });
+
+    await act(async () => {
+      fireEvent.click(white);
+    });
+    await act(async () => {
+      fireEvent.click(blinkKey(d));
+    });
+    expect(white.getAttribute("aria-pressed")).toBe("false");
+    // White sends no stop: that would end the Blink that replaced it.
+    expect(flash.mock.calls.map(([body]) => body.stop)).toEqual([false]);
+    expect(screen.getByText("Blinking")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(white);
+    });
+    expect(screen.queryByText("Blinking")).toBeNull();
+    expect(white.getAttribute("aria-pressed")).toBe("true");
+  });
+});

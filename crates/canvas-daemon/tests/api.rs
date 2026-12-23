@@ -3410,6 +3410,30 @@ async fn identify_is_an_override_that_stop_ends_even_with_output_paused() {
     assert_eq!(rx.borrow().len(), 12, "engine frames flow again");
 }
 
+/// #715: an identify that would light no LED (the stick rings take no frame) is refused, and the
+/// other lights are not blacked out for it.
+#[tokio::test]
+async fn an_identify_that_would_light_nothing_is_refused_and_blacks_nothing() {
+    use canvas_proto::device::DeviceKind;
+    let (router, app, _home) = build();
+    let mut ring = common::device("Pad", DeviceKind::Other, 12);
+    ring.id = canvas_proto::DeviceId("ring:pad".into());
+    let mut away = common::device("Away", DeviceKind::Dram, 8);
+    away.connected = false;
+    *app.devices.write().await = vec![common::device("Board", DeviceKind::Motherboard, 12), ring, away];
+    let (tx, rx) = tokio::sync::watch::channel(Vec::new());
+    app.identify.register(canvas_proto::DeviceId("fake:Board".into()), tx);
+
+    for (id, words) in [("ring:pad", "stick rings"), ("fake:Away", "not connected")] {
+        let path = routes::DEVICE_IDENTIFY.replace("{id}", id);
+        let (status, answer) = send(&router, "POST", &path, serde_json::json!({ "zone": 0, "led": 0 })).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{id}: {answer}");
+        assert!(answer.to_string().contains(words), "{id}: {answer}");
+        assert!(!app.identify.is_active(), "{id} holds no light");
+        assert!(rx.borrow().is_empty(), "{id}: no other device got a frame");
+    }
+}
+
 /// #81: each identify request logs the OpenRGB controller it went to and whether the frame was
 /// queued for the writer, so a stick that stays dark can be told apart from an identify that
 /// never went out.
