@@ -119,7 +119,7 @@ describe("leaving the header setup halfway", () => {
     await flush(100);
   };
 
-  it.each([7000, 15000])("a session lost to a %d ms hold is taken again at the same step", async (ms) => {
+  it.each([7000, 15000, 58000])("a session lost to a %d ms hold is taken again at the same step", async (ms) => {
     await toSeven();
     const lit = lastLight().runs;
     api.chains.light.mockRejectedValueOnce(gone());
@@ -162,6 +162,65 @@ describe("leaving the header setup halfway", () => {
     await flush(100);
     expect(api.chains.commit).toHaveBeenLastCalledWith(DEVICE, 1, expect.objectContaining({ session: "s2" }));
     expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  });
+
+  it("a hidden tab's once-a-minute timer ends the flow instead of reopening it", async () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await toSeven();
+    api.chains.light.mockRejectedValue(gone());
+    for (let i = 0; i < 10; i++) {
+      hold(58000);
+      await flush(2000);
+    }
+    expect(api.chains.start).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
+    vi.restoreAllMocks();
+  });
+
+  it("a Save refused after a hold in a hidden tab does not reopen", async () => {
+    await answer();
+    await press("Next");
+    await press("Next");
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    api.chains.commit.mockRejectedValueOnce(gone());
+    hold(7000);
+    await press("Save");
+    await flush(100);
+    expect(api.chains.start).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
+    vi.restoreAllMocks();
+  });
+
+  it("a Save and a light call both refused after a hold share one new session", async () => {
+    await answer();
+    await press("Next");
+    await press("Next");
+    let refuse: (e: unknown) => void = () => {};
+    api.chains.commit.mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
+    api.chains.light.mockRejectedValueOnce(gone());
+    api.chains.start.mockResolvedValueOnce({ session: "s2", restore_to: 120, raised_to: 300 });
+    hold(7000);
+    await press("Save");
+    await flush(2500);
+    expect(api.chains.start).toHaveBeenCalledTimes(2);
+    await act(async () => refuse(gone()));
+    await flush(100);
+    expect(api.chains.commit).toHaveBeenLastCalledWith(DEVICE, 1, expect.objectContaining({ session: "s2" }));
+    expect(api.chains.cancel).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+  });
+
+  it("while a refused Save waits for its new session nothing is said to be sent", async () => {
+    await answer();
+    await press("Next");
+    await press("Next");
+    api.chains.commit.mockRejectedValueOnce(gone());
+    api.chains.start.mockReturnValueOnce(new Promise(() => {}));
+    hold(7000);
+    await press("Save");
+    await press("Later");
+    expect(question()?.textContent).toContain("are not saved");
+    expect(question()?.textContent).not.toContain("was sent");
   });
 
   it("on the error screen the question does not promise to put the lights back", async () => {

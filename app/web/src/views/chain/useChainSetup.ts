@@ -19,7 +19,8 @@
 // ends the session under a person who then stays (#473). A `409` that follows such a gap is answered
 // by one new session at the same step with the same answers. The daemon refuses a start while
 // anyone else holds a setup, so this never takes a session from another editor: refused, the flow
-// shows the error it would have shown.
+// shows the error it would have shown. A hidden tab gets no new session: its clamped timers look
+// like a hold every minute, and each new session would black the lights again.
 //
 // The bookkeeping lives in refs, because the timers read it between renders; everything a render
 // shows is state. `live` is the one copy the timers read, written by `apply` in the same breath as
@@ -359,11 +360,16 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
   );
 
   /**
-   * A new session for one a held page lost. False when it cannot be had: the error on screen is
-   * then `e`, the daemon's word on the old one, unless the start failed for a reason of its own.
+   * A new session for one a held page lost. False when it cannot be had, or the page is hidden:
+   * the error on screen is then `e`, the daemon's word on the old one, unless the start failed for
+   * a reason of its own.
    */
   const reopen = useCallback(
     (e: unknown, kind: ChainFailure): Promise<boolean> => {
+      if (document.visibilityState !== "visible") {
+        lost(e, kind);
+        return Promise.resolve(false);
+      }
       held.current = false;
       session.current = null;
       stopTrailing();
@@ -391,6 +397,24 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       return work;
     },
     [device, zone, stopTrailing, lost],
+  );
+
+  /**
+   * After a write on `id` was refused: true when a new session stands in and the write may go once
+   * more, false when the flow has ended. Throws `e` when the refusal is the flow's to show. A light
+   * call refused first has already replaced `id`, so its new session is the one waited for.
+   */
+  const again = useCallback(
+    async (e: unknown, id: string): Promise<boolean> => {
+      if (!(e instanceof ApiFailure && e.status === 409)) throw e;
+      if (session.current !== id) {
+        await reopening.current;
+        return session.current !== null && !finished.current;
+      }
+      if (!held.current) throw e;
+      return reopen(e, "stale");
+    },
+    [reopen],
   );
 
   /** Sends one light call now. A stale session (409) ends the flow: the daemon let it go. */
@@ -496,8 +520,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       try {
         await api.chains.empty(device, zone, { session: id });
       } catch (e) {
-        if (!(e instanceof ApiFailure && e.status === 409 && held.current)) throw e;
-        if (!(await reopen(e, "stale"))) return false;
+        if (!(await again(e, id))) return false;
         id = session.current!;
         await api.chains.empty(device, zone, { session: id });
       }
@@ -536,7 +559,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     } finally {
       emptying.current = false;
     }
-  }, [apply, device, stopTrailing, zone, fail, touch, reopen]);
+  }, [apply, device, stopTrailing, zone, fail, touch, again]);
 
   /** Opens the session. What comes next is the intent: count the lights, or mark the header empty. */
   const begin = useCallback(async () => {
@@ -779,8 +802,10 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       try {
         await api.chains.commit(device, zone, { session: id, parts });
       } catch (e) {
-        if (!(e instanceof ApiFailure && e.status === 409 && held.current)) throw e;
-        if (!(await reopen(e, "stale"))) return;
+        // Refused, so nothing is out until the second request goes.
+        setSaving(false);
+        if (!(await again(e, id))) return;
+        setSaving(true);
         await api.chains.commit(device, zone, { session: session.current!, parts });
       }
       finished.current = true;
@@ -808,7 +833,7 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
       confirming.current = false;
       setSaving(false);
     }
-  }, [apply, device, stopTrailing, zone, fail, touch, reopen]);
+  }, [apply, device, stopTrailing, zone, fail, touch, again]);
 
   const retry = useCallback(async () => {
     // One retry at a time: the banner and the error screen both offer the key, and two presses in
