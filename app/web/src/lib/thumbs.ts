@@ -37,6 +37,19 @@ const cache = new Map<string, Promise<Thumb | null>>();
 export const THUMBS_IN_FLIGHT = 2;
 let inFlight = 0;
 const waiting: Array<{ id: string; start: () => void }> = [];
+const queueListeners = new Set<() => void>();
+const queueChanged = () => queueListeners.forEach((listener) => listener());
+
+/** True while the effect's request waits here, unsent: nothing is drawing its picture for us. */
+export function thumbQueued(id: string): boolean {
+  return waiting.some((w) => w.id === id);
+}
+
+/** Calls `listener` whenever a request leaves the queue or joins it. */
+export function onThumbQueue(listener: () => void): () => void {
+  queueListeners.add(listener);
+  return () => queueListeners.delete(listener);
+}
 
 /** Runs `send` when one of the THUMBS_IN_FLIGHT places is free; `first` jumps the queue. */
 function queued<T>(id: string, send: () => Promise<T>, first: boolean): Promise<T> {
@@ -48,11 +61,13 @@ function queued<T>(id: string, send: () => Promise<T>, first: boolean): Promise<
         .finally(() => {
           inFlight -= 1;
           waiting.shift()?.start();
+          queueChanged();
         });
     };
     if (inFlight < THUMBS_IN_FLIGHT) start();
     else if (first) waiting.unshift({ id, start });
     else waiting.push({ id, start });
+    queueChanged();
   });
 }
 

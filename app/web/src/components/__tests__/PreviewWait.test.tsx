@@ -10,7 +10,7 @@ import { LOAD_DELAY_MS } from "@/lib/loadDelay";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const THUMB = { w: 1, h: 1, frames: 1, data: new Uint8Array(3) };
+const THUMB = { w: 2, h: 1, frames: 1, data: new Uint8Array([200, 0, 0, 0, 0, 200]) };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -29,7 +29,7 @@ afterEach(() => {
 async function mountPending() {
   let answer: (thumb: typeof THUMB | null) => void = () => undefined;
   vi.doMock("@/lib/thumbs", () => ({
-    loadThumb: () =>
+    thumbQueued: () => false, onThumbQueue: () => () => undefined, loadThumb: () =>
       new Promise((resolve) => {
         answer = resolve;
       }),
@@ -57,7 +57,7 @@ describe("the detail pane's preview", () => {
     });
     expect(canvas.dataset.wait).toBe("shown");
     const note = container.querySelector(".effect-preview-note");
-    expect(note?.textContent).toBe("Rendering");
+    expect(note?.textContent).toBe("Loading");
   });
 
   it("drops the busy state, the skeleton and the note when the thumbnail lands", async () => {

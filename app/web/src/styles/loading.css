@@ -179,15 +179,17 @@
   opacity: 1;
 }
 
-/* A thumbnail that will not come: a still tile in the sunk tone with a "no picture" glyph. Nothing
-   moves, and nothing says it is still loading. */
+/* A thumbnail that will not come: a still tile in the sunk tone with a dashed edge, the broken
+   picture glyph and the words. Nothing moves, and nothing says it is still loading. */
 .thumb-none {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  color: var(--mute);
+  color: var(--dim);
   background: var(--sunk);
+  outline: 1px dashed var(--control-line);
+  outline-offset: -4px;
 }
 
 /* A preview canvas is its own box and cannot hold a child, so it wears the skeleton tone itself
@@ -247,7 +249,7 @@
   z-index: 1;
   padding: 2px var(--s2);
   border-radius: var(--r-sm);
-  font-size: var(--t12);
+  font-size: var(--t14);
   line-height: 1.5;
   color: var(--mute);
   background: color-mix(in srgb, var(--panel) 88%, transparent);

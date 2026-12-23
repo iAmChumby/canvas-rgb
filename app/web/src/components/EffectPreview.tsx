@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDocumentVisible } from "@/lib/motion";
 import { useMotionOff } from "@/components/Motion";
 import { useCanvasWait } from "@/components/Skeleton";
+import { useThumbWaitWord } from "@/components/ThumbState";
+import { stillFrame, STILL_WORDS } from "@/lib/still";
 import { onFrame } from "@/lib/preview";
 import { useSnap } from "@/lib/store";
 import { loadThumb, blit, type Surface, type Thumb } from "@/lib/thumbs";
@@ -27,8 +29,9 @@ const THUMB_FPS = 12;
 
 /**
  * The preview of one effect. `label` names the picture for a screen reader ("Preview of Aurora").
- * `note` draws a short visible note while the daemon's thumbnail is on its way, for the detail
- * pane, where the canvas has the frame to itself and nothing else says it is working.
+ * `note` draws a short visible note while the daemon's thumbnail is on its way, when it will not
+ * come, and when the picture is dark or one colour: the detail pane, where the canvas has the
+ * frame to itself and nothing else can say so.
  */
 export function EffectPreview({ id, className, label = "Effect preview", note = false }: { id: string; className?: string; label?: string; note?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -43,6 +46,11 @@ export function EffectPreview({ id, className, label = "Effect preview", note = 
   const [missed, setMissed] = useState<string | null>(null);
   const loaded = (thumb !== null && thumb.id === id) || framed === id;
   const wait = useCanvasWait(loaded, !loaded && missed === id && !live);
+
+  const waitWord = useThumbWaitWord(id, wait === "shown" || wait === "held");
+  const still = useMemo(() => (thumb && thumb.id === id ? stillFrame(thumb.data) : null), [thumb, id]);
+  const state =
+    wait === "shown" ? waitWord : wait === "failed" ? "Could not load" : framed === id || !still ? null : STILL_WORDS[still.kind];
 
   // The thumbnail: fetched once per effect (loadThumb keeps the cache).
   useEffect(() => {
@@ -78,10 +86,10 @@ export function EffectPreview({ id, className, label = "Effect preview", note = 
       off = null;
     };
 
-    if (thumb && thumb.id === id) {
+    if (thumb && thumb.id === id && still) {
       const t = thumb.data;
       const bytes = t.w * t.h * 3;
-      let frame = 0;
+      let frame = still.frame;
       const draw = () => blit(surface, t.data, frame * bytes, t.w, t.h);
       draw();
       if (visible && !motionOff) {
@@ -108,7 +116,7 @@ export function EffectPreview({ id, className, label = "Effect preview", note = 
       stopThumb();
       endLive();
     };
-  }, [id, live, thumb, motionOff, visible]);
+  }, [id, live, thumb, still, motionOff, visible]);
 
   return (
     <>
@@ -117,12 +125,12 @@ export function EffectPreview({ id, className, label = "Effect preview", note = 
         className={className ? `preview-canvas ${className}` : "preview-canvas"}
         data-wait={wait}
         role="img"
-        aria-label={label}
+        aria-label={state ? `${label}, ${state.toLowerCase()}` : label}
         aria-busy={loaded || wait === "failed" ? undefined : true}
       />
-      {note && wait === "shown" && (
+      {note && state && (
         <span className="effect-preview-note" aria-hidden="true">
-          Rendering
+          {state}
         </span>
       )}
     </>

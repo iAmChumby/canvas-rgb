@@ -1,0 +1,82 @@
+/* A thumbnail with no picture: a mark and words over the tile, sized to the tile it is in. The
+   smallest tiles (a layer's row) have room for the mark alone; their name still says the state. */
+
+.face,
+.still {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  container-type: size;
+  pointer-events: none;
+}
+
+.body {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--dim);
+}
+
+.word {
+  position: relative;
+  padding: 0 4px;
+  font-family: var(--fm);
+  font-size: var(--t14);
+  line-height: 1.15;
+  text-align: center;
+}
+
+.tag {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+  color: var(--dim);
+  font-family: var(--fm);
+  font-size: var(--t14);
+  line-height: 1;
+}
+
+@container (max-width: 79px) or (max-height: 47px) {
+  .word,
+  .tag {
+    display: none;
+  }
+}
+
+.sweep {
+  position: absolute;
+  inset-block: 0;
+  width: 45%;
+  background: var(--hover);
+  animation: thumb-sweep 1800ms ease-in-out infinite;
+}
+
+@keyframes thumb-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+
+  to {
+    transform: translateX(330%);
+  }
+}
+
+/* With motion off, by the OS setting or the editor's own switch, the band is gone: the words
+   and the marks carry the state without it. */
+@media (prefers-reduced-motion: reduce) {
+  .sweep {
+    display: none;
+  }
+}
+
+:global(html[data-motion="reduced"]) .sweep {
+  display: none;
+}

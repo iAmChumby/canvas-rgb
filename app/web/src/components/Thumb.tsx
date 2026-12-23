@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ImageBroken } from "@phosphor-icons/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { loadThumb, type Thumb as ThumbData } from "@/lib/thumbs";
 import { useLoadDelay } from "@/lib/loadDelay";
+import { stillFrame, STILL_WORDS } from "@/lib/still";
 import { useDocumentVisible } from "@/lib/motion";
 import { useMotionOff } from "@/components/Motion";
 import { CanvasSkeleton } from "@/components/Skeleton";
-import s from "@/components/Thumb.module.css";
+import { ThumbFailed, ThumbPending, useThumbWaitWord } from "@/components/ThumbState";
+import s from "@/components/ThumbState.module.css";
 
 export type ThumbSize = "sm" | "md" | "lg";
 
@@ -26,8 +27,8 @@ const FPS = 12;
  * focus, or it is the effect that is selected (`live`). A gallery of twelve tiles therefore
  * runs one loop, not twelve, and the frame rate of the page is the frame rate of the page.
  *
- * Under reduced motion - the OS setting or the editor's own switch - it shows the first
- * frame and stops.
+ * Under reduced motion - the OS setting or the editor's own switch - it shows the still
+ * frame (`stillFrame`) and stops.
  */
 export function Thumb({
   id,
@@ -58,6 +59,12 @@ export function Thumb({
   // The wait's own face appears on the same delay as every other placeholder in the editor:
   // a fast answer never flashes it.
   const waitShown = useLoadDelay(!settled);
+  const waitWord = useThumbWaitWord(id, !settled);
+  const still = useMemo(() => (thumb ? stillFrame(thumb) : null), [thumb]);
+  const stillWord = still ? STILL_WORDS[still.kind] : null;
+  // The picture's state is part of its name, so a reader hears it with the card it is on. No live
+  // region: a gallery of tiles would otherwise announce every one of them.
+  const state = !settled ? waitWord : thumb ? stillWord : "Could not load";
 
   // In view or not: observed once per tile.
   useEffect(() => {
@@ -86,17 +93,17 @@ export function Thumb({
     };
   }, [id]);
 
-  // Paint: frame 0 whenever idle, and the frame sequence while animating.
+  // Paint: the still frame whenever idle, and the frame sequence while animating.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !thumb) return;
+    if (!canvas || !thumb || !still) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     canvas.width = thumb.w;
     canvas.height = thumb.h;
     const img = ctx.createImageData(thumb.w, thumb.h);
     const px = thumb.w * thumb.h;
-    let frame = 0;
+    let frame = still.frame;
     const paint = () => {
       const base = frame * px * 3;
       const out = img.data;
@@ -117,7 +124,7 @@ export function Thumb({
       paint();
     }, 1000 / FPS);
     return () => clearInterval(timer);
-  }, [thumb, animate]);
+  }, [thumb, still, animate]);
 
   return (
     <span
@@ -128,33 +135,29 @@ export function Thumb({
       aria-busy={thumb || settled ? undefined : true}
       data-running={animate ? "true" : "false"}
       role="img"
-      aria-label={`${label} preview`}
+      aria-label={state ? `${label} preview, ${state.toLowerCase()}` : `${label} preview`}
       onPointerEnter={() => setAwake(true)}
       onPointerLeave={() => setAwake(false)}
       onFocus={() => setAwake(true)}
       onBlur={() => setAwake(false)}
     >
       {thumb ? (
-        <canvas ref={canvasRef} aria-hidden="true" />
+        <>
+          <canvas ref={canvasRef} aria-hidden="true" />
+          {stillWord && (
+            <span className={s.still} aria-hidden="true">
+              <span className={s.tag}>{stillWord}</span>
+            </span>
+          )}
+        </>
+      ) : settled ? (
+        // A fetch that failed ends the wait: a still tile that says so, not a skeleton for ever.
+        <ThumbFailed />
       ) : (
-        // A fetch that failed ends the wait: a still "no picture" tile, not a skeleton for ever.
-        settled ? (
-          <span className="thumb-none" aria-hidden="true">
-            <ImageBroken size={16} />
-          </span>
-        ) : (
-          // The wait has a face of its own: a slow sweep and the word, so a grey tile reads as
-          // "still coming" and the broken glyph means "will not come" (ST-1).
-          <span className={s.wait} data-shown={waitShown ? "true" : "false"}>
-            <CanvasSkeleton />
-            {waitShown && (
-              <>
-                <span className={s.sweep} aria-hidden="true" />
-                <span className={s.word}>Loading</span>
-              </>
-            )}
-          </span>
-        )
+        <>
+          <CanvasSkeleton />
+          {waitShown && <ThumbPending word={waitWord} />}
+        </>
       )}
     </span>
   );
