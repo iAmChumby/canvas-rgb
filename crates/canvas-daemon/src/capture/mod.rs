@@ -115,8 +115,11 @@ impl DaemonInputs {
     /// Records the resolved value and logs it: one INFO per open, one WARN per fallback.
     pub(crate) fn record_resolved_public(&self, resolved: &ResolvedAudioSource) {
         // A resolve from the API routes is not an open (N4): it must not log
-        // "opened".
-        self.record_resolved(resolved, false);
+        // "opened". The editor re-reads the list while a saved device is away (#880), so an
+        // unchanged answer is not logged again.
+        if *resolved != self.resolved() {
+            self.record_resolved(resolved, false);
+        }
     }
 
     /// Records the resolved value and logs it: one INFO per open, one WARN per

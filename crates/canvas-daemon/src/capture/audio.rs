@@ -641,6 +641,30 @@ pub fn resolve_from(
     }
 }
 
+/// The words for a saved device whose name was never learned.
+pub const UNNAMED_DEVICE: &str = "Saved device";
+
+/// Whether a `name_hint` names nothing: absent, the raw id (#878), or our own placeholder.
+fn is_unnamed(id: &str, name_hint: &str) -> bool {
+    name_hint.trim().is_empty() || name_hint == id || name_hint == UNNAMED_DEVICE
+}
+
+/// Adds the saved device to the picker list when it is not among the active ones, so the pick
+/// stays visible as not connected (#880). Only the saved one: other unplugged devices are not
+/// listed.
+pub fn list_saved_missing(
+    endpoints: &mut Vec<canvas_proto::audio::AudioEndpoint>,
+    requested: &canvas_proto::audio::AudioSource,
+) {
+    use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioSource};
+    let AudioSource::Endpoint { id, flow, name_hint } = requested else { return };
+    if endpoints.iter().any(|e| &e.id == id) {
+        return;
+    }
+    let name = if is_unnamed(id, name_hint) { UNNAMED_DEVICE.to_string() } else { name_hint.clone() };
+    endpoints.push(AudioEndpoint { id: id.clone(), flow: *flow, name, is_default: false, state: AudioEndpointState::NotConnected });
+}
+
 /// The saved pick with its `name_hint` repaired, or `None` when there is nothing to repair.
 ///
 /// Before #878 an endpoint was named by its raw id, so that is what a pick saved then. The
@@ -652,7 +676,7 @@ pub fn healed_pick(
     use canvas_proto::audio::AudioSource;
     let AudioSource::Endpoint { id, flow, name_hint } = requested else { return None };
     let ep = endpoints.iter().find(|e| &e.id == id && &e.name != id)?;
-    (name_hint == id).then(|| AudioSource::Endpoint { id: id.clone(), flow: *flow, name_hint: ep.name.clone() })
+    is_unnamed(id, name_hint).then(|| AudioSource::Endpoint { id: id.clone(), flow: *flow, name_hint: ep.name.clone() })
 }
 
 /// The endpoint ids the notification callbacks watch for a resolved source

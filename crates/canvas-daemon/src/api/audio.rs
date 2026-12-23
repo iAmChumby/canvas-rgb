@@ -11,7 +11,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::api::{ApiFailure, ApiResult};
-use crate::capture::audio::healed_pick;
+use crate::capture::audio::{healed_pick, list_saved_missing};
 use crate::state::App;
 
 /// Saves the device's name over a `name_hint` that holds its raw id (#878). A failed save is
@@ -41,12 +41,15 @@ async fn heal_name_hint(app: &Arc<App>, endpoints: &[AudioEndpoint]) {
 }
 
 /// `GET /api/v1/audio/sources`: enumerates on demand (and after a device
-/// notification), never on a timer. COM work runs on a blocking thread.
+/// notification); the daemon never does so on a timer (the editor re-reads this list while a
+/// saved device is away). The saved device is listed even then (#880). COM work runs on a
+/// blocking thread.
 pub async fn get_sources(State(app): State<Arc<App>>) -> ApiResult<Json<AudioSources>> {
     let inputs = Arc::clone(&app.inputs);
     let endpoints = tokio::task::spawn_blocking(move || inputs.backend().enumerate())
         .await
         .map_err(|e| ApiFailure::internal(format!("the audio enumeration did not finish: {e}")))?;
+    let mut endpoints = endpoints;
     heal_name_hint(&app, &endpoints).await;
     let inputs = Arc::clone(&app.inputs);
     let resolved = tokio::task::spawn_blocking(move || inputs.backend().resolve(&inputs.requested()))
@@ -55,6 +58,8 @@ pub async fn get_sources(State(app): State<Arc<App>>) -> ApiResult<Json<AudioSou
     // The API reads the same resolved value the log reads: record it so the
     // two cannot disagree.
     app.inputs.record_resolved_public(&resolved);
+    // After the resolve: the saved device is listed for the picker and never captured from.
+    list_saved_missing(&mut endpoints, &resolved.requested);
     Ok(Json(AudioSources { endpoints, current: resolved }))
 }
 

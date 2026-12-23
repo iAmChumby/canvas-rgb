@@ -102,6 +102,49 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("a saved device that is away (#880)", () => {
+  const away = () =>
+    sources({
+      current: {
+        requested: { kind: "endpoint", id: "gone-id", flow: "render", name_hint: "Old Speakers" },
+        endpoint_id: "speakers-id",
+        name: "Speakers (Realtek Audio)",
+        flow: "render",
+        fallback: { reason: "picked_missing" },
+      },
+    });
+  const back = () =>
+    sources({
+      endpoints: [SPEAKERS, MIC, { ...GONE, state: "active" }],
+      current: { ...away().current, endpoint_id: "gone-id", name: "Old Speakers", fallback: null },
+    });
+
+  it("stays selected, says what is used even while the capture reads live, and returns on its own", async () => {
+    vi.useFakeTimers();
+    mocks.audioSources.mockResolvedValue(away());
+    mocks.getAudioTest.mockResolvedValue(state({ source: away().current }));
+    render(<AudioSourcePanel />);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    const trigger = screen.getByRole("combobox", { name: "Audio source: Old Speakers (not connected)" });
+    expect(screen.getByRole("status").textContent).toBe("Saved device not connected: using Speakers (Realtek Audio)");
+
+    mocks.audioSources.mockResolvedValue(back());
+    mocks.getAudioTest.mockResolvedValue(state({ source: back().current }));
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(trigger.getAttribute("aria-label")).toBe("Audio source: Old Speakers");
+    expect(screen.getByRole("status").textContent).toBe("Live");
+  });
+
+  it("says so on the compact panel before any reading is taken", async () => {
+    compact.value = true;
+    mocks.audioSources.mockResolvedValue(away());
+    render(<AudioSourcePanel />);
+    const status = await screen.findByTitle("Saved device not connected: using Speakers (Realtek Audio)");
+    expect(status.textContent).toBe("Using the default output");
+    expect(mocks.putAudioTest).not.toHaveBeenCalled();
+  });
+});
+
 describe("AudioSourcePanel (#166)", () => {
   it("renders the grouped picker and sends PUT /audio/source on a pick", async () => {
     render(<AudioSourcePanel />);

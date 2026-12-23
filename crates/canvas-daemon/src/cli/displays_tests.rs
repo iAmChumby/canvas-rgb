@@ -551,6 +551,29 @@ fn audio_list_and_set_default_or_id_or_name() {
     assert!(err.to_string().contains("no audio endpoint matches"), "{err}");
 }
 
+/// #880: the saved device that is away is listed too. It says so, can still be picked, and does
+/// not make its name ambiguous with the same device plugged in under a new id.
+#[test]
+fn audio_list_and_set_with_a_saved_device_that_is_away() {
+    let gone = serde_json::json!({ "id": "old", "flow": "render", "name": "Headphones", "is_default": false, "state": "not_connected" });
+    let new = serde_json::json!({ "id": "new", "flow": "render", "name": "Headphones", "is_default": false, "state": "active" });
+    let resolved = serde_json::json!({ "requested": { "kind": "follow_default" }, "endpoint_id": null, "name": null, "flow": null, "fallback": null });
+    let sent = |endpoints: serde_json::Value, target: &str| {
+        let api = FakeApi::new()
+            .on("GET", "/api/v1/audio/sources", serde_json::json!({ "current": resolved, "endpoints": endpoints }))
+            .on("PUT", "/api/v1/audio/source", resolved.clone());
+        let Output::Text(list) = audio_list(&api, false).unwrap() else { panic!("expected text") };
+        assert!(list.contains("not connected") && list.contains("Headphones"), "{list}");
+        audio_set(&api, target, false).unwrap();
+        serde_json::from_str::<serde_json::Value>(api.calls().last().unwrap().2.as_deref().unwrap()).unwrap()
+    };
+
+    let only_gone = sent(serde_json::json!([gone]), "headphones");
+    assert_eq!((only_gone["id"].as_str(), only_gone["name_hint"].as_str()), (Some("old"), Some("Headphones")));
+    assert_eq!(sent(serde_json::json!([gone, new]), "Headphones")["id"], "new");
+    assert_eq!(sent(serde_json::json!([gone, new]), "old")["id"], "old");
+}
+
 #[test]
 fn audio_test_start_status_stop_and_expired_lease() {
     let api = FakeApi::new()

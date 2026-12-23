@@ -1,7 +1,7 @@
 //! `canvas-rgb audio ...`
 
 use super::*;
-use canvas_proto::audio::{AudioEndpoint, AudioFlow, AudioSource, AudioTestRequest};
+use canvas_proto::audio::{AudioEndpoint, AudioEndpointState, AudioFlow, AudioSource, AudioTestRequest};
 
 /// `canvas-rgb audio ...`
 #[derive(Debug, Subcommand)]
@@ -82,10 +82,15 @@ pub fn audio_set(api: &dyn Api, target: &str, json: bool) -> Result<Output, CliE
         let picked = if let Some(ep) = exact_id {
             ep
         } else {
-            let matches: Vec<&AudioEndpoint> = endpoints
+            let mut matches: Vec<&AudioEndpoint> = endpoints
                 .iter()
                 .filter(|ep| ep.name.eq_ignore_ascii_case(target))
                 .collect();
+            // A saved device that is away may share its name with one that is plugged in
+            // (another port gives a new id): the name means the one that is there.
+            if matches.iter().any(|ep| ep.state == AudioEndpointState::Active) {
+                matches.retain(|ep| ep.state == AudioEndpointState::Active);
+            }
             match matches.as_slice() {
                 [] => {
                     return Err(CliError::Other(format!(
