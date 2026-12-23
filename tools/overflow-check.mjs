@@ -162,6 +162,12 @@ async function devicesOpen(page) {
   await page.waitForSelector('[role="region"][aria-label^="Details for"]', { timeout: T });
 }
 
+/** Devices: the Details of a set-up header, and of a device on it (#715). */
+const devicesDetails = (name) => async (page) => {
+  await page.getByRole("button", { name: `Details for ${name}`, exact: true }).click();
+  await page.waitForSelector(`[role="region"][aria-label="Details for ${name}"]`, { timeout: T });
+};
+
 /** Fans: pick the CPU fan, then set a "Don't exceed" limit so Reset to automatic is drawn. */
 async function fansWithLimit(page) {
   await page.waitForSelector('[aria-label="Select CPU fan"], .fan-cards button', { timeout: T });
@@ -308,6 +314,8 @@ const VIEWS = [
   // the list scrolls down, and nothing may go sideways (#715).
   { name: "devices-long", url: "/devices/?state=complete,chains", boxes: ".rd-dev" },
   { name: "devices-open", url: "/devices/?state=complete,chains", boxes: ".rd-dev", prep: devicesOpen },
+  { name: "devices-header", url: "/devices/?state=complete,chains", boxes: ".rd-dev", prep: devicesDetails("JARGB 1") },
+  { name: "devices-part", url: "/devices/?state=complete,chains", boxes: ".rd-dev", prep: devicesDetails("Fan 1") },
   { name: "displays", url: "/displays/" },
   { name: "peripherals", url: "/peripherals/" },
   { name: "peripherals-read", url: "/peripherals/?state=reads-on" },

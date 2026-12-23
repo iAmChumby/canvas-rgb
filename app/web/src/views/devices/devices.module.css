@@ -48,6 +48,35 @@
   height: 28px;
 }
 
+.parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row[data-depth="2"] {
+  grid-template-columns: 68px minmax(118px, 228px) minmax(96px, 1fr) 104px 148px 92px 96px;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+}
+
+.chip {
+  grid-area: ico;
+  justify-self: end;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.row[data-depth="2"] .who {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+}
+
 .who {
   grid-area: who;
   display: flex;
@@ -341,7 +370,8 @@
 
 @container devs (max-width: 860px) {
   .row,
-  .row[data-depth="1"] {
+  .row[data-depth="1"],
+  .row[data-depth="2"] {
     --indent: 36px;
     grid-template-columns: var(--indent) minmax(0, 1fr) max-content minmax(84px, max-content) 96px;
     grid-template-areas:
@@ -355,7 +385,20 @@
     --indent: 44px;
   }
 
-  .mark {
+  .row[data-depth="2"] {
+    --indent: 52px;
+  }
+
+  .row[data-depth="2"] .who,
+  .row[data-depth="2"] .status,
+  .row[data-depth="2"] .count {
+    align-self: center;
+    min-height: 24px;
+    align-content: center;
+  }
+
+  .mark,
+  .chip {
     align-self: start;
   }
 
@@ -374,7 +417,8 @@
   }
 
   .row,
-  .row[data-depth="1"] {
+  .row[data-depth="1"],
+  .row[data-depth="2"] {
     --indent: 34px;
     grid-template-columns: var(--indent) minmax(0, 1fr) max-content max-content;
     grid-template-areas:
@@ -383,11 +427,26 @@
       "ico lamps act more";
   }
 
-  .row[data-depth="1"] {
+  .row[data-depth="1"],
+  .row[data-depth="2"] {
     --indent: 40px;
   }
 
   .status {
+    justify-self: start;
+  }
+
+  /* A device on a header has no status of its own most of the time: its count takes that line. */
+  .row[data-depth="2"] {
+    grid-template-areas:
+      "ico who count count"
+      "ico lamps act more";
+  }
+
+  /* Its status shares the count's line, across both key columns, so one that comes and goes
+     changes no column and no row height. */
+  .row[data-depth="2"] .status {
+    grid-area: count;
     justify-self: start;
   }
 
