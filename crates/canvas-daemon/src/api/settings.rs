@@ -88,7 +88,7 @@ pub async fn put_settings(
     // The HTML budget a stack's layers are held to follows the frame rate.
     app.stacks.set_fps(settings.fps);
     if settings.power != stored.power {
-        crate::api::output::apply_power(&app, settings.power)?;
+        crate::api::output::apply_power(&app, settings.power);
     }
 
     // The boot colour is the service's to paint before anyone signs in (#847): a changed
@@ -593,7 +593,7 @@ async fn take_the_files(
         app.engine.set_fps(settings.fps);
         app.engine.set_brightness(brightness);
         app.engine.set_warmth(settings.warmth);
-        app.engine.set_power(power);
+        crate::api::output::apply_power(app, power);
         let balances = crate::api::devices::white_balance_map(&app.store.read().await.config);
         app.engine.set_white_balance(balances);
         app.stacks.set_fps(settings.fps);
