@@ -192,7 +192,7 @@ describe("a session never outlives its pointer", () => {
       act(() => end());
       Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
       expect(ghost()).toBeNull();
-      expect(live()).toBe("Cancelled; nothing changed.");
+      expect(live()).toBe("Canceled; nothing changed.");
       expect(rows()).toHaveLength(3);
 
       // A new press: the drag lands, and the layer is added.
@@ -268,7 +268,7 @@ describe("a click is not also an add", () => {
     fireEvent.click(solid);
     act(() => void fireEvent.keyDown(solid, { key: "Escape" }));
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(live()).toBe("Cancelled; nothing changed.");
+    expect(live()).toBe("Canceled; nothing changed.");
     expect(rows()).toHaveLength(3);
     expect(added).not.toHaveBeenCalled();
   });

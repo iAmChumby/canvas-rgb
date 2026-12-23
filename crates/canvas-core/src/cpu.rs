@@ -191,7 +191,7 @@ impl canvas_proto::traits::Effect for SolidEffect {
         canvas_proto::props::PropertySchema {
             id: "cpu_solid".into(),
             name: "CPU Solid".into(),
-            description: "Paints the canvas one colour.".into(),
+            description: "Paints the canvas one color.".into(),
             needs: canvas_proto::props::InputNeeds::default(),
             properties: vec![],
             presets: vec![],

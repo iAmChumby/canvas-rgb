@@ -9,6 +9,12 @@ import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { LightView } from "@/proto/LightView";
 import { DevicesView } from "@/views/DevicesView";
 
+// The list's way to the Help checklist is a ButtonLink, which needs a router.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  usePathname: () => "/devices/",
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeAll(() => {

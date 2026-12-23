@@ -225,7 +225,7 @@ describe("the stack builder", () => {
       expect(clash.textContent).toContain("Name exists");
       expect(clash.textContent).not.toContain("name exists");
       expect(clash.textContent).toContain("Replace it with this stack?");
-      expect(clash.textContent).toContain("its presets and favourite stay");
+      expect(clash.textContent).toContain("its presets and favorite stay");
 
       await act(async () => {
         release?.({

@@ -137,7 +137,7 @@ describe("the stack builder's masks", () => {
     expect(screen.getByRole("heading", { name: "Fire settings" })).toBeTruthy();
     previewCalls().length = 0;
 
-    fireEvent.click(screen.getByRole("radio", { name: "Strongest colour" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Strongest color" }));
     await waitForMask("l1", (mask) => mask?.source === "alpha");
 
     fireEvent.click(screen.getByRole("switch", { name: "Invert the mask" }));

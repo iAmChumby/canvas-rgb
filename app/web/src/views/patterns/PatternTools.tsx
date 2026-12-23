@@ -90,7 +90,7 @@ export function PatternTools({
             row: the pointer's trip to change it is short (#742). */}
         <ColorField
           value={colour}
-          label={live ? `Stop ${(gradient?.selected ?? 0) + 1} colour` : "Colour"}
+          label={live ? `Stop ${(gradient?.selected ?? 0) + 1} color` : "Color"}
           onChange={onColour}
         />
       </div>

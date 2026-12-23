@@ -307,7 +307,7 @@ describe("the not-read dash", () => {
     // AK-20 (#723): the dash does nothing when activated, so the keyboard goes past it.
     expect(dash.tabIndex).toBe(-1);
     // The setting's name and its state are on the page, not only in a hover.
-    expect(dash.querySelector(".sr-only")?.textContent).toBe("LED colour: not read from the device");
+    expect(dash.querySelector(".sr-only")?.textContent).toBe("LED color: not read from the device");
     // Named by its own words alone: not tied to the bubble as well, which would read them twice.
     expect(dash.hasAttribute("aria-label")).toBe(false);
     expect(dash.hasAttribute("aria-describedby")).toBe(false);

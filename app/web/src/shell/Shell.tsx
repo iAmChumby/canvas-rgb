@@ -21,7 +21,7 @@ import { DaemonDown } from "@/components/DaemonDown";
 import { EngineDown } from "@/components/EngineDown";
 import { RailResizeHandle } from "@/components/RailResizeHandle";
 import { links, playing, playingLine } from "@/lib/status";
-import { sceneCommands } from "@/shell/commands";
+import { missingDeviceCommand, sceneCommands } from "@/shell/commands";
 import { useTakeover } from "@/views/editor/takeover";
 import { StripSlotsProvider, useBarFlag } from "@/shell/PageHeader";
 import { PAGE_PATHS } from "@/shell/pagePaths";
@@ -255,6 +255,7 @@ function Frame({ children }: { children: ReactNode }) {
         run: () => requestNavigation(() => router.push(item.href)),
       });
     }
+    list.push(missingDeviceCommand(() => requestNavigation(() => router.push("/help/#checklist"))));
     list.push(...sceneCommands(scenes, (id) => void runScene(id)));
     list.push({
       id: "theme",

@@ -1,9 +1,15 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { refreshDevices } from "@/lib/store";
 import { DevicesView } from "@/views/DevicesView";
+
+// The list's way to the Help checklist is a ButtonLink, which needs a router.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  usePathname: () => "/devices/",
+}));
 
 // Chain setup replaced the per-LED walk: the walker component, the `?walk=` link and the
 // onboarding session route are gone. These two guards keep them gone: no source file or file

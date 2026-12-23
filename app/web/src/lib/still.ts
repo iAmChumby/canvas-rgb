@@ -33,7 +33,7 @@ const FLAT_SPREAD = 12;
 /** One color whose channels differ by no more than this reads as grey (the empty tile's is 16). */
 const GREY_CHROMA = 24;
 
-function measure(data: Uint8Array, from: number, pixels: number): { kind: StillKind; lit: number } {
+function measure(data: Uint8Array, from: number, pixels: number): { kind: StillKind; lit: number; peak: number } {
   let lit = 0;
   let loR = 255, loG = 255, loB = 255;
   let hiR = 0, hiG = 0, hiB = 0;
@@ -50,10 +50,11 @@ function measure(data: Uint8Array, from: number, pixels: number): { kind: StillK
     if (b > hiB) hiB = b;
   }
   const share = lit / pixels;
-  if (share < LIT_SHARE) return { kind: "dark", lit: share };
-  if (Math.max(hiR - loR, hiG - loG, hiB - loB) > FLAT_SPREAD) return { kind: "picture", lit: share };
+  const peak = Math.max(hiR, hiG, hiB);
+  if (share < LIT_SHARE) return { kind: "dark", lit: share, peak };
+  if (Math.max(hiR - loR, hiG - loG, hiB - loB) > FLAT_SPREAD) return { kind: "picture", lit: share, peak };
   const grey = Math.max(hiR, hiG, hiB) - Math.min(hiR, hiG, hiB) <= GREY_CHROMA;
-  return { kind: grey ? "grey" : "flat", lit: share };
+  return { kind: grey ? "grey" : "flat", lit: share, peak };
 }
 
 const RANK: Record<StillKind, number> = { picture: 3, flat: 2, grey: 1, dark: 0 };
@@ -68,7 +69,9 @@ function choose(thumb: Thumb): Still {
   for (let frame = 1; frame < thumb.frames; frame++) {
     const next = { frame, ...measure(thumb.data, frame * pixels * 3, pixels) };
     const rank = RANK[next.kind] - RANK[best.kind];
-    if (rank > 0 || (rank === 0 && next.lit > best.lit)) best = next;
+    const oneColor = next.kind === "flat" || next.kind === "grey";
+    const fuller = next.lit > best.lit || (oneColor && next.lit === best.lit && next.peak > best.peak);
+    if (rank > 0 || (rank === 0 && fuller)) best = next;
   }
   return { frame: best.frame, kind: best.kind };
 }
@@ -76,6 +79,8 @@ function choose(thumb: Thumb): Still {
 /**
  * The first frame when it shows a picture. Otherwise the best frame of the loop: a picture before
  * a color before grey before black, then the most lit; `kind` says what that frame still is.
+ * One color lit everywhere in many frames is a breath, and stands at its brightest: the highest
+ * channel, not luminance, so a loop that only changes hue keeps its first frame.
  */
 export function stillFrame(thumb: Thumb): Still {
   let still = stills.get(thumb);

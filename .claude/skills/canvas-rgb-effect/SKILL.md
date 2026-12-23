@@ -60,7 +60,7 @@ one of:
 - the script allocated past its 256 MB: the error says "out of memory" (or "string too
   long" for one string over 1 GB)
 - every frame is the same: the effect does not move
-- the picture is one flat colour: nothing is being drawn
+- the picture is one flat color: nothing is being drawn
 - the file is over 1048576 bytes: the message is `{file} is over 1048576 bytes, more than an
   effect file may hold`, the same cap an import has
 

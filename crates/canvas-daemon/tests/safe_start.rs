@@ -400,7 +400,7 @@ async fn m4_a_breathing_failure_shows_a_steady_colour_that_status_names() {
     // The scene keeps its short name (the rail and strip never truncate it); the colour is
     // named in the safe-start record.
     assert_eq!(status.active_scene.unwrap().name, "Safe start");
-    assert_eq!(status.safe_start.unwrap().lights.as_deref(), Some("One steady colour, blue"));
+    assert_eq!(status.safe_start.unwrap().lights.as_deref(), Some("One steady color, blue"));
     assert_eq!(status.active_effects, vec!["solid".to_string()]);
 }
 

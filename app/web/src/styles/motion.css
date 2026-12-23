@@ -428,7 +428,9 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
+  /* Never narrower than the name's longest word: the badge and chips wrap under it first. */
+  min-width: auto;
+  max-width: 100%;
   flex: 1 1 auto;
 }
 
@@ -1211,6 +1213,7 @@
 .effect-card-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--s2);
   padding: var(--s2) var(--s3);
   min-width: 0;
@@ -1226,7 +1229,8 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  /* Not `anywhere`, which counts every letter as a break when the column is sized. */
+  overflow-wrap: break-word;
   font-weight: 600;
 }
 

@@ -331,10 +331,10 @@ export function SettingsView() {
                 onChange={(v) => void save({ on_quit: v }, setLockErr)}
               />
             </Field>
-            <Field label="Boot colour">
+            <Field label="Boot color">
               <span className="row-wrap">
                 <ColorField
-                  label="Boot colour"
+                  label="Boot color"
                   value={bootDraft ?? settings.boot_color ?? ""}
                   noneLabel="None"
                   onChange={setBootDraft}
@@ -347,7 +347,7 @@ export function SettingsView() {
                   size="sm"
                   variant="ghost"
                   disabled={settings.boot_color === null}
-                  title={settings.boot_color === null ? "No colour to clear" : undefined}
+                  title={settings.boot_color === null ? "No color to clear" : undefined}
                   onClick={() => {
                     // Back to None at once (#745): no picked draft survives a Clear.
                     setBootDraft(null);
@@ -358,7 +358,7 @@ export function SettingsView() {
                 </Button>
                 {settings.boot_color === null && (
                   <span className="mute" style={{ fontSize: 14 }}>
-                    No colour set
+                    No color set
                   </span>
                 )}
               </span>

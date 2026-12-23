@@ -716,7 +716,7 @@ pub async fn apply_active(app: &Arc<App>, fade: bool) {
 pub const SAFE_SCENE: &str = "safe-start";
 
 /// The colour safe start paints when Breathing cannot be built, and what a surface calls it.
-const STEADY: (&str, canvas_proto::Rgb8) = ("One steady colour, blue", canvas_proto::Rgb8::new(40, 90, 160));
+const STEADY: (&str, canvas_proto::Rgb8) = ("One steady color, blue", canvas_proto::Rgb8::new(40, 90, 160));
 
 /// What the safe-start record says the lights run (`SafeStart::lights`): the fallback colour by
 /// name, so no surface has to know it; `None` before anything plays.

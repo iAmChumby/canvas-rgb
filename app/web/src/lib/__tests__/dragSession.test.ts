@@ -62,7 +62,7 @@ describe("the live region", () => {
       "Lifted Heat. Up and Down pick a place in the list; Enter drops it, Escape cancels.",
     );
     expect(dropAnnouncement(layer, { kind: "stackSlot", at: 3 }, names)).toBe("Heat moved to the top of the list.");
-    expect(CANCEL_ANNOUNCEMENT).toBe("Cancelled; nothing changed.");
+    expect(CANCEL_ANNOUNCEMENT).toBe("Canceled; nothing changed.");
   });
 });
 
