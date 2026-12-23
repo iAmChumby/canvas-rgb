@@ -502,6 +502,77 @@ describe("a header's row on Devices", () => {
     expect(api.lights.patch.mock.calls).toEqual([[`${DEVICE}#z2p2`, expect.objectContaining({ reversed: true })]]);
   });
 
+  it("keeps LED 1 on its LED when the direction of a part past LED 0 changes", async () => {
+    const reversed = { ...FAN_TWO, light: { ...FAN_TWO.light, reversed: true } };
+    await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, reversed], 96)]);
+
+    const second = openPart("Fan 2");
+    await act(async () => {
+      fireEvent.click(within(second).getByRole("switch"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    // Reversed with no saved start, LED 1 was the part's own last LED, and it stays there.
+    expect(api.lights.patch.mock.calls).toEqual([[`${DEVICE}#z2p2`, { reversed: false, first_led: 81 }]]);
+  });
+
+  it("Blink on a header that is not set up reads Blinking on its row", async () => {
+    await showDevices([chain(1, "JARGB 1", "not_set_up", [], 120)]);
+    openDetails("JARGB 1");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Blink JARGB 1" }));
+    });
+
+    expect(rowOf("JARGB 1").querySelector(".rd-dev-row .state")?.textContent).toBe("Blinking");
+  });
+
+  it("closes a setup whose header left the list, and does not reopen it", async () => {
+    const chains = [chain(1, "JARGB 1", "not_set_up", [], 0)];
+    await showDevices(chains);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Set up JARGB 1" }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await flush();
+    expect(screen.getByRole("dialog", SETUP)).toBeTruthy();
+
+    api.chains.list.mockResolvedValue({ chains: [] });
+    await act(async () => {
+      patchSnap({ chains: [] });
+    });
+    await flush();
+    api.chains.list.mockResolvedValue({ chains });
+    await act(async () => {
+      patchSnap({ chains });
+    });
+    await flush();
+
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
+    expect(api.chains.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the focus to Details when the key that opened the setup is gone", async () => {
+    await showDevices([chain(2, "JARGB 2", "not_set_up", [], 0)]);
+    const opener = screen.getByRole("button", { name: "Set up JARGB 2" });
+    await act(async () => {
+      fireEvent.click(opener);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await flush();
+    await act(async () => {
+      patchSnap({ chains: [chain(2, "JARGB 2", "set_up", [FAN_ONE], 96)] });
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await flush();
+
+    expect(screen.queryByRole("dialog", SETUP)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Details for JARGB 2" }));
+  });
+
   it("Blink lights only that part's LEDs, and a set-up header's Blink every LED on it", async () => {
     await showDevices([chain(2, "JARGB 2", "set_up", [FAN_ONE, FAN_TWO], 96)]);
 

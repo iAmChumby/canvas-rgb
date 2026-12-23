@@ -575,6 +575,9 @@ export function DevicesView() {
   }, [setup]);
   const closeSetup = useCallback(() => setSetup(null), []);
   const setupChain = setup && chains?.find((c) => c.device_id === setup.deviceId && c.zone_index === setup.zoneIndex);
+  // A header that left the list takes its setup with it: coming back, it must not reopen by
+  // itself and take the lights.
+  if (setup && chains && !setupChain) setSetup(null);
 
   // Opening one panel closes another; the pressed row stays where it was on screen.
   const anchor = useRef<{ el: Element; top: number } | null>(null);
@@ -876,6 +879,7 @@ export function DevicesView() {
               const lit = d.connected && drawn !== null && drawn.led_count > 0;
               const blinkRow = (
                 <Button
+                  key="blink"
                   size="sm"
                   icon={<Lightbulb size={14} />}
                   aria-label={`Blink ${row.name}`}
@@ -892,6 +896,7 @@ export function DevicesView() {
               const setUpKey = (words: string) =>
                 header && (
                   <Button
+                    key="setup"
                     size="sm"
                     aria-expanded={setup?.key === row.key}
                     aria-label={`${words} ${header.zone_name}`}
