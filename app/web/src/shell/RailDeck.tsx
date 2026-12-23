@@ -6,9 +6,9 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { IconButton } from "@/components/Button";
 import { Segmented } from "@/components/Segmented";
 import { Slider } from "@/components/Slider";
-import { notify } from "@/components/Notify";
+import { ErrorState } from "@/components/ErrorState";
 import { api } from "@/lib/endpoints";
-import { messageOf } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
 import { getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, useSnap } from "@/lib/store";
 import type { FansStatus } from "@/proto/FansStatus";
 import { RailStrip } from "@/shell/RailStrip";
@@ -57,6 +57,17 @@ export function RailDeck() {
   const activeId = status?.active_effects?.[0] ?? null;
   const active = effects?.find((e) => e.id === activeId) ?? null;
 
+  // A refused step or brightness change. It stands at the top of the deck, which grows upward, so
+  // the keys under the pointer stay where they are.
+  const [failed, setFailed] = useState<{ error: Failure; context: string; next: string } | null>(null);
+  // A change of effect, scene or brightness from anywhere makes the line old news.
+  const lit = `${status?.active_effects?.join()}|${status?.active_scene?.id}|${status?.brightness}`;
+  const [litWas, setLitWas] = useState(lit);
+  if (litWas !== lit) {
+    setLitWas(lit);
+    setFailed(null);
+  }
+
   // The effect before and the effect after: the neighbours in the effects list, in its order.
   const step = useCallback(
     async (dir: -1 | 1) => {
@@ -67,11 +78,12 @@ export function RailDeck() {
       const from = at < 0 ? 0 : at;
       const next = list[(from + dir + list.length) % list.length];
       if (!next) return;
+      setFailed(null);
       try {
         await api.activateEffect(next.id, { props: {}, preset: null });
         await refreshAll();
       } catch (e) {
-        notify(messageOf(e), "down");
+        setFailed({ error: caught(e), context: "The effect did not change:", next: "Press Previous or Next again." });
       }
     },
     [],
@@ -79,6 +91,7 @@ export function RailDeck() {
 
   return (
     <section className="rail-deck" aria-label="The deck">
+      {failed && <ErrorState compact error={failed.error} context={failed.context} next={failed.next} />}
       <div className="rail-deck-tabs">
         <Segmented<"lights" | "system">
           label="The deck"
@@ -105,6 +118,7 @@ export function RailDeck() {
           known={status !== null}
           hasEffects={(effects?.length ?? 0) > 0}
           onStep={step}
+          onFail={setFailed}
         />
       ) : (
         <SystemPanel
@@ -130,6 +144,7 @@ function LightsPanel({
   known,
   hasEffects,
   onStep,
+  onFail,
 }: {
   paused: boolean;
   activeId: string | null;
@@ -148,6 +163,7 @@ function LightsPanel({
   known: boolean;
   hasEffects: boolean;
   onStep: (dir: -1 | 1) => Promise<void>;
+  onFail: (failed: { error: Failure; context: string; next: string } | null) => void;
 }) {
   const status = useSnap((s) => s.status);
   // The brightness while the fader is being dragged, and the value the daemon has.
@@ -166,6 +182,7 @@ function LightsPanel({
   const commit = useCallback(
     async (v: number) => {
       const snap = getSnap().status;
+      onFail(null);
       try {
         await api.patchOutput({ power: null, brightness: v, warmth: null });
         if (snap) patchSnap({ status: { ...snap, brightness: v } });
@@ -174,11 +191,12 @@ function LightsPanel({
         await refreshAfterOutput();
       } catch (e) {
         setDraft(null);
-        notify(messageOf(e), "down");
+        // The line is said after the status is read again, so that read does not clear it.
         await refreshStatus();
+        onFail({ error: caught(e), context: "Brightness was not changed:", next: "Move the slider again." });
       }
     },
-    [],
+    [onFail],
   );
 
   return (

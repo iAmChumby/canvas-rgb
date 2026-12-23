@@ -14,3 +14,30 @@
 .panel :global(.strip-details-list) dd {
   white-space: normal;
 }
+
+/* A refused Pause or Resume (#798): under its key, over the page, so nothing in the strip moves. */
+.failed {
+  position: absolute;
+  top: calc(var(--under, 100%) + var(--s2));
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  width: max-content;
+  max-width: min(360px, 92vw);
+  padding: 6px var(--s2) 6px var(--s3);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--down);
+  border-radius: 8px;
+  background: var(--panel);
+  white-space: normal;
+}
+
+/* Room in the bar: it stands beside the keys, inside the strip, and covers nothing. */
+.failed[data-place="bar"] {
+  top: 50%;
+  right: calc(100% + var(--s2));
+  translate: 0 -50%;
+  max-width: min(var(--room), 420px);
+}

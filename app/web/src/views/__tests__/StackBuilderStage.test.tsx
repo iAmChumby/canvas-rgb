@@ -552,7 +552,7 @@ describe("a press where the stage's height is clamped", () => {
 });
 
 describe("a refusal from a key on the stage", () => {
-  it("is also a note when the stack holds eight layers", async () => {
+  it("is a line in the inspector, and no note while the inspector is on screen (#798)", async () => {
     const stage = await openBuilder();
     press(stage, px(71), px(173));
     await waitFor(() => expect(pickedName()).toBe("Heat"));
@@ -561,9 +561,8 @@ describe("a refusal from a key on the stage", () => {
       await waitFor(() => expect(rows()).toBe(n));
     }
     fireEvent.keyDown(stage, { key: "d", ctrlKey: true });
-    await waitFor(() =>
-      expect(document.querySelector("[data-sonner-toast]")?.textContent ?? "").toContain("A stack holds 8 layers"),
-    );
+    expect((await screen.findAllByText("A stack holds 8 layers")).length).toBeGreaterThan(0);
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
     expect(rows()).toBe(8);
   });
 });

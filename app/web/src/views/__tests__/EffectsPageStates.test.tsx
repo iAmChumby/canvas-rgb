@@ -173,3 +173,35 @@ describe("the lights paused", () => {
     });
   });
 });
+
+describe("a failed file that could not be deleted (#798)", () => {
+  it("says so under the file's row, with no toast", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "1 file did not load" }));
+    vi.spyOn(api, "deleteEffect").mockRejectedValueOnce(new Error("the file is open elsewhere"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete neon-grid.html" }));
+    const line = await screen.findByText("neon-grid.html was not deleted: the file is open elsewhere");
+    expect(line.closest("[role='alert']")?.textContent).toContain("Press Delete file again.");
+    expect(screen.getByRole("button", { name: "Delete file" })).toBeTruthy();
+    expect(document.querySelector(".notify-body")).toBeNull();
+  });
+});
+
+describe("a failed delete's line (#798)", () => {
+  it("stands below the keys, and is gone when the list is opened again", async () => {
+    await mount();
+    const chip = () => screen.getByRole("button", { name: "1 file did not load" });
+    fireEvent.click(chip());
+    vi.spyOn(api, "deleteEffect").mockRejectedValueOnce(new Error("the file is open elsewhere"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete neon-grid.html" }));
+    const line = await screen.findByText(/neon-grid.html was not deleted/);
+    const key = screen.getByRole("button", { name: "Delete file" });
+    expect(key.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(chip());
+    fireEvent.click(chip());
+    await screen.findByRole("button", { name: "Delete file" });
+    expect(screen.queryByText(/was not deleted/)).toBeNull();
+  });
+});

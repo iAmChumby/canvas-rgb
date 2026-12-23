@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { CheckCircle, CircleDashed, MagnifyingGlass, Pause, Play, Warning, WarningOctagon } from "@phosphor-icons/react";
+import { CheckCircle, CircleDashed, MagnifyingGlass, Pause, Play, Warning, WarningOctagon, X } from "@phosphor-icons/react";
 import { Button, IconButton, Swap } from "@/components/Button";
 import { IconSwap } from "@/components/IconSwap";
 import { Crossfade } from "@/components/Crossfade";
 import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { Popover } from "@/components/Popover";
-import { notify } from "@/components/Notify";
+import { ErrorState } from "@/components/ErrorState";
 import { api } from "@/lib/endpoints";
-import { messageOf } from "@/lib/errors";
+import { useInlinePlace } from "@/lib/useInlinePlace";
+import { caught, type Failure } from "@/lib/errors";
 import { links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
 import { patchSnap, refreshAfterOutput, refreshStatus, useSnap } from "@/lib/store";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
@@ -197,25 +198,42 @@ export function StatusStrip({
     (p, i, all) => all.indexOf(p) === i,
   );
 
+  const [againError, setAgainError] = useState<Failure | null>(null);
+  // The failed press, with the power and page it failed on: a change of either clears it.
+  const [powerError, setPowerError] = useState<{ error: Failure; paused: boolean; at: string } | null>(null);
+  const here = useRef({ paused, at: pathname });
+  useEffect(() => {
+    here.current = { paused, at: pathname };
+  });
+  if (powerError && (powerError.paused !== paused || powerError.at !== pathname)) setPowerError(null);
+  // The popover shut: its line goes with it.
+  if (againError && !detailsOpen) setAgainError(null);
+  const againPlace = useInlinePlace();
+  const open = useRef(detailsOpen);
+  useEffect(() => {
+    open.current = detailsOpen;
+  }, [detailsOpen]);
   const showAgain = async (key: string) => {
+    setAgainError(null);
     try {
       await api.showFaultAgain(key);
       await refreshStatus();
     } catch (e) {
-      notify(messageOf(e), "warn");
+      againPlace("The note was not shown again:", e, () => setAgainError(caught(e)), () => open.current);
     }
   };
 
   const togglePower = async () => {
     if (!status) return;
     setBusy(true);
+    setPowerError(null);
     try {
       await api.patchOutput({ power: paused ? "running" : "paused", brightness: null, warmth: null });
       patchSnap({ status: { ...status, power: paused ? "running" : "paused" } });
       // The pause is saved in the settings too: this window must hold their new `rev` (#473).
       await refreshAfterOutput();
     } catch (e) {
-      notify(messageOf(e), "down");
+      setPowerError({ error: caught(e), ...here.current });
     } finally {
       setBusy(false);
     }
@@ -319,6 +337,13 @@ export function StatusStrip({
               onClick={onOpenPalette}
             />
           )}
+          {powerError && (
+            <FailedKey
+              error={powerError.error}
+              context={paused ? "The lights were not resumed:" : "The lights were not paused:"}
+              onClose={() => setPowerError(null)}
+            />
+          )}
         </span>
         </div>
       </div>
@@ -364,10 +389,70 @@ export function StatusStrip({
             ))}
           </ul>
         )}
+        {againError && (
+          <ErrorState compact error={againError} context="The note was not shown again:" next="Press Show again to retry." />
+        )}
       </Popover>
     </div>
   );
 }
+
+/**
+ * A refused Pause or Resume. It floats, so nothing in the strip moves: beside the keys in the bar
+ * where there is free room, else under them over the page. It goes on its close key, on Escape and
+ * on a press anywhere else.
+ */
+function FailedKey({ error, context, onClose }: { error: Failure; context: string; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const controls = el?.parentElement;
+    const row = el?.closest(".strip-row");
+    if (!el || !controls || !row) return;
+    const place = () => {
+      // The free room left of the keys: from the last thing drawn in the row to the keys.
+      let used = row.getBoundingClientRect().left;
+      for (const node of row.querySelectorAll("button, input, h1, span, a")) {
+        // A key counts whole; any other box only when it holds no boxes of its own.
+        if (controls.contains(node) || (node.tagName !== "BUTTON" && node.children.length > 0)) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.width > 0) used = Math.max(used, rect.right);
+      }
+      const room = Math.floor(controls.getBoundingClientRect().left - used - 24);
+      el.dataset.place = room >= ROOM_PX ? "bar" : "below";
+      el.style.setProperty("--room", `${room}px`);
+      // Below means under the whole strip: a phone's second row of keys stays clear.
+      const strip = el.closest(".strip");
+      if (strip) el.style.setProperty("--under", `${strip.getBoundingClientRect().bottom - controls.getBoundingClientRect().top}px`);
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    const onPress = (event: PointerEvent) => {
+      if (event.target instanceof Node && !box.current?.contains(event.target)) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPress);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPress);
+    };
+  }, [onClose]);
+  return (
+    <div className={styles.failed} ref={box}>
+      <ErrorState compact error={error} context={context} next="Press the key again." />
+      <IconButton label="Dismiss" tip={false} size="sm" icon={<X size={14} weight="bold" />} onClick={onClose} />
+    </div>
+  );
+}
+
+/** The least width the line needs to stand inside the bar. */
+const ROOM_PX = 370;
 
 function Detail({ label, value }: { label: string; value: ReactNode }) {
   return (

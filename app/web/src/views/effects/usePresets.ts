@@ -3,16 +3,16 @@
 // The builder's presets (#257 phase 4): the stack effect's built-in and user presets, the merged
 // values a preset writes, and saving the current values. Moved out of StackBuilder.tsx unchanged.
 
-import { useMemo, useState } from "react";
-import { notify } from "@/components/Notify";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 
 import { applyMergedProps, mergedProps } from "@/views/effects/stackDraft";
 import type { Preset } from "@/proto/Preset";
 import type { PropertySchema } from "@/proto/PropertySchema";
 import type { Stack } from "@/proto/Stack";
 import type { StackLayer } from "@/proto/StackLayer";
-import { toastText } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
 
 export function usePresets({
   layers,
@@ -33,6 +33,13 @@ export function usePresets({
 }) {
   const [presetName, setPresetName] = useState<string | null>(null);
   const [presetProblem, setPresetProblem] = useState<string | null>(null);
+  /** A save the daemon refused: it stands under the Save key, so the key does not move. */
+  const [saveFailure, setSaveFailure] = useState<Failure | null>(null);
+  const savePlace = useInlinePlace();
+  const naming = useRef(presetName !== null);
+  useEffect(() => {
+    naming.current = presetName !== null;
+  }, [presetName]);
 
   const merged = useMemo(() => mergedProps(layers, schemas), [layers, schemas]);
   const appliedPreset = useMemo(() => {
@@ -55,18 +62,23 @@ export function usePresets({
   const savePreset = async () => {
     const wanted = presetName?.trim() ?? "";
     if (!wanted || !base) return;
+    setSaveFailure(null);
     try {
       const answer = await api.createPreset(base.id, { name: wanted, props: merged });
       setPresets((current) => ({ ...current, user: answer.user_presets }));
       setPresetName(null);
     } catch (e) {
-      notify(toastText(e), "down");
+      savePlace("The preset was not saved:", e, () => setSaveFailure(caught(e)), () => naming.current);
     }
   };
 
   return {
     presetName,
-    setPresetName,
+    setPresetName: (name: string | null) => {
+      setSaveFailure(null);
+      setPresetName(name);
+    },
+    saveFailure,
     presetProblem,
     setPresetProblem,
     appliedPreset,

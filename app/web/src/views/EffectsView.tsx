@@ -47,6 +47,7 @@ import { PlayOn } from "@/views/effects/PlayOn";
 import { useStackParam } from "@/lib/stackRoute";
 import { BLANK_EFFECT, blankFileName, copyFileName, titleOf, withTitle } from "@/views/effects/blankEffect";
 import { api } from "@/lib/endpoints";
+import { useInlinePlace } from "@/lib/useInlinePlace";
 import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
 import { EFFECT_CATEGORIES, categoryOf, type EffectCategory } from "@/lib/effectCategories";
 import { SLOW_POLL_MS, getSnap, refreshAll, retryEffects, useSnap } from "@/lib/store";
@@ -690,6 +691,14 @@ export function EffectsView() {
 
   /** The failed file whose delete is being asked about. */
   const [confirmFailed, setConfirmFailed] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<{ file: string; error: Failure } | null>(null);
+  const filePlace = useInlinePlace();
+  const failedOpen = useRef(showFailed);
+  useEffect(() => {
+    failedOpen.current = showFailed;
+  }, [showFailed]);
+  // The popover shut: its line goes with it.
+  if (fileError && !showFailed) setFileError(null);
   /** Focus moves to the safe answer when the question opens, and back to Delete file when it is kept. */
   const keepFailedRef = useRef<HTMLButtonElement>(null);
   const keptFailed = useRef<string | null>(null);
@@ -705,12 +714,13 @@ export function EffectsView() {
   /** Removes a file that did not load, by the id its file name makes (#735). */
   const deleteFailedFile = async (file: string) => {
     const id = `html:${file.replace(/\.html$/i, "")}`;
+    setFileError(null);
     try {
       await api.deleteEffect(id);
       await refreshAll();
       notify(`Deleted ${file}`);
     } catch (e) {
-      notify(toastText(e), "down");
+      filePlace(`${file} was not deleted:`, e, () => setFileError({ file, error: caught(e) }), () => failedOpen.current);
     }
   };
 
@@ -1943,6 +1953,15 @@ export function EffectsView() {
                       </Button>
                     </div>
                   </div>
+                )}
+                {/* Under the keys, so Delete file does not move from under the pointer (#798). */}
+                {fileError?.file === f.file && (
+                  <ErrorState
+                    compact
+                    error={fileError.error}
+                    context={`${f.file} was not deleted:`}
+                    next="Press Delete file again."
+                  />
                 )}
               </div>
             ))}

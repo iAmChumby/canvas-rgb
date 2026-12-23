@@ -112,6 +112,22 @@ describe("the Settings page and settings another window saved (#473)", () => {
     await waitFor(() => expect(getSnap().settings?.fps).toBe(48));
   });
 
+  it("says beside the controls, and only there, that a change to removed settings was not saved (#798)", async () => {
+    page(4);
+    vi.spyOn(api, "putSettings").mockRejectedValueOnce(
+      new ApiFailure(409, "stale", "the settings are gone", undefined, undefined, {
+        error: "stale",
+        message: "the settings are gone",
+        current: null,
+      }),
+    );
+
+    fireEvent.click(blackOnLock());
+
+    expect(await screen.findByText(/removed in another window\. Your change was not saved/)).toBeTruthy();
+    expect(document.querySelector(".notify-body")).toBeNull();
+  });
+
   it("says so when the change could not be put on top of theirs either (#473)", async () => {
     page(4);
     const theirs: Settings = { ...INITIAL_SETTINGS, rev: 9 };
@@ -126,6 +142,8 @@ describe("the Settings page and settings another window saved (#473)", () => {
     fireEvent.click(blackOnLock());
 
     expect(await screen.findByText(/Your change was not saved/)).toBeTruthy();
+    // #798: not said a second time in the corner.
+    expect(document.querySelector(".notify-body")).toBeNull();
   });
 
   it("shows why when the second save could not be written (#473)", async () => {

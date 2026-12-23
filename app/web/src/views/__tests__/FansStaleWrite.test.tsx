@@ -13,6 +13,8 @@ import type { FanProfile } from "@/proto/FanProfile";
 // next one, and a stale 409 says another window changed it and takes the daemon's profile as the
 // base. A refusal that is not a stale write stays the menu's own error, in its own words.
 
+const STALE_LINE = `Default was not saved: ${CONFLICT_MESSAGE.toLowerCase()}. Press Save to save yours over it.`;
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeAll(() => {
@@ -114,7 +116,9 @@ describe("the fan profile Save and a profile another window saved (#473)", () =>
 
     fireEvent.click(saveKey());
 
-    expect(await screen.findByText(CONFLICT_MESSAGE)).toBeTruthy();
+    expect(await screen.findByText(STALE_LINE)).toBeTruthy();
+    // #798: beside the Save key, and no corner message.
+    expect(document.querySelector(".notify-body")).toBeNull();
     // The headers on screen are this window's and are not touched; the daemon's revision is the
     // one the next Save names.
     fireEvent.click(saveKey());
@@ -157,6 +161,6 @@ describe("a fan profile never saved from this window (#473)", () => {
     fireEvent.click(saveKey());
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]?.[2]).toBe(shown);
-    expect((await screen.findAllByText(CONFLICT_MESSAGE)).length).toBeGreaterThan(0);
+    expect(await screen.findByText(STALE_LINE)).toBeTruthy();
   });
 });

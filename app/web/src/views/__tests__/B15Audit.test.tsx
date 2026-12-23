@@ -586,3 +586,32 @@ describe("the mask chip's phone hit bands (#725)", () => {
     expect(block).toMatch(/\.rd-mask-chip-x\)::before\s*\{[^}]*right:\s*-4px/);
   });
 });
+
+describe("a refused layer (#798)", () => {
+  it.each([
+    [{ inspector: false, list: false }, 1],
+    [{ inspector: true, list: true }, 0],
+  ])("is also a note only when its line is off screen (%o)", (shown, notes) => {
+    vi.mocked(notify).mockClear();
+    const full = Array.from({ length: 8 }, (_, i) => ({ id: `l${i}`, name: `L${i}`, effect: "solid" }));
+    const draft = { id: "stack:s", layers: full } as never;
+    const { result } = renderHook(() =>
+      useStackEdits({
+        shown,
+        draft,
+        picked: "l1",
+        canvas: null,
+        draftRef: new DraftMirror(draft),
+        mounted: { current: true },
+        historyMoves: { current: 0 },
+        setDraft: vi.fn() as never,
+        pick: vi.fn(),
+        setSheetOpen: vi.fn(),
+        setSchemas: vi.fn(),
+      }),
+    );
+    act(() => result.current.duplicate("l1"));
+    expect(result.current.layerProblem).toBe("A stack holds 8 layers");
+    expect(notify).toHaveBeenCalledTimes(notes);
+  });
+});

@@ -11,6 +11,7 @@ import { NameField } from "@/components/NameField";
 import { Panel } from "@/components/Panel";
 import type { Preset } from "@/proto/Preset";
 import { ErrorState } from "@/components/ErrorState";
+import type { Failure } from "@/lib/errors";
 
 export function PresetStrip({
   builtIn,
@@ -18,6 +19,7 @@ export function PresetStrip({
   appliedPreset,
   presetProblem,
   presetName,
+  saveFailure = null,
   onApply,
   onStartSave,
   onName,
@@ -29,6 +31,7 @@ export function PresetStrip({
   appliedPreset: string | null;
   presetProblem: string | null;
   presetName: string | null;
+  saveFailure?: Failure | null;
   onApply: (preset: Preset) => void;
   onStartSave: () => void;
   onName: (value: string) => void;
@@ -88,6 +91,9 @@ export function PresetStrip({
             Save
           </Button>
         </div>
+      )}
+      {presetName !== null && saveFailure && (
+        <ErrorState compact error={saveFailure} context="The preset was not saved:" next="Press Save again." />
       )}
       <div className="preset-line" data-mode="idle">
         <span className="preset-status">{appliedPreset ?? "Custom values"}</span>
