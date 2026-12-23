@@ -165,6 +165,21 @@ const PROBE = (handle) => {
   return { points: at.length, lost, under };
 };
 
+/** Runs in the page: how far the Devices list goes sideways, itself or any row past its edge (#715). */
+const SIDEWAYS = () => {
+  const list = document.querySelector(".rd-devices .rd-dev-list");
+  if (!list) return { error: "no Devices list" };
+  const edge = list.getBoundingClientRect().right;
+  const past = [...list.querySelectorAll(".rd-dev-row")].filter((r) => r.getBoundingClientRect().right > edge + 1).length;
+  return { over: list.scrollWidth - list.clientWidth, past };
+};
+
+/** The list scrolls down and never sideways: a second column would hide rows off to the right. */
+export function judgeList(m) {
+  if (m.error) return [m.error];
+  return m.over > SLACK || m.past > 0 ? [`the list goes ${m.over}px sideways, ${m.past} rows past its edge`] : [];
+}
+
 /** Moves every LED 1 handle on the page to the first, middle and last LED, and probes each place. */
 async function probeHandles(page, where, failures) {
   const handles = page.locator('[data-testid="first-led-notch"]');
@@ -318,6 +333,13 @@ async function main() {
       }
       if (probed === 0) handleFailures.push(`${w}x${h} devices: no LED 1 handle in any Details`);
       handles += probed;
+      // A list longer than the window: seven devices on a header.
+      await page.goto(`${base}/devices/?state=complete,chains`, { waitUntil: "load" });
+      await page.locator("[data-details]").first().waitFor();
+      await page.waitForTimeout(400);
+      const listed = await page.evaluate(SIDEWAYS);
+      checks++;
+      for (const b of judgeList(listed)) handleFailures.push(`${w}x${h} devices long list: ${b}`);
       await page.goto(`${base}/patterns/?state=pattern-fits,complete`, { waitUntil: "load" });
       await page.getByText("Front fans").first().click();
       await page.locator('[data-testid="first-led-notch"]').first().waitFor();
