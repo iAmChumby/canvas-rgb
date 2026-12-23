@@ -39,6 +39,7 @@ import { UnreadValue } from "@/components/UnreadValue";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
 import { POLL_MS, usePoll } from "@/lib/usePoll";
+import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import {
   choiceWord,
   isUnread,
@@ -578,20 +579,24 @@ export function PeripheralsView() {
     setDeviceSaveError(selectedId, null);
   };
 
-  const apply = async () => {
-    if (!detail) return;
-    setSaving(true);
-    const id = detail.info.id;
-    const sent = changed;
+  // The edits of a refused write that was part of a leave stay through the next read of the
+  // device: the person has not seen them refused yet, and a read would take them off (#473).
+  const holdEdits = (id: string) => {
+    editsAtFailure.current[id] = 0;
+  };
+  // The Apply that is out: a leave waits for it and does not send its values again.
+  const applying = useRef<{ id: string; sent: Props; done: Promise<boolean> } | null>(null);
+
+  // Sends one device's edits. False when the write failed: the edits stay, with the reason.
+  const send = async (id: string, sent: Props) => {
     setDeviceSaveError(id, null);
     try {
       await api.patchPeripheral(id, sent);
     } catch (e) {
       // The change itself failed: nothing was changed.
-      noteFailure(detail.info.id, true);
-      setDeviceSaveError(detail.info.id, caught(e));
-      setSaving(false);
-      return;
+      noteFailure(id, true);
+      setDeviceSaveError(id, caught(e));
+      return false;
     }
     // The change is on the device: the values it sent are no longer staged. An edit made while
     // it was out (a new value, or another setting) stays staged.
@@ -602,6 +607,21 @@ export function PeripheralsView() {
       }
       return out;
     });
+    return true;
+  };
+
+  const apply = async () => {
+    if (!detail) return;
+    setSaving(true);
+    const id = detail.info.id;
+    const done = send(id, changed);
+    applying.current = { id, sent: changed, done };
+    const landed = await done;
+    applying.current = null;
+    if (!landed) {
+      setSaving(false);
+      return;
+    }
     // The read that follows only refreshes the page: when it fails, the change is still saved.
     await loadDetail(id, true);
     // The confirmation stays at the device head (FB39), in the read-time slot: a toast is gone
@@ -633,6 +653,49 @@ export function PeripheralsView() {
     // The access is saved. The read that follows only refreshes the page.
     await loadDetail(detail.info.id, true);
   };
+
+  // Leaving the page would lose the edits of every device, not only the one on screen: what each
+  // holds is what this page last read of it, and an edit set back to that is not an edit.
+  const unsent = Object.entries(stagedBy).flatMap(([id, edits]): [string, Props][] => {
+    const row = list?.find((r) => r.id === id);
+    const held = id === selectedId ? detail : row ? lastRead.get(cacheKey(id, row)) : undefined;
+    const out: Props = {};
+    for (const [key, value] of Object.entries(edits)) {
+      if (!held || (known(held.values, key) !== undefined && !sameValue(held.values[key], value))) out[key] = value;
+    }
+    return Object.keys(out).length > 0 ? [[id, out]] : [];
+  });
+  const leavePrompt = useUnsavedPage({
+    dirty: unsent.length > 0,
+    sentinel: "canvasRgbPeripheralsGuard",
+    subject: "peripheral",
+    save: async () => {
+      const edits = () => Object.values(editCount.current).reduce((sum, n) => sum + n, 0);
+      const before = edits();
+      setSaving(true);
+      for (const [id, staged] of unsent) {
+        let sent = staged;
+        let landed = true;
+        const out = applying.current;
+        if (out?.id === id) {
+          landed = await out.done;
+          sent = Object.fromEntries(Object.entries(staged).filter(([key, value]) => !sameValue(out.sent[key], value)));
+        }
+        if (landed && Object.keys(sent).length > 0) landed = await send(id, sent);
+        if (!landed) {
+          holdEdits(id);
+          // The device that refused is the one on screen, so its message is read.
+          setDetailError(null);
+          setSelectedId(id);
+          setSaving(false);
+          return false;
+        }
+      }
+      setSaving(false);
+      return edits() === before;
+    },
+    discard: () => setStagedBy({}),
+  });
 
   const rows = list ?? [];
   /**
@@ -824,6 +887,7 @@ export function PeripheralsView() {
       <div className="peripheral-detail">
         {detailPane}
       </div>
+      {leavePrompt}
     </div>
   );
 }
