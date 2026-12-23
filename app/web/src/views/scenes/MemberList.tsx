@@ -25,7 +25,7 @@ const FIT_WORDS: Record<FitKind, string> = {
   exact: "Fits",
   stretched: "Stretched",
   other_shape: "Built for a different shape",
-  one_led: "One LED shows the first colour",
+  one_led: "One LED shows the first color",
 };
 
 export interface MemberListProps {

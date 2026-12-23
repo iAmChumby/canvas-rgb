@@ -87,7 +87,7 @@ export function dropAnnouncement(source: DragSource, target: DropTarget, names: 
   return `${source.name} ${verb} to ${dropTargetWords(target, names)}.`;
 }
 
-export const CANCEL_ANNOUNCEMENT = "Cancelled; nothing changed.";
+export const CANCEL_ANNOUNCEMENT = "Canceled; nothing changed.";
 
 /** One press, before it is a drag. */
 export interface PressPoint {

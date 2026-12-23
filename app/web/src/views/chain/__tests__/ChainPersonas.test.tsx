@@ -269,7 +269,7 @@ describe("five people meet the header setup", () => {
     await typeInto(screen.getByRole("textbox", { name: "Devices on JARGB 1" }), "8");
     expect(
       screen.getByText(
-        "Eight 1-LED devices is unusual. If every device shows the same colours, one per LED, they share one signal. Count again, and count the orange lights on every device together.",
+        "Eight 1-LED devices is unusual. If every device shows the same colors, one per LED, they share one signal. Count again, and count the orange lights on every device together.",
       ),
     ).toBeTruthy();
 

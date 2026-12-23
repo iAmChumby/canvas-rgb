@@ -103,7 +103,7 @@ function mouseSchema(): PeripheralSchema {
   for (let i = 0; i < 8; i++) {
     dpi.push(def(`dpi-stage-${i + 1}`, `DPI stage ${i + 1}`, numberKind(50, 26000, 50, MOUSE_STAGE_DPI[i] ?? 50)));
     dpi.push(
-      def(`dpi-stage-${i + 1}-colour`, `DPI stage ${i + 1} colour`, colorKind(MOUSE_STAGE_COLOUR[i] ?? "#ffffff")),
+      def(`dpi-stage-${i + 1}-colour`, `DPI stage ${i + 1} color`, colorKind(MOUSE_STAGE_COLOUR[i] ?? "#ffffff")),
     );
   }
   dpi.push(
@@ -136,7 +136,7 @@ function mouseSchema(): PeripheralSchema {
             "static",
           ),
         ),
-        def("led-colour", "LED colour", colorKind("#ef3fff")),
+        def("led-colour", "LED color", colorKind("#ef3fff")),
         def("led-brightness", "LED brightness", numberKind(1, 8, 1, 8)),
         def("led-speed", "LED speed", numberKind(4, 8, 1, 6)),
       ]),

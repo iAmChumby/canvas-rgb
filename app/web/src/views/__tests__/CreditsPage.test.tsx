@@ -79,7 +79,7 @@ describe("the Credits page", () => {
       throw new Error("offline");
     }));
     render(<CreditsView />);
-    expect(await screen.findByText("The credits and licences could not be loaded.")).toBeTruthy();
+    expect(await screen.findByText("The credits and licenses could not be loaded.")).toBeTruthy();
     expect(
       screen.getByText("Try again, or check the installed files and report the issue if it keeps happening."),
     ).toBeTruthy();
@@ -105,7 +105,7 @@ describe("the Credits page", () => {
     expect(screen.getByText("19.3.1")).toBeTruthy();
     expect(screen.getAllByText("npm").length).toBe(2);
     expect(screen.getByText("rust")).toBeTruthy();
-    expect(screen.getByText("3 packages · 2 licences")).toBeTruthy();
+    expect(screen.getByText("3 packages · 2 licenses")).toBeTruthy();
   });
 
   it("opens one licence's disclosure to show the full text, leaving the other closed", async () => {

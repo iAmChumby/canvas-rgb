@@ -66,8 +66,8 @@ export function CreditsView() {
 
   return (
     <div className="rd-page rd-credits" data-state={data ? "ready" : failure ? "error" : "loading"}>
-      <PageTitle title="Credits" context="People, projects and licences behind canvas-rgb" />
-      <BarContextMirror>People, projects and licences behind canvas-rgb</BarContextMirror>
+      <PageTitle title="Credits" context="People, projects and licenses behind canvas-rgb" />
+      <BarContextMirror>People, projects and licenses behind canvas-rgb</BarContextMirror>
       {/* The pane the credits scroll in: the desktop shell clips the page, as on Settings (R1). */}
       <div className="rd-credits-scroll">
         <div className={s.page}>
@@ -75,7 +75,7 @@ export function CreditsView() {
             failure ? (
               <Panel title="Credits">
                 <ErrorState
-                  message="The credits and licences could not be loaded."
+                  message="The credits and licenses could not be loaded."
                   hint="Try again, or check the installed files and report the issue if it keeps happening."
                   error={failure}
                   onRetry={retry}
@@ -92,7 +92,7 @@ export function CreditsView() {
             <>
               <p className={s.lead}>
                 canvas-rgb stands on other people&apos;s work. These are the people and projects that made it possible,
-                and the licences behind the software shipped with the app.
+                and the licenses behind the software shipped with the app.
               </p>
               <Panel title="Built on other people's work">
                 <CreditList entries={data.thanks} />
@@ -105,14 +105,14 @@ export function CreditsView() {
                 title="Third-party notices"
                 actions={
                   <span className={s.counts}>
-                    {data.counts.notices} packages · {data.counts.licences} licences
+                    {data.counts.notices} packages · {data.counts.licences} licenses
                   </span>
                 }
               >
                 <p className={s.lead}>
                   {data.counts.rustCrates} Rust crates and {data.counts.npmPackages} npm packages ship in the app. Each
-                  package is named below with its version and licence; the full licence texts sit behind one disclosure
-                  per licence.
+                  package is named below with its version and license; the full license texts sit behind one disclosure
+                  per license.
                 </p>
                 {data.groups.map((group) => (
                   <section className={s.group} key={group.licence} data-licence={group.licence}>

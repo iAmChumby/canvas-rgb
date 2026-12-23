@@ -429,7 +429,8 @@ function FailedKey({ error, context, onClose }: { error: Failure; context: strin
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   });
-  useEffect(() => {
+  // A layout effect: the line must not be on screen before Escape and a press outside close it.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };

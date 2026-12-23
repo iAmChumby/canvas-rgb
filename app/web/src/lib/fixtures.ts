@@ -108,7 +108,7 @@ export const EFFECTS: DemoEffect[] = [
       { name: "Amber", over: { color: c("#ff8c00") } },
       { name: "Teal", over: { color: c("#00d8c0") } },
     ], false),
-  build("white", "White", "A white of the colour temperature you pick, warm to cool.", NO_INPUT,
+  build("white", "White", "A white of the color temperature you pick, warm to cool.", NO_INPUT,
     [{ key: "temperature", label: "Kelvin", kind: numberKind(1800, 6500, 100, 4000) }],
     [
       { name: "Candle", over: { temperature: n(1800) } },
@@ -246,7 +246,7 @@ export const EFFECTS: DemoEffect[] = [
  * activates them by id; the demo does the same (see `isHiddenEffect`).
  */
 export const ONBOARD_EFFECTS: DemoEffect[] = [
-  build("onboard-hello", "Hello", "One slow, soft wave of colour, then a calm glow.", NO_INPUT, [], [], false),
+  build("onboard-hello", "Hello", "One slow, soft wave of color, then a calm glow.", NO_INPUT, [], [], false),
   build("onboard-sweep", "Sweep", "A bright band crosses the canvas once.", NO_INPUT, [], [], false),
 ];
 

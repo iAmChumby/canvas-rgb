@@ -28,7 +28,7 @@ pub const FRAMES: u16 = 24;
 /// preview say it with the same words.
 pub const NO_MOVEMENT: &str = "every frame is the same: the effect does not move";
 /// The check's warning for a picture that is one flat colour.
-pub const FLAT_COLOUR: &str = "the picture is one flat colour";
+pub const FLAT_COLOUR: &str = "the picture is one flat color";
 /// The longest step the effect is updated by: 1/15 s is four of the 60 Hz frames an HTML effect
 /// runs per update, the most its runtime will catch up in one call. A longer step would lose time.
 const MAX_STEP_S: f64 = 1.0 / 15.0;

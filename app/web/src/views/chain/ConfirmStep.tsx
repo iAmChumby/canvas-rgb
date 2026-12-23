@@ -31,8 +31,8 @@ export function ConfirmStep({
 }) {
   return (
     <div className={s.stepWrap}>
-      <h3 className={s.prompt}>Does each device show its own colour?</h3>
-      <p className={s.second}>Change a device&rsquo;s LEDs to move where its colour ends.</p>
+      <h3 className={s.prompt}>Does each device show its own color?</h3>
+      <p className={s.second}>Change a device&rsquo;s LEDs to move where its color ends.</p>
       <ul className={s.list} aria-label="Devices on this header">
         {parts.map((part, i) => {
           const next = parts[i + 1];

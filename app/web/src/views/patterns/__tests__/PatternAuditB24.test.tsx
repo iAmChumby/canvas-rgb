@@ -173,7 +173,7 @@ describe("the tools (#737, #741, #742)", () => {
     const dot = dots[3]!;
     fireEvent.pointerDown(canvas, { clientX: dot.x, clientY: dot.y, pointerId: 1 });
     fireEvent.pointerUp(canvas, { pointerId: 1 });
-    expect(screen.getByRole("button", { name: "Undo colour stroke" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo color stroke" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Add frame" }));
     expect(screen.getByRole("button", { name: "Undo add frame" })).toBeTruthy();
   });
@@ -187,7 +187,7 @@ describe("the tools (#737, #741, #742)", () => {
 
   it("keeps the colour field in the tool group, beside the keys that paint with it", () => {
     show();
-    const swatch = screen.getByRole("button", { name: "Colour" });
+    const swatch = screen.getByRole("button", { name: "Color" });
     expect(swatch.closest('[aria-label="Tools"]')).toBeTruthy();
   });
 });

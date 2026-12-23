@@ -71,7 +71,7 @@ pub struct Hello {
 
 impl Hello {
     pub fn schema() -> PropertySchema {
-        SchemaBuilder::new(HELLO_ID, "Hello", "One slow wave of colour, then a calm glow.")
+        SchemaBuilder::new(HELLO_ID, "Hello", "One slow wave of color, then a calm glow.")
             .color("color", "Color", "#6000fc")
             .build()
     }

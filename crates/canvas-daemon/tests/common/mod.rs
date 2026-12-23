@@ -819,7 +819,7 @@ pub fn fake_peripheral_schema(device: &DeviceId) -> PeripheralSchema {
                 },
                 PropertyDef {
                     key: "led-colour".into(),
-                    label: "LED colour".into(),
+                    label: "LED color".into(),
                     kind: PropKind::Color { default: canvas_proto::Rgb8::new(0xEF, 0x3F, 0xFF) },
                 },
                 PropertyDef {

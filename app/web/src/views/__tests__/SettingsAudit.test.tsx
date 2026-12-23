@@ -114,7 +114,7 @@ describe("SettingsView (B20)", () => {
     patchSnap({ settings: { ...INITIAL_SETTINGS, boot_color: null } });
     render(<SettingsView />);
     expect(screen.getByText("None")).toBeTruthy();
-    expect(screen.getByText("No colour set")).toBeTruthy();
+    expect(screen.getByText("No color set")).toBeTruthy();
     const clear = screen.getByRole("button", { name: "Clear" }) as HTMLButtonElement;
     expect(clear.disabled).toBe(true);
   });

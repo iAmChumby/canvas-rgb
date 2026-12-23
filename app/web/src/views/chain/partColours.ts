@@ -38,7 +38,7 @@ export const PART_COLOURS: readonly string[] = [
  */
 export function hexToRgb8(hex: string): Rgb8 {
   const full = parseHex(hex);
-  if (!full) throw new Error(`${hex} is not a #rrggbb colour`);
+  if (!full) throw new Error(`${hex} is not a #rrggbb color`);
   return full;
 }
 

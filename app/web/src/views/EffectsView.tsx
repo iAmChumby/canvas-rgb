@@ -1491,7 +1491,7 @@ export function EffectsView() {
             {isPattern ? (
               <div className="stack" style={{ gap: 10 }}>
                 <p className="dim" style={{ margin: 0 }}>
-                  A colour for every LED of one device. Every device of its kind plays it whole,
+                  A color for every LED of one device. Every device of its kind plays it whole,
                   and one built for another count or shape is fitted and says so.
                 </p>
                 <p className="dim rd-eff-desc">

@@ -78,7 +78,7 @@ const HINT =
 const SLIDE_ONE = "Slide until the orange light is on the last LED of the last device along the cable.";
 const SLIDE_MANY = "Slide until the orange light is on the last LED of each device.";
 const DEVICES_Q = "How many devices are plugged into JARGB 1?";
-const CHECK_Q = "Does each device show its own colour?";
+const CHECK_Q = "Does each device show its own color?";
 const BLIND = "I can’t see inside";
 
 /** The whole-zone light a header has before anything is set up: a ring, so a fan is its guess. */
@@ -252,7 +252,7 @@ describe("the header setup screens", () => {
     expect(screen.getByText("Tell the app about your lights.")).toBeTruthy();
     expect(
       screen.getByText(
-        "Your motherboard has ARGB headers: small plugs for colour-changing lights. Each fan or strip on one is a device. Your manual may call them connectors. This one is called JARGB 1. Look at your case and answer a few questions.",
+        "Your motherboard has ARGB headers: small plugs for color-changing lights. Each fan or strip on one is a device. Your manual may call them connectors. This one is called JARGB 1. Look at your case and answer a few questions.",
       ),
     ).toBeTruthy();
     expect(screen.getByText(WHY)).toBeTruthy();
@@ -596,7 +596,7 @@ describe("the header setup screens", () => {
 
     expect(
       screen.getByText(
-        "Eight 1-LED devices is unusual. If every device shows the same colours, one per LED, they share one signal. Count again, and count the orange lights on every device together.",
+        "Eight 1-LED devices is unusual. If every device shows the same colors, one per LED, they share one signal. Count again, and count the orange lights on every device together.",
       ),
     ).toBeTruthy();
     // Saving stays possible: Next is still there.
@@ -633,7 +633,7 @@ describe("the header setup screens", () => {
     await toCheck(36, 3);
 
     expect(screen.getByText(CHECK_Q)).toBeTruthy();
-    expect(screen.getByText("Change a device’s LEDs to move where its colour ends.")).toBeTruthy();
+    expect(screen.getByText("Change a device’s LEDs to move where its color ends.")).toBeTruthy();
     await flush(60);
 
     await press("Save");
@@ -680,7 +680,7 @@ describe("the header setup screens", () => {
     // There is no devices step on the way: the check is next.
     expect(screen.queryByText(DEVICES_Q)).toBeNull();
     expect(screen.getByText("The same 8 LEDs show 8 times on JARGB 1.")).toBeTruthy();
-    expect(screen.getByText("You can colour them together. You cannot set one on its own.")).toBeTruthy();
+    expect(screen.getByText("You can color them together. You cannot set one on its own.")).toBeTruthy();
     expect(screen.getByText("All 8 LEDs are lit white now.")).toBeTruthy();
     await flush(60);
     expect(lastRuns()).toEqual([{ start: 0, count: 8, color: WHITE }]);
