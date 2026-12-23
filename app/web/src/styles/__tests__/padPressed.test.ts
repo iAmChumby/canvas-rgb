@@ -110,9 +110,9 @@ describe("the plan's numbers on a phone", () => {
   it("writes the drawing's text large enough that it is read at 14 px", () => {
     const block = narrowBlock();
     // The plan is scaled down to the room it has, so the text inside it is written larger.
-    expect(block).toMatch(/\.pad-travel-value \{\s*font-size: 18px;/);
+    expect(block).toMatch(/\.pad-travel-value \{\s*font-size: var\(--t18\);/);
     expect(block).toMatch(/\.pad-travel-label \{\s*font-size: 17px;/);
-    expect(block).toMatch(/\.pad-print \{\s*font-size: 16px;/);
+    expect(block).toMatch(/\.pad-print \{\s*font-size: var\(--t16\);/);
     // Nothing that places a box or a coordinate moves, so no panel can shift.
     const declared = [...block.matchAll(/^\s+([a-z-]+):/gm)].map((m) => m[1]);
     expect(new Set(declared)).toEqual(new Set(["font-size"]));
@@ -131,7 +131,8 @@ describe("the plan's numbers on a phone", () => {
     const prints = app.filter((rule) => rule.selectors.includes(".pad-print"));
     // The base rule and the phone's: nothing else may set this size again.
     expect(prints.length).toBe(2);
-    const sizes = prints.map((rule) => Number(/font-size: (\d+)px/.exec(rule.body)?.[1] ?? "0"));
+    // A step of the type scale carries its pixels in its name; the plan's own units are written out.
+    const sizes = prints.map((rule) => Number(/font-size: (?:(\d+)px|var\(--t(\d+)\))/.exec(rule.body)?.slice(1).find(Boolean) ?? "0"));
     expect(sizes.every((px) => px >= 14)).toBe(true);
     // The word at the held row's edge is read, so it too is at the floor.
     const pressed = ruleFor(".pad-map-pressed");
