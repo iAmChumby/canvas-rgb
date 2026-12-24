@@ -1711,8 +1711,7 @@ fn cancel_download_stops_the_bytes_and_keeps_the_version_on_offer() {
     good_release(&h);
     h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
     h.check(true);
-    let update = h.ctl.begin_install().expect("the check stored the release");
-    h.ctl.spawn_run_install(update);
+    h.ctl.spawn_check_and_install(&h.handle);
     wait_for_bytes(&h, 4 * CHUNK as u64);
     let state = h.ctl.cancel_download();
     let at_cancel = h.server.sent();
@@ -1761,8 +1760,7 @@ fn install_after_cancel_downloads_again_from_zero() {
     good_release(&h);
     h.server.set("/setup.exe", Resp::ok(vec![7u8; PAYLOAD]).chunked(CHUNK));
     h.check(true);
-    let update = h.ctl.begin_install().expect("the check stored the release");
-    h.ctl.spawn_run_install(update);
+    h.ctl.spawn_check_and_install(&h.handle);
     wait_for_bytes(&h, 4 * CHUNK as u64);
     h.ctl.cancel_download();
     // The signed fixture is small: the second install fetches it whole.
@@ -1891,6 +1889,73 @@ fn restarted(h: &Harness, current: &str, pending: &str) -> (Arc<Controller>, Arc
     (ctl, launches)
 }
 
+/// Presses Update now through the command the editor calls, and waits for it to end.
+fn press_update_now(h: &Harness) -> UpdateState {
+    h.handle.manage(h.ctl.clone());
+    let first = update_install(h.handle.clone());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let phase = h.ctl.state().phase;
+        // `Available` is passed on the way from the check to the download: not an end.
+        if matches!(phase, UpdatePhase::CheckFailed { .. } | UpdatePhase::Installing | UpdatePhase::InstallFailed { .. }) {
+            return first;
+        }
+        assert!(Instant::now() < deadline, "Update now never ended: {phase:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The offer on screen can be a day old: Update now installs the release that is out now (#902).
+#[test]
+fn update_now_installs_the_newest_release_not_the_one_the_last_check_found() {
+    let h = harness("0.0.9", "test.key.pub", Launch::NoHandle);
+    h.server.release("0.1.0", &fixture_text("payload.v010.sig"), fixture("payload.bin"));
+    assert_eq!(h.check(false).available.map(|a| a.version).as_deref(), Some("0.1.0"), "the day's check");
+    good_release(&h);
+    let first = press_update_now(&h);
+    assert_eq!(h.ctl.state().available.map(|a| a.version).as_deref(), Some("0.1.1"));
+    let calls = h.seen.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "one installer started");
+    assert_eq!(calls[0].pending_in_state_file.as_deref(), Some("0.1.1"));
+    assert_eq!(first.phase, UpdatePhase::Checking, "the answer to the press says what runs");
+}
+
+/// Update now with the feed down installs nothing, not even the release it had on offer (#902).
+#[test]
+fn update_now_installs_nothing_when_its_check_fails() {
+    let h = harness("0.1.0", "test.key.pub", Launch::NoHandle);
+    good_release(&h);
+    h.check(false);
+    h.server.set("/latest.json", Resp::status(500));
+    press_update_now(&h);
+    assert!(matches!(h.ctl.state().phase, UpdatePhase::CheckFailed { .. }), "{:?}", h.ctl.state().phase);
+    assert_eq!(h.server.hits("/setup.exe"), 0, "nothing was downloaded");
+    assert!(h.seen.calls.lock().unwrap().is_empty());
+}
+
+/// Skip or Later pressed while Update now checks calls the install off (#902); one pressed before
+/// does not: Update now on a skipped version installs it.
+#[test]
+fn skip_or_later_during_the_check_calls_the_install_off() {
+    type Choice = fn(&Controller) -> UpdateState;
+    for (name, choose) in [("skip", Controller::skip as Choice), ("later", Controller::later as Choice)] {
+        let h = harness("0.1.0", "test.key.pub", Launch::NoHandle);
+        good_release(&h);
+        h.check(false);
+        assert!(h.ctl.begin(UpdatePhase::Checking));
+        choose(&h.ctl);
+        let s = tauri::async_runtime::block_on(h.ctl.run_check_and_install(&h.handle, h.ctl.offered()));
+        assert_eq!(s.phase, UpdatePhase::Available, "{name}");
+        assert_eq!(h.server.hits("/setup.exe"), 0, "{name}: nothing was downloaded");
+        assert!(h.seen.calls.lock().unwrap().is_empty(), "{name}: no installer started");
+        assert_eq!((s.skipped_version.is_some(), s.snoozed), (name == "skip", name == "later"), "the choice stands");
+
+        // The choice was made before this press, so it installs.
+        tauri::async_runtime::block_on(h.ctl.check_and_install(&h.handle));
+        assert_eq!(h.seen.calls.lock().unwrap().len(), 1, "{name}: a new press installs");
+    }
+}
+
 #[test]
 fn try_again_after_a_restart_checks_first_and_installs_the_release() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
@@ -1898,7 +1963,6 @@ fn try_again_after_a_restart_checks_first_and_installs_the_release() {
     let (ctl, launches) = restarted(&h, "0.1.0", "0.1.1");
     assert!(matches!(ctl.state().phase, UpdatePhase::InstallFailed { .. }));
     assert!(ctl.begin_install().is_none(), "no live release object after a restart");
-    assert!(ctl.needs_check_to_install());
     let s = tauri::async_runtime::block_on(ctl.check_and_install(&h.handle));
     assert_eq!(h.server.hits("/latest.json"), 1, "it checked first");
     assert_eq!(launches.load(Ordering::SeqCst), 1, "then started the installer");
@@ -1939,7 +2003,6 @@ fn try_again_after_a_restart_is_single_flight() {
     good_release(&h);
     let (ctl, _) = restarted(&h, "0.1.0", "0.1.1");
     ctl.set_phase(UpdatePhase::Installing);
-    assert!(!ctl.needs_check_to_install(), "an operation runs");
     let hits = h.server.hits("/latest.json");
     let s = tauri::async_runtime::block_on(ctl.check_and_install(&h.handle));
     assert_eq!(s.phase, UpdatePhase::Installing);

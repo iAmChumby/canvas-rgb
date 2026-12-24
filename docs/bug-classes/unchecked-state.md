@@ -535,3 +535,8 @@ or acts as if a step worked without checking that it did.
   **Sibling search:** scenes, stacks, patterns, fan profiles and presets are read by name from the
   daemon before a write, so only effects had a listing that leaves things out; every run command
   reads its record through `read` or `load`, which take the mutex.
+- [#902](https://github.com/iAmChumby/canvas-rgb/issues/902): Update now installed the release the last
+  daily check had stored, up to a day old, so a newer one that was out took a second update. Fixed:
+  `update_install` (`app/src-tauri/src/update/mod.rs`) reads the feed first and installs what it offers.
+  **Sibling search:** the tray menu's Update row and the editor's banner and Updates page all go through
+  that command or open the page; no other caller installs a stored release.

@@ -163,20 +163,22 @@ function after(ms: number, fn: () => void): void {
   timers.push(setTimeout(fn, ms));
 }
 
-/** Update now in the fixture: download, check, wait, install, at a pace that can be watched. */
+/** Update now in the fixture: check the feed, download, check, wait, install, at a pace that can be watched. */
 function walkInstall(): void {
   for (const t of timers) clearTimeout(t);
   timers = [];
   const total = Math.round(11.8 * MB);
   const steps = 12;
+  const checked = 900;
+  put({ ...current(), phase: { kind: "checking" } });
   for (let i = 0; i <= steps; i++) {
-    after(i * 350, () => {
+    after(checked + i * 350, () => {
       put({ ...current(), phase: { kind: "downloading", downloaded: Math.round((total * i) / steps), total } });
     });
   }
-  after((steps + 1) * 350, () => put({ ...current(), phase: { kind: "verifying" } }));
-  after((steps + 1) * 350 + 1200, () => put({ ...current(), phase: { kind: "waiting_for_uac" } }));
-  after((steps + 1) * 350 + 3000, () => put({ ...current(), phase: { kind: "installing" } }));
+  after(checked + (steps + 1) * 350, () => put({ ...current(), phase: { kind: "verifying" } }));
+  after(checked + (steps + 1) * 350 + 1200, () => put({ ...current(), phase: { kind: "waiting_for_uac" } }));
+  after(checked + (steps + 1) * 350 + 3000, () => put({ ...current(), phase: { kind: "installing" } }));
 }
 
 /** Answers one update command from the in-memory state. */

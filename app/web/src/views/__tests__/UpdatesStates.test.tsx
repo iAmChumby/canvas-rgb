@@ -83,6 +83,25 @@ describe("the Updates card", () => {
     expect(key.getAttribute("data-spin")).toBe("lead");
   });
 
+  it("shows the check Update now makes first, and keeps the key when it finds a newer version (#902)", () => {
+    host();
+    patchSnap({ update: state({ phase: { kind: "checking" }, available: offered }) });
+    render(<UpdatesView />);
+    const key = screen.getByRole("button", { name: "Checking" });
+    expect(key.getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByRole("status").textContent).toContain("Checking for updates");
+    // Skip still works here: it calls the install off.
+    expect((screen.getByRole("button", { name: "Skip this version" }) as HTMLButtonElement).disabled).toBe(false);
+    key.focus();
+    act(() =>
+      patchSnap({
+        update: state({ available: { ...offered, version: "0.1.2" }, phase: { kind: "downloading", downloaded: 1, total: 10 } }),
+      }),
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Downloading" }));
+    expect(screen.getByRole("heading", { name: "canvas-rgb 0.1.2" })).toBeTruthy();
+  });
+
   it("says why Skip is off while the update runs", () => {
     host();
     patchSnap({ update: downloading() });
