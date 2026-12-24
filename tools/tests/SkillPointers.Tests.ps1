@@ -47,8 +47,9 @@ function Get-PointerProblems([string]$Root) {
             [void]$bad.Add(".claude/skills/$name/SKILL.md differs from its source; it must be:`n$expected")
         }
     }
-    foreach ($f in (Get-ChildItem -LiteralPath $pointerDir -Recurse -File -Force)) {
-        $rel = $f.FullName.Substring($pointerDir.Length).TrimStart('\', '/') -replace '\\', '/'
+    # -Name gives paths relative to the folder, which also holds when it is reached by a short (8.3) name.
+    foreach ($f in (Get-ChildItem -LiteralPath $pointerDir -Recurse -File -Force -Name)) {
+        $rel = $f -replace '\\', '/'
         if (@($names | ForEach-Object { "$_/SKILL.md" }) -cnotcontains $rel) {
             [void]$bad.Add(".claude/skills/$rel is not a pointer; put the file in .agents/skills/")
         }
@@ -62,7 +63,8 @@ Test-Case 'every skill has a pointer that matches its source' {
 }
 
 Test-Case 'a drifted, missing or extra pointer fails' {
-    $dir = New-TestDir
+    # Not New-TestDir: it needs $env:TEMP, which a Linux runner does not set.
+    $dir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'skill-pointers-' + [guid]::NewGuid().ToString('N'))
     try {
         $front = "---`nname: demo`ndescription: One.`n---`n"
         $source = [System.IO.Path]::Combine($dir, '.agents', 'skills', 'demo')
