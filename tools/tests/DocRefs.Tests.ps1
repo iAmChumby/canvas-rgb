@@ -26,7 +26,8 @@ $allowPath = [System.IO.Path]::Combine($PSScriptRoot, 'doc-refs-allow.txt')
 
 # The docs in scope (#623): the root files that describe the project, every `docs/*.md` and
 # `docs/bug-classes/*.md`, and
-# every markdown file under `.claude/skills/`. CLAUDE.md joins them only when it exists.
+# every markdown file under `.agents/skills/` and `.claude/skills/`. CLAUDE.md joins them only when
+# it exists.
 function Get-InScopeDocs {
     param([string]$Root)
     $docs = New-Object System.Collections.ArrayList
@@ -49,11 +50,14 @@ function Get-InScopeDocs {
             [void]$docs.Add([pscustomobject]@{ File = $f.FullName; Label = 'docs/bug-classes/' + $f.Name })
         }
     }
-    $skillsDir = [System.IO.Path]::Combine($Root, '.claude', 'skills')
-    if (Test-Path -LiteralPath $skillsDir -PathType Container) {
-        foreach ($f in (Get-ChildItem -LiteralPath $skillsDir -Recurse -File -Filter '*.md' | Sort-Object FullName)) {
-            $rel = $f.FullName.Substring($Root.Length).TrimStart('\', '/') -replace '\\', '/'
-            [void]$docs.Add([pscustomobject]@{ File = $f.FullName; Label = $rel })
+    foreach ($skillsDir in @(
+            [System.IO.Path]::Combine($Root, '.agents', 'skills'),
+            [System.IO.Path]::Combine($Root, '.claude', 'skills'))) {
+        if (Test-Path -LiteralPath $skillsDir -PathType Container) {
+            foreach ($f in (Get-ChildItem -LiteralPath $skillsDir -Recurse -File -Filter '*.md' | Sort-Object FullName)) {
+                $rel = $f.FullName.Substring($Root.Length).TrimStart('\', '/') -replace '\\', '/'
+                [void]$docs.Add([pscustomobject]@{ File = $f.FullName; Label = $rel })
+            }
         }
     }
     return @($docs)

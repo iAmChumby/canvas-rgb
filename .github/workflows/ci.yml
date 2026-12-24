@@ -106,6 +106,7 @@ jobs:
               # The agent skills quote the command line (#377). This job builds the CLI and runs
               # the doc-lint, so a change to the text or to the lint has to reach it. The
               # doc-reference checks (#623) read every doc in scope too.
+              - '.agents/skills/**'
               - '.claude/skills/**'
               - 'AGENTS.md'
               - 'README.md'
