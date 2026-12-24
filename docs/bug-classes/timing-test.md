@@ -59,7 +59,7 @@ line. Three mechanisms, and one bug the timing only exposed.
   the adapter's re-enumerate after a resize is a plain count request the fake answers at once
   (`crates/canvas-adapters/src/fake.rs`, `REQUEST_CONTROLLER_COUNT`; `openrgb.rs`, `set_zone_size`),
   so the commit ran straight on and its rollback succeeded before the test damaged the snapshot.
-  Measured: 33 of 40 runs failed here at `chains.rs:1293`, and the answer named the successful
+  Measured: 33 of 40 runs failed here at `chains.rs`, and the answer named the successful
   rollback ("the chain was not saved: ..."), not the failed one. Fixed by holding the fake's replies
   (`hold_replies(true)`) and waiting on `held_replies()`, the handshake `chain_detach.rs` already
   uses: the commit is parked before its store write and its rollback. 0 failures in 100 runs, and 0
@@ -123,8 +123,8 @@ line. Three mechanisms, and one bug the timing only exposed.
 - **The rule this adds:** a mirror of React state that async code reads is written by the code that
   writes the state, never assigned from every commit; a commit is followed only when it is at least as new as what
   the mirror already holds. Siblings of the shape, found and not fixed: the same file's two sleeps that decide a
-  verdict (`StackBuilderStarters.test.tsx:111`, `:121`, 150 ms and 50 ms) and
-  `EffectDraft.test.tsx:204` (120 ms then a count of PUTs, which failed once in a loaded run of
+  verdict (`StackBuilderStarters.test.tsx`, 150 ms and 50 ms) and
+  `EffectDraft.test.tsx` (120 ms then a count of PUTs, which failed once in a loaded run of
   `src/views` and passed on the next).
 
 - [#45](https://github.com/iAmChumby/canvas-rgb/issues/45), [#55](https://github.com/iAmChumby/canvas-rgb/issues/55)
@@ -219,10 +219,10 @@ line. Three mechanisms, and one bug the timing only exposed.
   `tests/quit.rs`'s `free_port` for OpenRGB) hold the socket while they read it.
 - [#242](https://github.com/iAmChumby/canvas-rgb/issues/242): one full `cargo test -p canvas-rgb-tray`
   run failed four update tests and hung on the service-report test. Four shapes, all in the tray's
-  own test code. A port was picked and given up (`app/src-tauri/src/api.rs:188`,
-  `app/src-tauri/src/update/tests.rs:654` and `:1678`), so another socket could answer for it: the
+  own test code. A port was picked and given up (`app/src-tauri/src/api.rs`,
+  `app/src-tauri/src/update/tests.rs`), so another socket could answer for it: the
   client then read a stranger's answer, or a read timeout, instead of a closed port. A test folder
-  was named after the process id and a counter (`app/src-tauri/src/update/tests.rs:62`), so a run
+  was named after the process id and a counter (`app/src-tauri/src/update/tests.rs`), so a run
   that was killed left its folder behind and the next run with the same process id and the same
   counter took it again, with the earlier run's state file and report in it. A report was dated by
   the machine's clock, and the tray reads a report only when it was written at or after the start
@@ -377,8 +377,8 @@ line. Three mechanisms, and one bug the timing only exposed.
     are loose enough that the gap has not moved them, and it is a shape, not a sighting.
   - **The sibling of #494 (same shape, not fixed):**
     `a_pattern_edit_waits_while_a_takeover_holds_the_group`
-    (`crates/canvas-daemon/tests/patterns.rs:991`) fakes its takeover with `land_takeover` outside
-    the draft gate, the way #494's did, and judges it right after the pattern edit (`:1002`): an
+    (`crates/canvas-daemon/tests/patterns.rs`) fakes its takeover with `land_takeover` outside
+    the draft gate, the way #494's did, and judges it right after the pattern edit: an
     apply that is already running can clear the takeover, and the edit then puts the scene over the
     group the takeover held. A shape, not a sighting: that test has not been seen to fail.
 - **The same mistake in another crate:** canvas-daemon has its own shared capture helper

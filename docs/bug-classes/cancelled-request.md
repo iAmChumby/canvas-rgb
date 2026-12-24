@@ -20,6 +20,6 @@ work the request was carrying stops half way.
   guard that keeps a setup's session open while its step runs (`SetupService`) owns the gate, so
   the task can hold it.
 - **Sibling search:** every `adapter.lock()` in the daemon's API is now inside such a task. Left,
-  and why: the display adapter's own `disconnect` (`crates/canvas-daemon/src/api/displays.rs:143`)
+  and why: the display adapter's own `disconnect` (`crates/canvas-daemon/src/api/displays.rs`)
   is another protocol with no reply to misalign, and the first run's resize (`size_headers` in
   `crates/canvas-daemon/src/first_run.rs`) runs in the daemon's own task, not in a request.

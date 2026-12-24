@@ -14,7 +14,7 @@ scroll, so the content was clipped and unreachable.
   `app/web/src/styles/app.css` hands scrolling back to the document. One test,
   `app/web/src/styles/__tests__/updatesScroll.test.ts`, parses `app.css` and fails if any rule inside
   `@container page (min-width ...)` sets `overflow`. The layout itself is measured by a headless
-  Chromium script at 390, 720, 721, 736, 752, 760, 900, 961 and 1440 px (`.build/updates-scroll.mjs`,
+  Chromium script at 390, 720, 721, 736, 752, 760, 900, 961 and 1440 px (`.build/updates-scroll.mjs` in the main checkout,
   in the main checkout). Left: Displays, Devices and Fans may clip long real content with no pane of
   their own (UNKNOWN, not measured).
 

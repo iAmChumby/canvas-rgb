@@ -6,11 +6,11 @@ second on the status poll, so the effect tears down and starts again before it c
 - [#12](https://github.com/iAmChumby/canvas-rgb/issues/12): toasts never cleared. `ToastHost` passed
   `onDone={() => remove(t.id)}`, the timer effect depended on it, and the 1 s status tick restarted
   the 2.6 s timer forever. Fix: the timer depends on the toast id only; the callback lives in a ref.
-  Regression test: `components/__tests__/Toast.test.tsx` (the editor's first unit test, run in CI).
+  Regression test: `components/__tests__/Toast.test.tsx` (the editor's first unit test; it went away with `ToastHost`).
 - **Class fix:** not yet (one bug). Sibling search found no second case: every other effect with a
-  callback dependency only re-binds a listener, is guarded by a ref, or is a `useMemo` (`CommandPalette.tsx:96`,
-  `Popover.tsx:113`, `IdentifyWalker.tsx:144` (removed in #338) re-bind listeners; `OnboardingGate.tsx:23`,
-  `LayoutView.tsx:922`, `Onboarding.tsx:310` are ref-guarded one-time actions).
+  callback dependency only re-binds a listener, is guarded by a ref, or is a `useMemo` (`CommandPalette.tsx`,
+  `Popover.tsx`, `IdentifyWalker.tsx` (removed in #338) re-bind listeners; `OnboardingGate.tsx`,
+  `LayoutView.tsx`, `Onboarding.tsx` are ref-guarded one-time actions).
 
 - [#295](https://github.com/iAmChumby/canvas-rgb/issues/295): the fan header editor was keyed on the
   polled mode (`FansView.tsx`) and drew the polled mode, so a poll that landed before the service's

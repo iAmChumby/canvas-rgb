@@ -95,12 +95,12 @@ happens on a thread the rest of the daemon needs.
   report is about.
   - **Sibling search (not fixed):** every other call the daemon makes into the render
     engine from an async path takes the same lock on a runtime worker:
-    `crates/canvas-daemon/src/api/settings.rs:36-38` (`set_fps`, `set_brightness`,
-    `set_warmth`), `crates/canvas-daemon/src/api/output.rs:44,47,93,94,98`
+    `crates/canvas-daemon/src/api/settings.rs` (`set_fps`, `set_brightness`,
+    `set_warmth`), `crates/canvas-daemon/src/api/output.rs`
     (`set_brightness`, `set_warmth`, `write_solid`, `set_power`),
-    `crates/canvas-daemon/src/api/status.rs:33` (`write_solid` on quit),
-    `crates/canvas-daemon/src/state.rs:801` (`set_input_source`), and
-    `crates/canvas-daemon/src/scenes.rs:684,832,1175,1212,1317,1368,1396` (the takeover
+    `crates/canvas-daemon/src/api/status.rs` (`write_solid` on quit),
+    `crates/canvas-daemon/src/state.rs` (`set_input_source`), and
+    `crates/canvas-daemon/src/scenes.rs` (the takeover
     and the pattern paths). A write that reaches one of them waits for the render thread
     the same way; it is one request, not a poll every second. The takeover paths are left
     alone on purpose: a takeover that is not applied leaves the lights on the old effect,
