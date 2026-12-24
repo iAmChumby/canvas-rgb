@@ -5,11 +5,15 @@ API, a command line (`canvas-rgb`), and a web editor in `app/web`.
 
 ## Skills
 
-Two skills live in `.claude/skills/`. Use them by name.
+Two skills live in `.agents/skills/`. Use them by name. If your tool does not list them, read the
+`SKILL.md` in the skill's folder and follow it.
 
 - `canvas-rgb-effect`: write, port or fix an effect (one HTML file).
 - `canvas-rgb-scene`: build a scene, which is groups of lights each playing an effect. It calls
   `canvas-rgb-effect` when a new effect has to be written.
+
+`.claude/skills/` holds one short pointer per skill, for tools that look only there. Edit the skill
+in `.agents/skills/`; `tools/tests/SkillPointers.Tests.ps1` fails when a pointer drifts from it.
 
 ## What you may do with the command line
 

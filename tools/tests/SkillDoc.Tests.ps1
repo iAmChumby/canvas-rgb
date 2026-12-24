@@ -9,14 +9,14 @@ $ErrorActionPreference = 'Stop'
 
 # The agent skills quote the command line. This suite checks every quoted `canvas-rgb ...`
 # command against the binary's own help, so a renamed subcommand or a misspelt flag in
-# `.claude/skills/` or AGENTS.md fails CI instead of misleading an agent (#377).
+# `.agents/skills/` or AGENTS.md fails CI instead of misleading an agent (#377).
 #
 # It needs a Windows build of the CLI (`target/debug/canvas-rgb-cli.exe`); CI builds it in the
 # windows rust job before this suite. Everywhere else the suite says it could not run (SKIP),
 # so the dependency gate's run on Linux stays green without pretending the lint passed.
 
 if (-not $RepoRoot) { $RepoRoot = (Resolve-Path ([System.IO.Path]::Combine($PSScriptRoot, '..', '..'))).Path }
-if (-not $SkillRoot) { $SkillRoot = [System.IO.Path]::Combine($RepoRoot, '.claude', 'skills') }
+if (-not $SkillRoot) { $SkillRoot = [System.IO.Path]::Combine($RepoRoot, '.agents', 'skills') }
 if (-not $AgentsPath) { $AgentsPath = [System.IO.Path]::Combine($RepoRoot, 'AGENTS.md') }
 if (-not $CliPath) { $CliPath = [System.IO.Path]::Combine($RepoRoot, 'target', 'debug', 'canvas-rgb-cli.exe') }
 
@@ -45,10 +45,10 @@ if (-not (Test-Path -LiteralPath $CliPath)) {
 # root guides and every `docs/*.md` join them, so a renamed subcommand or flag in a guide fails
 # too.
 $skillDocs = @(
-    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'SKILL.md'); Label = '.claude/skills/canvas-rgb-scene/SKILL.md' },
-    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'refusals.md'); Label = '.claude/skills/canvas-rgb-scene/refusals.md' },
-    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'checks.md'); Label = '.claude/skills/canvas-rgb-scene/checks.md' },
-    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-effect', 'SKILL.md'); Label = '.claude/skills/canvas-rgb-effect/SKILL.md' },
+    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'SKILL.md'); Label = '.agents/skills/canvas-rgb-scene/SKILL.md' },
+    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'refusals.md'); Label = '.agents/skills/canvas-rgb-scene/refusals.md' },
+    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'checks.md'); Label = '.agents/skills/canvas-rgb-scene/checks.md' },
+    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-effect', 'SKILL.md'); Label = '.agents/skills/canvas-rgb-effect/SKILL.md' },
     [pscustomobject]@{ File = $AgentsPath; Label = 'AGENTS.md' }
 )
 $docs = New-Object System.Collections.ArrayList
@@ -357,7 +357,7 @@ Test-Case 'every skill name resolves to a folder' {
     foreach ($name in ($names.Keys | Sort-Object)) {
         $folder = [System.IO.Path]::Combine($SkillRoot, $name)
         if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
-            [void]$bad.Add("$($names[$name]): skill '$name' has no folder $name under .claude/skills/")
+            [void]$bad.Add("$($names[$name]): skill '$name' has no folder $name under .agents/skills/")
             continue
         }
         if (-not (Test-Path -LiteralPath ([System.IO.Path]::Combine($folder, 'SKILL.md')) -PathType Leaf)) {
