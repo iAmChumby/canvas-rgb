@@ -33,8 +33,8 @@ Every operation of the local API has a command.
 - Check an effect before you install it: `effects check`. It needs no daemon. `effects preview`
   renders one through the daemon and touches no light.
 - Create, save, import and delete scenes, effects, presets, stacks, patterns and fan profiles under
-  a run id: pass the same `--run <run>` on every command that takes one, also where you may leave it
-  out, because without it nothing records that the change was yours. Run `--dry-run` first where a
+  a run id: pass the same `--run <run>` on every command that takes one (`chains setup light --run`
+  is different: it names a colored run of LEDs), also where you may leave it out, because without it nothing records that the change was yours. Run `--dry-run` first where a
   command has it. A delete touches only what that run made, as the run left it: a thing changed
   since the run saved it — content, not just `rev`, because a recreated thing can share a `rev` —
   is refused on delete and on save-over, naming the run and the thing, and an effect that a scene

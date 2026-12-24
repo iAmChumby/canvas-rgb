@@ -13,6 +13,7 @@ Commands and results. Paste the last lines of each output, or say which one you 
 - [ ] `cargo test --workspace`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `npm ci && npm run build` in `app/web` (runs typecheck, lint and `next build`)
+- [ ] `npm test` in `app/web` (if the editor changed)
 - [ ] `pwsh -NoProfile -File installer/tests/run-all.ps1` (if the installer or its scripts changed)
 
 For a UI change, attach screenshots at 1440 px and 390 px wide.

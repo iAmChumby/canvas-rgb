@@ -1,16 +1,18 @@
 # Contributing to canvas-rgb
 
-canvas-rgb is a Windows 11 app. The code is Rust (Cargo workspace, Rust 1.85 or newer), with a
-Tauri 2 tray app and a Next.js editor in `app/web`. Start with [README.md](README.md) for what the
+canvas-rgb is a Windows 11 app. The code is Rust (a Cargo workspace), with a Tauri 2 tray app and a
+Next.js editor in `app/web`. Use the current stable Rust, as CI does (the Tauri crates need 1.90 or
+newer), and Node.js 22. Start with [README.md](README.md) for what the
 app does.
 
 ## Build and test
 
-CI runs these four steps on `windows-latest` (see `.github/workflows/ci.yml`). Run the same ones
-before you open a pull request:
+Run these before you open a pull request. CI runs them on `windows-latest`, along with more checks
+(see `.github/workflows/ci.yml`):
 
 ```powershell
 cd app/web; npm ci; npm run build; cd ../..   # typecheck, lint and next build
+npm --prefix app/web test                     # the editor's tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 pwsh -NoProfile -File installer/tests/run-all.ps1

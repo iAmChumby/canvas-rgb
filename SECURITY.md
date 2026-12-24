@@ -2,10 +2,8 @@
 
 ## Supported versions
 
-| Version | Supported |
-| ------- | --------- |
-| 0.1.x   | Yes       |
-| older   | No        |
+Only the [latest release](https://github.com/iAmChumby/canvas-rgb/releases/latest) gets security
+fixes.
 
 ## Reporting a vulnerability
 
@@ -28,8 +26,7 @@ canvas-rgb has parts that run with more rights than an ordinary app:
   (`crates/canvas-proto/src/pipe.rs`).
 - **Fan control uses a driver.** Fan control needs the PawnIO driver, which the installer does not
   ship. See [README.md](README.md).
-- **A local API listens on 127.0.0.1:9430.** Every route except the status and the live preview
-  needs an API token. The token is in the user's `%APPDATA%\canvas-rgb` folder, in a file named
+- **A local API listens on 127.0.0.1:9430.** Every route except the status needs an API token. The token is in the user's `%APPDATA%\canvas-rgb` folder, in a file named
   `api-token` (`crates/canvas-proto/src/consts.rs`).
 
 ## In scope

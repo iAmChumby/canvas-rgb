@@ -127,18 +127,25 @@ When the `canvas-rgb-scene` skill called you, skip this step: the check's `--png
 sheet from step 3 are the proof, open and describe those, and the scene skill reports that how
 the effect looks on the lights is unchecked.
 
-1. Open the editor's Effects view (the library tile and the live preview of the effect).
-2. Take a screenshot at **1440** wide and one at **390** wide (light and dark if the effect
-   uses the editor's colors). Headless Chromium over the editor's static build does this
-   without a dev server: copy `.build/displays-shots.mjs` and open `/effects/`.
-3. Open each PNG and look at it: the tile is not black, cropped or flat; the name and the
-   badge fit at 390; the preview moves.
-4. Fix what you saw and shoot again. Say in your report which PNGs you looked at.
+In a checkout, screenshot the Effects view against the fake daemon. It needs no dev server and
+touches neither real devices nor the installed app's effects folder. Build the editor first
+(`tools/ui-capture/README.md`), then, from the repository root in PowerShell:
 
-Importing writes into the real effects folder of the machine, so in a session where the
-installed app is not yours to touch, do step 2 on the static demo build with the effect's
-tile rendered by `cargo run -p canvas-daemon --example render_demo_thumbs`, and say that you
-did.
+```powershell
+powershell -NoProfile -File tools/run-fake-daemon.ps1
+$env:CANVAS_RGB_HOME = "$PWD\.build\fake-home"   # point the command line at the fake daemon
+$env:CANVAS_RGB_TEST_API_PORT = '19430'
+cargo run -p canvas-daemon --bin canvas-rgb-cli -- effects import my-effect.html
+$env:UI_CAPTURE_VIEWS = 'effects'
+$env:UI_CAPTURE_VIEWPORTS = '1440x900,390x2400'   # tall at 390, so tiles far down are in the shot
+node tools/ui-capture/capture-react.mjs
+powershell -NoProfile -File tools/run-fake-daemon.ps1 -Stop
+Remove-Item Env:CANVAS_RGB_HOME, Env:CANVAS_RGB_TEST_API_PORT, Env:UI_CAPTURE_VIEWS, Env:UI_CAPTURE_VIEWPORTS
+```
+
+Open each PNG in `.build/ui-capture/`, light and dark, and look at your effect's tile: it is not
+black, cropped or flat, and the name and the badge fit at 390. Fix what you saw and shoot again. Say
+in your report which PNGs you looked at.
 
 ## Porting someone else's effect
 
