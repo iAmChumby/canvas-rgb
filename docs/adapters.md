@@ -26,7 +26,7 @@ pub trait DeviceAdapter: Send + Sync {
     /// Puts the device in direct/custom mode if needed and writes all LEDs.
     async fn write_frame(&mut self, device: &DeviceId, colors: &[Rgb8]) -> Result<(), AdapterError>;
     async fn read_back(&mut self, device: &DeviceId) -> Result<Vec<Rgb8>, AdapterError>;
-    // plus connect, disconnect, is_connected, set_zone_size, identify, capabilities
+    // plus connect, disconnect, is_connected, rescan, set_zone_size, identify, capabilities
 }
 
 #[async_trait]
@@ -78,10 +78,11 @@ each with its own product id, and reports which one the pad is showing.
 the tests run on a fake. The royuan template:
 
 ```rust
-trait Transport: Send + Sync {
+pub trait Transport: Send + Sync {
     fn send_feature(&mut self, data: &[u8]) -> Result<(), String>;
+    fn get_feature(&mut self, buf: &mut [u8]) -> Result<usize, String>;
 }
-trait Opener: Send + Sync {
+pub trait Opener: Send + Sync {
     fn present(&self) -> bool;
     fn open(&self) -> Result<Option<Box<dyn Transport>>, String>;
 }
@@ -100,25 +101,25 @@ drops with it and the adapter reads as disconnected.
 **Exact-length feature reports (X6 only).** hidapi pads every feature report to the
 collection's `FeatureReportByteLength` before it calls `HidD_SetFeature`. The X6's config reports
 are 9 to 59 bytes, so the X6 opens its config collection a second time with `ExactFeature`
-(`attack_shark_x6/mod.rs`, around line 423). That type opens a raw handle with `CreateFileW`
+(`attack_shark_x6/mod.rs`). That type opens a raw handle with `CreateFileW`
 and sends each report with `HidD_SetFeature` at the length it was given. Reads stay on hidapi,
 because `get_feature_report` does not pad. If hidapi's padding is harmless for your device, use hidapi alone.
 
 **Config writes are off by default (peripherals).** The X6 keeps a `writes_enabled` flag that
-starts `false` (`attack_shark_x6/mod.rs`, lines 827 and 852). `write_settings` refuses until a
-caller calls `set_writes_enabled(true)` (line 1394). The 8BitDo has the same gate
-(`eightbitdo_ultimate2/mod.rs`, line 993 to set it, line 1189 to refuse). The daemon turns the
+starts `false` (`attack_shark_x6/mod.rs`). `write_settings` refuses until a
+caller calls `set_writes_enabled(true)`. The 8BitDo has the same gate
+(`eightbitdo_ultimate2/mod.rs`). The daemon turns the
 gate on only when `peripherals.json` says `writes: true` (section 4). Keep the gate.
 `DeviceAdapter` and `NumericDisplayAdapter` have no such gate in `traits.rs`.
 
 ## 4. Register the adapter in the daemon
 
-The daemon builds its adapters in `crates/canvas-daemon/src/main.rs`, around lines 98 to 120.
+The daemon builds its adapters in `daemon_main` in `crates/canvas-daemon/src/main.rs`.
 
 **A native LED device.** The daemon sends frames through one `CompositeAdapter`
-(`crates/canvas-daemon/src/composite.rs`). It routes by device id prefix and hard-codes one
-prefix (`ROYUAN_PREFIX`). A second native LED device means extending `CompositeAdapter` in
-every call it routes. If OpenRGB also detects the device, its driver may break the device when
+(`crates/canvas-daemon/src/composite.rs`). It routes by device id prefix: `royuan:` to the
+keyboard, `ring:` to the controller's stick rings, everything else to OpenRGB. Another native LED
+device means extending `CompositeAdapter` in every call it routes. If OpenRGB also detects the device, its driver may break the device when
 frames stream to it. Then add its HID path to `NOT_DRIVEN` in
 `crates/canvas-adapters/src/drive.rs`, as the keyboard's `VID_3151&PID_4015` is. The daemon and
 the service both ask `is_driven` before they write to a device (#393, #413).
@@ -127,9 +128,10 @@ the service both ask `is_driven` before they write to a device (#393, #413).
 adapter (`state.rs`). A second display means changing the hub.
 
 **A peripheral.** Implement the daemon's `Peripheral` trait on your adapter. It is
-`PeripheralAdapter` plus `set_config_writes(on)`, in `crates/canvas-daemon/src/peripherals.rs`
-(lines 80 to 96). The X6 and 8BitDo impls each call `set_writes_enabled`. Then add the adapter
-to the `peripherals` vector in `main.rs` (lines 117 to 120), and add `pub mod yourdevice;` to
+`PeripheralAdapter` and `ResumeBehavior` plus `set_config_writes(on)`, in
+`crates/canvas-daemon/src/peripherals.rs`. The X6 and 8BitDo impls each call
+`set_writes_enabled`. Then add the adapter to the `peripherals` vector in `main.rs`, add a fake of
+it to `fakes::fake_peripherals` so fakes mode shows it, and add `pub mod yourdevice;` to
 `crates/canvas-adapters/src/lib.rs`.
 
 The hub never opens a device on its own. `peripherals.json` holds `PeripheralAccess`
@@ -146,14 +148,14 @@ extras for those two devices. Your `describe` returns a `PeripheralSchema`
 (`crates/canvas-proto/src/peripheral.rs`): sections, each with a list of `PropertyDef`s, plus
 `read_only` and `unreported` lists. Each `PropertyDef` has a key, a label and a `PropKind`
 (`crates/canvas-proto/src/props.rs`: `Number { min, max, step, default }`, `Choice`, `Color`,
-`Bool`, `Hue`). The X6 builds its DPI stages this way (`attack_shark_x6/mod.rs`, around line 901).
+`Bool`, `Hue`, `Angle`). The X6 builds its DPI stages this way (`attack_shark_x6/mod.rs`).
 
 Values travel as a `Props` map keyed by `PropertyDef::key` (`PropValue`). `read_settings` fills
 it and `write_settings` takes it back. Use `read_only` for any key the device cannot take yet,
 and `unreported` for settings the device holds that you cannot name. The schema also carries
-the device's `PeripheralKind` (`Mouse`, `GameController` or `Keyboard`). The spine says the
-editor needs no new code to render these (`traits.rs`, doc on `PeripheralAdapter`). This guide
-did not read the editor's TypeScript, so check that claim there when you add a new kind.
+the device's `PeripheralKind` (`Mouse`, `GameController` or `Keyboard`). `PeripheralsView.tsx`
+checks the kind for the mouse and controller extras; open the view with your device to see what
+a new one gets.
 
 ## 6. Probe the device read-only first
 
@@ -169,21 +171,21 @@ in this repo show the pattern:
   `show`, `hold` and `dot` take `--force`. Start with `check`.
 - `royuan_probe.rs` writes colors to a real keyboard, with Luke watching.
 
-Build and run through the lock script, which holds a machine-wide mutex (see `CLAUDE.md`):
-`powershell -NoProfile -File tools/with-build-lock.ps1 cargo test --workspace`. Never add `-j`.
+Test on fakes with `cargo test --workspace`. On a PC shared with other builds, run it through the
+lock script, which holds a machine-wide mutex:
+`powershell -NoProfile -File tools/with-build-lock.ps1 cargo test --workspace`.
 
 ## 7. Rules for contributors
-
-From `CLAUDE.md` in the repo root:
 
 - **Test against fakes first.** Every adapter test runs on a fake transport or opener. A test
   must not reach a real device.
 - **Never write to a device until a read works.** Write the read path, the decode and a probe
   that reads. Only then add a write, behind the gate in section 3.
-- **Real hardware is a batched session with Luke's OK in chat.** Do not run a probe that touches
-  a device while Luke is playing or working on that machine.
-- **Agents do not edit `canvas-proto`.** The spine holds every name and shape that crosses an
-  area boundary. If your adapter needs a change there, bring it back to the main agent.
+- **Real hardware needs the owner's OK first.** Do not run a probe that touches a device while
+  its owner is playing or working on that machine.
+- **`canvas-proto` holds every name and shape that crosses an area boundary.** If your adapter
+  needs a change there, say so in the pull request; builder agents hand that change back to the
+  main agent.
 - **Any new client needs the listener check.** No client sends the API token to a listener
   until it has checked that a `canvas-rgbd.exe` owned by the calling user's SID is listening
   on the port it will send to. A release build uses 9430; a debug build may use
@@ -191,10 +193,9 @@ From `CLAUDE.md` in the repo root:
   adapters do not connect to the daemon's API. A new client that does must run the check on
   the same base it sends the token to.
 - **Credit the people whose protocol work you used.** Add a `NOTICE` line and a `docs/thanks.md`
-  paragraph. The X6 is credited in `NOTICE` lines 31 to 34 and `docs/thanks.md` lines 24 to 27.
-  The 8BitDo is credited in `NOTICE` lines 36 to 40 and `docs/thanks.md` lines 29 to 35.
+  paragraph. The X6 and 8BitDo entries in both files are examples.
 
-## 7a. 8BitDo Ultimate 2 over Bluetooth (#566)
+## The 8BitDo Ultimate 2 over Bluetooth (#566)
 
 Over Bluetooth the pad pairs as a **Bluetooth LE** device and talks HID over GATT. It shows the
 DInput product id, `2DC8:6012`, so the adapter tells it from a pad on a cable by the collection's
@@ -438,7 +439,9 @@ direct sends the direct-mode report again. The query is not a `SET_LEDPARAM`, so
 
 ### Key map
 
-`checked on the device`: none. `source:` the keymap images sharkfin read and the FUN60 Pro notes.
+The slot rule and this keyboard's own map were `checked on the device` ("Checked on the device",
+below). The rest of this section is from the sources: the keymap images sharkfin read and the
+FUN60 Pro notes.
 
 - **Slots run down each column: slot = `column * 6 + row`**, row 0 at the top, 6 rows, 128 slots (21 full
   columns and 2 more). Source: the keymap matrices in
@@ -449,8 +452,8 @@ direct sends the direct-mode report again. The query is not a `SET_LEDPARAM`, so
   and `(row 4, col 6)` in the table below. The test `slots_run_down_each_column` pins both. The keymap and
   the picture share one slot order ("indexed by matrix slot", sharkfin `protocol/mod.rs` line 497); no source
   tests that on a board with this PID.
-- **Which key sits in which slot is per board**, "not this protocol" (sharkfin PROTOCOL.md line 241). The layout
-  of this keyboard (the vendor's `keyLayout`) is UNKNOWN: 170 boards share the PID. Reads 1 and 2 below settle it.
+- **Which key sits in which slot is per board**, "not this protocol" (sharkfin PROTOCOL.md line 241): 170 boards
+  share the PID. This keyboard's own map is below.
 
 For orientation, `Common83_3MRGB207` (device 1812, yc500, 82 keys, none past slot 89), derived from its
 firmware keymap; `·` has no key. The 98-key `Common98_K2406B` uses the same grid and adds a numpad in columns
@@ -575,12 +578,11 @@ paused, Luke watching the keyboard.
 
 ### Device check for Luke (run 2026-11-13; kept for a re-run)
 
-Run on 2026-11-13 (results above) with Luke's OK. A re-run needs his OK in chat again and the real-hardware rules
-in `CLAUDE.md`.
+Run on 2026-11-13 (results above) with Luke's OK. A re-run needs his OK in chat again and the maintainer's
+real-hardware rules.
 
 **Read only. An agent runs these and decodes the answers; Luke judges nothing.** The probe
-(`crates/canvas-adapters/examples/royuan_check.rs`) reads with hidapi's `get_feature_report`; the adapter's
-`Transport` has no get-feature call.
+(`crates/canvas-adapters/examples/royuan_check.rs`) reads with hidapi's `get_feature_report`.
 
 1. Which board is it? Send `00 8F 00 00 00 00 00 00 70` and read the feature report; the reply is `8F` then
    the device id as a 32-bit little-endian number (source: sharkfin PROTOCOL.md line 169). Look the id up in
@@ -619,13 +621,13 @@ what it did, because the adapter may have to hold the last color instead.
 ## Checklist
 
 1. Pick the trait from section 1 and copy the closest template. Keep the codec in its own file.
-2. Put hidapi behind a private `Transport` and `Opener`. Write a fake for each.
-3. Write tests on the fake for every byte you send. Run them through the lock script.
-5. Add the read-only probe in `crates/canvas-adapters/examples/`. Run it with Luke's OK.
-6. Add the write path behind the gate. Refuse unknown keys and out-of-range values before a send.
-7. Add `pub mod` in `crates/canvas-adapters/src/lib.rs`, and register the adapter in `main.rs`,
+2. Put hidapi behind your own `Transport` and `Opener` traits. Write a fake for each.
+3. Write tests on the fake for every byte you send.
+4. Add the read-only probe in `crates/canvas-adapters/examples/`. Run it with the owner's OK.
+5. Add the write path behind the gate. Refuse unknown keys and out-of-range values before a send.
+6. Add `pub mod` in `crates/canvas-adapters/src/lib.rs`, and register the adapter in `main.rs`,
    plus `composite.rs` or `peripherals.rs` as section 4 says.
-8. If OpenRGB also drives the device, add its HID path to `NOT_DRIVEN`
+7. If OpenRGB also drives the device, add its HID path to `NOT_DRIVEN`
    (`crates/canvas-adapters/src/drive.rs`).
-9. Add a `NOTICE` entry and a `docs/thanks.md` paragraph for any protocol you learned from others.
-10. Confirm the editor shows the new device's schema, with screenshots at 1440 and 390.
+8. Add a `NOTICE` entry and a `docs/thanks.md` paragraph for any protocol you learned from others.
+9. Confirm the editor shows the new device's schema, with screenshots at 1440 and 390.

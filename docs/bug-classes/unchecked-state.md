@@ -27,13 +27,13 @@ or acts as if a step worked without checking that it did.
   forgotten: the apply ends by clearing the takeover flag (`scenes.rs`, `apply_body`), and the
   next commit or scene write put the scene over the lights the editor was previewing on. Fixed:
   the delete takes `app.draft.gate()` before its store write and holds it across `stop_locked`
-  and the apply, the order `api/patterns.rs:98,150` uses. Regression test on the fakes:
+  and the apply, the order `api/patterns.rs` uses. Regression test on the fakes:
   `deleting_an_effect_keeps_a_takeover_that_lands_during_the_apply` (`tests/scenes.rs`) parks the
   apply at a user effect's builder with a condvar, lands a takeover under the gate, and asserts it
   still holds after the delete; red on origin/main, green after. Sibling search: every other
-  non-test `apply_active_ungated` caller holds the gate already (`draft.rs:1122,1194,1316`,
-  `first_run.rs:522`, `transient.rs:167`, `scenes.rs:722`, `api/stacks.rs:273`,
-  `api/settings.rs:361`, `api/patterns.rs:164`); `scenes::apply_active` (`scenes.rs:692`) takes the
+  non-test `apply_active_ungated` caller holds the gate already (`draft.rs`,
+  `first_run.rs`, `transient.rs`, `scenes.rs`, `api/stacks.rs`,
+  `api/settings.rs`, `api/patterns.rs`); `scenes::apply_active` (`scenes.rs`) takes the
   scene order but no gate and has no product callers, only tests, so it is a trap rather than a
   second sighting. No sibling found; the class fix is not due on this count.
 - [#509](https://github.com/iAmChumby/canvas-rgb/issues/509): on OpenRGB protocol 5 a packet names a
@@ -150,10 +150,10 @@ or acts as if a step worked without checking that it did.
   history (`peakOf`) skips `null`. Only a header whose label the daemon marks "(tach only)" is
   called tach only; any other header with no duty is "duty not read". A header with no duty
   reading is offered no Fixed or Curve, in the bulk bar and in the header editor alike: the daemon
-  accepts the request (it checks only the register map, `crates/canvas-svc/src/fans.rs:1202`), but
-  every write is read back (`fans.rs:1155-1168`), and with no reading the write fails and the
+  accepts the request (it checks only the register map, `crates/canvas-svc/src/fans.rs`), but
+  every write is read back (`fans.rs`), and with no reading the write fails and the
   header goes back to BIOS. BIOS itself stays offered: it is the way back for a header left in
-  Fixed or Curve. The page's "no duty" can come from one failed poll (`fans.rs:1370` turns a read
+  Fixed or Curve. The page's "no duty" can come from one failed poll (`fans.rs` turns a read
   error into `None`), so a lockout must never take the way back with it. When adding a device value to the page, read it with `known()` and draw
   `UnreadValue` for `undefined`.
 - A third mechanism, same cause: a protection that is applied when a thing is created and never

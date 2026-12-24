@@ -9,17 +9,17 @@ class is the handmade *clock*, not the words.
 
 - [#168](https://github.com/iAmChumby/canvas-rgb/issues/168): sonner arrived behind one wrapper, but the
   "Updated to X.Y.Z" greeting stayed a `Banner` with its own hold, fade and removal timers
-  (`app/web/src/shell/GlobalBanners.tsx:129-197`), so it was not a toast at all.
+  (`app/web/src/shell/GlobalBanners.tsx`), so it was not a toast at all.
 - [#125](https://github.com/iAmChumby/canvas-rgb/issues/125): that banner sat over the release notes it
-  linked to, and stayed until it was pressed. A `position: fixed` notice over `app.css:778-785` covers
+  linked to, and stayed until it was pressed. A `position: fixed` notice over `app.css` covers
   whatever is under it; a toast in the lane does not, and it is not drawn on `/updates/` at all.
 - [#12](https://github.com/iAmChumby/canvas-rgb/issues/12): the first toast host restarted its own timer
   on every status poll, so a toast never cleared. The lane's clock is module state, not an effect, so a
-  re-render cannot restart it (`app/web/src/components/Notify.tsx:118-147`).
+  re-render cannot restart it (`app/web/src/components/Notify.tsx`).
 - [#366](https://github.com/iAmChumby/canvas-rgb/issues/366): the last two. The update toast said
   "You have 0.16.0." under "Updated to 0.16.0", and the preset strip printed its own "Deleted X / Undo"
-  line beside the same toast on its own 8 s timer (`app/web/src/views/EffectsView.tsx:367-373`,
-  `app/web/src/views/PresetStrip.tsx:325-341`).
+  line beside the same toast on its own 8 s timer (`app/web/src/views/EffectsView.tsx`,
+  `app/web/src/views/PresetStrip.tsx`).
 - **Class fix:** done (#366). Every toast goes through `notify()` and has one anatomy: icon, title,
   optional description, optional action, close. How long a message stays is `NOTE_MS` or `lifeMs`, never a
   component's timer. `app/web/src/test/toastGuard.test.ts` reads every source file and fails on a second

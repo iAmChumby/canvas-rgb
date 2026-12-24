@@ -34,7 +34,7 @@ One scene frame: every group runs its own effect on its own canvas, then its LED
 canvas (area average; whether it is the costliest of the three sampling modes for a scene is unknown).
 30 warm-up frames, then 300 timed frames. The times are every group's effect update and LED sampling
 together; the rest of the engine's frame (brightness, warmth, white balance, device frames) is not timed
-here (Task 4 Step 5 timed it: see "The whole frame through `CoreEngine`"). The built-in effect is `aurora`; the HTML effect is the daemon's own stock file, one QuickJS
+here (see "The whole frame through `CoreEngine`"). The built-in effect is `aurora`; the HTML effect is the daemon's own stock file, one QuickJS
 runtime per group. An HTML effect runs its script at 60 Hz, so at 30 fps each HTML group runs two script
 frames per engine frame, which is why the 60 fps column is about half the 30 fps one for HTML.
 
@@ -131,7 +131,7 @@ The render scale is what the built-in groups cost: 20 built-in groups fall from 
 to 2.716 ms at 160x100 and 0.698 ms at 80x50, a built-in group from 0.459 ms to 0.123 ms to 0.032 ms a
 frame. It is not what the HTML groups cost.
 
-### The whole frame through `CoreEngine` (Scenes Task 4, Step 5)
+### The whole frame through `CoreEngine`
 
 Method: `crates/canvas-core/src/scene_frame_bench.rs`, ignored tests, release, through the build lock:
 `cargo test -p canvas-core --release -- --ignored --nocapture --test-threads=1 bench_engine_scene_<builtin|ink_drop|palette_knife|wet_smear>`
@@ -167,10 +167,9 @@ by 7.3 and 1.8 ms, in all three runs each. On the 16.6 ms bar the limit would st
 every stock effect fit at 2. The `ink-drop` number is the nearest to the bar and its third run had 5 late
 frames (max 124.579 ms, a stall of the machine), so even that row is not a safe 2 on that bar.
 
-2026-11-15: the limit is raised to 2 on a 25 ms bar. This is the main agent's default from the #370 design
-review; Luke was told and has not yet confirmed the bar. No new measurement was made for this change; the
-pairwise run through the real engine (#370, measurement M1) is still owed, and the limit goes back to 1 if a
-stock pair misses 25 ms.
+2026-11-15: the limit was raised to 2 (`SCENE_HTML_MAX`), judged against a 25 ms bar instead of 16.6 ms
+(#370). The project owner has not confirmed that bar yet, and no new measurement was made for the change. Two different stock effects together have not been
+timed through the real engine (UNKNOWN), and the limit goes back to 1 if a stock pair misses 25 ms.
 
 Compared with the update-and-sampling bench above, the engine's whole frame adds little: `ink-drop` at 1
 HTML + 19 built-in is 7.027 ms p95 there and 7.789 to 7.876 ms here. The 20 built-in groups alone are
@@ -293,42 +292,16 @@ the same as a group of 60 as far as the frame is concerned.
 
 ### The conclusion: the fixed render scale and the HTML limit
 
-The spec makes the render scale and the sampling one fixed, documented choice for scenes, so the numbers
-above decide two constants:
+The numbers above decide three constants, none of them a setting:
 
-```rust
-// crates/canvas-proto/src/scene.rs (the spine, Task 2)
-/// The most HTML groups one scene may hold. 1: Task 4 Step 5 did not prove 2 through the
-/// real engine (see "The decision" below).
-pub const SCENE_HTML_MAX: usize = 1;
-
-// crates/canvas-core/src/scene_engine.rs (Task 4)
-/// The render scale every group's canvas runs at: 0.25 is an 80x50 canvas, the size
-/// the stock HTML effects draw at. From the Task 1 benchmark, see "Scenes: cost per
-/// group" in `docs/benchmark.md`.
-pub const SCENE_RENDER_SCALE: f32 = 0.25;
-```
-
-**The decision.** `SCENE_RENDER_SCALE = 0.25` and `SCENE_SAMPLING = AreaAverage`, both fixed in
-`scene_engine.rs`. `SCENE_HTML_MAX = 1`: the whole-frame run above puts two of the three stock effects over the bar at 2.
-
-The reason for the scale: an HTML group costs 5.4 to 6.7 ms at every scale, so the scale cannot buy an HTML group back, and 20 built-in groups fall from 10.1 ms p95 at 320x200 to 0.70 ms at 80x50.
-The reason for the sampling: area average is what every number here timed, so the numbers hold for it; nearest and bilinear were not timed.
-
-Why 0.25 and not 0.5: in the k-table above both scales fit 2 HTML groups and miss at 3, so the extra
-pixels of 0.5 buy no group, and 0.25 leaves more of the bar free (13.221 ms p95 for 2 HTML groups against
-14.934 ms at 0.5). The built-in groups cost about 14 times less at 0.25 than at 1.0.
-
-Why 1 and not 2, yet (the review on PR #318):
-- These numbers time only the effects' `update` and the LED sampling. The engine's frame also applies
-  the brightness, warmth and white balance, builds each device's frame and hands it to the device's
-  writer; none of that is timed here.
-- The mixed rows use `ink-drop` only; `wet-smear` costs more a group (6.5 ms mean against 5.4 ms).
-- The one clean run at 2 HTML groups and 0.25 is 13.221 ms p95. Another reading quoted for this case
-  (11.231 ms) and the 16.102 ms for 3 groups come from a run spoiled by another build on the machine and
-  are not counted.
-Task 4 Step 5 timed the whole frame through `CoreEngine` with each stock HTML effect (the section above). It
-found `palette-knife` and `wet-smear` over the bar at 2 HTML groups, so the limit stays at 1.
+- `SCENE_RENDER_SCALE = 0.25` (`crates/canvas-core/src/scene_engine.rs`): every group draws on an 80x50
+  canvas. An HTML group costs 5.4 to 6.7 ms at every scale, so the scale cannot buy an HTML group back,
+  while 20 built-in groups fall from 10.1 ms p95 at 320x200 to 0.70 ms at 80x50. At 0.5 the number of HTML
+  groups that fit is the same as at 0.25, and 0.25 leaves more of the frame free.
+- `SCENE_SAMPLING = AreaAverage` (same file): every number here timed area average, so the numbers hold
+  for it; nearest and bilinear were not timed.
+- `SCENE_HTML_MAX = 2` (`crates/canvas-proto/src/scene.rs`): at 2, two of the three stock effects miss
+  16.6 ms (the table under "The whole frame through `CoreEngine`"), so the limit rests on the 25 ms bar.
 
 What a scene loses at 0.25, measured and not:
 
@@ -344,27 +317,10 @@ What a scene loses at 0.25, measured and not:
   pixels is 3 pixels wide. That is the sampling mode's doing, not the scale's.
 - **The editor's preview of a group shows an 80x50 canvas.** How that reads is **UNKNOWN**: not looked at.
 
-The scene's sampling mode: every number above is area average. Whether it is the most expensive of the
-three for a scene, and what nearest and bilinear cost, is **UNKNOWN** (not measured).
-
-### The fallback Task 4 has to build
-
-The spec's order, with what each one does to the measured numbers:
-
-- (a) A smaller canvas for a group with 30 LEDs or fewer. It does not touch an HTML group: an HTML group's
-  cost is the same at 80x50 as at 320x200. It does help the built-in groups a lot: 20 of them cost
-  10.121 ms p95 at 320x200 and 0.698 ms at 80x50. So it is worth doing for the built-in groups and it is
-  worth nothing for the HTML ones.
-- (b) Half frame rate for groups that are not shown in the preview. At best it halves the HTML cost: the
-  60 fps rows are that same workload with one script frame per group per engine frame, still 65.272 ms for
-  20 HTML groups.
-- (c) A documented limit on HTML groups per scene. This one restores the bar, and the limit is measured
-  rather than guessed.
-
 ### How the numbers move
 
 The machine is shared, and the HTML group's cost moves with the load on it: the 20-group all-HTML p95 was
 108.035 ms on the first bench's run and 126.500 ms on the second, which ran while other work was on the
 machine; the 20-group all-built-in p95 was 9.347 ms and 10.150 ms. The mixed case moved less: 13.796 ms
 against 15.697 ms for 1 HTML group + 19 built-in at 1.0. Readings from a run spoiled by another build are
-left out. One run per case is not enough to call a limit that sits near the bar: Task 4 Step 5 ran three (see "The whole frame through `CoreEngine`").
+left out. One run per case is not enough to call a limit that sits near the bar: the whole-frame run made three (see "The whole frame through `CoreEngine`").

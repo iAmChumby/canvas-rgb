@@ -21,7 +21,7 @@ lets user code reach the Super I/O chip safely. The fan control runs on it.
 The register map of the fan chip on my board came from this driver.
 
 **LibreHardwareMonitor** ([github.com/LibreHardwareMonitor/LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)).
-The register map of the fan chip on my board came from this driver.
+Its `Nct677X.cs` was the other source for that chip's register addresses.
 
 **ATKsoft** ([github.com/grivia0/ATKsoft](https://github.com/grivia0/ATKsoft)). The Attack Shark
 X6 support exists because this project had already worked out the mouse's read-back handshake

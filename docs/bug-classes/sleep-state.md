@@ -32,7 +32,7 @@ once per connection or once per start and trusts it forever.
   `Instant` counts the sleep, a wake looks like a missed heartbeat, so a resume now refreshes the
   heartbeat clock (`Core::on_power`, `Core::tick`). Sensor-loss timeouts get a fresh clock when the
   grace ends. The OpenRGB supervisor's timers (the `PaintJob` clocks at
-  `crates/canvas-svc/src/openrgb.rs:90-96`, stepped by `tick` at `:340`) took an `Instant` tick too:
+  `crates/canvas-svc/src/openrgb.rs`, stepped by `tick`) took an `Instant` tick too:
   settled below.
 - **The OpenRGB timers across a sleep:** `Instant` is a monotonic clock, and the standard library
   says it is "not specified whether system suspends count as elapsed time or not" (on Windows it
