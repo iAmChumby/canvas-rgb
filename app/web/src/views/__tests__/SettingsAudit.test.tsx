@@ -1,7 +1,7 @@
 // B20 audit fixes on the Settings page (#728, #733, #734, #736, #738, #740, #744, #745, #756).
 // Each test asserts what a person sees: the words on screen, the control that is gone, and
 // the card a save error lands in.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
@@ -133,6 +133,8 @@ describe("SettingsView (B20)", () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["{}"], "bundle.json", { type: "application/json" });
     fireEvent.change(input, { target: { files: [file] } });
+    const dialog = screen.getByRole("alertdialog", { name: "Import everything" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace setup" }));
     const note = await screen.findByText("Imported bundle.json. Everything in it replaced what was here, your fan profiles too.");
     expect(note.closest('[role="status"]')).toBeTruthy();
   });
@@ -145,6 +147,8 @@ describe("SettingsView (B20)", () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["{}"], "bundle.json", { type: "application/json" });
     fireEvent.change(input, { target: { files: [file] } });
+    const dialog = screen.getByRole("alertdialog", { name: "Import everything" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace setup" }));
     expect(
       await screen.findByText("Imported bundle.json. Your fans stayed as they were: the fan service is not reachable."),
     ).toBeTruthy();
@@ -162,5 +166,94 @@ describe("SettingsView (B20)", () => {
     expect(rendering?.contains(message)).toBe(true);
     expect(setup?.contains(message)).toBe(false);
     expect(screen.queryByText("Saved")).toBeNull();
+  });
+});
+
+describe("Import everything confirmation (#911)", () => {
+  const pickFile = (container: HTMLElement, name = "old-backup.json") => {
+    const button = screen.getByRole("button", { name: "Import everything" });
+    button.focus();
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const file = new File(["{}"], name, { type: "application/json" });
+    fireEvent.change(input, { target: { files: [file] } });
+    return button;
+  };
+
+  it("asks before replacing anything, names what is replaced and the backups copy, and Cancel does nothing", async () => {
+    const send = vi.spyOn(api, "configImport").mockResolvedValue({ ok: true, fans: { restored: true } });
+    patchSnap({ settings: { ...INITIAL_SETTINGS } });
+    const { container } = render(<SettingsView />);
+
+    const button = pickFile(container, "old-backup.json");
+
+    expect(send).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog", { name: "Import everything" });
+    expect(within(dialog).getByRole("heading", { name: "Replace your setup?" })).toBeTruthy();
+    expect(dialog.textContent).toContain("old-backup.json");
+    expect(dialog.textContent).toMatch(/settings/i);
+    expect(dialog.textContent).toMatch(/scenes/i);
+    expect(dialog.textContent).toMatch(/lights/i);
+    expect(dialog.textContent).toMatch(/zones/i);
+    expect(dialog.textContent).toMatch(/effects/i);
+    expect(dialog.textContent).toMatch(/stacks/i);
+    expect(dialog.textContent).toMatch(/patterns/i);
+    expect(dialog.textContent).toMatch(/displays/i);
+    expect(dialog.textContent).toMatch(/fan profiles/i);
+    expect(dialog.textContent).toMatch(/backups folder/i);
+
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const replace = within(dialog).getByRole("button", { name: "Replace setup" });
+    expect(replace).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+
+    fireEvent.click(cancel);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("cancels on Escape and returns focus to Import everything", async () => {
+    const send = vi.spyOn(api, "configImport").mockResolvedValue({ ok: true, fans: { restored: true } });
+    patchSnap({ settings: { ...INITIAL_SETTINGS } });
+    const { container } = render(<SettingsView />);
+
+    const button = pickFile(container);
+    const dialog = screen.getByRole("alertdialog", { name: "Import everything" });
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    const replace = within(dialog).getByRole("button", { name: "Replace setup" });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+
+    // Focus wraps inside the dialog before Escape cancels.
+    fireEvent.keyDown(cancel, { key: "Tab" });
+    expect(document.activeElement).toBe(replace);
+    fireEvent.keyDown(replace, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(cancel);
+
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("runs the import only after Replace setup is clicked", async () => {
+    const send = vi.spyOn(api, "configImport").mockResolvedValue({ ok: true, fans: { restored: true } });
+    patchSnap({ settings: { ...INITIAL_SETTINGS } });
+    const { container } = render(<SettingsView />);
+
+    pickFile(container, "bundle.json");
+    expect(send).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog", { name: "Import everything" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace setup" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(
+      await screen.findByText("Imported bundle.json. Everything in it replaced what was here, your fan profiles too."),
+    ).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

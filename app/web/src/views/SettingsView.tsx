@@ -3,10 +3,11 @@ import { scrollFocus } from "@/lib/scrollFocus";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { DownloadSimple, FolderOpen, Info, Lifebuoy, UploadSimple } from "@phosphor-icons/react";
 import { Button, ButtonLink, FileButton } from "@/components/Button";
 import { ColorField } from "@/components/ColorField";
+import { LeavePrompt } from "@/components/LeavePrompt";
 import { Field, Panel, StateDot } from "@/components/Panel";
 import { Segmented } from "@/components/Segmented";
 import { InlineSkeleton } from "@/components/Skeleton";
@@ -14,6 +15,7 @@ import { Toggle } from "@/components/Toggle";
 import { NumberField } from "@/components/NumberField";
 import { Slider } from "@/components/Slider";
 import { notify } from "@/components/Notify";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
@@ -68,6 +70,14 @@ export function SettingsView() {
   const [theme, setTheme] = useState<Theme>(() => readTheme());
   const [motion, setMotion] = useState<MotionPref>(() => readMotion());
   const [bootDraft, setBootDraft] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<File | null>(null);
+  const importBtnRef = useRef<HTMLButtonElement | null>(null);
+  const importPromptRef = useRef<HTMLDivElement | null>(null);
+  const cancelImport = useCallback(() => {
+    setPendingImport(null);
+    importBtnRef.current?.focus({ preventScroll: true });
+  }, []);
+  useFocusTrap({ panelRef: importPromptRef, onEscape: cancelImport, enabled: pendingImport !== null });
   const inTray = tauriHost() !== null;
 
   if (!settings) {
@@ -377,7 +387,9 @@ export function SettingsView() {
               </Button>
             </Field>
             <Field label="Import everything">
-              <FileButton accept="application/json,.json" icon={<UploadSimple size={16} />} onFile={(f) => void doImport(f)}>
+              {/* Deliberate exception to the undo-instead-of-asking rule from #737: importing
+                  replaces the whole setup with no in-app undo, so ask first (#911). */}
+              <FileButton ref={importBtnRef} accept="application/json,.json" icon={<UploadSimple size={16} />} onFile={setPendingImport}>
                 Import everything
               </FileButton>
             </Field>
@@ -414,6 +426,25 @@ export function SettingsView() {
           </Panel>
       </div>
       </div>
+      {pendingImport && (
+        <LeavePrompt
+          promptRef={importPromptRef}
+          words={{
+            name: "Import everything",
+            title: "Replace your setup?",
+            body: `Importing ${pendingImport.name} replaces your settings, scenes, lights, zones, effects, stacks, patterns, displays, and fan profiles (when the file includes them). Your current files are copied to the backups folder first.`,
+            discard: { label: "Replace setup", letter: "r" },
+            keep: { label: "Cancel", letter: "c" },
+          }}
+          onKeepEditing={cancelImport}
+          onDiscard={() => {
+            const file = pendingImport;
+            setPendingImport(null);
+            importBtnRef.current?.focus({ preventScroll: true });
+            void doImport(file);
+          }}
+        />
+      )}
     </div>
   );
 }
