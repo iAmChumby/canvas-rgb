@@ -1,18 +1,27 @@
 import { Fragment, type ReactNode } from "react";
 
-/** Break opportunities after visible separators and between PascalCase words. */
+/** Break opportunities after visible separators and before PascalCase word boundaries. */
 function breakAfterSeparators(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
   let buffer = "";
   for (let i = 0; i < text.length; i++) {
     const c = text.charAt(i);
     const prev = i > 0 ? text.charAt(i - 1) : "";
-    buffer += c;
-    const separator = "/?:-_.,>{}[];".includes(c);
+    const separator = "/?:_.,>{}[];".includes(c);
     const camel = /[A-Z]/.test(c) && /[a-z0-9]/.test(prev);
-    if (separator || camel) {
+    if (camel && buffer) {
       out.push(
         <Fragment key={`${key}-${i}`}>
+          {buffer}
+          <wbr />
+        </Fragment>,
+      );
+      buffer = "";
+    }
+    buffer += c;
+    if (separator) {
+      out.push(
+        <Fragment key={`${key}-s-${i}`}>
           {buffer}
           <wbr />
         </Fragment>,

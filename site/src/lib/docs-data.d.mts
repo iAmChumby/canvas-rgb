@@ -84,6 +84,7 @@ export interface DocsPage {
 
 export interface AreaGroup {
   area: string;
+  slug: string;
   key: string;
   routes: RouteEntry[];
 }

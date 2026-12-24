@@ -32,12 +32,21 @@ export function breakable(text: string, key: string): ReactNode[] {
   for (let i = 0; i < text.length; i++) {
     const c = text.charAt(i);
     const prev = i > 0 ? text.charAt(i - 1) : "";
-    buffer += c;
-    const separator = "/?:-_.,>{}[];".includes(c);
+    const separator = "/?:_.,>{}[];".includes(c);
     const camel = /[A-Z]/.test(c) && /[a-z0-9]/.test(prev);
-    if (separator || camel) {
+    if (camel && buffer) {
       out.push(
         <Fragment key={`${key}-${i}`}>
+          {buffer}
+          <wbr />
+        </Fragment>,
+      );
+      buffer = "";
+    }
+    buffer += c;
+    if (separator) {
+      out.push(
+        <Fragment key={`${key}-s-${i}`}>
           {buffer}
           <wbr />
         </Fragment>,
@@ -50,7 +59,7 @@ export function breakable(text: string, key: string): ReactNode[] {
 }
 
 /** Applies the editor's token colours, then the break opportunities, to one piece of text. */
-function highlight(text: string, key: string): ReactNode[] {
+function highlight(text: string, key: string, allowBreak = true): ReactNode[] {
   const parts: Array<{ text: string; className?: string }> = [];
   let cursor = 0;
   TOKEN.lastIndex = 0;
@@ -63,7 +72,7 @@ function highlight(text: string, key: string): ReactNode[] {
   if (cursor < text.length) parts.push({ text: text.slice(cursor) });
   return parts.map((part, at) => (
     <span className={part.className} key={`${key}-${at}`}>
-      {breakable(part.text, `${key}-${at}`)}
+      {allowBreak ? breakable(part.text, `${key}-${at}`) : part.text}
     </span>
   ));
 }
@@ -81,7 +90,7 @@ export function HighlightedCode({ code }: { code: string }) {
           if (at > cursor) nodes.push(<Fragment key={`t${cursor}`}>{highlight(line.slice(cursor, at), `t${cursor}`)}</Fragment>);
           nodes.push(
             <span className="token-nowrap" key={`f${at}`}>
-              {highlight(match[0], `f${at}`)}
+              {highlight(match[0], `f${at}`, false)}
             </span>,
           );
           cursor = at + match[0].length;

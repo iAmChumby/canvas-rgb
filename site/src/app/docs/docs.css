@@ -655,6 +655,20 @@
 
 .docs-root .a-tree-summary {
   display: none;
+  list-style: none;
+  cursor: pointer;
+}
+
+.docs-root .a-tree-summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (min-width: 901px) {
+  .docs-root .a-tree-details::details-content {
+    display: block;
+    content-visibility: visible;
+    height: auto;
+  }
 }
 
 .docs-root .a-tree-head {
@@ -1591,21 +1605,24 @@
     text-transform: uppercase;
   }
 
-  .docs-root .a-tree-summary .icon {
+  .docs-root .a-tree-summary .a-tree-caret {
     transition: transform var(--dur-fast) var(--ease);
   }
 
-  .docs-root .a-tree-summary .icon.is-open {
+  .docs-root .a-tree-details[open] .a-tree-summary .a-tree-caret {
     transform: rotate(180deg);
   }
 
   .docs-root .a-tree-body {
     display: none;
-    padding-top: var(--s5);
+    padding-top: var(--s4);
   }
 
-  .docs-root .a-tree-body.is-open {
+  .docs-root .a-tree-details[open] .a-tree-body {
     display: block;
+    max-height: min(60vh, 520px);
+    max-height: min(60svh, 520px);
+    overflow-y: auto;
   }
 
   .docs-root .a-tree-filter {
