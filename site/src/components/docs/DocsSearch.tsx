@@ -61,7 +61,8 @@ export function DocsSearch() {
         group: "Documentation",
         run: () => {
           setOpen(false);
-          router.push(`${BASE}${entry.href}`);
+          // The router adds the base path itself (#956).
+          router.push(entry.href);
         },
       })),
     [entries, router],
