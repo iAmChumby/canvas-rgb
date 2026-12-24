@@ -6,8 +6,6 @@
 //! (`patterns.json`, [`PatternsFile`]) already has room for frames and motion: 0.16.0 writes one
 //! frame and `{"type":"none"}`, and keeps every field it does not know, so a later version may add
 //! fields and never has to change the meaning of one written here.
-//!
-//! The design is `docs/superpowers/specs/2026-11-12-patterns-design.md`.
 
 use crate::color::Rgb8;
 use crate::scene::{Arrangement, LightId};

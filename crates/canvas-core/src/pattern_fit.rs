@@ -5,8 +5,8 @@
 //! light of one LED. [`fit_colors`] works out the colour of every LED for one light; the engine
 //! calls it once per change (a new pattern, a new plan, a resized zone), never per frame.
 //!
-//! The rules are the spec's "Fit" (`docs/superpowers/specs/2026-11-12-patterns-design.md`), with
-//! the rounding the plan pins:
+//! No light is refused: a light of another shape is stretched, and the editor says so on that
+//! light. The rules:
 //! - the same count and arrangement is a copy;
 //! - a light of one LED takes the pattern's first colour that is not off, or off if every colour
 //!   is off;
