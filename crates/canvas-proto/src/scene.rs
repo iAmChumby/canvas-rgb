@@ -8,7 +8,7 @@
 //! [`Arrangement`].
 //!
 //! Files: `lights.json` ([`LightsFile`]) and `scenes.json` ([`ScenesFile`]), beside the other
-//! config files. The design is `docs/superpowers/specs/2026-11-12-scenes-design.md`.
+//! config files.
 
 use std::collections::HashSet;
 

@@ -10,10 +10,8 @@ $ErrorActionPreference = 'Stop'
 # path counts when a tracked file has exactly that path, or when a tracked file sits under it
 # (a folder). It needs no CLI and no build, so it runs on Linux and on Windows.
 #
-# Out of scope on purpose: `docs/archive/**` and `docs/superpowers/**` are historical records
-# and name removed files on purpose, so they are never scanned here. `CLAUDE.md` is a local,
-# gitignored agent file: when it is absent (CI, and a fresh worktree) the suite prints SKIP and
-# never counts a pass.
+# `CLAUDE.md` is a local, gitignored agent file: when it is absent (CI, and a fresh worktree) the
+# suite prints SKIP and never counts a pass.
 #
 # A reference this checker cannot classify as a path in this repository goes in
 # `tools/tests/doc-refs-allow.txt`, one entry per line with its reason. That file stays short;
@@ -27,7 +25,7 @@ $allowPath = [System.IO.Path]::Combine($PSScriptRoot, 'doc-refs-allow.txt')
 # ---- what a doc may name ----
 
 # The docs in scope (#623): the root files that describe the project, every `docs/*.md` and
-# `docs/bug-classes/*.md` (the historical folders are never picked up here), and
+# `docs/bug-classes/*.md`, and
 # every markdown file under `.claude/skills/`. CLAUDE.md joins them only when it exists.
 function Get-InScopeDocs {
     param([string]$Root)
@@ -295,18 +293,15 @@ Test-Case 'placeholders, machine paths, URLs and generated paths are not judged'
     Write-Host "checked  $($result.Checked) real path(s) in the noise fixture; the placeholders, machine paths, URLs and generated paths were skipped"
 }
 
-# ---- 5. the historical folders are not scanned, and CLAUDE.md is not counted when absent ----
+# ---- 5. every doc in docs/ is scanned, and CLAUDE.md is not counted when absent ----
 
-Test-Case 'docs/archive and docs/superpowers are historical and not scanned' {
+Test-Case 'every markdown file under docs/ is in scope' {
     $labels = @(Get-InScopeDocs $RepoRoot | ForEach-Object { $_.Label })
-    foreach ($label in $labels) {
-        if ($label -like 'docs/archive/*' -or $label -like 'docs/superpowers/*') {
-            throw "historical doc is in scope: $label"
-        }
-    }
-    $archive = [System.IO.Path]::Combine($RepoRoot, 'docs', 'archive')
-    if (-not (Test-Path -LiteralPath $archive -PathType Container)) { throw 'docs/archive is gone; this exclusion no longer covers anything' }
-    Write-Host "checked  $($labels.Count) docs; docs/archive/** and docs/superpowers/** are excluded (historical, they name removed files on purpose)"
+    $tracked = @(& git -C $RepoRoot ls-files -- 'docs/*.md')
+    if ($LASTEXITCODE -ne 0 -or $tracked.Count -eq 0) { throw "git ls-files found no docs under $RepoRoot" }
+    $missed = @($tracked | Where-Object { $labels -notcontains $_ })
+    if ($missed.Count -gt 0) { throw ("docs this suite never reads:`n  " + ($missed -join "`n  ")) }
+    Write-Host "checked  $($tracked.Count) markdown files under docs/, all in scope"
 }
 
 Test-Case 'CLAUDE.md is checked when present and skipped when absent' {

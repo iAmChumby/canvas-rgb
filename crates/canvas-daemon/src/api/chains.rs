@@ -313,7 +313,7 @@ async fn cancel_the_setup(
 /// `POST /api/v1/chains/{device}/{zone}/setup/commit`: the parts, their groups and the header's
 /// final length, all or nothing.
 ///
-/// The order is the spec's "Commit order": check the session, take the scene order and the draft
+/// The order: check the session, take the scene order and the draft
 /// gate, and plan (422 when the rows break a rule); snapshot the three files and write the setup's
 /// restore record and the intent that names the snapshot as one set (#681); resize to the parts'
 /// sum (the second and last resize of the setup); write `scenes.json`, `lights.json` and
@@ -321,7 +321,7 @@ async fn cancel_the_setup(
 /// the hold, end the session, delete both records, and put the scene on the new parts unless a
 /// takeover holds the lights.
 ///
-/// The failure rules are the spec's: a resize the device refuses changes nothing, puts the header
+/// The failure rules: a resize the device refuses changes nothing, puts the header
 /// back and keeps the session (hold, record, gate session) for a retry, and the answer carries the
 /// device's own error; a store write that fails after the resize puts memory, the three files and
 /// the header back the same way and answers 503. When that rollback fails too, both records stay

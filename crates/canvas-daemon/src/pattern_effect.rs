@@ -44,7 +44,7 @@ pub fn schema(pattern: &Pattern) -> PropertySchema {
     }
 }
 
-/// The kind of device a pattern was built on, in the spec's own words: `ring of 12`,
+/// The kind of device a pattern was built on, in the words the app uses: `ring of 12`,
 /// `strip of 60`, `grid 5 by 4`, `single LED`.
 pub fn kind_words(built_on: &BuiltOn) -> String {
     match built_on.arrangement {

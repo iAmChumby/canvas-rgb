@@ -58,7 +58,7 @@ use crate::state::App;
 
 /// The builder one layer of a stack is built with: the lights' builder, which refuses a `stack:`
 /// id outright so a stack can never contain a stack (D95.4.8), and a `pattern:` id, because a
-/// pattern as a layer is a later step (the spec's "Room to grow").
+/// pattern cannot be a layer yet.
 pub fn leaf_builder(user: &Arc<user_effects::UserEffects>) -> crate::stack::LeafBuilder {
     let user = Arc::clone(user);
     Arc::new(move |id: &str| {
@@ -166,7 +166,7 @@ pub fn create_effect(
 /// nothing that runs.
 ///
 /// A pattern has no picture: its tile is its dots, drawn by the page from `built_on` and the
-/// frame (the spec's "Being an effect everywhere"), so this answers an error and the tile route
+/// frame, so this answers an error and the tile route
 /// refuses it rather than rendering a black picture.
 pub fn create_effect_for_tile(
     user: &Arc<user_effects::UserEffects>,

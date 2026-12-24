@@ -178,8 +178,8 @@ fn check_layer_structure(layer: &StackLayer, seen: &mut Vec<String>) -> Result<(
             who(layer), layer.effect
         ));
     }
-    // A pattern as a layer is a later step (the spec's "Room to grow"): the id is read the way
-    // `html:` and stock ids are, and 0.16.0 refuses it rather than saving a layer nothing runs.
+    // A pattern cannot be a layer yet: the id is read the way `html:` and stock ids are, and it is
+    // refused rather than saved as a layer nothing runs.
     if layer.effect.starts_with(canvas_proto::pattern::PATTERN_ID_PREFIX) {
         return Err(format!(
             "{}: {} is a pattern, and a pattern cannot be a layer of a stack",

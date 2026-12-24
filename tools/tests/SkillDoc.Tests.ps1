@@ -43,7 +43,7 @@ if (-not (Test-Path -LiteralPath $CliPath)) {
 
 # The doc set widened in #623: the four skill files and AGENTS.md were the original set; the
 # root guides and every `docs/*.md` join them, so a renamed subcommand or flag in a guide fails
-# too. docs/archive/** and docs/superpowers/** are historical records and are never read here.
+# too.
 $skillDocs = @(
     [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'SKILL.md'); Label = '.claude/skills/canvas-rgb-scene/SKILL.md' },
     [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'refusals.md'); Label = '.claude/skills/canvas-rgb-scene/refusals.md' },
