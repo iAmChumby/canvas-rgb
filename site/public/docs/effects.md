@@ -39,13 +39,13 @@ Each property is one `<meta>` tag with a `property` key, a `label` and a `type`.
 | Type | What it is |
 | --- | --- |
 | `color` | A color. The default is a hex string. |
-| `number` | A number. `min`, `max` and `step` default to 0, 100 and 1. A step of zero or below is replaced by 1 with a warning. |
+| `number` | A number. `min`, `max` and `step` default to 0, 100 and 1. A step of zero or below is replaced by 1, with a warning that names the property. |
 | `boolean` | A switch. The default is `true` or `1`. |
 | `combobox` | A list of choices in `values`, separated by commas. |
 | `hue` | A hue in degrees, shown from 0 to 360. The default must be a finite number. |
 | `textfield` | A free-form string. |
 
-`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the runtime does not know is read as a text field. A color default may be `#rgb` or `#rrggbb`. Every numeric attribute of a property (a number's `min`, `max`, `step` and default, and a hue's default) must be a finite number, and a non-finite one makes the property be ignored with a warning: the effect still loads, and the editor shows one property less. A `step` of zero or below is kept: the step becomes 1 and the warning names the property.
+`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the runtime does not know is read as a text field. A color default may be `#rgb` or `#rrggbb`. Every numeric attribute of a property (a number's `min`, `max`, `step` and default, and a hue's default) must be a finite number, and a non-finite one makes the property be ignored with a warning: the effect still loads, and the editor shows one property less.
 
 The file's type names and the names the API uses for the same values differ. The API sends each value as an object with a `type` and a `value`; the table gives the API name for each file type:
 
@@ -211,7 +211,7 @@ canvas-rgb effects import sample-effect.html
 
 The import checks the file name, parses the file before it writes, and writes it atomically. A file of the same name is only overwritten with `--replace`. A name may hold ASCII letters, digits, spaces, `-`, `_` and `.`, and must end in `.html`. It may not contain `..`, start or end with a space or a dot, use a name Windows reserves, or carry a built-in effect's id.
 
-To take an effect out again, call the API with the token, like every other route:
+To take an effect out again, press **Delete effect** on it on the Effects page, or call the API with the token, like every other route:
 
 ```
 DELETE /api/v1/effects/html:sample-effect
@@ -219,12 +219,12 @@ DELETE /api/v1/effects/html:sample-effect
 
 ## A complete example
 
-This is the whole file. A blue pulse that reads its speed from the property each frame.
+This is the whole file. A blue pulse that reads its speed from the property each frame. It shades from one blue to another and never goes dark, because `effects check` fails a picture that is one flat color or too dark.
 
 ```html
 <head>
   <title>Blue breath</title>
-  <meta description="A slow blue pulse." />
+  <meta description="A blue pulse." />
   <meta property="speed" label="Speed" type="number" min="1" max="100" default="30" />
 </head>
 <body>
@@ -238,7 +238,11 @@ This is the whole file. A blue pulse that reads its speed from the property each
   function draw() {
     var period = 1000 * 30 / speed;
     var wave = (Math.sin(performance.now() / period * Math.PI * 2) + 1) / 2;
-    ctx.fillStyle = "rgb(0, 0, " + Math.round(wave * 255) + ")";
+    var blue = Math.round(170 + wave * 85);
+    var shade = ctx.createLinearGradient(0, 0, stage.width, 0);
+    shade.addColorStop(0, "rgb(0, 0, " + blue + ")");
+    shade.addColorStop(1, "rgb(0, " + Math.round(blue / 2) + ", " + blue + ")");
+    ctx.fillStyle = shade;
     ctx.fillRect(0, 0, stage.width, stage.height);
     window.requestAnimationFrame(draw);
   }
@@ -254,7 +258,7 @@ canvas-rgb effects check blue-breath.html
 
 ## Patterns
 
-A pattern is the other kind of effect. It holds colors for the LEDs of a device. A group plays it on every device of that kind. `PUT /api/v1/patterns/{id}` creates a pattern and updates one that already exists.
+A pattern is the other kind of effect. It holds colors for the LEDs of a device. A group plays it on every device of that kind. Paint one in the app, save one from a file with `canvas-rgb patterns save`, or use `PUT /api/v1/patterns/{id}`, which creates a pattern and updates one that already exists.
 
 Patterns live in one file in the data folder, beside `scenes.json` and `stacks.json`:
 
@@ -282,7 +286,7 @@ The file holds every pattern:
 
 - `id` is `pattern:` and the name. A save keeps the id it was given, so a new name creates a new pattern. The routes that take an id accept the id or the bare name, ignoring case.
 - `built_on` is the kind of device the pattern was built on: `led_count` and `arrangement` (`ring`, `strip`, `grid` or `single`), plus `grid` (`{ "width": 5, "height": 4 }`) for a grid. It is a snapshot; resizing or removing the device later does not change it.
-- `frames` is a list of frames. A frame holds `colors`, one color per LED in the order you see the device in, and `hold` in milliseconds. A frame may also hold `transition`, the way it passes to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces the colors when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms. The easing may be `linear`, `ease_in`, `ease_out` or `ease_in_out`. On the last frame of a looping pattern, the next frame is the first.
+- `frames` is a list of frames. A frame holds `colors`, one color per LED in the order you see the device in, and `hold` in milliseconds (at most 600000, ten minutes). A pattern holds 1 to 256 frames; one frame, or frames that add up to no time, show the first frame still. A frame may also hold `transition`, the way it passes to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces the colors when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms (at most 60000). A frame without one cuts. The easing may be `linear`, `ease_in`, `ease_out` or `ease_in_out`. On the last frame of a looping pattern, the next frame is the first.
 - `motion` says how the frames move. `{ "type": "none" }` holds the first frame. `{ "type": "spin", "turns_per_s": 0.25 }` turns the pattern along its LEDs at 0.25 laps a second: a positive speed moves the picture toward higher LED numbers and a negative speed the other way. The speed counts laps, so one lap takes the same time on a ring of 8 and on a ring of 40. A speed beyond 5 laps a second in either direction, a speed of 0 and a speed that is not a number all play as `none`. A motion of another kind is kept as it is and plays as `none`.
 - `playback` is optional. Its `loop` value defaults to true: after the last frame the pattern goes back to the first. Set it to false to leave the last frame on the lights.
 - An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file written by a later version still plays.
@@ -295,6 +299,6 @@ Every device of a group is checked against `built_on` when the group plays the p
 3. **Stretched**: the same arrangement and another count. Each LED takes the color of the pattern LED at the same position. On a ring, LED 0 stays at the top and a LED a quarter of the way round stays a quarter of the way round. On a strip, the first LED takes the first color and the last takes the last. A grid with another count is stretched in LED order.
 4. **Other shape**: another arrangement. Laid along the LED order by the strip rule, whatever the two shapes are. Equal counts copy, LED for LED.
 
-Every device gets one of these fits. The open group says how each device landed: "Stretched", "Built for a different shape" or "One LED shows the first color". A group plays a pattern as it plays any effect: its effect is the pattern's id. Every device of the group shows the whole pattern, so the group's mode does nothing while a pattern plays. Group brightness, then global brightness, warmth and white balance apply as they do to a canvas effect. Editing a saved pattern changes every group that plays it at once.
+Every device gets one of these fits. The open group says how each device landed: "Stretched", "Built for a different shape" or "One LED shows the first color". A group plays a pattern as it plays any effect: its effect is the pattern's id. By default every device of the group shows the whole pattern (**Each light**). The group can instead run it once through all its lights' LEDs as **One ring** or **One line**, in the order of its device list. The group's mode does nothing while a pattern plays. Group brightness, then global brightness, warmth and white balance apply as they do to a canvas effect. Editing a saved pattern changes every group that plays it at once.
 
 A pattern a group plays is only deleted with `?force=true`. Without it the delete answers 409 and names the scenes that play the pattern. A successful delete leaves those groups dark until they are set to another effect, and the answer's `note` says which group went dark. The answer's `favorite_removed` is true when the delete also removed the pattern from the favorites.

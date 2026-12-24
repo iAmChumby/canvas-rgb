@@ -15,8 +15,8 @@ export function Proof() {
       <div className="site-proof-head">
         <h2 className="site-h2">819 MB before. 55 MB now.</h2>
         <p className="site-note">
-          SignalRGB and the two vendor apps it ran beside, against Canvas doing every one of
-          their jobs. Same PC, one app at a time, a minute each.
+          SignalRGB and the two vendor apps it ran beside, against Canvas 0.1.0 doing every one
+          of their jobs. Same PC, one app at a time, a minute each.
         </p>
       </div>
       <div className="site-readout">

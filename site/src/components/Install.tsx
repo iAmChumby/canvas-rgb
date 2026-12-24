@@ -23,6 +23,7 @@ const CHECK = `Get-FileHash .\\${SETUP}`;
 // is the shape of a ClickFix attack, and ad blockers warn about it (#79).
 const SOURCE = `git clone ${REPO}
 cd canvas-rgb
+npm --prefix app/web ci
 installer\\setup.cmd -WhatIf
 installer\\setup.cmd`;
 
@@ -75,7 +76,7 @@ export function Install() {
         </div>
         <div className="site-install-notes">
           <p className="site-note">
-            One admin prompt. OpenRGB gets downloaded and its SHA-256 checked before anything
+            You need Rust and Node.js first. One admin prompt. OpenRGB gets downloaded and its SHA-256 checked before anything
             runs.
           </p>
           <p className="site-note">

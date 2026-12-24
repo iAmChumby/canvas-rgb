@@ -2,7 +2,7 @@
 const FEATURES = [
   {
     title: "Lighting",
-    text: "Your Signal effects run here untouched. Same HTML files, drawn in Rust with no browser underneath. Put every device on one layout and an effect runs across the lot.",
+    text: "Signal effects that stick to basic canvas drawing run here unchanged. Same HTML files, drawn in Rust with no browser underneath. Group your lights and one effect runs across the lot.",
   },
   {
     title: "Fans",
@@ -14,7 +14,7 @@ const FEATURES = [
   },
   {
     title: "For developers",
-    text: "There's a local API on port 9430. The CLI talks to it too, and --json makes any of it scriptable. New effects are one HTML file.",
+    text: "There's a local API on port 9430. The CLI talks to it too, and --json makes almost all of it scriptable. New effects are one HTML file.",
   },
 ];
 
