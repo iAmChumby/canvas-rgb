@@ -30,6 +30,7 @@ A `--run` record keeps, for every scene, effect, preset, stack, pattern and fan 
 - 0: The command succeeded.
 - 1: The API refused the request, or a local check failed, such as a file that cannot be read or parsed.
 - 2: The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. A wrong argument also exits with 2: the command prints how it is used and never asks the daemon.
+
 An error prints one `error:` line on stderr. When the daemon sent the raw error behind it, a second line, `details: ...`, follows for a problem report. With `--json`, stdout carries the same raw text in a `details` key, both in the API's error body and in the `{"saved": false, ...}` document; that key is left out when there is none, and the sentence itself is unchanged.
 
 ## status
@@ -267,7 +268,7 @@ Shows one stack and what each of its layers is doing: its id, rev, each layer's 
 
 `canvas-rgb stacks save <name> --from <file> [--run <run>]`
 
-Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. Saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev` (and, for a stack deleted and made again, that `rev` has passed the one the run saved); that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good.
+Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. A new name is created and an existing one replaced. The `id` in the file must match the name you save to, so to save a copy under a new name, change `id` to `stack:<new name>` and remove `rev`. The command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. With `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. Saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev` (and, for a stack deleted and made again, that `rev` has passed the one the run saved); that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good.
 
 `canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`
 
@@ -293,7 +294,7 @@ Shows one pattern: its id, rev, the LEDs it was built on, its motion, whether it
 
 `canvas-rgb patterns save <name> --from <file> [--run <run>]`
 
-Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev` (and, for a pattern deleted and made again, that `rev` has passed the one the run saved); that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
+Saves a pattern from a JSON file in the API's own shape, so `patterns show <x> --json > f.json`, an edit, then `save --from f.json` works. A new name is created and an existing one replaced. The `id` in the file must match the name you save to, so to save a copy under a new name, change `id` to `pattern:<new name>` and remove `rev`. The command reads the pattern first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. With `--run`, the save is recorded in the run's record: a run may replace only a pattern it made, and the old pattern is copied into the run's folder first. Saving over a pattern the run made but that has changed since the run saved it is refused, unless the `--from` document carries the pattern's current `rev` (and, for a pattern deleted and made again, that `rev` has passed the one the run saved); that save marks the pattern as changed by someone else, so a later `patterns delete --run` refuses it for good.
 
 `canvas-rgb patterns delete <pattern> [--force] --run <run> [--dry-run]`
 
@@ -416,6 +417,7 @@ Reads and renews a running audio test lease. An unknown or expired lease returns
 `canvas-rgb audio test stop <lease>`
 
 Stops a running audio test lease and releases capture at once.
+
 ## preview
 
 The live previews, read from the daemon. Each command stops by itself after `--frames` frames, 1 unless you say otherwise. A preview that sends nothing for 10 seconds ends with exit code 2.
