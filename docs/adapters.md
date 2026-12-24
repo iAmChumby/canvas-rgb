@@ -578,8 +578,8 @@ paused, Luke watching the keyboard.
 
 ### Device check for Luke (run 2026-11-13; kept for a re-run)
 
-Run on 2026-11-13 (results above) with Luke's OK. A re-run needs his OK in chat again and the real-hardware rules
-in `CLAUDE.md`.
+Run on 2026-11-13 (results above) with Luke's OK. A re-run needs his OK in chat again and the maintainer's
+real-hardware rules.
 
 **Read only. An agent runs these and decodes the answers; Luke judges nothing.** The probe
 (`crates/canvas-adapters/examples/royuan_check.rs`) reads with hidapi's `get_feature_report`.
@@ -621,7 +621,7 @@ what it did, because the adapter may have to hold the last color instead.
 ## Checklist
 
 1. Pick the trait from section 1 and copy the closest template. Keep the codec in its own file.
-2. Put hidapi behind a private `Transport` and `Opener`. Write a fake for each.
+2. Put hidapi behind your own `Transport` and `Opener` traits. Write a fake for each.
 3. Write tests on the fake for every byte you send.
 4. Add the read-only probe in `crates/canvas-adapters/examples/`. Run it with the owner's OK.
 5. Add the write path behind the gate. Refuse unknown keys and out-of-range values before a send.

@@ -168,7 +168,7 @@ every stock effect fit at 2. The `ink-drop` number is the nearest to the bar and
 frames (max 124.579 ms, a stall of the machine), so even that row is not a safe 2 on that bar.
 
 2026-11-15: the limit was raised to 2 (`SCENE_HTML_MAX`), judged against a 25 ms bar instead of 16.6 ms
-(#370). No new measurement was made for that change. Two different stock effects together have not been
+(#370). The project owner has not confirmed that bar yet, and no new measurement was made for the change. Two different stock effects together have not been
 timed through the real engine (UNKNOWN), and the limit goes back to 1 if a stock pair misses 25 ms.
 
 Compared with the update-and-sampling bench above, the engine's whole frame adds little: `ink-drop` at 1

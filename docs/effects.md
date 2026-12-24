@@ -417,7 +417,7 @@ the folder with a longer name still lists, plays, opens and deletes. No folders,
 no name Windows reserves, and no name that would carry a built-in effect's id
 (`solid.html` is refused).
 
-To take an effect out again, press **Delete** on it on the Effects page, or call the API. The API
+To take an effect out again, press **Delete effect** on it on the Effects page, or call the API. The API
 needs the token, like every other route:
 
 ```

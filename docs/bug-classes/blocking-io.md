@@ -97,8 +97,8 @@ happens on a thread the rest of the daemon needs.
     engine from an async path takes the same lock on a runtime worker:
     `crates/canvas-daemon/src/api/settings.rs` (`set_fps`, `set_brightness`,
     `set_warmth`), `crates/canvas-daemon/src/api/output.rs`
-    (`set_brightness`, `set_warmth`, `write_solid`, `set_power`),
-    `crates/canvas-daemon/src/api/status.rs` (`write_solid` on quit),
+    (`set_brightness`, `set_warmth`, `set_power`, which paints through `paint_solid`),
+    `crates/canvas-daemon/src/api/status.rs` (`paint_solid` on quit),
     `crates/canvas-daemon/src/state.rs` (`set_input_source`), and
     `crates/canvas-daemon/src/scenes.rs` (the takeover
     and the pattern paths). A write that reaches one of them waits for the render thread
