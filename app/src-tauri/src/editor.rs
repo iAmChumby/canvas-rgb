@@ -920,7 +920,8 @@ mod tests {
         assert!(!loaded.blocked, "window bom: not blocked");
         assert_eq!(loaded.value, Some(window(1, 2, 800, 600, Some("DISPLAY1"))), "window bom: read");
 
-        // A locked file is left exactly as it is, and no save writes over it.
+        // A locked file is left exactly as it is, and no save writes over it. The lock is let go
+        // before the save, so it is the refusal that keeps the bytes and not the lock.
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
@@ -938,21 +939,23 @@ mod tests {
                 let blocked = match name {
                     "prefs.json" => {
                         let loaded = crate::prefs::load(&path);
+                        drop(held);
                         let refused = crate::prefs::save(&path, &loaded).is_err();
                         loaded.blocked && refused
                     }
                     "update.json" => {
                         let loaded = crate::update::state::load(&path);
+                        drop(held);
                         let refused = crate::update::state::save(&path, &loaded).is_err();
                         loaded.blocked && refused
                     }
                     _ => {
                         let loaded = load_window_state(&path);
+                        drop(held);
                         save_window_state(&path, &window(9, 9, 900, 700, None), loaded.blocked);
                         loaded.blocked
                     }
                 };
-                drop(held);
                 assert!(blocked, "{name}: a locked file blocks its save");
                 assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "{name}: bytes kept");
             }

@@ -370,7 +370,8 @@ or acts as if a step worked without checking that it did.
   allowed again, and a leading byte-order mark is stripped before parsing. Test:
   `every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210`
   (`editor.rs`), over all three files with damaged, non-text, byte-order-mark and locked
-  contents, each followed by a save; red on the old `read_to_string`, green after. **The rule:**
+  contents, each followed by a save; red on the old `read_to_string`, green after. The setup
+  window's open counter (`onboard.rs`) had the same read and never counted again; fixed the same way. **The rule:**
   reading a text file means reading its bytes and decoding them yourself, so bad text is the
   damaged case and only a real read failure is the unreadable case.
 - [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`
