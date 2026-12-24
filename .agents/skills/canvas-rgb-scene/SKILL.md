@@ -102,7 +102,7 @@ these into presets": ask nothing.
   three bytes each (red, green, blue), so a frame is `width * height * 3` bytes. The defaults
   are 320 by 200 (`--width` and `--height` change them). Read the frames and compute the check
   in step 7, row 2 (`checks.md` says how). `dump-frames` knows the built-in effect ids only
-  (`crates/canvas-effects/src/lib.rs:77-89`; an `html:` id is refused) and draws
+  (`create` in `crates/canvas-effects/src/lib.rs`; an `html:` id is refused) and draws
   `screen_ambience` and `audio_spectrum` with default inputs, so call those UNKNOWN.
 - Save a winning look as a preset with a NEW name each time (at most 40 characters). Props are
   `--prop key=value`, once per key.

@@ -13,7 +13,7 @@ body:
     attributes:
       label: canvas-rgb version
       description: The version in the installer name or in `canvas-rgb status` (the `canvas-rgb` line).
-      placeholder: "0.1.0"
+      placeholder: "x.y.z"
     validations:
       required: true
 
@@ -98,6 +98,6 @@ body:
         The daemon and tray logs are in `%LOCALAPPDATA%\canvas-rgb\logs` (files named `canvas-rgbd.<date>.log`
         and `tray.log`). The Windows service writes its logs to `%ProgramData%\canvas-rgb\logs`.
         Attach the relevant lines, or drag the files into this box.
-        Alternative: `canvas-rgb diag bundle --out <folder>` writes a zip of the logs and config files.
+        Alternative: `canvas-rgb diag bundle` writes a zip of the logs and config files and prints where it is.
         The API token is never in the bundle. Read the zip before you attach it.
       render: text

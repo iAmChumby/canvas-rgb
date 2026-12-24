@@ -12,14 +12,14 @@
 **RGB software shouldn't take a gigabyte of RAM.** That changes now. canvas-rgb runs your lights,
 fans, mouse and controller in a fraction of the memory.
 
-[Download v0.1.0](https://github.com/iAmChumby/canvas-rgb/releases/latest) ·
+[Download the latest release](https://github.com/iAmChumby/canvas-rgb/releases/latest) ·
 [Site](https://iamchumby.github.io/canvas-rgb/)
 
 ## 819 MB before. 55 MB now.
 
 | Same PC (Ryzen 7 7800X3D, Windows 11), one app at a time, 60 s each | RAM | CPU | Disk |
 |---|---|---|---|
-| **canvas-rgb**: lights, fans, pump display, mouse, controller | **55 MB** | **0.5%** | **117 MB** |
+| **canvas-rgb** 0.1.0: lights, fans, pump display, mouse, controller | **55 MB** | **0.5%** | **117 MB** |
 | SignalRGB, ZEUS CAST and the Attack Shark X6 app | 819 MB | 2.6% | 2.4 GB |
 | Signal alone, with its background service switched off | 643 MB | 0.7% | 1.8 GB |
 
@@ -37,7 +37,7 @@ into `%APPDATA%\canvas-rgb\effects\` and the daemon loads it within five seconds
 ## Lighting
 
 Every device is a light, and a scene's groups each play their own effect, so one group can flow
-across the case while another breathes on the RAM. Fourteen effects ship built in. Eleven are the
+across the case while another breathes on the RAM. Fifteen effects ship built in. Twelve are the
 classics, from solid color to screen ambience and audio spectrum. The other three paint the case:
 Ink Drop unfurls ink through still water, Wet Smear drags thick pigment into streaks, and Palette
 Knife lays color on in slabs.
@@ -62,13 +62,13 @@ its stick and trigger ranges.
 
 ## For developers
 
-- A local API on `127.0.0.1:9430`. Every route except status and the live preview needs the API
-  token.
+- A local API on `127.0.0.1:9430`. Every route except status needs the API token; the live preview
+  sockets take it in the address.
 - The `canvas-rgb` CLI has a command for every operation of that API: lights, scenes, effects,
   stacks, patterns, fans, displays, peripherals, audio, settings and the live previews. With
   `--json`, almost every command answers in JSON for a script to read. The
   [CLI reference](site/content/docs/cli.md) lists them all.
-- New devices are adapters, a Rust module behind the `DeviceAdapter` trait in
+- New devices are adapters, a Rust module behind one of the three adapter traits in
   `crates/canvas-proto/src/traits.rs`. [docs/adapters.md](docs/adapters.md) walks through one.
 - An effect is one HTML file. `canvas-rgb effects check my-effect.html` tells you whether it parses,
   moves and shows more than one color before you install it. The repo ships an agent skill for
@@ -79,7 +79,7 @@ its stick and trigger ranges.
 
 ## Install
 
-Grab `canvas-rgb-setup-0.1.0.exe` from the
+Grab `canvas-rgb-setup-<version>.exe` from the
 [latest release](https://github.com/iAmChumby/canvas-rgb/releases/latest) and run it. Windows flags
 an unknown publisher the first time, because the installer isn't signed yet.
 
@@ -87,16 +87,18 @@ Setup looks for Signal and PawnIO first and only asks about what it finds or mis
 uninstaller hands the fans back to BIOS before it removes a single file. For a silent install:
 
 ```powershell
-canvas-rgb-setup-0.1.0.exe /SILENT /SIGNALRGB=Y /PAWNIO="C:\path\PawnIO_setup.exe"
+canvas-rgb-setup-<version>.exe /SILENT /SIGNALRGB=Y /PAWNIO="C:\path\PawnIO_setup.exe"
 ```
 
 Start it from a normal (not administrator) shell. Setup asks for permission itself.
 
 ### Developer build
 
-Run the plan first. It prints every step and changes nothing.
+You need Rust and Node.js. Install the editor's packages once, then run the plan first: it prints
+every step and changes nothing.
 
 ```
+npm --prefix app/web ci
 installer\setup.cmd -WhatIf
 installer\setup.cmd
 ```
@@ -106,14 +108,15 @@ anything runs. Fan control needs PawnIO, which isn't bundled: pass the installer
 with `-PawnIoInstaller`. `installer\uninstall.cmd` hands every fan back to BIOS, then removes the
 service, the install folder and the startup entries.
 
-To build the setup wizard yourself, run `tools\build-installer.ps1` with Inno Setup 6 installed.
+To build the setup wizard yourself, run `tools\build-installer.ps1`. It needs Inno Setup 6, the
+editor's packages, and `cargo-about` (the version `.github/workflows/release.yml` installs).
 
 ## Hardware
 
 Canvas is built and tested on an MSI B850 board with Mystic Light ARGB and an NCT6687D fan chip,
 ENE RAM, a MonsGeek keyboard, a HyperX QuadCast S, a GAMDIAS CHIONE pump display, an Attack Shark
-X6 and an 8BitDo Ultimate 2. Lighting goes through [OpenRGB](https://codeberg.org/OpenRGB/OpenRGB),
-so what OpenRGB supports should light up here too.
+X6 and an 8BitDo Ultimate 2. The MonsGeek keyboard has its own adapter. Other lighting goes through
+[OpenRGB](https://codeberg.org/OpenRGB/OpenRGB), so what OpenRGB supports should light up here too.
 
 Something wrong on your rig?
 [Open an issue](https://github.com/iAmChumby/canvas-rgb/issues/new/choose) with the steps, what you
