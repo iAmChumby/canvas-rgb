@@ -336,6 +336,9 @@ nothing, and it writes a line to the log.
 
 ## Check the effect
 
+In the commands below, `canvas-rgb` is the command-line tool: `canvas-rgb-cli.exe` in the folder
+canvas-rgb is installed in.
+
 ```
 canvas-rgb effects check sample-effect.html
 ```
@@ -414,7 +417,8 @@ the folder with a longer name still lists, plays, opens and deletes. No folders,
 no name Windows reserves, and no name that would carry a built-in effect's id
 (`solid.html` is refused).
 
-To take an effect out again, call the API. It needs the token, like every other route:
+To take an effect out again, press **Delete** on it on the Effects page, or call the API. The API
+needs the token, like every other route:
 
 ```
 DELETE /api/v1/effects/html:sample-effect
@@ -422,7 +426,7 @@ DELETE /api/v1/effects/html:sample-effect
 
 ## Edit an effect's code in the app
 
-The Effects page has a **More** menu with **HTML effect** under "Advanced". *Copy* starts from
+**New effect** on the Effects page has an **HTML effect** entry. *Copy* starts from
 any HTML effect in the library, a user one or a stock one the daemon ships, and keeps that file's
 author and license comment at the top. *Blank* starts from the smallest file that runs: the
 structure above, two properties and a draw loop that moves. A Rust built-in has no HTML file, so
@@ -455,7 +459,7 @@ it. It is the whole file.
 <head>
   <title>Comet</title>
   <meta description="A bright head with a fading trail, crossing the canvas." />
-  <meta property="background" label="Background" type="color" default="#05060f" />
+  <meta property="background" label="Background" type="color" default="#1c2270" />
   <meta property="head" label="Head" type="color" default="#ffe9a8" />
   <meta property="trail" label="Trail" type="color" default="#ff7a3c" />
   <meta property="speed" label="Speed" type="number" min="0" max="100" default="30" />
@@ -469,7 +473,7 @@ it. It is the whole file.
 <script>
   // The property values arrive as globals. They are read inside the draw loop, so a
   // change takes effect on the next frame.
-  var background = "#05060f";
+  var background = "#1c2270";
   var head = "#ffe9a8";
   var trail = "#ff7a3c";
   var speed = 30;
@@ -488,18 +492,17 @@ it. It is the whole file.
   var dy = 1.1;
 
   function draw() {
-    // The background is painted every frame, so the trail has to be painted on top of
-    // it: a translucent wash leaves the last frames behind.
+    // The background is painted over every frame, so the trail is drawn again each time.
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, width, height);
 
     // The trail, oldest first, so the head ends up on top.
     for (var i = 0; i < path.length; i++) {
       var point = path[i];
-      var age = (path.length - i) / path.length;
-      ctx.globalAlpha = age * 0.8;
+      var fresh = (i + 1) / path.length; // 1 next to the head
+      ctx.globalAlpha = fresh * 0.8;
       ctx.fillStyle = trail;
-      var size = 2 + age * 6;
+      var size = 2 + fresh * 6;
       ctx.beginPath();
       ctx.arc(point.x, point.y, size, 0, Math.PI * 2);
       ctx.fill();
@@ -549,12 +552,16 @@ Check it before you install it:
 canvas-rgb effects check comet.html
 ```
 
+The background is a lit blue on purpose: a near-black one fails the tile bar (see
+[The library tile](#the-library-tile)).
+
 ## Patterns
 
-A pattern is the other kind of effect. It is a color for every LED of one device, not a
-picture. Paint it in the app on one of your devices, and a group plays it on every device of
-that kind. The rest of this page is about the saved file, the ids and how a pattern lands on
-a light; the app's editor is the way to build one.
+A pattern is the other kind of effect. It is a color for every LED of one device, in one frame
+or several, not a picture. Paint it in the app on one of your devices, and a group plays it on
+every device of that kind. The rest of this page is about the saved file, the ids and how a
+pattern lands on a light; the app's editor is the way to build one, and
+`canvas-rgb patterns save` takes one from a file.
 
 ### The file
 
@@ -588,10 +595,12 @@ The file holds every pattern:
   (`ring`, `strip`, `grid` or `single`), plus `grid` (`{ "width": 5, "height": 4 }`) for a
   grid. It is a snapshot; resizing or removing the device later does not change it.
 - `frames` is a list of frames. A frame is `colors`, one color per LED in the order you see
-  the device in, and `hold` in milliseconds. 0.16.0 writes one frame with `hold` 0, and plays
-  it.
-- `motion` is `{ "type": "none" }` in 0.16.0.
-- A frame may carry `transition`, the way its colors pass to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces them when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms. An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file from a later version still plays.
+  the device in, and `hold` in milliseconds (at most 600000, ten minutes). A pattern holds 1 to
+  256 frames. One frame, or frames that add up to no time, show the first frame still.
+- `motion` is `{ "type": "none" }`, or `{ "type": "spin", "turns_per_s": 0.25 }` to turn the
+  pattern along the LEDs, at most 5 turns a second in either direction (negative turns the other
+  way).
+- A frame may carry `transition`, the way its colors pass to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces them when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms (at most 60000). A frame without one cuts. An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file from a later version still plays.
 - `playback` is optional. Its `loop` value defaults to true: after the last frame the pattern goes back to the first. Set it to false to leave the last frame on the lights.
 - Fields this version does not know are kept as they are, in a pattern and in the file, so a
   file a later version wrote keeps every field when this version saves it again.
@@ -618,23 +627,13 @@ different shape" or "One LED shows the first color".
 
 ### How a group plays one
 
-A group plays a pattern as it plays any effect: its effect is the pattern's id. Every device
-of the group shows the whole pattern, so the group's mode does nothing while a pattern plays
-(the app hides the control, and the saved mode is kept for when the group plays a canvas
-effect again). Group brightness, then global brightness, warmth and white balance apply
+A group plays a pattern as it plays any effect: its effect is the pattern's id. By default every
+device of the group shows the whole pattern (**Each light**). The group can instead run it once
+through all its lights' LEDs as **One ring** or **One line**, in the order of its device list.
+The group's mode does nothing while a pattern plays (the app hides the control, and the saved
+mode is kept for when the group plays a canvas effect again). Group brightness, then global brightness, warmth and white balance apply
 exactly as they do to a canvas effect.
 
 Editing a saved pattern changes every group that plays it, at once. A pattern a group of any
 scene plays is only deleted with `?force=true`; the refusal names the scenes, and a forced
 delete leaves that group dark and says why.
-
-### What a later release may add
-
-The file already has room for more, and this version reads it without losing anything:
-
-- More frames, each with a `hold` in milliseconds, and a timeline in the editor. 0.16.0
-  plays the first frame.
-- Motion: `motion` may become rotate, breathe, blink or chase, with a speed. 0.16.0 keeps the
-  value whole and plays the first frame as it is.
-- More fields on a pattern or on a frame. A later release may add them; it may never change
-  the meaning of a field 0.16.0 writes.

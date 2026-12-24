@@ -17,9 +17,10 @@ A change is **breaking** when something outside the code depends on it and stops
 
 - the HTTP API on port 9430 and the `canvas-rgb` CLI (routes, fields, flags, output a script reads);
 - the HTML effect format (the `<meta>` properties and the calls an effect makes);
-- the saved files: `config.toml`, `effects.json`, `layouts.json`, `zones.json`, `displays.json`,
-  `peripherals.json`, `stacks.json`, `fans.toml`. A change that needs a migration is breaking, even
-  when the migration runs by itself.
+- the saved files: `config.toml`, `effects.json`, `scenes.json`, `lights.json`, `stacks.json`,
+  `patterns.json`, `zones.json`, `displays.json`, `peripherals.json`, `fans.toml`, `chip.toml`, and the
+  tray's `prefs.json` and `update.json`. A change that needs
+  a migration is breaking, even when the migration runs by itself.
 
 1.0 is the promise that these stay stable.
 
@@ -59,8 +60,8 @@ line.
 - the default in `installer/inno/canvas-rgb.iss` (the build passes the real one from `Cargo.toml`)
 - the site's hero note and installer file name, and the editor's demo data
 
-`tools/set-version.ps1 -Check` fails when any copy differs from `Cargo.toml`. CI runs it on every
-push and the release workflow runs it before it builds.
+`tools/set-version.ps1 -Check` fails when any copy differs from `Cargo.toml`. CI runs it when a file
+that carries the version changes, and the release workflow runs it before it builds.
 
 ## Cutting a release
 
@@ -172,7 +173,8 @@ closed, and nothing signs.
 2. Its one policy, a tag: `gh api --method POST repos/iAmChumby/canvas-rgb/environments/release/deployment-branch-policies -f name='v*' -f type=tag`
 3. Create `test-build` the same way, with a branch policy: the `PUT` of step 1 with
    `environments/test-build`, then
-   `gh api --method POST repos/iAmChumby/canvas-rgb/environments/test-build/deployment-branch-policies -f name=main -f type=branch`
+   `gh api --method POST repos/iAmChumby/canvas-rgb/environments/test-build/deployment-branch-policies -f name=main -f type=branch`.
+   Create `experimental` (the experimental publisher's environment, which holds no secret) the same way.
 4. Put the key in both, from the backup kept outside the repo: `gh secret set UPDATE_SIGNING_KEY --env release`,
    then `gh secret set UPDATE_SIGNING_KEY --env test-build` (each prompts for the value).
 5. Add the tag ruleset, the real boundary: only the repository admin role may create, update or delete
