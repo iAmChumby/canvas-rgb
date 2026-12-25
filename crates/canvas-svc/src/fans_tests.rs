@@ -3408,6 +3408,31 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
     let mut chip2 = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
     assert_eq!(FanController::restore_from_file(dir.path(), &mut chip2).unwrap(), 1);
     assert!(!state_path.exists(), "bios-state.json is removed when every saved header was restored");
+
+    // F3: a missing GPU header alone (card replaced or NVML gone) must NOT block uninstall/restore.
+    let mut missing_gpu = store::BiosState::default();
+    missing_gpu.headers.insert("gpu_fan1".into(), store::SavedHeader { manual: false, duty_percent: Some(30) });
+    store::save_bios_state(&state_path, &missing_gpu).unwrap();
+    let nct = FakeChip::new(MSI_ALT1_MAP);
+    let mut board_only = Nct6687::detect(nct.clone(), MSI_ALT1_MAP).unwrap();
+    assert!(
+        FanController::restore_from_file(dir.path(), &mut board_only).is_ok(),
+        "missing GPU header must not block restore_from_file"
+    );
+    assert!(!state_path.exists(), "bios-state.json must be removed when only a GPU header was missing");
+
+    store::save_bios_state(&state_path, &missing_gpu).unwrap();
+    let mut board_fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(Nct6687::detect(nct, MSI_ALT1_MAP).unwrap())),
+        None,
+        BTreeMap::new(),
+        FansFile::default(),
+        confirmed(),
+    );
+    board_fans.set_state_trusted(true);
+    assert!(board_fans.restore_all("test"), "missing GPU header must not fail restore_all");
+    assert!(!state_path.exists(), "bios-state.json must be removed by restore_all when only GPU header was missing");
 }
 
 #[test]
@@ -3449,7 +3474,7 @@ fn issue923_a144_unrelated_save_does_not_retake_a_handed_back_fan() {
 }
 
 #[test]
-fn issue923_stuck_retries_are_bounded_and_respect_explicit_bios() {
+fn issue923_f4_stuck_retries_continue_every_30s_quietly_until_recovered() {
     let t0 = Instant::now();
     let mut r = rig(FansFile::default(), t0);
     r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
@@ -3457,24 +3482,77 @@ fn issue923_stuck_retries_are_bounded_and_respect_explicit_bios() {
     r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0).unwrap();
     let mode_writes_at_start = r.chip.writes_log().iter().filter(|(reg, _)| *reg == SYS_MODE_REG).count();
 
-    // Run far past STUCK_RETRY_FAST + STUCK_RETRY_SLOW windows.
-    for s in 1..=300 {
-        r.fans.tick(t0 + Duration::from_secs(s));
-    }
-    let after_cap = r.chip.writes_log().iter().filter(|(reg, _)| *reg == SYS_MODE_REG).count();
-    let retries_done = after_cap - mode_writes_at_start;
+    // Tick for 300 s while mode writes keep failing: 3 fast tries (1, 2, 3 s), then every 30 s
+    // (4, 34, 64, 94, 124, 154, 184, 214, 244, 274 s) = 13 retries.
+    let (_, log) = crate::test_logs::captured(|| {
+        for s in 1..=300 {
+            r.fans.tick(t0 + Duration::from_secs(s));
+        }
+    });
+    let after_300 = r.chip.writes_log().iter().filter(|(reg, _)| *reg == SYS_MODE_REG).count();
+    let retries_done = after_300 - mode_writes_at_start;
     assert_eq!(
         retries_done,
-        crate::fans::STUCK_RETRY_MAX as usize,
-        "retries must stop at STUCK_RETRY_MAX instead of hammering a dead chip"
+        13,
+        "must keep retrying: 3 fast then every 30 s for as long as stuck"
     );
     assert!(!header(&r.fans.status(), "sys_fan1").on_bios);
+    let warn_count = log.lines().filter(|l| l.contains("WARN") || l.contains("ERROR")).count();
+    assert!(
+        warn_count <= 2,
+        "slow retries must not flood WARN/ERROR (got {warn_count}):\n{log}"
+    );
 
-    // An explicit choice of BIOS resets the count and tries immediately.
+    // Once hardware recovers after 300 s, the next slow retry (304 s) returns the fan to BIOS.
     r.chip.set_drop_mode_writes(false);
-    r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0 + Duration::from_secs(301)).unwrap();
+    r.fans.tick(t0 + Duration::from_secs(304));
+    assert!(!r.chip.manual(SYS_FAN1), "slow retry after recovery must return sys_fan1 to BIOS");
+    assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+
+    // An explicit choice of BIOS still tries immediately.
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0 + Duration::from_secs(305)).unwrap();
+    r.chip.set_drop_mode_writes(true);
+    r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0 + Duration::from_secs(306)).unwrap();
+    r.chip.set_drop_mode_writes(false);
+    r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0 + Duration::from_secs(306)).unwrap();
     assert!(!r.chip.manual(SYS_FAN1));
     assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+}
+
+#[test]
+fn issue923_f5_leaving_hold_with_unconfirmed_map_schedules_stuck_retry() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    // Leave sys_fan1 manual from an earlier run.
+    let mut prev = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    prev.write_duty_percent(SYS_FAN1, 55).unwrap();
+    assert!(chip.manual(SYS_FAN1));
+
+    // Start with unconfirmed map and failing mode writes inside safe start hold.
+    chip.set_drop_mode_writes(true);
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap())),
+        None,
+        BTreeMap::new(),
+        FansFile::default(),
+        None,
+    );
+    fans.startup_in_mode(t0, true);
+    assert!(fans.hold_active());
+    assert!(!header(&fans.status(), "sys_fan1").on_bios);
+
+    // Leave safe start while the map is unconfirmed and hardware recovers: retry must still run.
+    fans.leave_hold(t0 + Duration::from_secs(1));
+    assert!(!fans.hold_active());
+    assert!(!fans.writes_allowed());
+    chip.set_drop_mode_writes(false);
+    for s in 2..=5 {
+        fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(!chip.manual(SYS_FAN1), "leaving hold with unconfirmed map must schedule stuck retry");
+    assert!(header(&fans.status(), "sys_fan1").on_bios);
 }
 
 #[test]
