@@ -101,6 +101,29 @@ describe("the effect editor", () => {
     expect(screen.queryByTestId("effect-editor")).toBeNull();
   });
 
+  it("the save prompt takes the keyboard, traps Tab and answers Escape (A-118)", async () => {
+    await mount();
+    await replaceSource(`${await source()}\n<!-- an edit that was not saved -->\n`);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+
+    // The keyboard is moved into the prompt when it opens.
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Tab wraps inside the prompt instead of walking out into the page behind it.
+    const keep = within(dialog).getByRole("button", { name: "Keep editing" });
+    keep.focus();
+    fireEvent.keyDown(window, { key: "Tab" });
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Save" }));
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(keep);
+
+    // Escape is Keep editing: the prompt closes and the editor stays.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull();
+    expect(screen.getByTestId("effect-editor")).toBeTruthy();
+  });
+
   it("Alt+D discards from the unsaved prompt (#723)", async () => {
     await mount();
     await replaceSource(`${await source()}\n<!-- an edit that was not saved -->\n`);

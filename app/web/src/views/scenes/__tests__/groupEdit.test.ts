@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // The daemon owns the rules: the page asks its dry run and says what it answered. These tests
 // are about the wording only, over answers recorded from the daemon's route.
 
-import { moveEmptiedMessage, moveOutcomeLine } from "@/views/scenes/groupEdit";
+import { moveEmptiedMessage, moveOutcomeLine, takeLightOut } from "@/views/scenes/groupEdit";
 import type { Group } from "@/proto/Group";
 import type { GroupMoved } from "@/proto/GroupMoved";
 import type { Scene } from "@/proto/Scene";
@@ -106,6 +106,24 @@ describe("the words of the move step", () => {
       { away: 0 },
     );
     expect(line).toBe("Adds 2 devices.");
+  });
+
+  it("taking a device out does nothing when the group does not hold it (#917 A-228)", () => {
+    // A replayed edit on a scene another window already changed: the group is down to its last
+    // device, but that device is not the one being taken out, so the group stays.
+    const draft = scene("main", [group("wash", ["b"])]);
+    expect(takeLightOut(draft, "wash", "a")).toEqual([]);
+    expect(draft.groups).toHaveLength(1);
+    expect(draft.groups[0]?.members).toEqual(["b"]);
+
+    // The last device itself still takes the group with it, and the name is the answer.
+    expect(takeLightOut(draft, "wash", "b")).toEqual(["WASH"]);
+    expect(draft.groups).toEqual([]);
+
+    // A device in a group with others leaves the others behind.
+    const two = scene("main", [group("wash", ["a", "b"])]);
+    expect(takeLightOut(two, "wash", "a")).toEqual([]);
+    expect(two.groups[0]?.members).toEqual(["b"]);
   });
 
   it("the toast names the groups the move emptied", () => {
