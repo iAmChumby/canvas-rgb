@@ -178,79 +178,54 @@ impl RestartableProcess for ServerProcess {
     }
 }
 
-/// What one [`ChildRestart::tick`] came to.
+/// What one [`ChildRestart::tick`] came to. None is final: the next tick asks again.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RestartOutcome {
-    /// The owned server runs; nothing was started.
+    /// The server runs; nothing was started.
     Running,
-    /// The owned server had exited and was started again.
+    /// The server had exited and was started again.
     Started,
-    /// The server is not the daemon's to start: it never started it, or another server
-    /// (the service's, or the person's) is running now. Never started, this run or later.
-    NotOurs,
     /// Quitting or in safe start: nothing is started now.
     Blocked,
-    /// The restart budget is used up right now: nothing is started on this tick. Not
-    /// final: once the oldest restart leaves the sliding window, a later tick starts
-    /// again (the budget is logged once per such episode).
+    /// The restart budget is used up: nothing is started until its oldest restart is old enough.
     Spent,
-    /// A start was tried and the server could not be started. The budget is not charged
-    /// for a spawn that never produced a process, so a later tick tries again.
+    /// The server could not be started. The budget is not charged, so a file that was locked
+    /// for a moment costs nothing.
     Failed,
-    /// Another owner may be about to start its server (the service is starting or
-    /// restarting it, or did not answer): nothing is started or disowned now; the next
-    /// tick asks again.
+    /// Another server answers, or the service looks after OpenRGB: nothing is started now.
     Waiting,
 }
 
-/// Whether the daemon may restart its server on this tick, from who looks after OpenRGB
-/// now ([`openrgb_owner`]) and whether something already answers on the port. The
-/// watchdog restarts only on [`RestartDecision::Start`] — the same answer
-/// [`ensure_openrgb_running`] acts on at first start.
+/// Whether the daemon may start its server again now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartDecision {
-    /// No service looks after OpenRGB (or it gave up for good) and the port is quiet:
-    /// the daemon's own server may be started again.
     Start,
-    /// The service owns OpenRGB, is starting it, or a server already answers the port:
-    /// never start a second one. The daemon disowns its exited server for good; the
-    /// service's own supervisor restarts its server.
-    Disown,
-    /// The service's server is not up yet or it did not answer: its next tick starts or
-    /// restarts it, so wait and ask again shortly. Nothing is started and nothing is
-    /// disowned.
     Wait,
 }
 
-/// Decides a restart tick from the service's answer and the port (#921 A-183, #1037's
-/// rule): `Service` (running or starting) disowns, `WaitForService` (not started,
-/// crashed, or no answer) waits, and only `StartOwn` with a quiet port starts. A port
-/// already answering under `StartOwn` means somebody else's server is up: disown rather
-/// than duplicate it.
-pub fn restart_decision(answer: ServiceAnswer, port_is_open: bool) -> RestartDecision {
-    match openrgb_owner(answer) {
-        OpenRgbOwner::StartOwn if port_is_open => RestartDecision::Disown,
-        OpenRgbOwner::StartOwn => RestartDecision::Start,
-        OpenRgbOwner::Service => RestartDecision::Disown,
-        OpenRgbOwner::WaitForService => RestartDecision::Wait,
+/// Decides a restart by the rule of [`ensure_openrgb_running`] (#1037): never while the service
+/// runs or starts its server, only after [`SERVICE_START_WAIT`] while it may still start one, and
+/// never while a server answers on the port. Both can pass (the other server is closed, the
+/// service goes away), so the answer is to wait, never to give up.
+pub fn restart_decision(answer: ServiceAnswer, service_waited: Duration, port_is_open: bool) -> RestartDecision {
+    let ours = match openrgb_owner(answer) {
+        OpenRgbOwner::StartOwn => true,
+        OpenRgbOwner::WaitForService => service_waited >= SERVICE_START_WAIT,
+        OpenRgbOwner::Service => false,
+    };
+    if ours && !port_is_open {
+        RestartDecision::Start
+    } else {
+        RestartDecision::Wait
     }
 }
 
-/// Restarts the OpenRGB server the daemon itself started, when it exits (#921, A-183).
-///
-/// The daemon starts OpenRGB once at launch; before this, an OpenRGB that exited later
-/// stayed down until the daemon restarted, and the [`RestartBudget`] existed unused. The
-/// watchdog ticks this once in a while with the slot holding the server process: while it
-/// runs, nothing happens; when it has exited, it is started again, bounded by the budget,
-/// never twice at once (the slot holds the new process before the tick returns). A server
-/// the daemon did not start is never started here, a server another owner runs now is
-/// never duplicated, and nothing starts while quitting or in safe start.
-#[derive(Debug)]
+/// Restarts the OpenRGB server the daemon itself started, when it exits (#921, A-183), bounded by
+/// the budget and never twice at once: the slot holds the new process before the tick returns.
+#[derive(Debug, Default)]
 pub struct ChildRestart {
     budget: RestartBudget,
-    owned: bool,
-    /// The spent budget was already warned about in this episode; a successful start
-    /// (or the window sliding open) ends the episode, so the next one warns again.
+    /// The spent budget was already warned about; a successful start ends that.
     budget_announced: bool,
     /// A failed start was already warned about: it is tried again every second, and a program
     /// that is gone for good must not write a line for each try.
@@ -258,19 +233,8 @@ pub struct ChildRestart {
 }
 
 impl ChildRestart {
-    /// `owned` says the daemon started the server now in the slot (or starts it over).
-    pub fn new(owned: bool) -> Self {
-        Self { budget: RestartBudget::default(), owned, budget_announced: false, failure_announced: false }
-    }
-
-    /// One watchdog tick over `slot`, at `now` on the caller's clock.
-    ///
-    /// `blocked` is quitting or safe start; `decision` says who looks after OpenRGB now
-    /// ([`restart_decision`]). `start` is called at most once, only to restart an exited
-    /// owned server the budget still allows. A budget spent right now refuses this tick
-    /// only: the window slides, and a later tick starts again. A failed spawn is not
-    /// charged to the budget, so a transient failure (a locked file) recovers by itself
-    /// on a later tick.
+    /// One tick over `slot`, at `now` on the caller's clock. `blocked` is quitting or safe start.
+    /// `start` is called at most once, only for a server that has exited.
     pub fn tick<P>(
         &mut self,
         slot: &mut Option<P>,
@@ -282,27 +246,14 @@ impl ChildRestart {
     where
         P: RestartableProcess,
     {
-        if !self.owned {
-            return RestartOutcome::NotOurs;
-        }
         if blocked {
             return RestartOutcome::Blocked;
         }
         if slot.as_mut().is_some_and(|process| process.is_running()) {
             return RestartOutcome::Running;
         }
-        // Ours has exited (or a start just failed). Waiting keeps ownership and the
-        // slot: the other owner's next tick may still leave the server to us, and until
-        // it answers we start nothing.
-        match decision {
-            RestartDecision::Wait => return RestartOutcome::Waiting,
-            RestartDecision::Disown => {
-                self.owned = false;
-                *slot = None;
-                tracing::info!("another OpenRGB server is running; the daemon will not start its own");
-                return RestartOutcome::NotOurs;
-            }
-            RestartDecision::Start => {}
+        if decision == RestartDecision::Wait {
+            return RestartOutcome::Waiting;
         }
         if !self.budget.allows_at(now) {
             if !self.budget_announced {
@@ -324,7 +275,6 @@ impl ChildRestart {
                 self.budget_announced = false;
                 self.failure_announced = false;
                 *slot = Some(process);
-                self.owned = true;
                 tracing::info!("restarted the OpenRGB server the daemon started");
                 RestartOutcome::Started
             }
@@ -1436,7 +1386,7 @@ mod tests {
 
     #[test]
     fn an_exited_owned_server_is_started_again() {
-        let mut restart = ChildRestart::new(true);
+        let mut restart = ChildRestart::default();
         let mut slot = exited();
         let now = std::time::Instant::now();
         let mut starts = 0u32;
@@ -1451,7 +1401,7 @@ mod tests {
 
     #[test]
     fn a_server_that_keeps_crashing_waits_for_the_window_then_starts_again() {
-        let mut restart = ChildRestart::new(true);
+        let mut restart = ChildRestart::default();
         let mut slot = exited();
         let now = std::time::Instant::now();
         let mut starts = 0u32;
@@ -1501,7 +1451,7 @@ mod tests {
 
     #[test]
     fn a_failed_start_is_not_charged_to_the_budget() {
-        let mut restart = ChildRestart::new(true);
+        let mut restart = ChildRestart::default();
         let mut slot = exited();
         let now = std::time::Instant::now();
         let mut attempts = 0u32;
@@ -1526,53 +1476,30 @@ mod tests {
     }
 
     #[test]
-    fn a_service_that_may_start_its_server_is_waited_for_never_duplicated() {
+    fn a_restart_waits_for_the_service_and_for_a_busy_port() {
         use OpenRgbServerState as State;
-        // Starting: the service owns it already.
-        assert_eq!(
-            restart_decision(ServiceAnswer::State(State::Starting, 6742), false),
-            RestartDecision::Disown,
-            "the service is starting its server: never a second one"
-        );
-        assert_eq!(
-            restart_decision(ServiceAnswer::State(State::Running, 6742), true),
-            RestartDecision::Disown,
-            "the service runs it: never a second one"
-        );
-        // Crashed or not answering: the service's next tick handles it; wait and ask
-        // again, starting nothing and disowning nothing.
-        assert_eq!(
-            restart_decision(ServiceAnswer::State(State::Crashed, 6742), false),
-            RestartDecision::Wait,
-            "the service crashed its server: it restarts it, we wait"
-        );
-        assert_eq!(
-            restart_decision(ServiceAnswer::State(State::NotStarted, 6742), false),
-            RestartDecision::Wait,
-            "before the service's first tick: wait"
-        );
-        assert_eq!(
-            restart_decision(ServiceAnswer::NoAnswer, false),
-            RestartDecision::Wait,
-            "the service did not answer about its server: wait"
-        );
-        // Only main's first-start answer (no service, or disabled for good) with a quiet
-        // port may start our own; an answering port under it is somebody else's server.
-        assert_eq!(restart_decision(ServiceAnswer::Absent, false), RestartDecision::Start);
-        assert_eq!(
-            restart_decision(ServiceAnswer::State(State::Disabled, 6742), false),
-            RestartDecision::Start
-        );
-        assert_eq!(
-            restart_decision(ServiceAnswer::Absent, true),
-            RestartDecision::Disown,
-            "a server already answers the port: never duplicate it"
-        );
+        use RestartDecision::{Start, Wait};
+        let service = |state| ServiceAnswer::State(state, 6742);
+        let none = Duration::ZERO;
+        // The service runs or starts its server: never a second one, however long it takes.
+        assert_eq!(restart_decision(service(State::Starting), SERVICE_START_WAIT, false), Wait);
+        assert_eq!(restart_decision(service(State::Running), SERVICE_START_WAIT, false), Wait);
+        // It may still start one: its time first, then ours, as at the daemon's own start.
+        for answer in [service(State::Crashed), service(State::NotStarted), ServiceAnswer::NoAnswer] {
+            assert_eq!(restart_decision(answer, none, false), Wait, "{answer:?}");
+            assert_eq!(restart_decision(answer, SERVICE_START_WAIT, false), Start, "{answer:?}");
+            assert_eq!(restart_decision(answer, SERVICE_START_WAIT, true), Wait, "{answer:?}");
+        }
+        // Nobody else does it: ours, but only once the port is quiet.
+        for answer in [ServiceAnswer::Absent, service(State::Disabled)] {
+            assert_eq!(restart_decision(answer, none, true), Wait, "{answer:?}: another server answers");
+            assert_eq!(restart_decision(answer, none, false), Start, "{answer:?}");
+        }
     }
 
     #[test]
-    fn waiting_for_the_service_starts_nothing_and_disowns_nothing() {
-        let mut restart = ChildRestart::new(true);
+    fn a_busy_port_or_the_service_only_delays_the_restart() {
+        let mut restart = ChildRestart::default();
         let mut slot = exited();
         let now = std::time::Instant::now();
         let mut starts = 0u32;
@@ -1585,7 +1512,7 @@ mod tests {
         );
         assert_eq!(starts, 0);
         assert!(slot.is_some(), "the exited process is kept while waiting");
-        // Still ours afterwards: a later Start decision restarts it.
+        // The other server is gone: ours starts, with no restart of the app.
         assert_eq!(
             restart.tick(&mut slot, now, false, RestartDecision::Start, || {
                 starts += 1;
@@ -1597,33 +1524,8 @@ mod tests {
     }
 
     #[test]
-    fn a_server_the_daemon_did_not_start_is_never_started() {
-        let mut restart = ChildRestart::new(false);
-        let now = std::time::Instant::now();
-        let mut starts = 0u32;
-        let mut empty: Option<FakeProcess> = None;
-        assert_eq!(
-            restart.tick(&mut empty, now, false, RestartDecision::Start, || {
-                starts += 1;
-                exited()
-            }),
-            RestartOutcome::NotOurs
-        );
-        let mut exited_slot = exited();
-        assert_eq!(
-            restart.tick(&mut exited_slot, now, false, RestartDecision::Start, || {
-                starts += 1;
-                exited()
-            }),
-            RestartOutcome::NotOurs,
-            "even a slot someone else filled is not ours to restart"
-        );
-        assert_eq!(starts, 0);
-    }
-
-    #[test]
     fn nothing_is_started_while_quitting_or_in_safe_start() {
-        let mut restart = ChildRestart::new(true);
+        let mut restart = ChildRestart::default();
         let mut slot = exited();
         let now = std::time::Instant::now();
         let mut starts = 0u32;
@@ -1648,35 +1550,8 @@ mod tests {
     }
 
     #[test]
-    fn another_running_server_is_not_duplicated() {
-        let mut restart = ChildRestart::new(true);
-        let mut slot = exited();
-        let now = std::time::Instant::now();
-        let mut starts = 0u32;
-        assert_eq!(
-            restart.tick(&mut slot, now, false, RestartDecision::Disown, || {
-                starts += 1;
-                exited()
-            }),
-            RestartOutcome::NotOurs,
-            "the service or the person started a server: ours stays down"
-        );
-        assert_eq!(starts, 0);
-        let mut later = exited();
-        assert_eq!(
-            restart.tick(&mut later, now, false, RestartDecision::Start, || {
-                starts += 1;
-                exited()
-            }),
-            RestartOutcome::NotOurs,
-            "disowned stays disowned"
-        );
-        assert_eq!(starts, 0);
-    }
-
-    #[test]
     fn a_running_owned_server_is_left_alone() {
-        let mut restart = ChildRestart::new(true);
+        let mut restart = ChildRestart::default();
         let mut slot = Some(FakeProcess { running: true });
         let mut starts = 0u32;
         assert_eq!(

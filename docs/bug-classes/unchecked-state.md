@@ -764,21 +764,13 @@ or acts as if a step worked without checking that it did.
 - [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): the OpenRGB server the daemon started
   was started once and trusted from then on. If it exited, the supervisor retried connecting to a
   dead port for ever, and the restart budget that was meant to bound a relaunch had no caller.
-  Fixed: a watchdog asks the child it owns whether it still runs and, when it has exited, starts
-  it again within that budget (`ChildRestart` in `crates/canvas-daemon/src/openrgb_supervisor.rs`,
-  ticked from `spawn_openrgb_supervisor` in `crates/canvas-daemon/src/main.rs`) — never a server
-  the service or the person started, never while quitting or in safe start, never twice at once
-  (the slot holds the new process before the tick ends). Who looks after OpenRGB is decided the
-  same way as at first start (`restart_decision` over `openrgb_owner`): only no-service /
-  disabled-for-good with a quiet port starts ours; a service that is running or starting its
-  server disowns ours, and one that is not up yet or did not answer is waited for (with the
-  same bounded wait as `ensure_openrgb_running` before falling back to ours). A budget spent
-  by repeated crashes is logged once per episode and then waited out: the window slides, so
-  the server starts again by itself once it has room, and a spawn that never produced a
-  process is not charged at all. The clock is passed in (`RestartBudget::allows_at` /
-  `record_at`), so the tests on fake processes settle exit → restarted, crash loop → window →
-  restarted, failed spawn → uncharged, Starting/Crashed/NoAnswer → never duplicated, and
-  not-ours → never.
+  Fixed: a watchdog (`watch_own_openrgb` in `crates/canvas-daemon/src/main.rs`) asks the child it
+  owns whether it still runs and, when it has exited, starts it again within that budget
+  (`ChildRestart` in `crates/canvas-daemon/src/openrgb_supervisor.rs`), by the same rule as at
+  first start (`restart_decision`): never while the service looks after OpenRGB, while another
+  server answers on the port, while quitting or in safe start. Each of those only delays the
+  restart, and so does a spent budget or a program that cannot be started: giving up for good on
+  a state that passes would leave the lights off until the app restarts.
   **The rule:** a child the daemon owns is checked, not trusted.
 - [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): a failure that may pass was stored
   like a permanent one, the editor-side twin of the read error taken for a missing file. A draft

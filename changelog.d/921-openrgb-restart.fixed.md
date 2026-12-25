@@ -1,1 +1,1 @@
-- If the lighting server the app started exits, the app starts it again (a few times at most) instead of leaving the lights off until the app is restarted. (#921)
+- If the lighting server that canvas-rgb started stops, canvas-rgb starts it again; the lights stayed off until the app was restarted. (#921)
