@@ -35,7 +35,7 @@ import { ROW_STATUS, deviceRows, holdOrder, inOrder, type DeviceRow } from "@/li
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure, toastText } from "@/lib/errors";
 import { ledWord } from "@/lib/format";
-import { SLOW_POLL_MS, refreshChains, refreshLights, refreshStatus, retryDevices, useSnap, getSnap } from "@/lib/store";
+import { SLOW_POLL_MS, refreshChains, refreshLights, refreshStatus, retryDevices, retryLights, useSnap, getSnap } from "@/lib/store";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { DeviceKind } from "@/proto/DeviceKind";
 import type { IdentifyRequest } from "@/proto/IdentifyRequest";
@@ -188,6 +188,7 @@ export function DevicesView() {
   const devices = useSnap((s) => s.devices);
   const devicesError = useSnap((s) => s.devicesError);
   const lights = useSnap((s) => s.lights);
+  const lightsError = useSnap((s) => s.lightsError);
   // Every resizable header and what is plugged into it (0.15.0). A header with several parts is
   // one of these, with a row for each device under it.
   const chains = useSnap((s) => s.chains);
@@ -730,17 +731,36 @@ export function DevicesView() {
   // The list is on screen but the last read failed: the rows stay and the page says they may be
   // old. Under 1180 the note stands at the screen's foot, so it takes no room while empty and
   // moves no row when it fills.
-  const stale = (
-        <StaleNotice
-          className={narrow ? s.staleFoot : undefined}
-          area="devices"
-          message="The list may be out of date: the last read failed."
-          error={devices !== null ? devicesError : null}
-          everyMs={SLOW_POLL_MS}
-          onRetry={() => void retryDevices()}
-          direct
-        />
-  );
+  // When only the lights list failed (#920 A-213), the same line says so, and why Blink is gone.
+  const staleSlot = narrow ? s.staleFoot : undefined;
+  const stale =
+    lightsError !== null && !devicesError ? (
+      <StaleNotice
+        key="lights"
+        className={staleSlot}
+        area="lights"
+        message={
+          lights === null
+            ? "The lights could not be read, so Blink may be missing."
+            : "The lights may be out of date: the last read failed."
+        }
+        error={lightsError}
+        everyMs={SLOW_POLL_MS}
+        onRetry={() => void retryLights()}
+        direct
+      />
+    ) : (
+      <StaleNotice
+        key="devices"
+        className={staleSlot}
+        area="devices"
+        message="The list may be out of date: the last read failed."
+        error={devices !== null ? devicesError : null}
+        everyMs={SLOW_POLL_MS}
+        onRetry={() => void retryDevices()}
+        direct
+      />
+    );
 
   return (
     <div className="rd-page rd-devices">

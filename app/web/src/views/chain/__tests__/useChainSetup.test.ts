@@ -319,6 +319,20 @@ describe("the header setup flow", () => {
     expect(api.chains.light).toHaveBeenCalledTimes(3);
   });
 
+  it("a light failure clears when a later light call succeeds", async () => {
+    // One light call fails (not a stale session: a plain hiccup), so the flow shows its failure.
+    api.chains.light.mockRejectedValueOnce(new ApiFailure(500, "internal", "the lights hiccuped"));
+    const { result } = await mount();
+    expect(result.current.failureKind).toBe("light");
+    expect(words(result.current.error)).toBe("the lights hiccuped");
+
+    // The next heartbeat's light call goes through: the failure it recovered from is gone, and
+    // no Retry that would restart the questions is offered for it.
+    await flush(2000);
+    expect(result.current.failureKind).toBeNull();
+    expect(result.current.error).toBeNull();
+  });
+
   it("unmount cancels the session", async () => {
     const { unmount } = await mount();
 

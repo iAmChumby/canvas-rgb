@@ -744,6 +744,7 @@ const FIELD_MEANINGS = {
   "DisplaySource.value": "The number to show for a fixed source.",
   "DisplayStatus.config": "How the display is set.",
   "DisplayStatus.info": "The display itself.",
+  "DisplayStatus.saved": "True when a config is stored for this display; left out by an older daemon.",
   "DisplayStatus.shown": "The value shown on the display, when one has been written.",
   "DisplayValue.blink": "True when the display blinks above its threshold.",
   "DisplayValue.decimals": "How many digits follow the decimal point.",
@@ -1245,6 +1246,7 @@ const FIELD_MEANINGS = {
   "ZonesFile.sizes": "The LED count of each zone, by device id and then by zone index.",
   "array of DisplayStatus.config": "How the display is set.",
   "array of DisplayStatus.info": "What the display is.",
+  "array of DisplayStatus.saved": "True when a config is stored for this display; left out by an older daemon.",
   "array of DisplayStatus.shown": "The value shown on the display, when one has been written.",
   "WriteQuery.expected_rev": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
 };

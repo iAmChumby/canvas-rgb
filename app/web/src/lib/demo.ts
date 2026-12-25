@@ -1728,6 +1728,7 @@ function displayList(): DisplayStatus[] {
       config,
       // Nothing is written to a display before a source is saved for it.
       shown: s.displayConfig ? displayShown(s, config) : null,
+      saved: s.displayConfig != null,
     },
   ];
 }

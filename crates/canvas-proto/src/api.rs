@@ -1232,13 +1232,19 @@ pub struct ReadbackResponse {
 }
 
 /// One display as `GET /displays` reports it: what it is, how it is set, and what it shows now
-/// (`shown: None` when it is blank or not written yet).
+/// (`shown: None` when it is blank or not written yet). `saved` says whether a config is stored
+/// for the display, so a stored display that shows nothing (unplugged, held by another app, or
+/// with no value to show) is not mistaken for one that was never set up. An older daemon sends
+/// no `saved`; the editor then falls back to `shown`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DisplayStatus {
     pub info: crate::display::DisplayInfo,
     pub config: crate::display::DisplayConfig,
     pub shown: Option<crate::display::DisplayValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub saved: Option<bool>,
 }
 
 /// Body of `PUT /displays/{id}/value`. `value: None` blanks the display.

@@ -1464,6 +1464,12 @@
               "name": "shown",
               "type": "DisplayValue or null",
               "meaning": "The value shown on the display, when one has been written."
+            },
+            {
+              "name": "saved",
+              "type": "boolean",
+              "meaning": "True when a config is stored for this display; left out by an older daemon.",
+              "optional": true
             }
           ],
           "note": "A list of DisplayStatus objects, with the fields below."
@@ -6348,6 +6354,12 @@
           "type": "DisplayValue or null",
           "optional": false,
           "meaning": "The value shown on the display, when one has been written."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when a config is stored for this display; left out by an older daemon."
         }
       ],
       "note": "A list of DisplayStatus objects, with the fields below."
@@ -6371,6 +6383,12 @@
           "type": "DisplayValue or null",
           "optional": false,
           "meaning": "The value shown on the display, when one has been written."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when a config is stored for this display; left out by an older daemon."
         }
       ]
     },

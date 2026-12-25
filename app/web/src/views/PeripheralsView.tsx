@@ -814,7 +814,7 @@ export function PeripheralsView() {
 
   return (
     <div className="rd-page rd-peripherals">
-      <PageTitle title="Peripherals" contextBusy={list === null && !listError} context={list === null && !listError ? <InlineSkeleton width="8ch" /> : <>{rows.length} found</>} />
+      <PageTitle title="Peripherals" contextBusy={list === null && !listError} context={list === null ? (listError ? undefined : <InlineSkeleton width="8ch" />) : <>{rows.length} found</>} />
       {list && <BarContextMirror className="fig">{rows.length} found</BarContextMirror>}
       {/* The pending changes and the way to send them sit in the strip, beside the save (R4). */}
       <PageActions>
@@ -1303,7 +1303,11 @@ function DpiPanel({
     });
   }
   const others = section.properties.filter((p) => !p.key.startsWith("dpi-stage-"));
-  const pickedDefs = picked
+  // A picked stage the read says is no longer there has no settings to show (#920 A-148): the
+  // schema carries every stage the mouse can have, so without the count the editor would stay
+  // for a stage the chip row no longer holds. An unread count (null) hides it too.
+  const pickedInRange = picked !== null && count !== null && picked >= 1 && picked <= count;
+  const pickedDefs = pickedInRange
     ? section.properties.filter(
         (p) => p.key === `dpi-stage-${picked}` || p.key === `dpi-stage-${picked}-colour`,
       )
@@ -1347,7 +1351,7 @@ function DpiPanel({
           </button>
         ))}
       </div>
-      {picked !== null && pickedDefs.length > 0 && (
+      {pickedInRange && pickedDefs.length > 0 && (
         <div className="dpi-stage-edit">
           <PropertyControls
             fromDevice
