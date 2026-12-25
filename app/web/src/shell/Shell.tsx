@@ -41,6 +41,19 @@ import {
 } from "@/components/LoadShapes";
 import { SkeletonLines } from "@/components/Skeleton";
 
+/**
+ * What a quick-search run will do (#936 A-005): it puts the effect on every group of the
+ * active scene, which replaces what each group was playing. With several groups the row
+ * says so; with one group, or no scene playing, plain "Run" already says it all.
+ */
+export function runEffectLabel(
+  name: string,
+  scenes: { active: string; scenes: { id: string; groups: unknown[] }[] } | null,
+): string {
+  const active = scenes?.scenes.find((s) => s.id === scenes.active);
+  return active && active.groups.length > 1 ? `Run ${name} on every group` : `Run ${name}`;
+}
+
 /** The window title for a route: "<Page> — canvas-rgb", so Alt-Tab and a screen reader say where you are (#749). */
 export function pageTitleFor(pathname: string): string | null {
   const name = routePageName(pathname);
@@ -297,7 +310,7 @@ function Frame({ children }: { children: ReactNode }) {
       list.push({
         id: `run-${e.id}`,
         group: "Effects",
-        label: `Run ${e.name}`,
+        label: runEffectLabel(e.name, scenes),
         run: () => void runEffect(e.id),
       });
     }
