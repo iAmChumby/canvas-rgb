@@ -1568,7 +1568,7 @@ pub mod win {
         fn start(&mut self, command_line: &str, dir: &Path) -> io::Result<Box<dyn ChildProcess>> {
             // The user steps must run with the user's own environment ($env:APPDATA is theirs, not SYSTEM's):
             // no environment block, no process.
-            crate::daemon::launch_as_console_user(command_line, Some(dir), true)
+            crate::daemon::launch_as_console_user(command_line, Some(dir))
         }
     }
 

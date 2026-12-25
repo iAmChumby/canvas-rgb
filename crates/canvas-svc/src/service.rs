@@ -140,7 +140,7 @@ impl Core {
             PipeRequest::DeleteProfile { name } => ok_or(self.fans.delete_profile(&name)),
             PipeRequest::PutFanConfig { config } => ok_or(self.fans.put_config(config, now)),
             PipeRequest::OpenRgbState => PipeResponse::OpenRgb {
-                state: self.openrgb.state(),
+                state: self.openrgb.pipe_state(),
                 port: self.openrgb.port(),
             },
             PipeRequest::RestartOpenRgb => {
