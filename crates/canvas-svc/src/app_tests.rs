@@ -73,14 +73,14 @@ async fn after_a_long_gap_the_service_ticker_runs_one_late_tick_not_a_burst() {
     ticker.tick().await;
     // The next tick is not ready at the same instant: no burst of missed ticks.
     let waker = Waker::noop();
-    let mut cx = Context::from_waker(&waker);
+    let mut cx = Context::from_waker(waker);
     {
-        let mut next = Box::pin(ticker.tick());
+        let mut next = std::pin::pin!(ticker.tick());
         assert!(matches!(next.as_mut().poll(&mut cx), Poll::Pending), "the ticker bursts missed ticks after a long gap");
     }
     // One second of virtual time later it is ready.
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
-    let mut next = Box::pin(ticker.tick());
+    let mut next = std::pin::pin!(ticker.tick());
     assert!(matches!(next.as_mut().poll(&mut cx), Poll::Ready(_)), "the ticker did not tick again after 1 s");
 }
 
