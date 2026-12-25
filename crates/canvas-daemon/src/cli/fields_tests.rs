@@ -305,22 +305,28 @@ fn draft_clear_and_preview_stop_send_the_epoch_they_were_given() {
     );
     assert_eq!(text_of(draft_clear(&api, Some("0123456789abcdef"), false).unwrap()), "draft cleared\n");
     assert_eq!(api.asked()[0].1, "/api/v1/effects/draft?epoch=0123456789abcdef");
-    // Another page's draft: it is still on the lights, and the answer says so.
+    // Another page's draft: it is still on the lights, and the command fails with that reason.
+    let other_draft = serde_json::json!({ "active": true, "applied": false });
     let api = FieldsApi::new().route(
         "DELETE",
         "/api/v1/effects/draft?epoch=0123456789abcdef",
-        serde_json::json!({ "active": true, "applied": false }),
+        other_draft.clone(),
     );
-    let said = text_of(draft_clear(&api, Some("0123456789abcdef"), false).unwrap());
-    assert_eq!(said, "the draft on the lights belongs to another page; nothing was cleared\n");
-    // No draft at all: nothing was cleared either.
+    let error = draft_clear(&api, Some("0123456789abcdef"), false).unwrap_err();
+    assert_eq!(error.to_string(), "the draft on the lights belongs to another page; nothing was cleared");
+    assert_eq!(error.exit_code(), 1);
+    assert_eq!(error.json_body(), Some(&other_draft));
+    // No draft at all: nothing was cleared either, so with an epoch it still fails.
+    let no_draft = serde_json::json!({ "active": false, "applied": false });
     let api = FieldsApi::new().route(
         "DELETE",
         "/api/v1/effects/draft?epoch=0123456789abcdef",
-        serde_json::json!({ "active": false, "applied": false }),
+        no_draft.clone(),
     );
-    let said = text_of(draft_clear(&api, Some("0123456789abcdef"), false).unwrap());
-    assert_eq!(said, "no draft with that epoch is on the lights; nothing was cleared\n");
+    let error = draft_clear(&api, Some("0123456789abcdef"), true).unwrap_err();
+    assert_eq!(error.to_string(), "no draft with that epoch is on the lights; nothing was cleared");
+    assert_eq!(error.exit_code(), 1);
+    assert_eq!(error.json_body(), Some(&no_draft));
 
     let api = FieldsApi::new().route(
         "DELETE",
@@ -332,6 +338,17 @@ fn draft_clear_and_preview_stop_send_the_epoch_they_were_given() {
         "stopped the stack preview\n"
     );
     assert_eq!(api.asked()[0].1, "/api/v1/stacks/preview?epoch=fedcba9876543210");
+    // Another page's stack preview with an explicit epoch fails too.
+    let other_preview = serde_json::json!({ "ok": true, "running": true, "applied": false });
+    let api = FieldsApi::new().route(
+        "DELETE",
+        "/api/v1/stacks/preview?epoch=fedcba9876543210",
+        other_preview.clone(),
+    );
+    let error = stacks_preview_stop(&api, Some("fedcba9876543210"), true).unwrap_err();
+    assert_eq!(error.to_string(), "the preview belongs to another page; nothing was stopped");
+    assert_eq!(error.exit_code(), 1);
+    assert_eq!(error.json_body(), Some(&other_preview));
 }
 
 #[test]
