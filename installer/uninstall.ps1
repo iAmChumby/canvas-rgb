@@ -7,7 +7,8 @@
   a PC with no fan driver carries on when bios-state.json lists no header), then deletes the service,
   removes the install dir and restores SignalRgbService from its record. It refuses an -InstallDir
   that is not a canvas-rgb install. Back unelevated: removes the Run entries and the PATH entry,
-  restores SignalRGB's autostart from its record. %APPDATA%\canvas-rgb is kept unless -PurgeConfig.
+  restores SignalRGB's autostart from its record. %APPDATA%\canvas-rgb and the two %LOCALAPPDATA%
+  canvas-rgb folders are kept unless -PurgeConfig.
   -WhatIf prints the plan and changes nothing: no prompt, no elevation.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -22,10 +23,14 @@ $dry = [bool]$WhatIfPreference
 $c = Get-CanvasConst
 $programData = Join-Path $env:ProgramData $c.AppName
 $appData = Join-Path $env:APPDATA $c.AppName
+$localDataDirs = @(Get-UserLocalDataDirs)
 # Refuse a folder that is not a canvas-rgb install before the plan prints and before any prompt.
 try {
     Assert-InstallDirSafe -Path $InstallDir
-    if ($PurgeConfig) { Assert-UserHomeSafe -Path $appData }
+    if ($PurgeConfig) {
+        Assert-UserHomeSafe -Path $appData
+        foreach ($d in $localDataDirs) { Assert-UserHomeSafe -Path $d }
+    }
 } catch {
     Write-Host $_.Exception.Message
     exit 1
@@ -43,6 +48,7 @@ $serviceExists = [bool](Get-Service -Name $c.ServiceName -ErrorAction SilentlyCo
 
 $plan = Get-UninstallPlan -E @{
     InstallDir = $InstallDir; ProgramDataDir = $programData; AppDataDir = $appData
+    LocalAppDataDirs = $localDataDirs
     PurgeConfig = [bool]$PurgeConfig; ServiceExists = $serviceExists
     MachineRestore = $machineRestore; UserRestore = $userRestore
     MachineRestoreError = $machineRestoreError; UserRestoreError = $userRestoreError

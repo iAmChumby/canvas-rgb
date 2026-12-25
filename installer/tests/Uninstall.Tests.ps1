@@ -153,8 +153,8 @@ try {
     # by stubs for the registry cmdlets and Set-UserPathEntry (functions beat cmdlets). The real script text runs.
     function Invoke-UserUninstallSandbox([string]$Name, [string]$RecordText, [switch]$Purge) {
         $root = Join-Path $dir $Name
-        $scripts = Join-Path $root 'scripts'; $ad = Join-Path $root 'AD'; $inst = Join-Path $root 'install'
-        New-Item -ItemType Directory -Path $scripts, (Join-Path $ad 'canvas-rgb'), $inst -Force | Out-Null
+        $scripts = Join-Path $root 'scripts'; $ad = Join-Path $root 'AD'; $lad = Join-Path $root 'LAD'; $inst = Join-Path $root 'install'
+        New-Item -ItemType Directory -Path $scripts, (Join-Path $ad 'canvas-rgb'), $lad, $inst -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\uninstall-user.ps1') -Destination $scripts
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\lib.ps1') -Destination $scripts
         $stubs = @'
@@ -168,7 +168,7 @@ function Set-UserPathEntry { Write-Host 'STUB Set-UserPathEntry'; return $false 
         $rec = Join-Path $ad 'canvas-rgb\signalrgb-restore.json'
         if ($null -ne $RecordText) { [System.IO.File]::WriteAllText($rec, $RecordText) }
         $extra = if ($Purge) { ' -PurgeConfig' } else { '' }
-        $cmd = '$env:APPDATA=''{0}''; & ''{1}'' -InstallDir ''{2}''{3}; exit $LASTEXITCODE' -f $ad, (Join-Path $scripts 'uninstall-user.ps1'), $inst, $extra
+        $cmd = '$env:APPDATA=''{0}''; $env:LOCALAPPDATA=''{1}''; & ''{2}'' -InstallDir ''{3}''{4}; exit $LASTEXITCODE' -f $ad, $lad, (Join-Path $scripts 'uninstall-user.ps1'), $inst, $extra
         $out = & powershell.exe -NoProfile -Command $cmd 2>&1 | Out-String
         return @{ Out = $out; Code = $LASTEXITCODE; Record = $rec }
     }

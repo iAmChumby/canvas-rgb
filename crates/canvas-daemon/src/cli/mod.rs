@@ -178,10 +178,15 @@ pub enum Command {
 /// What `--json` prints on stdout when a command that writes under a run fails (`scenes
 /// create|edit|delete`, `effects import|delete`, `effects preset save|replace|delete`, `stacks
 /// save|delete`, `patterns save|delete`, `fans profile-save|profile-delete`), or one of `effects
-/// check`, `effects source` and `effects preset list`: one document, `{"saved": false, "run":
-/// <run or null>, "error": "<text>"}`, for every kind of failure. `details` follows when the
+/// check`, `effects source` and `effects preset list`: one document, `{"saved": <bool>, "run":
+/// <run or null>, "error": "<text>"}`, for every kind of failure. `saved` is `true` only when the
+/// daemon applied the change and only the run record failed to save. When `effects check` built a
+/// full report with problems, that report is returned whole instead. `details` follows when the
 /// daemon sent the raw error (#794). Any other command answers `None` and keeps its own output.
 pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_json::Value> {
+    if let (Command::Effects(EffectsCommand::Check(_)), Some(body)) = (command, error.json_body()) {
+        return Some(body.clone());
+    }
     let run = match command {
         Command::Scenes(ScenesCommand::Create(args)) => args.run.as_deref(),
         Command::Scenes(ScenesCommand::Edit(args)) => Some(args.run.as_str()),
@@ -201,7 +206,11 @@ pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_jso
         Command::Fans(FansCommand::ProfileDelete(args)) => Some(args.run.as_str()),
         _ => return None,
     };
-    let mut document = serde_json::json!({ "saved": false, "run": run, "error": error.to_string() });
+    let mut document = serde_json::json!({
+        "saved": error.is_saved(),
+        "run": run,
+        "error": error.to_string(),
+    });
     if let Some(details) = error.details() {
         document["details"] = details.into();
     }

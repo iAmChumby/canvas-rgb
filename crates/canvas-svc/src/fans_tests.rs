@@ -3170,6 +3170,30 @@ fn issue910_with_the_graphics_card_absent_a_save_changes_and_removes_reported_he
 }
 
 #[test]
+fn issue910_a_save_still_refuses_a_header_name_nothing_knows() {
+    // With the board chip answering, a misspelt header in a file is refused. A copy under a new
+    // name carries the entries another saved profile holds for hardware that is absent now.
+    let t0 = Instant::now();
+    let gpu = FanMode::Fixed { percent: 55 };
+    let old_board = FanMode::Fixed { percent: 40 };
+    let mut config = FansFile::default();
+    config.profiles[0].headers.insert("gpu_fan1".into(), gpu.clone());
+    config.profiles[0].headers.insert("old_board_fan".into(), old_board.clone());
+    let mut r = rig(config, t0);
+    let copy = |headers| FanProfile { name: "Copy".into(), rev: 0, headers };
+    let err = r
+        .fans
+        .put_profile(copy(BTreeMap::from([("sys_fan_9".into(), FanMode::Fixed { percent: 50 })])), t0)
+        .expect_err("a header nothing knows is refused");
+    assert!(err.to_string().contains("unknown header sys_fan_9"), "{err}");
+    assert!(r.fans.config().profiles.iter().all(|p| p.name != "Copy"), "the refused save wrote nothing");
+
+    let headers = BTreeMap::from([("gpu_fan1".to_string(), gpu), ("old_board_fan".to_string(), old_board)]);
+    r.fans.put_profile(copy(headers.clone()), t0).unwrap();
+    assert_eq!(r.fans.config().profiles.iter().find(|p| p.name == "Copy").unwrap().headers, headers);
+}
+
+#[test]
 fn issue910_a_whole_config_push_accepts_stored_absent_headers_and_still_refuses_unknown_ones() {
     // A hot-limit change, a boot-color sync or an imported config sends the whole config back.
     // A stored entry for a header that is absent now must not make that push fail; a header from

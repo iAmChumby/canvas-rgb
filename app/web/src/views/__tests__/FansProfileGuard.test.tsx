@@ -5,6 +5,7 @@ import { api } from "@/lib/endpoints";
 import { getSnap, patchSnap, refreshFans } from "@/lib/store";
 import { FansView } from "@/views/FansView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
+import type { FanMode } from "@/proto/FanMode";
 import type { FanProfile } from "@/proto/FanProfile";
 
 // Issue #910: the Fans page must not claim a save it did not make (no header reported, so Save
@@ -141,5 +142,28 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(calls).toEqual(["put Gaming", "switch Gaming", "delete Default"]));
     expect(put.mock.calls[0]?.[2]).toBeUndefined();
+  });
+
+  it("carries the saved curves of headers that are absent now into a renamed or duplicated profile", async () => {
+    await page();
+    const absent: FanMode = { mode: "fixed", percent: 55 };
+    const shown = Object.fromEntries(getSnap().fans!.headers.map((h) => [h.id, h.mode]));
+    vi.spyOn(api, "savedFanProfile").mockResolvedValue({ name: "Default", rev: 4, headers: { old_fan: absent } });
+    const put = vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => ({ name, rev: 1, headers: {} }));
+    vi.spyOn(api, "switchFanProfile").mockResolvedValue({ name: "Gaming" });
+    vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    expect(shown.old_fan).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    await screen.findByRole("dialog", { name: "The fan profiles" });
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0]?.[1].headers).toEqual({ ...shown, old_fan: absent });
+    const field = screen.getByLabelText("New profile name");
+    field.focus();
+    fireEvent.change(field, { target: { value: "Gaming" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[1]?.[0]).toBe("Gaming");
+    expect(put.mock.calls[1]?.[1].headers).toEqual({ ...shown, old_fan: absent });
   });
 });

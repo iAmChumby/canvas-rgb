@@ -2761,6 +2761,12 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       for (const h of FAN_HEADERS) s.fanModes[h.id] = profile.headers[h.id] ?? { mode: "bios" };
       return { name };
     }
+    if (seg[1] === "profiles" && method === "GET") {
+      const name = seg[2] ?? "";
+      const saved = s.fanProfiles.find((p) => p.name === name);
+      if (!saved) fail(404, "not_found", `no fan profile named ${name}`);
+      return saved;
+    }
     if (seg[1] === "profiles" && method === "DELETE") {
       if (!s.serviceUp) fail(503, "service_unavailable", "the fan service is not reachable");
       const name = seg[2] ?? "";

@@ -757,6 +757,16 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   // there is nothing the page can save, so Save stays off instead of answering "Saved" for nothing.
   const noHeaders = fans.headers.length === 0;
 
+  /**
+   * The active profile's headers for a copy under another name (Duplicate, Rename): the modes on
+   * screen over the saved entries, which also hold the headers the chip does not report now. The
+   * service only keeps those for a save under the same name, so a copy has to carry them (#910).
+   */
+  const everyHeader = async (): Promise<Record<string, FanMode>> => ({
+    ...((await api.savedFanProfile(fans.active_profile)).headers as Record<string, FanMode>),
+    ...current(),
+  });
+
   const snapshotOf = (): string => `${fans.active_profile}\n${JSON.stringify(current())}`;
   const isSaved = savedSnapshot !== null && savedSnapshot === snapshotOf();
 
@@ -883,12 +893,10 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
             size="sm"
             icon={<CopySimple size={14} />}
             onClick={() =>
-              void run(() =>
-                api.putFanProfile(nextName(fans.active_profile), {
-                  name: nextName(fans.active_profile),
-                  headers: current(),
-                }),
-              )
+              void run(async () => {
+                const name = nextName(fans.active_profile);
+                await api.putFanProfile(name, { name, headers: await everyHeader() });
+              })
             }
           >
             Duplicate
@@ -913,7 +921,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                   // name this window has saved before names the revision it saved at.
                   const saved = await api.putFanProfile(
                     name,
-                    { name, headers: current() },
+                    { name, headers: await everyHeader() },
                     name === old ? revs.current.get(old) : undefined,
                   );
                   remember(saved);

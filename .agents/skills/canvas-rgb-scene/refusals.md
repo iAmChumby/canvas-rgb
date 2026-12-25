@@ -6,7 +6,9 @@ daemon, an untrusted listener, or no answer. Under `--json` a failed `scenes cre
 `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`,
 `effects delete`, `effects preset list`, `effects preset save` or `effects preset delete`
 prints one document,
-`{"saved": false, "run": ..., "error": "<the sentence>"}`; read `error` and repeat it. Every
+`{"saved": false, "run": ..., "error": "<the sentence>"}`; read `error` and repeat it. Two
+differ: `effects check` that found problems prints its report instead, with the reasons in
+`problems`, and `saved` is `true` when the change was made and only the run record failed. Every
 failure also prints `error: <the sentence>` on stderr, and other commands under `--json` print
 the API's error body, whole.
 

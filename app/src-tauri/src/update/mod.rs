@@ -15,7 +15,7 @@
 mod launch;
 pub mod rules;
 pub(crate) mod service;
-mod state;
+pub(crate) mod state;
 #[cfg(test)]
 mod tests;
 

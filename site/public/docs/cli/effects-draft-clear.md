@@ -6,7 +6,7 @@
 canvas-rgb effects draft clear [--epoch <epoch>]
 ```
 
-Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; another page's draft keeps running, and the command says so.
+Ends the draft on the lights and puts the previous effect back. With `--epoch`, only the draft with that epoch ends; if another page's draft or no draft with that epoch is on the lights, nothing is cleared, the command says so and exits 1 (with `--json`, stdout carries the daemon's draft status).
 
 ## Flags
 
@@ -26,7 +26,7 @@ Ends the draft on the lights and puts the previous effect back. With `--epoch`, 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
