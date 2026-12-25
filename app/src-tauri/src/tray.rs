@@ -163,6 +163,8 @@ pub struct TrayState {
     /// The last tray menu action that failed, cleared when the next action succeeds (#927).
     action_error: Mutex<Option<String>>,
     start_ask: Mutex<StartAsk>,
+    /// The poll thread, woken early by an open of the app.
+    poll_thread: Mutex<Option<std::thread::Thread>>,
 }
 
 /// How long after an open the poll keeps asking the service to start the daemon (#949): a
@@ -272,6 +274,8 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
         person_opened(&app);
     }
     std::thread::spawn(move || {
+        let state = app.state::<TrayState>();
+        *state.poll_thread.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::thread::current());
         let mut daemon_answered = false;
         loop {
             let answered = refresh(&app);
@@ -294,17 +298,21 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
             if daemon_answered {
                 update::controller(&app).tick(&app);
             }
-            std::thread::sleep(POLL_INTERVAL);
+            std::thread::park_timeout(POLL_INTERVAL);
         }
     });
 }
 
 /// The person opened the app while this tray was already running — a second launch, reaching
 /// the running tray through the single-instance callback (#949). That open arms the same ask a
-/// fresh process start arms, so opening the app starts the daemon after a Quit.
+/// fresh process start arms, so opening the app starts the daemon after a Quit. The poll looks at
+/// once: an ask left armed until the next one could undo a quit chosen in between.
 pub fn person_opened<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<TrayState>() {
         state.start_ask.lock().unwrap_or_else(|p| p.into_inner()).opened(Instant::now());
+        if let Some(poll) = state.poll_thread.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            poll.unpark();
+        }
     }
 }
 
@@ -1169,6 +1177,23 @@ mod tests {
         let save = quit.find("editor::save_place_now(").expect("quit no longer saves the editor place");
         let exit = quit.find(".exit(0)").expect("quit no longer exits");
         assert!(save < exit, "the place is saved before the exit");
+    }
+
+    /// #949: opening the app again wakes the poll, so the ask is settled now and not up to
+    /// [`POLL_INTERVAL`] later, when it could undo a quit chosen in between.
+    #[test]
+    fn opening_the_app_wakes_the_poll() {
+        let app = tauri::test::mock_app();
+        app.manage(TrayState::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let poll = std::thread::spawn(move || {
+            std::thread::park();
+            let _ = tx.send(());
+        });
+        *app.state::<TrayState>().poll_thread.lock().unwrap() = Some(poll.thread().clone());
+        person_opened(app.handle());
+        rx.recv_timeout(Duration::from_secs(30)).expect("the poll slept on");
+        assert!(app.state::<TrayState>().start_ask.lock().unwrap().should_ask(Instant::now()));
     }
 
     /// #949: the ask belongs to an open. A clock is passed in, so the window is arithmetic,
