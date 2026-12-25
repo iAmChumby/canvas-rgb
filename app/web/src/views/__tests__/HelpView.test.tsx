@@ -114,6 +114,17 @@ describe("the Help & About page", () => {
     expect(writeText.mock.calls[1]?.[0]).toBe(receipt.textContent);
   });
 
+  it("returns to Copy when a later copy is refused (sibling of A-270)", async () => {
+    writeText.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("clipboard refused"));
+    render(<HelpView />);
+    await screen.findByTestId("receipt-text");
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await screen.findByRole("button", { name: "Copied" });
+    fireEvent.click(screen.getByRole("button", { name: "Copied" }));
+    await screen.findByRole("button", { name: "Copy" });
+    expect(screen.getByText(/The report could not be copied/)).toBeTruthy();
+  });
+
   it("says unknown or gives a reason for every value the daemon did not send", async () => {
     api.about.mockResolvedValueOnce({
       version: "0.20.0",

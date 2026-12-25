@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, FolderOpen, DownloadSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
+import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
 import { ErrorState } from "@/components/ErrorState";
 import { Panel } from "@/components/Panel";
 import { InlineSkeleton } from "@/components/Skeleton";
@@ -20,7 +21,7 @@ export function DiagnosticsPanel({ compact = false }: { compact?: boolean }) {
   const [saved, setSaved] = useState<DiagBundle | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const clipboard = useClipboardCopy();
   const available = !isDemo();
 
   const load = useCallback(() => {
@@ -95,15 +96,14 @@ export function DiagnosticsPanel({ compact = false }: { compact?: boolean }) {
                 <Button
                   size="sm"
                   variant="ghost"
-                  icon={copied ? <Check size={15} /> : <Copy size={15} />}
+                  icon={clipboard.copied ? <Check size={15} /> : <Copy size={15} />}
                   onClick={() => {
-                    void navigator.clipboard
-                      .writeText(saved.path ?? "")
-                      .then(() => setCopied(true))
-                      .catch((e: unknown) => setError(e));
+                    void clipboard.copy(saved.path ?? "").then((ok) => {
+                      if (!ok) setError(new Error(COPY_REFUSED));
+                    });
                   }}
                 >
-                  {copied ? "Copied" : "Copy path"}
+                  {clipboard.copied ? "Copied" : "Copy path"}
                 </Button>
               </div>
             </>
