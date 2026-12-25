@@ -457,7 +457,7 @@ pub(crate) mod tests {
         {
             use std::io::Write;
             let file = std::fs::OpenOptions::new().append(true).open(&today).unwrap();
-            let mut capped = crate::logging::CappedWriter::new(file, cap, cap, Box::new(|| 0));
+            let mut capped = crate::logging::CappedWriter::new(file, cap, Box::new(|| 0), Box::new(move |_| cap));
             capped.write_all(b"an ordinary line past the cap\n").unwrap();
             capped.flush().unwrap();
         }

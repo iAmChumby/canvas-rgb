@@ -1234,6 +1234,31 @@ fn a_watcher_that_cannot_start_takes_the_staged_file_back_after_ending_setup() {
     );
 }
 
+/// #941 review: a staged file that cannot be deleted then keeps its marker, so that the next
+/// install deletes it instead of leaving it there for good.
+#[test]
+fn a_staged_file_that_cannot_be_deleted_keeps_its_marker_and_goes_with_the_next_install() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
+    let held = Arc::new(Mutex::new(None));
+    let hold = Arc::clone(&held);
+    *r.setup.on_launch.lock().unwrap() = Some(Box::new(move |exe: &Path| {
+        let mut held = hold.lock().unwrap();
+        if held.is_none() {
+            *held = Some(std::fs::OpenOptions::new().read(true).share_mode(1).open(exe).unwrap());
+        }
+    }));
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::INTERNAL);
+    assert!(r.staged_files().iter().any(|f| f.ends_with(".exe")), "another program holds the staged installer");
+    assert!(r.marker_exists(), "nothing says any more that the staged installer is there");
+    // It lets go: the next install takes both files back.
+    held.lock().unwrap().take().unwrap();
+    *r.setup.on_launch.lock().unwrap() = None;
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::INTERNAL);
+    assert!(r.staged_files().is_empty(), "left on disk: {:?}", r.staged_files());
+    assert!(!r.marker_exists());
+}
+
 #[test]
 fn a_watcher_that_cannot_start_ends_setup_and_refuses_instead_of_reporting_started() {
     let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());

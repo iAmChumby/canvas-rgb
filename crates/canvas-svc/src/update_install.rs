@@ -54,8 +54,7 @@ pub const MARKER_FILE: &str = "update-pending.json";
 pub const MARKER_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a resume checks the update folder again after the check refused it, while a marker is there.
 pub const FOLDER_CHECK_RETRIES: u32 = 6;
-/// How long the failure path waits for the suspended setup to end after the
-/// watcher thread could not start. Short on purpose (#941 review): setup has
+/// How long a failed start waits for the suspended setup to end. Short on purpose (#941 review): setup has
 /// not run yet and was just told to end, so a few seconds is ample; the
 /// 30-minute `setup_wait_limit` is for a setup that is genuinely installing,
 /// and using it here would hold the pipe answer (and the busy slot) behind a
@@ -615,8 +614,21 @@ impl UpdateInstaller {
         let process = launched.map_err(|e| Refusal::internal(format!("could not start setup: {e}")))?;
         let process = Arc::new(Mutex::new(process));
         // From here every failure ends the suspended process: nothing of setup has run yet.
+        // It waits (bounded) for the end: a suspended setup maps the staged exe until then, and
+        // deleting the file is refused.
         let end_setup = |why: &str| {
             let _ = lock(&process).kill();
+            let deadline = Instant::now() + SETUP_END_WAIT_LIMIT;
+            loop {
+                match lock(&process).try_wait() {
+                    Ok(Some(_)) => break,
+                    _ if Instant::now() >= deadline => {
+                        tracing::error!(why, "the suspended setup process did not end in time");
+                        return;
+                    }
+                    _ => std::thread::sleep(self.cfg.poll),
+                }
+            }
             tracing::error!(why, "ended the suspended setup process");
         };
         let pending = {
@@ -678,21 +690,15 @@ impl UpdateInstaller {
         };
         if let Err(e) = spawned {
             end_setup("the update watcher thread could not start");
-            // The suspended setup maps the staged exe until it has ended, so wait
-            // (bounded) for the end, drop our process handle, and only then delete
-            // the staged file: the dropped closure's delete was refused while the
-            // suspended setup still held the image mapped.
-            let deadline = Instant::now() + SETUP_END_WAIT_LIMIT;
-            loop {
-                match lock(&process).try_wait() {
-                    Ok(Some(_)) => break,
-                    _ if Instant::now() >= deadline => break,
-                    _ => std::thread::sleep(self.cfg.poll),
-                }
-            }
             drop(process);
             remove_file_logged(&staged_path, "the staged installer");
-            self.remove_marker();
+            // A file that would not go keeps its marker: the next install or service start finds
+            // it there and deletes it.
+            if !matches!(staged_path.try_exists(), Ok(false)) {
+                tracing::error!(staged = %staged_path.display(), "the staged installer is still there; the update marker stays");
+            } else {
+                self.remove_marker();
+            }
             return Err(Refusal::internal(format!("cannot start the update watcher (setup was ended before it ran): {e}")));
         }
         let resumed = lock(&process).resume();
