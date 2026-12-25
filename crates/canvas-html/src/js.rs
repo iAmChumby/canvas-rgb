@@ -30,7 +30,7 @@
 use crate::color::CssColor;
 use crate::raster::{Context as RasterContext, FillStyle, LinearGradientSpec, RadialGradientSpec};
 use rquickjs::function::Opt;
-use rquickjs::{Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
+use rquickjs::{qjs, Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
 
 /// The shared, mutable Rust state the JS closures reach into.
 pub type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
@@ -43,11 +43,14 @@ pub struct Host {
     pub now_ms: f64,
     /// The seeded random source.
     pub rng: Rng,
+    /// The deadline of the script call in progress, for the calls that do long work in Rust.
+    deadline: Deadline,
 }
 
 impl Host {
-    fn new(raster: RasterContext) -> Self {
+    fn new(raster: RasterContext, deadline: Deadline) -> Self {
         Self {
+            deadline,
             raster,
             now_ms: 0.0,
             rng: Rng::new(0x1234_5678),
@@ -64,6 +67,22 @@ impl Host {
 struct GradientData {
     geometry: GradientGeometry,
     stops: Shared<Vec<(f32, CssColor)>>,
+    /// The stops of every gradient the runtime holds, counted together.
+    total: StopCount,
+}
+
+type StopCount = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+
+/// The most stops one gradient holds, and all gradients of one effect together. More are left
+/// out: stops are kept in Rust, where [`JS_MEMORY_LIMIT`] does not count.
+const MAX_GRADIENT_STOPS: usize = 16_384;
+const MAX_ALL_STOPS: usize = 2_000_000;
+
+impl Drop for GradientData {
+    fn drop(&mut self) {
+        let held = self.stops.lock().map(|stops| stops.len()).unwrap_or(0);
+        self.total.fetch_sub(held, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 enum GradientGeometry {
@@ -72,8 +91,8 @@ enum GradientGeometry {
 }
 
 impl GradientData {
-    fn new(geometry: GradientGeometry) -> Self {
-        Self { geometry, stops: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())) }
+    fn new(geometry: GradientGeometry, total: StopCount) -> Self {
+        Self { geometry, total, stops: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())) }
     }
 
     fn fill_style(&self) -> FillStyle {
@@ -89,7 +108,12 @@ impl GradientData {
     }
 
     fn push_stop(&self, offset: f32, color: CssColor) {
+        use std::sync::atomic::Ordering;
         if let Ok(mut stops) = self.stops.lock() {
+            if stops.len() >= MAX_GRADIENT_STOPS || self.total.load(Ordering::Relaxed) >= MAX_ALL_STOPS {
+                return;
+            }
+            self.total.fetch_add(1, Ordering::Relaxed);
             stops.push((offset, color));
         }
     }
@@ -189,7 +213,8 @@ pub fn setup<'js>(
     globals.set(RAF_SLOT, Array::new(ctx.clone()))?;
     globals.set(RAF_RUNNING_SLOT, Array::new(ctx.clone()))?;
     globals.set(TIMEOUT_SLOT, Array::new(ctx.clone()))?;
-    globals.set(STATE_STACK_SLOT, Array::new(ctx.clone()))?;
+    // `save` and `restore` find their stack here, so the script may not put another value in its place.
+    ctx.eval::<(), _>(format!("Object.defineProperty(this, '{STATE_STACK_SLOT}', {{ value: [] }});").as_str())?;
     // `window` is the global object.
     globals.set("window", globals.clone())?;
 
@@ -465,6 +490,13 @@ fn gradient_style(obj: &Object<'_>) -> rquickjs::Result<Option<FillStyle>> {
     Ok(data.and_then(|data| data.try_borrow().ok().map(|data| data.fill_style())))
 }
 
+/// [`Deadline::check`] for a call that does long work in Rust. The host is not locked while the
+/// error is made: that can run the script's code.
+fn in_time(host: &Shared<Host>, ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+    let Ok(deadline) = host.lock().map(|host| host.deadline.clone()) else { return Ok(()) };
+    deadline.check(ctx)
+}
+
 /// Registers the 2D context's methods. Each one reads the object's style properties and
 /// calls into the Rust raster context.
 ///
@@ -490,6 +522,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        in_time(&state, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "fillStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
@@ -507,6 +540,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        in_time(&state, this.ctx())?;
         let script = ScriptState::read(this)?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
         script.apply(&mut state.raster);
@@ -520,6 +554,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        in_time(&state, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "strokeStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
@@ -623,6 +658,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        in_time(&state, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "fillStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
@@ -640,6 +676,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        in_time(&state, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "strokeStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
@@ -670,30 +707,31 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let script = ScriptState::read(this)?;
         let fill = style_of(this, "fillStyle")?;
         let stroke = style_of(this, "strokeStyle")?;
-        {
-            let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-            script.apply(&mut state.raster);
-            if let Some(fill) = fill {
-                state.raster.set_fill_style(fill);
-            }
-            if let Some(stroke) = stroke {
-                state.raster.set_stroke_style(stroke);
-            }
-            state.raster.save();
-        }
-        // Snapshot the JS-visible properties beside the raster state.
+        // Snapshot the JS-visible properties beside the raster state. Any of these steps can run
+        // the script's code, so each error is passed on, as in `read`. The entry has no prototype:
+        // a property the script put on `Object.prototype` is not one of the context's.
         let ctx = this.ctx().clone();
-        let globals = ctx.globals();
-        if let Ok(stack) = globals.get::<_, Array<'js>>(STATE_STACK_SLOT) {
-            if let Ok(entry) = Object::new(ctx.clone()) {
-                for name in STATE_FIELDS {
-                    if let Some(value) = read::<Value<'js>>(this, name)? {
-                        let _ = entry.set(name, value);
-                    }
-                }
-                let _ = stack.set(stack.len(), entry);
+        let entry = Object::new(ctx.clone())?;
+        entry.set_prototype(None)?;
+        for name in STATE_FIELDS {
+            if let Some(value) = read::<Value<'js>>(this, name)? {
+                entry.set(name, value)?;
             }
         }
+        let stack: Array<'js> = ctx.globals().get(STATE_STACK_SLOT)?;
+        if stack.len() >= crate::raster::MAX_SAVED_STATES {
+            stack.as_object().get::<_, Function<'js>>("shift")?.call::<_, Value<'js>>((rquickjs::function::This(stack.clone()),))?;
+        }
+        stack.set(stack.len(), entry)?;
+        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        script.apply(&mut state.raster);
+        if let Some(fill) = fill {
+            state.raster.set_fill_style(fill);
+        }
+        if let Some(stroke) = stroke {
+            state.raster.set_stroke_style(stroke);
+        }
+        state.raster.save();
         Ok::<(), rquickjs::Error>(())
     });
     method!("save", f);
@@ -706,16 +744,12 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
             return Ok::<(), rquickjs::Error>(());
         };
         let ctx = this.ctx().clone();
-        let Ok(stack) = ctx.globals().get::<_, Array<'js>>(STATE_STACK_SLOT) else {
-            return Ok::<(), rquickjs::Error>(());
-        };
+        let stack: Array<'js> = ctx.globals().get(STATE_STACK_SLOT)?;
         let Some(top) = stack.len().checked_sub(1) else {
             return Ok::<(), rquickjs::Error>(());
         };
-        let Ok(entry) = stack.get::<Object<'js>>(top) else {
-            return Ok::<(), rquickjs::Error>(());
-        };
-        let _ = stack.as_object().set("length", top);
+        let entry: Object<'js> = stack.get(top)?;
+        stack.as_object().set("length", top)?;
         {
             let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
             state.raster.restore();
@@ -781,6 +815,8 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
     // style. Keeping it on the object means a dropped gradient is collected with
     // it (#941), and the painter never re-reads JavaScript properties per fill.
 
+    let total = StopCount::default();
+    let all = total.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x0: f64, y0: f64, x1: f64, y1: f64| -> rquickjs::Result<Object<'js>> {
         // The gradient object is built in JavaScript, so no context is captured.
         let ctx = this.0.ctx().clone();
@@ -791,7 +827,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
             y0: y0 as f32,
             x1: x1 as f32,
             y1: y1 as f32,
-        });
+        }, all.clone());
         gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
@@ -808,7 +844,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
             x1: x1 as f32,
             y1: y1 as f32,
             r1: r1 as f32,
-        });
+        }, total.clone());
         gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
@@ -819,7 +855,9 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
     // `ImageData.data` is a real `Uint8ClampedArray`, as in a browser, so an effect can
     // read and write individual bytes.
 
+    let state = host.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, w: f64, h: f64| -> rquickjs::Result<Object<'js>> {
+        in_time(&state, this.0.ctx())?;
         let (w, h) = image_size(this.0.ctx(), w, h)?;
         let bytes = vec![U8Clamped(0); w as usize * h as usize * 4];
         let image = this.0.ctx().eval::<Object<'js>, _>("({})")?;
@@ -832,6 +870,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 
     let state = host.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| -> rquickjs::Result<Object<'js>> {
+        in_time(&state, this.0.ctx())?;
         let (w, h) = image_size(this.0.ctx(), w, h)?;
         let bytes = match state.lock() {
             Ok(state) => state.raster.get_image_data(x as i32, y as i32, w, h),
@@ -848,6 +887,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 
     let state = host.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, image: Object<'js>, x: f64, y: f64| {
+        in_time(&state, image.ctx())?;
         let width = read::<u32>(&image, "width")?.unwrap_or(0);
         let bytes = match read::<TypedArray<'js, U8Clamped>>(&image, "data")? {
             Some(array) => match array.as_raw() {
@@ -928,12 +968,15 @@ impl JsRuntime {
         // data across frames grows the daemon until the machine is out of memory.
         runtime.set_memory_limit(JS_MEMORY_LIMIT);
         let context = Context::full(&runtime)?;
-        let host = std::sync::Arc::new(std::sync::Mutex::new(Host::new(RasterContext::new(
-            width, height,
-        ))));
         // The script runs with a deadline: a runaway script is stopped instead of
         // hanging the thread it runs on.
-        let deadline = Deadline::new();
+        // SAFETY: `ctx` is a live context of `runtime`.
+        let raw = context.with(|ctx| unsafe { qjs::JS_GetRuntime(ctx.as_raw().as_ptr()) });
+        let deadline = Deadline::new(raw);
+        let host = std::sync::Arc::new(std::sync::Mutex::new(Host::new(
+            RasterContext::new(width, height),
+            deadline.clone(),
+        )));
         runtime.set_interrupt_handler(Some(deadline.handler()));
         Ok(Self { context, runtime, host, deadline })
     }
@@ -957,12 +1000,41 @@ pub struct Deadline {
     at_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Set when the last call ran out of time.
     timed_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Set while the script may call no function; see [`Deadline::handler`].
+    closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    runtime: RawRuntime,
 }
+
+/// The runtime a [`Deadline`] belongs to.
+#[derive(Debug, Clone, Copy)]
+struct RawRuntime(*mut qjs::JSRuntime);
+
+// SAFETY: the pointer is used only where the runtime is not running on another thread: inside its
+// own interrupt handler, and between calls by the `JsRuntime` that owns it, through `&mut self`.
+unsafe impl Send for RawRuntime {}
+unsafe impl Sync for RawRuntime {}
+
+impl RawRuntime {
+    fn set_stack(self, bytes: usize) {
+        // SAFETY: see the `Send` impl; the runtime outlives its handler and its `JsRuntime`.
+        unsafe { qjs::JS_SetMaxStackSize(self.0, bytes as _) }
+    }
+}
+
+/// QuickJS's own default (`JS_DEFAULT_STACK_SIZE`).
+const JS_STACK: usize = 1024 * 1024;
+
+/// How far past the deadline a drawing call that does long work in Rust still starts. The engine
+/// asks the handler only once in thousands of steps, so a loop of such calls would run for minutes;
+/// a frame that is only late is left to the handler, as before.
+const RUST_CALL_GRACE_MS: u64 = 1000;
 
 impl Deadline {
     /// A deadline with no call in progress.
-    fn new() -> Self {
+    fn new(runtime: *mut qjs::JSRuntime) -> Self {
         Self {
+            runtime: RawRuntime(runtime),
+            closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             base: std::time::Instant::now(),
             at_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             timed_out: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -973,6 +1045,7 @@ impl Deadline {
     pub fn start(&self, budget_ms: u64) {
         use std::sync::atomic::Ordering;
         self.timed_out.store(false, Ordering::Relaxed);
+        self.reopen();
         let at = self.base.elapsed().as_millis() as u64 + budget_ms;
         self.at_ms.store(at, Ordering::Relaxed);
     }
@@ -981,6 +1054,25 @@ impl Deadline {
     pub fn clear(&self) {
         use std::sync::atomic::Ordering;
         self.at_ms.store(u64::MAX, Ordering::Relaxed);
+        self.reopen();
+    }
+
+    /// Lets the script call functions again.
+    fn reopen(&self) {
+        if self.closed.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.runtime.set_stack(JS_STACK);
+        }
+    }
+
+    /// Refuses a call that does long work in Rust once the deadline is well past.
+    fn check(&self, ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+        use std::sync::atomic::Ordering;
+        let at = self.at_ms.load(Ordering::Relaxed);
+        if self.base.elapsed().as_millis() as u64 <= at.saturating_add(RUST_CALL_GRACE_MS) {
+            return Ok(());
+        }
+        self.timed_out.store(true, Ordering::Relaxed);
+        Err(Exception::throw_internal(ctx, "the script ran out of time"))
     }
 
     /// True when the call that is over ran out of time.
@@ -990,18 +1082,27 @@ impl Deadline {
     }
 
     /// The handler the runtime calls while the script runs.
+    ///
+    /// The exception it raises ends the call, so being asked again in the same call means that
+    /// something swallowed it: the engine itself does, in a promise's executor. The script would
+    /// then go on for ever. From there on it may call no function, its own or ours, so it cannot
+    /// get back to where the stop is swallowed and the next one ends it.
     fn handler(&self) -> rquickjs::runtime::InterruptHandler {
         use std::sync::atomic::Ordering;
         let at_ms = self.at_ms.clone();
         let timed_out = self.timed_out.clone();
         let base = self.base;
+        let (closed, runtime) = (self.closed.clone(), self.runtime);
         Box::new(move || {
             let at = at_ms.load(Ordering::Relaxed);
             if at == u64::MAX {
                 return false;
             }
             if base.elapsed().as_millis() as u64 >= at {
-                timed_out.store(true, Ordering::Relaxed);
+                if timed_out.swap(true, Ordering::Relaxed) && !closed.swap(true, Ordering::Relaxed) {
+                    // Every call is over this limit.
+                    runtime.set_stack(1);
+                }
                 return true;
             }
             false

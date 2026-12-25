@@ -130,6 +130,18 @@ impl Default for State {
     }
 }
 
+/// The most states `save()` keeps. Past it the oldest is forgotten, so an effect that saves every
+/// frame and never restores keeps running and its memory stays bounded.
+pub const MAX_SAVED_STATES: usize = 256;
+
+/// The most segments one path holds; more are left out. The path is kept outside the script's own
+/// memory limit, and a script that never calls `beginPath` adds to the same one for ever.
+const MAX_PATH_SEGMENTS: usize = 1_000_000;
+
+/// The farthest from the canvas, in device pixels, a path may reach and still be painted. Past
+/// it the rasterizer's arithmetic breaks down, and it can panic.
+const MAX_REACH: f32 = 1e9;
+
 /// The rasterizer: a pixmap plus the state stack and the current path.
 pub struct Context {
     pixmap: Pixmap,
@@ -261,6 +273,9 @@ impl Context {
     // ------------------------------------------------------------ state
 
     pub fn save(&mut self) {
+        if self.stack.len() >= MAX_SAVED_STATES {
+            self.stack.remove(0);
+        }
         self.stack.push(self.state.clone());
     }
 
@@ -332,20 +347,30 @@ impl Context {
         self.circle = None;
     }
 
+    fn path_is_full(&self) -> bool {
+        self.path.len() >= MAX_PATH_SEGMENTS
+    }
+
     pub fn close_path(&mut self) {
-        if self.path_has_content {
+        if self.path_has_content && !self.path_is_full() {
             self.path.close();
         }
     }
 
     pub fn move_to(&mut self, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         self.path.move_to(x, y);
         self.path_has_content = true;
     }
 
     pub fn line_to(&mut self, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         // A `lineTo` with no current point starts a new subpath, as in a browser.
         if !self.path_has_content {
             self.path.move_to(x, y);
@@ -357,6 +382,9 @@ impl Context {
 
     pub fn quadratic_curve_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         if !self.path_has_content {
             self.path.move_to(cx, cy);
         }
@@ -366,6 +394,9 @@ impl Context {
 
     pub fn bezier_curve_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         if !self.path_has_content {
             self.path.move_to(c1x, c1y);
         }
@@ -384,7 +415,7 @@ impl Context {
         end: f32,
         counterclockwise: bool,
     ) {
-        if !radius.is_finite() || radius < 0.0 {
+        if !radius.is_finite() || radius < 0.0 || self.path_is_full() {
             return;
         }
         let mut sweep = end - start;
@@ -476,7 +507,7 @@ impl Context {
         counterclockwise: bool,
     ) {
         self.circle = None;
-        if !radius_x.is_finite() || !radius_y.is_finite() || radius_x < 0.0 || radius_y < 0.0 {
+        if !radius_x.is_finite() || !radius_y.is_finite() || radius_x < 0.0 || radius_y < 0.0 || self.path_is_full() {
             return;
         }
         // Build the ellipse in a unit space and map it with the transform.
@@ -534,6 +565,9 @@ impl Context {
     /// Adds a rectangle as a closed subpath.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         // Each rectangle starts fresh (#940): joining it to the previous subpath
         // would stroke a stray line between two rectangles in one path.
         self.path.move_to(x, y);
@@ -574,7 +608,7 @@ impl Context {
             return;
         };
         let paint = self.make_paint(&self.state.fill_style.clone());
-        { let t = self.device_transform(); self.pixmap.fill_path(&path, &paint, FillRule::Winding, t, None); }
+        self.paint_fill(&path, &paint);
     }
 
     /// The device pixel rectangle `[x0, x1) x [y0, y1)` a user-space rectangle covers, when
@@ -617,7 +651,7 @@ impl Context {
             if self.state.line_width <= 0.0 {
                 stroke.width = 0.0;
             }
-            { let t = self.device_transform(); self.pixmap.stroke_path(&path, &paint, &stroke, t, None); }
+            self.paint_stroke(&path, &paint, &stroke);
         }
     }
 
@@ -636,8 +670,28 @@ impl Context {
                 colorspace: ColorSpace::default(),
                 force_hq_pipeline: false,
             };
+            self.paint_fill(&path, &paint);
+        }
+    }
+
+    /// Whether `path`, on the canvas, stays within [`MAX_REACH`].
+    fn within_reach(&self, path: &tiny_skia::Path) -> bool {
+        path.bounds().transform(self.device_transform()).is_some_and(|b| {
+            [b.left(), b.top(), b.right(), b.bottom()].iter().all(|edge| edge.abs() <= MAX_REACH)
+        })
+    }
+
+    fn paint_fill(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>) {
+        if self.within_reach(path) {
             let t = self.device_transform();
-            self.pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+            self.pixmap.fill_path(path, paint, FillRule::Winding, t, None);
+        }
+    }
+
+    fn paint_stroke(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>, stroke: &Stroke) {
+        if self.within_reach(path) {
+            let t = self.device_transform();
+            self.pixmap.stroke_path(path, paint, stroke, t, None);
         }
     }
 
@@ -648,7 +702,7 @@ impl Context {
             return;
         };
         let paint = self.make_paint(&self.state.fill_style.clone());
-        { let t = self.device_transform(); self.pixmap.fill_path(&path, &paint, FillRule::Winding, t, None); }
+        self.paint_fill(&path, &paint);
     }
 
     /// Strokes the current path.
@@ -669,7 +723,7 @@ impl Context {
         if self.state.line_width <= 0.0 {
             stroke.width = 0.0;
         }
-        { let t = self.device_transform(); self.pixmap.stroke_path(&path, &paint, &stroke, t, None); }
+        self.paint_stroke(&path, &paint, &stroke);
     }
 
     /// Strokes the current full circle as an anti-aliased annulus, without tiny-skia's
@@ -775,7 +829,8 @@ impl Context {
         let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
         let pixels = self.pixmap.pixels();
         let (sx, sy) = (self.scale_x(), self.scale_y());
-        for row in 0..h {
+        // An image without a column has no byte to read, however many rows it is asked to have.
+        for row in 0..if w == 0 { 0 } else { h } {
             let dy = ((y as f32 + row as f32 + 0.5) * sy).floor() as i32;
             if dy < 0 || dy >= self.height as i32 {
                 continue;
@@ -812,17 +867,17 @@ impl Context {
         // The device span of logical pixel `i` is [floor(i * s), floor((i + 1) * s)), at least one.
         let span = |i: i32, s: f32| -> (i32, i32) {
             let lo = (i as f32 * s).floor() as i32;
-            let hi = (((i + 1) as f32 * s).floor() as i32).max(lo + 1);
+            let hi = ((i.saturating_add(1) as f32 * s).floor() as i32).max(lo.saturating_add(1));
             (lo, hi)
         };
         for row in 0..img_height {
-            let (y0, y1) = span(y + row as i32, sy);
+            let (y0, y1) = span(y.saturating_add(row as i32), sy);
             let (y0, y1) = (y0.max(0), y1.min(dev_h));
             if y0 >= y1 {
                 continue;
             }
             for col in 0..img_width {
-                let (x0, x1) = span(x + col as i32, sx);
+                let (x0, x1) = span(x.saturating_add(col as i32), sx);
                 let (x0, x1) = (x0.max(0), x1.min(dev_w));
                 if x0 >= x1 {
                     continue;

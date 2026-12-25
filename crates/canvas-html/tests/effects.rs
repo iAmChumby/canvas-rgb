@@ -1409,12 +1409,60 @@ fn an_endless_loop_is_stopped_wherever_the_stop_lands() {
         ("a style", "Object.defineProperty(ctx, 'fillStyle', { get: function () { for (;;) {} } }); for (;;) ctx.save();"),
         ("an image's width", "var image = { get width() { for (;;) {} } }; for (;;) ctx.putImageData(image, 0, 0);"),
         ("a gradient", "var g = { get __gradientData() { for (;;) {} } }; for (;;) ctx.fillStyle = g;"),
+        ("a saved property", "Object.defineProperty(Object.prototype, '__fillStyle', { configurable: true, get: function () { return '#000'; }, set: function () { for (;;) {} } }); delete ctx.__fillStyle; ctx.__fillStyle = 1; for (;;) ctx.save();"),
+        ("the saved list", "Object.defineProperty(Array.prototype, '0', { configurable: true, get: function () {}, set: function () { for (;;) {} } }); for (;;) ctx.save();"),
+        ("a saved entry", "ctx.save(); Object.defineProperty(__ctxStateStack, 0, { get: function () { for (;;) {} } }); for (;;) ctx.restore();"),
+        ("a promise", "for (;;) new Promise(function () { for (;;) {} });"),
+        ("a promise in a try", "for (;;) { try { new Promise(function () { for (;;) {} }); } catch (e) {} }"),
+        ("a large read in a try", "for (;;) { try { ctx.getImageData(0, 0, 4096, 4096); } catch (e) {} }"),
+        ("a large write", "var image = ctx.createImageData(1, 20000000); for (;;) ctx.putImageData(image, 0, 0);"),
     ] {
         let error = load_or_give_up(name, script).expect_err(name);
         assert!(error.contains("longer than"), "{name}: {error}");
     }
     let error = load_or_give_up("a setting", "Object.defineProperty(window, 'speed', { set: function () { for (;;) {} } });");
     assert!(error.is_err(), "a setting's setter is stopped");
+}
+
+#[test]
+fn the_saved_states_cannot_be_replaced_by_the_script() {
+    let error = load_or_give_up("the stack", "Object.defineProperty(window, '__ctxStateStack', { get: function () { for (;;) {} } });");
+    assert!(error.is_err(), "the script cannot put its own getter there");
+    load_or_give_up("the stack", "window.__ctxStateStack = 5; ctx.fillStyle = '#ff0000'; ctx.save(); ctx.fillStyle = '#00ff00'; ctx.restore(); if (ctx.fillStyle !== '#ff0000') { throw new Error(ctx.fillStyle); }").expect("loads");
+}
+
+/// The state stack, gradient stops and the path are kept in Rust, where the script's memory limit
+/// does not count. Each script would take gigabytes without its own bound.
+#[test]
+fn what_an_effect_keeps_in_rust_is_bounded() {
+    for (name, script) in [
+        ("saved gradients", "var g = ctx.createLinearGradient(0, 0, 8, 8); for (var i = 0; i < 100000; i++) { g.addColorStop(i / 100000, '#fff'); } ctx.fillStyle = g; for (var j = 0; j < 20000; j++) { ctx.save(); }"),
+        ("a path", "for (var i = 0; i < 3000000; i++) { ctx.lineTo(i % 8, 1); }"),
+    ] {
+        // Both either finish or run out of time; neither may take the process down.
+        let _ = load_or_give_up(name, script);
+    }
+}
+
+#[test]
+fn an_effect_that_saves_every_frame_and_never_restores_keeps_running() {
+    let script = "for (var i = 0; i < 1000; i++) { ctx.lineWidth = i + 1; ctx.save(); } \
+         if (__ctxStateStack.length !== 256) { throw new Error('kept ' + __ctxStateStack.length); } \
+         ctx.lineWidth = 5000; ctx.restore(); if (ctx.lineWidth !== 1000) { throw new Error('width ' + ctx.lineWidth); } \
+         for (var j = 0; j < 400; j++) { ctx.restore(); } \
+         if (ctx.lineWidth !== 745) { throw new Error('oldest ' + ctx.lineWidth); }";
+    load_or_give_up("unbalanced saves", script).expect("loads");
+}
+
+#[test]
+fn a_shape_far_outside_any_canvas_paints_nothing_and_does_not_panic() {
+    let script = "ctx.beginPath(); ctx.ellipse(0, 0, 1e30, 1e30, 0, 0, -1e30); ctx.fill(); ctx.lineWidth = 1e30; ctx.stroke(); \
+         ctx.putImageData(ctx.createImageData(2, 2), 2147483647, 2147483647); ctx.getImageData(0, 0, 0, Infinity);";
+    load_or_give_up("far shapes", script).expect("loads");
+    // A shape that is only much larger than the canvas still covers it.
+    let script = "ctx.fillStyle = '#ff0000'; ctx.beginPath(); ctx.arc(0, 0, 1e6, 0, 7); ctx.fill(); \
+         var d = ctx.getImageData(4, 4, 1, 1).data; if (d[0] !== 255) { throw new Error('red ' + d[0]); }";
+    load_or_give_up("a large circle", script).expect("loads");
 }
 
 #[test]
