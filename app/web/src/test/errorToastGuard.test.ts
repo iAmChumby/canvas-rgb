@@ -32,7 +32,6 @@ const ALLOWED: [string, string, number, string][] = [
   ["lib/useInlinePlace.ts", "toastText(e, lead)", 1, "the surface closed while the request ran"],
   ["views/scenes/ScenesView.tsx", "was not saved:", 1, "live writes from any control, a finished drag included"],
   ["views/scenes/ScenesView.tsx", 'text,\n        "warn"', 1, "an offer to undo a delete; the row is gone"],
-  ["views/scenes/ScenesView.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["views/scenes/GroupSheet.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["views/scenes/MemberList.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["shell/Shell.tsx", "messageOf", 3, "a command palette or keyboard action; the palette has closed"],
