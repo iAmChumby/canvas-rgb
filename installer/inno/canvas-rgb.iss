@@ -93,6 +93,7 @@ Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\uninstall"
 ; Written by a /UPDATE run (see DeinitializeSetup).
 Type: files; Name: "{app}\update-result.json"
+Type: files; Name: "{app}\update-running.lock"
 
 [Messages]
 ; Shown by Inno AFTER InitializeUninstall has already stopped canvas-rgb and handed the fans back.
@@ -132,6 +133,7 @@ var
   FStoppedRunningService: Boolean;  // the first step stopped a running service (#60)
   FStopStepRan: Boolean;            // this run ran stop-canvas.ps1, so a restart-failed marker is its own (#77)
   FElevatedStepRan: Boolean;       // the elevated step was launched: it starts the service itself when it fails (#65)
+  FRunningLock: TFileStream;        // held while a /UPDATE run copies and configures (#950)
   FCopyStarted: Boolean;           // Inno's copy of the files started: the folder holds a mix of old and new (#65)
   FInstallDirOk: Boolean;           // the uninstall check passed: the folder only administrators can change (#46)
 
@@ -275,17 +277,19 @@ begin
   // stopped, which is then true.
   Result := 1;
   Script := ExpandConstant('{tmp}\restart-canvas.ps1');
-  if not FileExists(Script) then Exit;
-  Args := '';
-  if FStoppedRunningService then Args := Args + ' -StoppedRunningService';
-  if FElevatedStepRan then Args := Args + ' -ElevatedStepRan';
-  if FCopyStarted then Args := Args + ' -CopyStarted';
-  if IsServiceUpdateRun then Args := Args + ' -ServiceUpdate';
-  Args := Args + ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"';
-  // token: Exec runs as Setup's own administrator token; the script only starts the service.
-  if Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' + Args,
-      ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) then
-    Result := Code;
+  if FileExists(Script) then
+  begin
+    Args := '';
+    if FStoppedRunningService then Args := Args + ' -StoppedRunningService';
+    if FElevatedStepRan then Args := Args + ' -ElevatedStepRan';
+    if FCopyStarted then Args := Args + ' -CopyStarted';
+    if IsServiceUpdateRun then Args := Args + ' -ServiceUpdate';
+    Args := Args + ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"';
+    // token: Exec runs as Setup's own administrator token; the script only starts the service.
+    if Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' + Args,
+        ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+      Result := Code;
+  end;
   // "Could not be started" is only said by a run that took something down (#950).
   if (Result = 1) and not (FStoppedRunningService or FCopyStarted) then Result := 3;
 end;
@@ -645,10 +649,8 @@ begin
   // already stopped, and cannot see that for itself (#60).
   FStoppedRunningService := StoppedRunningService();
   DeleteFile(StoppedServiceMarkerPath);
-
-  // A result file from an earlier run says nothing about this one. It is deleted last, so a
-  // refusal above leaves the install folder exactly as it was.
-  DeleteFile(ExpandConstant('{app}\update-result.json'));
+  // An earlier run's result file stays until this run writes its own: a repair that is killed
+  // here must not look like one that finished. The tray reads only a report newer than its start.
 end;
 
 // Escapes a string for the result file (a JSON string without its quotes): backslash, quote, and every
@@ -701,6 +703,18 @@ end;
 
 // After the files are in {app}: the elevated machine-wide script, then the per-user script as the logged-in
 // user (ExecAsOriginalUser: HKCU and %APPDATA% belong to the person who started setup), then the daemon.
+// While this is held, the report below is not final and the tray does not settle it as failed
+// (#950). No sharing, so a second open fails; Windows drops the handle however Setup ends. Setup
+// goes on without it: the tray then reads the report as it stands.
+procedure HoldRunningLock;
+begin
+  try
+    FRunningLock := TFileStream.Create(ExpandConstant('{app}\update-running.lock'), fmCreate or fmShareExclusive);
+  except
+    FRunningLock := nil;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
@@ -714,7 +728,11 @@ begin
     // program. The fans then stay on the motherboard's own curve, which is safe (#65).
     FCopyStarted := True;
     HoldService;
-    if IsUpdateRun then WriteUpdateResult(False, 'canvas-rgb setup did not finish. Run setup again.');
+    if IsUpdateRun then
+    begin
+      HoldRunningLock;
+      WriteUpdateResult(False, 'canvas-rgb setup did not finish. Run setup again.');
+    end;
     Exit;
   end;
   if CurStep <> ssPostInstall then Exit;
@@ -763,6 +781,8 @@ begin
       SuppressibleMsgBox('canvas-rgb is set up, but SignalRGB still starts with Windows. The saved record of its start-up setting cannot be read, so setup changed nothing there. You can turn SignalRGB off in Task Manager, under Startup apps.', mbInformation, MB_OK, IDOK);
   end;
   FScriptsOk := True;
+  // Before the tray starts: it reads the report, which still says "did not finish" (#950).
+  if IsUpdateRun then WriteUpdateResult(True, '');
   { The service owns launching the daemon (in the user's session). Starting canvas-rgbd.exe here raced it:
     the service's daemon then failed to bind the API (os error 10048) and was refused as not the launched one. }
   { The tray, in the user's session. ShouldLaunchTrayOnFinish (above) says which runs start it here;
@@ -847,6 +867,8 @@ begin
     end;
     // Not an update: nothing else would tell the person that canvas-rgb is stopped.
     if (not IsUpdateRun) and (Note <> '') then SuppressibleMsgBox(Note, mbError, MB_OK, IDOK);
+    // A run by hand that finished ends what an earlier failed update reported.
+    if Ok and (not IsUpdateRun) then DeleteFile(ExpandConstant('{app}\update-result.json'));
     if not IsUpdateRun then Exit;
     Msg := '';
     if not Ok then
@@ -857,6 +879,13 @@ begin
       if Note <> '' then Msg := Msg + ' ' + Note;
     end;
     WriteUpdateResult(Ok, Msg);
+    // The report is final now. Released before the tray below is started, so it can settle it.
+    if FRunningLock <> nil then
+    begin
+      FRunningLock.Free;
+      FRunningLock := nil;
+      DeleteFile(ExpandConstant('{app}\update-running.lock'));
+    end;
     Exe := ExpandConstant('{app}\canvas-rgb.exe');
     // token: the original user's, non-elevated (see CurStepChanged).
     // /SERVICEUPDATE: the original user is SYSTEM, so no relaunch here; the service starts the tray.
