@@ -139,16 +139,16 @@ describe("the Help & About page", () => {
     await screen.findByTestId("receipt-text");
     const keys = Array.from(document.querySelectorAll(".help-key"));
     expect(keys).toHaveLength(4);
-    const fullUrls = [
-      "https://iamchumby.github.io/canvas-rgb/docs/",
-      "https://github.com/iAmChumby/canvas-rgb",
-      "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/privacy.md",
-      "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/thanks.md",
+    const rows = [
+      { address: "iamchumby.github.io/canvas-rgb/docs", tip: "https://iamchumby.github.io/canvas-rgb/docs/" },
+      { address: "github.com/iAmChumby/canvas-rgb", tip: "https://github.com/iAmChumby/canvas-rgb" },
+      { address: "…/docs/privacy.md", tip: "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/privacy.md" },
+      { address: "Projects and licenses", tip: "/credits/" },
     ];
     for (const [i, key] of keys.entries()) {
       const address = key.querySelector(".help-key-address");
-      expect(address?.textContent).toBeTruthy();
-      expect(address?.getAttribute("data-tip")).toBe(fullUrls[i]);
+      expect(address?.textContent).toBe(rows[i]!.address);
+      expect(address?.getAttribute("data-tip")).toBe(rows[i]!.tip);
       expect(key.querySelector(".help-key-hint")).toBeNull();
     }
     const cssPath = ["src/styles/app.css", "app/web/src/styles/app.css"]
@@ -166,15 +166,23 @@ describe("the Help & About page", () => {
     expect(addressRule).not.toMatch(/text-overflow:\s*ellipsis/);
   });
 
-  it("keeps release notes in the identity panel and leaves only external Go-to keys", async () => {
+  it("keeps release notes in the identity panel and opens Credits in the app", async () => {
     render(<HelpView />);
     await screen.findByTestId("receipt-text");
     const keys = Array.from(document.querySelectorAll(".help-key"));
+    const externalKeys = keys.filter((k) => k.getAttribute("href")?.startsWith("https://"));
+    expect(externalKeys).toHaveLength(3);
     for (const key of keys) {
       expect(key.textContent).not.toContain("Release notes");
-      expect(key.getAttribute("href")).toMatch(/^https:\/\//);
+    }
+    for (const key of externalKeys) {
       expect(key.querySelector(".help-key-arrow")).not.toBeNull();
     }
+    const credits = screen.getByRole("link", { name: /^Credits/ });
+    expect(credits.getAttribute("href")).toBe("/credits/");
+    expect(credits.querySelector(".help-key-arrow")).toBeNull();
+    fireEvent.click(credits);
+    expect(openExternal).not.toHaveBeenCalled();
     const notes = screen.getByRole("link", { name: "Release notes for this version" });
     expect(notes.getAttribute("href")).toBe("/updates/");
   });

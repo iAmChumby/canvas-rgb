@@ -40,8 +40,7 @@ import type { LastExit } from "@/proto/LastExit";
 const SITE_DOCS = "https://iamchumby.github.io/canvas-rgb/docs/";
 const SOURCE = "https://github.com/iAmChumby/canvas-rgb";
 const PRIVACY = "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/privacy.md";
-// #578 will give this a page of its own; until then the repo's thanks file is the honest link.
-const CREDITS = "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/thanks.md";
+const CREDITS = "/credits/";
 
 /** A value the daemon did not send reads as unknown; no row is hidden and nothing is invented. */
 function shown(value: string | null | undefined): string {
@@ -343,7 +342,7 @@ export function HelpView() {
                 <KeyRow
                   icon={BookOpen}
                   label="Developer docs"
-                  address="iamchumby.github.io/docs"
+                  address="iamchumby.github.io/canvas-rgb/docs"
                   href={SITE_DOCS}
                   external
                   onOpen={() => openAway(SITE_DOCS)}
@@ -367,10 +366,8 @@ export function HelpView() {
                 <KeyRow
                   icon={Star}
                   label="Credits"
-                  address="…/docs/thanks.md"
+                  address="Projects and licenses"
                   href={CREDITS}
-                  external
-                  onOpen={() => openAway(CREDITS)}
                 />
               </div>
               {linkFailed && (

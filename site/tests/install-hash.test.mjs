@@ -6,7 +6,14 @@
 // lives in its own module so this case runs on a page written here, with no build.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkInstallHashes, checkReleaseHash } from "../scripts/install-checks.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkInstallDownloadLink, checkInstallHashes, checkReleaseHash } from "../scripts/install-checks.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const site = path.resolve(here, "..");
+const repo = path.resolve(site, "..");
 
 const sha256 = "d5f9a214be255c0fb22ece46636a51df6188b0c74847f7fb511293975234e57d";
 const setup = { version: "0.18.1", file: "canvas-rgb-setup-0.18.1.exe", sha256 };
@@ -76,4 +83,45 @@ test("the release's hash must match the build's, every character", () => {
     assert.ok(r.message.includes(off), "the line names the release's hash");
   }
   assert.equal(checkReleaseHash(undefined, setup).passed, false);
+});
+
+test("the install Download link must point at the pinned release asset, not releases/latest", () => {
+  const expected = `https://github.com/iAmChumby/canvas-rgb/releases/download/v${setup.version}/${setup.file}`;
+  const pinned = `<section id="install"><a class="btn btn-primary" href="${expected}">Download</a></section>`;
+  assert.equal(checkInstallDownloadLink(pinned, setup).passed, true);
+
+  const latest = `<section id="install"><a class="btn btn-primary" href="https://github.com/iAmChumby/canvas-rgb/releases/latest">Download</a></section>`;
+  const rLatest = checkInstallDownloadLink(latest, setup);
+  assert.equal(rLatest.passed, false);
+  assert.match(rLatest.message, /releases\/latest/);
+
+  const wrongVer = `<section id="install"><a class="btn btn-primary" href="https://github.com/iAmChumby/canvas-rgb/releases/download/v0.18.2/canvas-rgb-setup-0.18.2.exe">Download</a></section>`;
+  assert.equal(checkInstallDownloadLink(wrongVer, setup).passed, false);
+
+  // Hero's Download button outside #install must not satisfy or break the install check.
+  const withHero = `<section id="top"><a href="https://github.com/iAmChumby/canvas-rgb/releases/latest">Download</a></section>${pinned}`;
+  assert.equal(checkInstallDownloadLink(withHero, setup).passed, true);
+});
+
+test("Install.tsx pins its Download link to the single version that set-version.ps1 rewrites", () => {
+  const installSrc = fs.readFileSync(path.join(site, "src", "components", "Install.tsx"), "utf8");
+  const setVersionSrc = fs.readFileSync(path.join(repo, "tools", "set-version.ps1"), "utf8");
+
+  assert.doesNotMatch(installSrc, /releases\/latest/, "Install.tsx must not link to releases/latest");
+  assert.match(installSrc, /releases\/download\/v\$\{VERSION\}\/\$\{SETUP\}/, "Install.tsx must build its download URL from VERSION and SETUP");
+
+  // Extract the exact Install.tsx pattern from tools/set-version.ps1 and simulate a version bump.
+  const line = setVersionSrc
+    .split(/\r?\n/)
+    .find((l) => l.includes("site/src/components/Install.tsx"));
+  assert.ok(line, "tools/set-version.ps1 must have a rule for site/src/components/Install.tsx");
+  const patMatch = /Pattern = '([^']+)'/.exec(line);
+  assert.ok(patMatch, "could not read Install.tsx pattern from tools/set-version.ps1");
+  const re = new RegExp(patMatch[1], "g");
+
+  const hits = [...installSrc.matchAll(re)];
+  assert.equal(hits.length, 1, `expected 1 set-version.ps1 match in Install.tsx, found ${hits.length}`);
+  const oldVersion = hits[0][2];
+  const bumped = installSrc.replace(re, (_, a, _v, b) => `${a}9.9.9${b}`);
+  assert.ok(!bumped.includes(oldVersion), `after rewriting with set-version.ps1, old version ${oldVersion} remains in Install.tsx`);
 });
