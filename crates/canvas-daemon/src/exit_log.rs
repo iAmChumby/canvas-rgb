@@ -262,7 +262,7 @@ fn install_hook(write_direct: DirectWrite) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
 
@@ -277,14 +277,14 @@ mod tests {
     static REAL_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     /// The hook that was there before comes back at the end: hooks left behind would chain, and
     /// each one writes its own copy of the next test's panic line.
-    fn real_hook_lock() -> RealHook {
+    pub(crate) fn real_hook_lock() -> RealHook {
         let lock = REAL_HOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         RealHook { before: Some(std::panic::take_hook()), _lock: lock }
     }
 
     type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
 
-    struct RealHook {
+    pub(crate) struct RealHook {
         before: Option<PanicHook>,
         _lock: std::sync::MutexGuard<'static, ()>,
     }
