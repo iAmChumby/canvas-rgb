@@ -104,9 +104,12 @@ impl Entry {
     }
 }
 
-/// What one accepted offer changed, held so a refused PUT can give it back
-/// ([`EpochBook::undo_offer`]). The `*_before` fields are the book as it was before the offer.
-pub struct OfferUndo {
+/// The route, held by a PUT that is not accepted yet ([`EpochBook::take`]). [`Taken::keep`] makes
+/// it the page's; dropped without that, the book is as it was before the offer, whichever way the
+/// PUT ended: refused, failed, or its page went away. The `*_before` fields are that book.
+pub struct Taken<'a> {
+    book: &'a EpochBook,
+    kept: bool,
     epoch: String,
     seq: u64,
     generation: u64,
@@ -119,20 +122,35 @@ pub struct OfferUndo {
     next_before: u64,
 }
 
+impl Taken<'_> {
+    /// The PUT is accepted: the route stays this page's.
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.book.give_back(self);
+        }
+    }
+}
+
 impl EpochBook {
     /// Offers a PUT. `true` when it may apply: the epoch is the newest page, and its sequence is
     /// above the live one's (or it is a new page, which always wins). `false` when an older
     /// epoch, or a sequence the route already saw, is superseded.
+    /// [`EpochBook::take`] and [`Taken::keep`] in one step, for a PUT that cannot be refused later.
     pub fn offer(&self, epoch: &str, seq: u64) -> bool {
-        self.offer_undo(epoch, seq).is_some()
+        self.take(epoch, seq).map(Taken::keep).is_some()
     }
 
-    /// Offers a PUT as [`EpochBook::offer`] does, and hands back what the offer changed, so a
-    /// PUT that is then refused (a build that fails, a busy route, a limit) can give the
-    /// ownership back with [`EpochBook::undo_offer`]: a PUT takes ownership of the route only
-    /// when its draft is accepted (#917 round 2). `None` when the PUT is superseded, exactly
-    /// when `offer` answers `false`.
-    pub fn offer_undo(&self, epoch: &str, seq: u64) -> Option<OfferUndo> {
+    /// Offers a PUT. The route is the page's when the offer wins: the epoch is the newest page,
+    /// and its sequence is above the live one's (or it is a new page, which always wins). `None`
+    /// when an older epoch, or a sequence the route already saw, is superseded. The PUT keeps
+    /// the route with [`Taken::keep`] once its draft is accepted (#917).
+    pub fn take(&self, epoch: &str, seq: u64) -> Option<Taken<'_>> {
         let mut book = self.lock();
         // What a refusal puts back, captured before this offer changes anything.
         let live_before = book.live.clone();
@@ -180,7 +198,9 @@ impl EpochBook {
                 return None;
             }
         }
-        let undo = OfferUndo {
+        let taken = Taken {
+            book: self,
+            kept: false,
             epoch: epoch.to_string(),
             seq,
             generation,
@@ -191,28 +211,26 @@ impl EpochBook {
             next_before,
         };
         book.live = Some((epoch.to_string(), seq));
-        Some(undo)
+        Some(taken)
     }
 
-    /// Gives back what [`EpochBook::offer_undo`] took. The running draft, its owner and its
-    /// sequence are as they were, and a new epoch that was refused is forgotten as if it had
-    /// never offered, so it can win on a retry with a fixed source and the previous owner
-    /// beats on meanwhile. When a newer offer (or a Stop) has taken the route since, there is
-    /// nothing to give back and the book is left alone.
-    pub fn undo_offer(&self, undo: OfferUndo) {
+    /// Puts back what [`EpochBook::take`] changed: the owner and its sequence, and a new epoch is
+    /// forgotten as if it had never offered. When a newer offer (or a Stop) has taken the route
+    /// since, there is nothing to give back.
+    fn give_back(&self, taken: &mut Taken<'_>) {
         let mut book = self.lock();
-        if book.live != Some((undo.epoch.clone(), undo.seq)) {
+        if book.live != Some((taken.epoch.clone(), taken.seq)) {
             return;
         }
-        if undo.inserted {
-            if book.seen.get(&undo.epoch).is_some_and(|entry| entry.generation == undo.generation) {
-                book.seen.remove(&undo.epoch);
+        if taken.inserted {
+            if book.seen.get(&taken.epoch).is_some_and(|entry| entry.generation == taken.generation) {
+                book.seen.remove(&taken.epoch);
             }
-            book.ceiling = undo.ceiling_before;
-            book.next = undo.next_before;
-            book.owner = undo.owner_before;
+            book.ceiling = taken.ceiling_before;
+            book.next = taken.next_before;
+            book.owner = taken.owner_before.take();
         }
-        book.live = undo.live_before;
+        book.live = taken.live_before.take();
     }
 
     /// The epoch that owns the route and the highest sequence accepted from it, if one does.
@@ -576,20 +594,20 @@ mod tests {
         let refused = "bbbbbbbbbbbbbbbb";
         assert!(book.offer(owner, 1));
         // A new page offers, then its PUT is refused: the offer is given back whole.
-        let undo = book.offer_undo(refused, 1).expect("a new page may offer");
-        book.undo_offer(undo);
+        let taken = book.take(refused, 1).expect("a new page may offer");
+        drop(taken);
         assert_eq!(book.live(), Some((owner.to_string(), 1)), "the running owner is live again");
         assert_eq!(book.owner(), Some(owner.to_string()), "the owner is as it was");
         assert!(book.offer(owner, 2), "the owner's next beat still applies");
         // The refused page is unseen again: its retry with a fixed source wins as a new page.
-        assert!(book.offer_undo(refused, 2).is_some(), "the retry offers as a new page");
+        assert!(book.take(refused, 2).is_some(), "the retry offers as a new page");
     }
 
     #[test]
     fn undoing_an_offer_with_nothing_running_leaves_no_owner() {
         let book = EpochBook::default();
-        let undo = book.offer_undo("bbbbbbbbbbbbbbbb", 1).expect("a new page may offer");
-        book.undo_offer(undo);
+        let taken = book.take("bbbbbbbbbbbbbbbb", 1).expect("a new page may offer");
+        drop(taken);
         assert_eq!(book.live(), None);
         assert_eq!(book.owner(), None, "no owner is left behind");
     }
@@ -599,8 +617,8 @@ mod tests {
         let book = EpochBook::default();
         let owner = "aaaaaaaaaaaaaaaa";
         assert!(book.offer(owner, 1));
-        let undo = book.offer_undo(owner, 2).expect("the owner's beat may offer");
-        book.undo_offer(undo);
+        let taken = book.take(owner, 2).expect("the owner's beat may offer");
+        drop(taken);
         assert_eq!(book.live(), Some((owner.to_string(), 1)), "the sequence is rewound");
         assert!(book.offer(owner, 2), "the retried beat offers again");
     }
@@ -609,9 +627,9 @@ mod tests {
     fn undoing_an_offer_after_a_newer_one_took_the_route_changes_nothing() {
         let book = EpochBook::default();
         assert!(book.offer("aaaaaaaaaaaaaaaa", 1));
-        let undo = book.offer_undo("bbbbbbbbbbbbbbbb", 1).expect("a new page may offer");
+        let taken = book.take("bbbbbbbbbbbbbbbb", 1).expect("a new page may offer");
         assert!(book.offer("cccccccccccccccc", 1), "a newer page takes the route");
-        book.undo_offer(undo);
+        drop(taken);
         assert_eq!(book.live(), Some(("cccccccccccccccc".to_string(), 1)));
     }
 }

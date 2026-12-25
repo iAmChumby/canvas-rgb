@@ -20,10 +20,9 @@ that is already dead or is refused, and nothing can clear it until a restart.
   before the build, the busy check and the HTML limit, and gave it back nowhere: a refused PUT
   (broken source, busy, limit, safe start) left its epoch owning the route, so the running
   draft's owner got `applied: false` on its next beat and an epoch-less PUT was locked out.
-  Fix: `EpochBook::offer_undo` captures the owner, ceiling and live sequence before the offer
-  changes them, and `undo_offer` puts them back (and forgets a newly inserted epoch whole)
-  when the PUT is refused and its offer still stands; every refused exit in the HTML, stack
-  and pattern draft PUTs calls it. Regression tests:
+  Fix: `EpochBook::take` hands the PUT the route as a guard (`Taken`). `keep` makes it the page's
+  once the draft is accepted; dropped without that, on any way out, the owner, ceiling and live
+  sequence are as they were before the offer. Regression tests:
   `a_refused_put_leaves_the_running_draft_and_its_owner_alone` and
   `a_refused_put_with_nothing_running_leaves_no_owner_behind`
   (`crates/canvas-daemon/tests/effects_editor.rs`), plus the `undoing_an_offer_*` unit tests in

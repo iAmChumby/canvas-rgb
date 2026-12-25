@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
-use crate::epoch::EpochBook;
+use crate::epoch::{EpochBook, Taken};
 use crate::stack::{LiveMap, LiveStack};
 use crate::state::App;
 
@@ -551,15 +551,15 @@ pub async fn put(
     // The preview slot this build holds until it finishes. A beat that joins or renews takes
     // no slot, so only a PUT that starts a build can be refused for lack of one.
     let slot;
-    // What this PUT's offer took, given back if the PUT is refused below (#917 round 2): a
-    // refused PUT takes no ownership of the route.
-    let mut undo: Option<crate::epoch::OfferUndo> = None;
+    // The route is this page's only once the PUT is accepted (#917): until `keep`, every way out
+    // gives it back to the page that had it.
+    let mut taken: Option<Taken> = None;
     {
         let _gate = app.draft.gate.lock().await;
         expire_locked(app).await;
         match (epoch, seq) {
-            (Some(epoch), Some(seq)) => match app.draft.epochs.offer_undo(epoch, seq) {
-                Some(given_back) => undo = Some(given_back),
+            (Some(epoch), Some(seq)) => match app.draft.epochs.take(epoch, seq) {
+                Some(offer) => taken = Some(offer),
                 None => return Ok(false),
             },
             _ if app.draft.epochs.live().is_some() => return Ok(false),
@@ -589,6 +589,9 @@ pub async fn put(
                         app.engine.set_group_props(group, props);
                     }
                 }
+                if let Some(taken) = taken {
+                    taken.keep();
+                }
                 return Ok(true);
             }
         }
@@ -601,22 +604,19 @@ pub async fn put(
             app.draft.update_in_flight(building.token, props);
             app.draft.adopt_build(building.token, epoch.map(str::to_string));
             app.draft.renew_lease();
+            if let Some(taken) = taken {
+                taken.keep();
+            }
             return Ok(true);
         }
 
         // This source failed to load the last time it was built and nothing has landed since:
         // answer that error instead of loading a file that cannot load on every beat.
         if let Some(message) = app.draft.last_failure(html) {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
             return Err(PutError::Build(message));
         }
 
         let Ok(acquired) = app.draft_slots.clone().try_acquire_owned() else {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
             return Err(PutError::Busy);
         };
         slot = acquired;
@@ -645,47 +645,28 @@ pub async fn put(
     // as a stack draft's is. The same check runs again when the build lands.
     let pre_effect_id = saved_effect_id(app, &source_hash).unwrap_or_else(|| id.clone());
     let pre_target = crate::scenes::takeover_groups(app, &pre_effect_id).await;
-    if let Err(refusal) = crate::scenes::check_takeover_html_limit(app, &pre_effect_id, &pre_target, None).await {
-        if let Some(given_back) = undo.take() {
-            app.draft.epochs.undo_offer(given_back);
-        }
-        return Err(PutError::Validation(refusal));
-    }
+    crate::scenes::check_takeover_html_limit(app, &pre_effect_id, &pre_target, None)
+        .await
+        .map_err(PutError::Validation)?;
 
     // Building it runs the file's scripts, so it goes on a blocking thread, and the gate is not
     // held while it runs: Stop and expiry answer at once.
     let build_id = id.clone();
     let build_source = html.to_string();
     let build = app.draft.builder();
-    let built = tokio::task::spawn_blocking(move || {
+    let effect = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         build(&build_id, &build_source)
     })
-    .await;
-    let effect = match built {
-        Ok(Ok(effect)) => effect,
-        Ok(Err(message)) => {
+        .await
+        .map_err(|e| PutError::Internal(format!("the draft load task failed: {e}")))?
+        .map_err(|message| {
             app.draft.record_failure(html, &message);
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
-            return Err(PutError::Build(message));
-        }
-        Err(e) => {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
-            return Err(PutError::Internal(format!("the draft load task failed: {e}")));
-        }
-    };
+            PutError::Build(message)
+        })?;
 
     let _gate = app.draft.gate.lock().await;
-    if let Err(refusal) = refuse_in_safe_start(app) {
-        if let Some(given_back) = undo.take() {
-            app.draft.epochs.undo_offer(given_back);
-        }
-        return Err(refusal);
-    }
+    refuse_in_safe_start(app)?;
     // A Stop, an expiry, or another PUT landed while this built: this one is stale.
     let Some(building) = app.draft.take_in_flight_if(token) else {
         return Ok(false);
@@ -699,14 +680,11 @@ pub async fn put(
     let target = crate::scenes::takeover_groups(app, &effect_id).await;
     let group = target.first().cloned().unwrap_or_default();
     // The scene must not start more HTML runtimes than it may: the draft's effect is one of them.
-    if let Err(refusal) = crate::scenes::check_takeover_html_limit(app, &effect_id, &target, None).await {
-        if let Some(given_back) = undo.take() {
-            app.draft.epochs.undo_offer(given_back);
-        }
-        return Err(PutError::Validation(refusal));
-    }
+    crate::scenes::check_takeover_html_limit(app, &effect_id, &target, None)
+        .await
+        .map_err(PutError::Validation)?;
     let builder = takeover_builder(app, &id, html);
-    let groups = match crate::scenes::apply_takeover(
+    let groups = crate::scenes::apply_takeover(
         app,
         &effect_id,
         &building.props,
@@ -714,15 +692,7 @@ pub async fn put(
         builder,
     )
     .await
-    {
-        Ok(groups) => groups,
-        Err(error) => {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
-            return Err(PutError::Internal(error));
-        }
-    };
+    .map_err(PutError::Internal)?;
     app.draft.clear_failure();
     // The lease starts when the draft reaches the lights, not when its build started: a slow
     // build must not eat the editor's beat.
@@ -742,6 +712,9 @@ pub async fn put(
     // a look, and ending the draft puts the active scene back anyway.
     app.transient.cancel();
     tracing::info!(draft = %slot.id, groups = slot.groups.len(), "a draft is on the lights");
+    if let Some(taken) = taken {
+        taken.keep();
+    }
     Ok(true)
 }
 
@@ -805,15 +778,15 @@ pub async fn put_stack(
     // The preview slot this build holds until it finishes. A beat that joins or renews takes
     // no slot, so only a PUT that starts a build can be refused for lack of one.
     let slot;
-    // What this PUT's offer took, given back if the PUT is refused below (#917 round 2).
-    let mut undo: Option<crate::epoch::OfferUndo>;
+    // The route is this page's only once the PUT is accepted, as for an HTML draft (#917).
+    let taken;
     {
         let _gate = app.draft.gate.lock().await;
         expire_locked(app).await;
         // The newest page owns the slot: an older epoch, or a sequence the route already saw,
         // is superseded (D95.4.4's rule).
-        match app.draft.epochs.offer_undo(epoch, seq) {
-            Some(given_back) => undo = Some(given_back),
+        match app.draft.epochs.take(epoch, seq) {
+            Some(offer) => taken = offer,
             None => return Ok(false),
         }
         let existing = app.draft.snapshot();
@@ -846,6 +819,7 @@ pub async fn put_stack(
                             Arc::clone(live),
                             groups.first().map(String::as_str),
                         );
+                        taken.keep();
                         return Ok(true);
                     }
                 }
@@ -866,13 +840,11 @@ pub async fn put_stack(
             app.draft.adopt_build(building.token, Some(epoch.to_string()));
             app.draft.renew_lease();
             tracing::info!(stack = %stack.id, seq, "a beat joined the stack draft build in flight");
+            taken.keep();
             return Ok(true);
         }
 
         let Ok(acquired) = app.draft_slots.clone().try_acquire_owned() else {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
             return Err(PutError::Busy);
         };
         slot = acquired;
@@ -913,18 +885,15 @@ pub async fn put_stack(
     let group = target.first().cloned().unwrap_or_default();
     // The scene must not start more HTML runtimes than it may: each HTML layer of the draft is one.
     // The draft's own layers count, not the saved stack's: the draft is what runs.
-    if let Err(refusal) = crate::scenes::check_takeover_html_limit(app, &stack.id, &target, Some(stack)).await {
-        if let Some(given_back) = undo.take() {
-            app.draft.epochs.undo_offer(given_back);
-        }
-        return Err(PutError::Validation(refusal));
-    }
+    crate::scenes::check_takeover_html_limit(app, &stack.id, &target, Some(stack))
+        .await
+        .map_err(PutError::Validation)?;
 
     // A new structure. Its HTML layers load here, outside the gate.
     let build_app = Arc::clone(app);
     let build_stack = stack.clone();
     let build_group = group.clone();
-    let built = tokio::task::spawn_blocking(move || -> Result<Box<dyn Effect>, String> {
+    let effect = tokio::task::spawn_blocking(move || -> Result<Box<dyn Effect>, String> {
         let _slot = slot;
         let mut effect = build_app.stacks.build_following(&build_stack, &build_app.user_effects, || {
             crate::stack::StackEffect::new(
@@ -942,32 +911,12 @@ pub async fn put_stack(
         }
         Ok(Box::new(effect))
     })
-    .await;
-    let effect = match built {
-        Ok(Ok(effect)) => effect,
-        Ok(Err(error)) => {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
-            return Err(PutError::Internal(error));
-        }
-        Err(e) => {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
-            return Err(PutError::Internal(format!(
-                "the stack draft load task failed: {e}"
-            )));
-        }
-    };
+    .await
+    .map_err(|e| PutError::Internal(format!("the stack draft load task failed: {e}")))?
+    .map_err(PutError::Internal)?;
 
     let _gate = app.draft.gate.lock().await;
-    if let Err(refusal) = refuse_in_safe_start(app) {
-        if let Some(given_back) = undo.take() {
-            app.draft.epochs.undo_offer(given_back);
-        }
-        return Err(refusal);
-    }
+    refuse_in_safe_start(app)?;
     // An older epoch or sequence, a Stop, or another draft that replaced this one while it
     // built: this PUT is stale and must not land over the newer state.
     let Some(building) = app.draft.take_in_flight_if(token) else {
@@ -980,7 +929,7 @@ pub async fn put_stack(
     // The draft takes over the groups of the active scene that play this stack, or one
     // temporary group of every light when no group does.
     let builder = stack_takeover_builder(app, stack, Arc::clone(&live));
-    let groups = match crate::scenes::apply_takeover(
+    let groups = crate::scenes::apply_takeover(
         app,
         &stack.id,
         &building.props,
@@ -988,15 +937,7 @@ pub async fn put_stack(
         builder,
     )
     .await
-    {
-        Ok(groups) => groups,
-        Err(error) => {
-            if let Some(given_back) = undo.take() {
-                app.draft.epochs.undo_offer(given_back);
-            }
-            return Err(PutError::Internal(error));
-        }
-    };
+    .map_err(PutError::Internal)?;
     app.draft.clear_failure();
     // The stack is what the main engine runs: a save-then-activate with the same structure
     // reuses it instead of building again (D95.4.3, D95.4.6). It resolves in the group the
@@ -1022,6 +963,7 @@ pub async fn put_stack(
     app.draft.clear_ending();
     app.transient.cancel();
     tracing::info!(draft = %slot.id, seq, groups = slot.groups.len(), "a stack draft is on the lights");
+    taken.keep();
     Ok(true)
 }
 
@@ -1081,18 +1023,14 @@ pub async fn put_pattern(
     expire_locked(app).await;
     // The newest page owns the slot: an older epoch, or a sequence the route already saw, is
     // superseded (D95.4.4's rule, the same watermark the stack draft uses).
-    let undo = match app.draft.epochs.offer_undo(epoch, seq) {
-        Some(given_back) => given_back,
-        None => return Ok(false),
+    let Some(taken) = app.draft.epochs.take(epoch, seq) else {
+        return Ok(false);
     };
 
-    let lit = match crate::scenes::apply_pattern_takeover(app, pattern).await {
-        Ok(lit) => lit,
-        Err(error) => {
-            app.draft.epochs.undo_offer(undo);
-            return Err(PutError::Internal(error));
-        }
-    };
+    let lit = crate::scenes::apply_pattern_takeover(app, pattern)
+        .await
+        .map_err(PutError::Internal)?;
+    taken.keep();
     // The lease starts when the stroke reaches the lights, not when the request arrived.
     let lease_until = app.draft.now() + canvas_proto::consts::DRAFT_LEASE;
     let slot = Slot {
