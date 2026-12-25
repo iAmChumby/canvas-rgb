@@ -158,9 +158,6 @@ fn harden_webview<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
 /// registered first. An event sent to a window with no listener is dropped.
 const NAVIGATE_DELAY: Duration = Duration::from_millis(800);
 
-/// How long the poll waits for the main thread to report whether the window exists.
-const OPEN_CONFIRM_TIMEOUT: Duration = Duration::from_secs(4);
-
 /// What a page request or window event does next, kept without Tauri types so the whole sequence
 /// can be tested on its own (#926).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,7 +279,8 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) -> EditorChoice 
 }
 
 /// Opens the editor and reports whether a window exists after the main thread handled the
-/// request. The tray poll uses this so a failed creation spends no automatic open (#926).
+/// request. The tray poll uses this so a failed creation spends no automatic open (#926). It waits
+/// as long as the main thread is busy: a request that was given up on would still open the window.
 pub fn open_confirmed<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) -> bool {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let handle = app.clone();
@@ -294,13 +292,7 @@ pub fn open_confirmed<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) -> boo
         log::append(&format!("could not schedule the editor window: {e}"));
         return false;
     }
-    match rx.recv_timeout(OPEN_CONFIRM_TIMEOUT) {
-        Ok(opened) => opened,
-        Err(e) => {
-            log::append(&format!("could not confirm the editor window opened: {e}"));
-            false
-        }
-    }
+    rx.recv().unwrap_or(false)
 }
 
 /// The editor the tray opens: always React, whatever the prefs say. A prefs file written by a
