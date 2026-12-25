@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchReleaseSha256 } from "./release-sha.mjs";
-import { checkInstallHashes, checkReleaseHash } from "./install-checks.mjs";
+import { checkInstallDownloadLink, checkInstallHashes, checkReleaseHash } from "./install-checks.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.resolve(here, "..");
@@ -95,6 +95,10 @@ fail.push(...hashes.fail);
 // The page shows the command that checks the download.
 const command = `Get-FileHash .\\${setup.file}`;
 check(html.includes(command), `the page shows "${command}"`);
+
+// The Download link points at the exact release whose file name and SHA-256 the page prints.
+const download = checkInstallDownloadLink(html, setup);
+check(download.passed, download.message);
 
 // Nothing that downloads and runs, and no PowerShell command line.
 const forbidden = [

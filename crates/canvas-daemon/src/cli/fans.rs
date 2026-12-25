@@ -505,6 +505,9 @@ pub fn fans_profile_save(api: &dyn Api, args: &FanProfileSaveArgs, json: bool) -
         }
     };
     let rev_of = |profile: &serde_json::Value| profile.get("rev").and_then(|v| v.as_u64());
+    if saved.is_none() {
+        refuse_rev_on_missing(&format!("the fan profile {name}"), rev_of(&document))?;
+    }
     let mut path = fan_profile_path(name);
     if let Some(rev) = rev_of(&document).or_else(|| saved.as_ref().and_then(rev_of)) {
         path.push_str(&format!("?expected_rev={rev}"));
@@ -562,7 +565,9 @@ pub fn fans_profile_save(api: &dyn Api, args: &FanProfileSaveArgs, json: bool) -
         record.note_fan_profile(name, rev, Some(fingerprint_of(&answer)));
         record.finish("profile-save", name);
         record.save().map_err(|e| {
-            CliError::Other(format!("the fan profile {name} was saved, but its run record could not be written: {e}"))
+            CliError::SavedWithoutRecord(format!(
+                "the fan profile {name} was saved, but its run record could not be written: {e}"
+            ))
         })?;
     }
     Ok(if json {
@@ -628,7 +633,9 @@ pub fn fans_profile_delete(api: &dyn Api, args: &FanProfileDeleteArgs, json: boo
         record.forget_fan_profile(name);
         record.finish("profile-delete", name);
         record.save().map_err(|e| {
-            CliError::Other(format!("the fan profile {name} was deleted, but its run record could not be written: {e}"))
+            CliError::SavedWithoutRecord(format!(
+                "the fan profile {name} was deleted, but its run record could not be written: {e}"
+            ))
         })?;
     }
     Ok(if json {

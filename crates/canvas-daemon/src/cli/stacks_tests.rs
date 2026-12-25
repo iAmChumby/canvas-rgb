@@ -430,6 +430,42 @@ fn a_stack_save_of_a_new_name_creates_it_and_says_created() {
 }
 
 #[test]
+fn a_stack_or_pattern_save_to_a_missing_name_with_a_rev_refuses_and_names_removing_rev() {
+    let home = RunHome::new("stack-pattern-copy-rev");
+    let stack_file = home.write("stack.json", &stack_named("stack:NewCopy", Some(3)).to_string());
+    let api = Fake::new().refuses(
+        "GET",
+        &stack_path("stack:NewCopy"),
+        404,
+        "no stack",
+        serde_json::json!({ "error": "not_found" }),
+    );
+    let error = stacks_save(&api, &stack_save_args("NewCopy", &stack_file, None), false).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the stack stack:NewCopy does not exist, and the file carries rev 3; remove rev from the file to create it"
+    );
+    assert_eq!(error.exit_code(), 1);
+    assert!(api.writes().is_empty(), "no PUT was sent");
+
+    let pattern_file = home.write("pattern.json", &pattern_named("pattern:NewCopy", 4).to_string());
+    let api = Fake::new().refuses(
+        "GET",
+        &pattern_path("pattern:NewCopy"),
+        404,
+        "no pattern",
+        serde_json::json!({ "error": "not_found" }),
+    );
+    let error = patterns_save(&api, &pattern_save_args("NewCopy", &pattern_file, None), false).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the pattern pattern:NewCopy does not exist, and the file carries rev 4; remove rev from the file to create it"
+    );
+    assert_eq!(error.exit_code(), 1);
+    assert!(api.writes().is_empty(), "no PUT was sent");
+}
+
+#[test]
 fn a_stack_save_reads_a_show_answer_that_wraps_the_stack() {
     let home = RunHome::new("stack-save-wrapped");
     let detail = stack_detail_named("stack:Sunset glow", 3);

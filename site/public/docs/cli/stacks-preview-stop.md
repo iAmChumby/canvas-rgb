@@ -6,7 +6,7 @@
 canvas-rgb stacks preview stop [--epoch <epoch>]
 ```
 
-Stops the preview, and says whether there was one. With `--epoch`, only the preview with that epoch stops; another page's preview keeps running. With no epoch it drops whatever preview is running.
+Stops the preview, and says whether there was one. With `--epoch`, only the preview with that epoch stops; if another page owns the preview, nothing is stopped, the command says so and exits 1 (with `--json`, stdout carries the daemon's preview status). With no epoch it drops whatever preview is running.
 
 ## Flags
 
@@ -26,7 +26,7 @@ Stops the preview, and says whether there was one. With `--epoch`, only the prev
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |

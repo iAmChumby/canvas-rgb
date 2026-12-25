@@ -132,26 +132,12 @@ fn save_failure(store: &crate::storage::Store, error: std::io::Error) -> ApiFail
     }
 }
 
-/// Translates legacy `audio_spectrum` `peak_hold` values on a response copy so the editor
-/// shows the effective `peak_linger` value without rewriting saved files on disk.
-fn normalize_scene_response_props(scenes: &mut [Scene]) {
-    for scene in scenes {
-        for group in &mut scene.groups {
-            if let Plays::Effect { effect, props } = &mut group.plays {
-                if effect == "audio_spectrum" {
-                    canvas_effects::audio_spectrum::normalize_legacy_props(props);
-                }
-            }
-        }
-    }
-}
-
 /// The whole answer of the list, the set and the delete routes.
 ///
 /// A daemon whose render engine has never answered says so (a 503): an empty group
 /// list would say that no group failed, and a group can fail (#241).
 async fn response(app: &App) -> ApiResult<ScenesResponse> {
-    let (active, mut scenes, lights) = {
+    let (active, scenes, lights) = {
         let store = app.store.read().await;
         (
             scenes::active_scene(&store.scenes).clone(),
@@ -159,7 +145,6 @@ async fn response(app: &App) -> ApiResult<ScenesResponse> {
             store.lights.lights.clone(),
         )
     };
-    normalize_scene_response_props(&mut scenes);
     // The store's lock is given back before the groups are asked for: a reader that
     // holds it across that wait blocks every writer, and through them every other
     // reader (#241).
@@ -174,7 +159,7 @@ async fn response(app: &App) -> ApiResult<ScenesResponse> {
 /// the engine's last answer when there is one, and the scene's own groups when there
 /// is not.
 async fn response_after_write(app: &App) -> ScenesResponse {
-    let (active, mut scenes, lights) = {
+    let (active, scenes, lights) = {
         let store = app.store.read().await;
         (
             scenes::active_scene(&store.scenes).clone(),
@@ -182,7 +167,6 @@ async fn response_after_write(app: &App) -> ScenesResponse {
             store.lights.lights.clone(),
         )
     };
-    normalize_scene_response_props(&mut scenes);
     // The store's lock is given back before the groups are asked for, as in `response`.
     let group_states = scenes::group_states_known(app, &active, &lights).await;
     ScenesResponse { active: active.id.clone(), scenes, group_states }
@@ -766,11 +750,6 @@ pub async fn patch_group_props(
         None => patch,
     };
     let mut merged = current.clone();
-    if effect == "audio_spectrum"
-        && patch.contains_key(canvas_effects::audio_spectrum::PEAK_HOLD_KEY)
-    {
-        merged.remove(canvas_effects::audio_spectrum::LEGACY_PEAK_HOLD_KEY);
-    }
     merged.extend(patch);
     let mut new = old.clone();
     new.rev = old.rev + 1;

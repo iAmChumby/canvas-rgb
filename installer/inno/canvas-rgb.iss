@@ -122,7 +122,7 @@ var
   SignalRgbPage: TInputOptionWizardPage;
   PawnChoicePage: TInputOptionWizardPage;
   PawnFilePage: TInputFileWizardPage;
-  DetPawnIo, DetPawnMissing, DetSgInstalled, DetSgAuto, DetSgRunning: String;
+  DetPawnIo, DetPawnMissing, DetSgInstalled, DetSgAuto, DetSgRunning, DetSgLeft: String;
   FScriptsOk: Boolean;
   FOpenRgbZip: AnsiString;
   FFailCode: Integer;       // 0 = ok; else the exit code Setup returns (GetCustomSetupExitCode)
@@ -327,6 +327,7 @@ begin
   DetSgInstalled := 'Unknown';
   DetSgAuto := '0';
   DetSgRunning := '0';
+  DetSgLeft := '';
   ExtractTemporaryFile('lib.ps1');
   ExtractTemporaryFile('detect.ps1');
   OutPath := ExpandConstant('{tmp}\detect.txt');
@@ -354,6 +355,7 @@ begin
     end;
     if Copy(Line, 1, P - 1) = 'signalrgb_autostarts' then DetSgAuto := Copy(Line, P + 1, MaxInt);
     if Copy(Line, 1, P - 1) = 'signalrgb_running' then DetSgRunning := Copy(Line, P + 1, MaxInt);
+    if Copy(Line, 1, P - 1) = 'signalrgb_left' then DetSgLeft := Copy(Line, P + 1, MaxInt);
   end;
 end;
 
@@ -402,8 +404,10 @@ begin
     Intro := 'We could not check whether SignalRGB is installed on this PC. ' + Intro
   else if DetSgAuto = '1' then
     Intro := Intro + #13#10 + #13#10 + 'SignalRGB is set to start with Windows right now.'
-  else
+  else if DetSgLeft = '' then
     Intro := Intro + #13#10 + #13#10 + 'SignalRGB is already set not to start with Windows, so there is nothing to switch off.';
+  if DetSgLeft <> '' then
+    Intro := Intro + #13#10 + #13#10 + 'Your Startup folder also holds ' + DetSgLeft + '. Setup leaves that alone: delete it yourself if it starts SignalRGB.';
   SgLabel := 'Stop SignalRGB from starting with Windows';
   if DetSgRunning = '1' then
   begin
@@ -692,13 +696,16 @@ begin
   begin
     WizardForm.StatusLabel.Caption := 'Setting up canvas-rgb for your account...';
     Args := '-InstallDir "' + ExpandConstant('{app}') + '" -SignalRgb ' + GetSignalRgb;
-    if not RunPs(ExpandConstant('{app}\installer\setup-user.ps1'), Args, True, Code) or (Code <> 0) then
+    if not RunPs(ExpandConstant('{app}\installer\setup-user.ps1'), Args, True, Code) or ((Code <> 0) and (Code <> 3)) then
     begin
       FFailCode := 11;
       FFailText := 'Setup could not set up canvas-rgb for your account (code ' + IntToStr(Code) + '). The background part is installed. Run this setup again to finish.';
       SuppressibleMsgBox(FFailText, mbError, MB_OK, IDOK);
       Exit;
     end;
+    // Exit 3: all done, except that SignalRGB was left on because its saved start-up record is unreadable.
+    if Code = 3 then
+      SuppressibleMsgBox('canvas-rgb is set up, but SignalRGB still starts with Windows. The saved record of its start-up setting cannot be read, so setup changed nothing there. You can turn SignalRGB off in Task Manager, under Startup apps.', mbInformation, MB_OK, IDOK);
   end;
   FScriptsOk := True;
   { The service owns launching the daemon (in the user's session). Starting canvas-rgbd.exe here raced it:
@@ -893,7 +900,8 @@ begin
       Result := False;
       Exit;
     end;
-    if MsgBox('Also delete your canvas-rgb settings and saved fan settings?' + #13#10 +
+    if MsgBox('Also delete your canvas-rgb data?' + #13#10 +
+        'This deletes your settings, saved fan settings, logs, diagnostics files, tray preferences, window position, and saved editor data.' + #13#10 +
         'Choose No to keep them for a later reinstall.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       FPurge := ' -PurgeConfig';
   end;

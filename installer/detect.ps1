@@ -18,6 +18,7 @@ try {
     $lines += "signalrgb_installed=$(if ($s.Installed) { 1 } else { 0 })"
     $lines += "signalrgb_autostarts=$(if ($s.AutoStarts) { 1 } else { 0 })"
     $lines += "signalrgb_running=$(if ($s.Running) { 1 } else { 0 })"
+    $lines += "signalrgb_left=$(@($s.LeftFiles | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')"
 } catch { $lines += 'signalrgb_installed=Unknown' }
 [System.IO.File]::WriteAllLines($OutFile, $lines, (New-Object System.Text.ASCIIEncoding))
 exit 0

@@ -18,7 +18,7 @@ members = [
 version = "0.24.0"
 edition = "2021"
 license = "Apache-2.0"
-rust-version = "1.85"
+rust-version = "1.90"
 
 [workspace.dependencies]
 canvas-proto = { path = "crates/canvas-proto" }

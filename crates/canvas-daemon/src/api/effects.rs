@@ -146,9 +146,6 @@ pub async fn get_effect(
 /// anything the owner never set.
 fn current_props(store: &crate::storage::Store, schema: &PropertySchema) -> Props {
     let mut props = store.effects.saved.get(&schema.id).cloned().unwrap_or_default();
-    if schema.id == "audio_spectrum" {
-        canvas_effects::audio_spectrum::normalize_legacy_props(&mut props);
-    }
     // Fill in the schema defaults for anything the user never set.
     for (key, def) in schema.defaults() {
         props.entry(key).or_insert(def);
@@ -200,7 +197,7 @@ pub async fn activate(
         props.extend(fit_props_to_schema(&schema, preset.props.clone(), &preset.name));
     } else {
         // The saved values win over the defaults.
-        let mut saved = app
+        let saved = app
             .store
             .read()
             .await
@@ -209,9 +206,6 @@ pub async fn activate(
             .get(&schema.id)
             .cloned()
             .unwrap_or_default();
-        if schema.id == "audio_spectrum" {
-            canvas_effects::audio_spectrum::normalize_legacy_props(&mut saved);
-        }
         props.extend(saved);
     }
     // The request wins over everything.
@@ -493,11 +487,8 @@ fn check_preset_caps(props: &Props) -> Result<(), ApiFailure> {
 /// of the wrong type and a choice that is not an option are dropped, and a number is clamped to
 /// the schema's range. A preset outlives the file it was made for (an effect can be imported
 /// again with other properties), so this runs on every use and every save.
-pub fn fit_props_to_schema(schema: &PropertySchema, mut props: Props, what: &str) -> Props {
+pub fn fit_props_to_schema(schema: &PropertySchema, props: Props, what: &str) -> Props {
     use canvas_proto::props::{PropKind, PropValue};
-    if schema.id == "audio_spectrum" {
-        canvas_effects::audio_spectrum::normalize_legacy_props(&mut props);
-    }
     let mut fitted = Props::new();
     for (key, value) in props {
         let Some(def) = schema.properties.iter().find(|d| d.key == key) else {
@@ -1368,22 +1359,5 @@ mod tests {
         let mut bad = Props::new();
         bad.insert("direction".into(), PropValue::Number(f64::NAN));
         assert!(fit_props_to_schema(&schema, bad, "saved").is_empty());
-    }
-
-    #[test]
-    fn a_saved_legacy_peak_hold_is_fitted_as_inverted_peak_linger() {
-        let schema = canvas_effects::audio_spectrum::AudioSpectrum::schema();
-        let mut saved = Props::new();
-        saved.insert("peak_hold".into(), PropValue::Number(20.0));
-        let fitted = fit_props_to_schema(&schema, saved, "saved");
-        assert_eq!(fitted.get("peak_linger"), Some(&PropValue::Number(80.0)));
-        assert_eq!(fitted.get("peak_hold"), None);
-
-        let mut both = Props::new();
-        both.insert("peak_hold".into(), PropValue::Number(20.0));
-        both.insert("peak_linger".into(), PropValue::Number(45.0));
-        let fitted = fit_props_to_schema(&schema, both, "saved");
-        assert_eq!(fitted.get("peak_linger"), Some(&PropValue::Number(45.0)));
-        assert_eq!(fitted.get("peak_hold"), None);
     }
 }

@@ -17,7 +17,7 @@ uses.
   renders each effect at the two ends of every numeric, angle and choice control with the same
   seed, keeps one fingerprint per frame, and fails naming the effect and the control when the
   frames are identical. The capture effects get the crate's own input, and the screen changes
-  color and the spectrum falls partway through so Smoothing, Decay and Peak Hold have something
+  color and the spectrum falls partway through so Smoothing, Decay and Peak Decay have something
   to act on. It drives 31 controls over the 12 effects and found no other dead control; on the
   pre-#383 code it fails only on Rain's Trail Length. The exception list (`KNOWN_DEAD`) is empty,
   and the test fails on an entry that names no control. A color control has no two ends and no
@@ -234,4 +234,10 @@ name, or a test file that no job runs, so the pull request is green and main goe
   path named in a job's test files is outside that job's filter in `.github/workflows/ci.yml`. It
   reads strings only: a folder walk or a built path has to be added to its `ALSO_READS` table by
   hand. The `site` job runs `npm test` in `site/`, which takes every `site/tests/*.test.mjs`.
+- **#954:** `about.toml`, `about.hbs`, `tools/fix-rust-notice-holders.mjs`,
+  `tools/generate-credits.mjs`, `tools/rust-copyright.json` and `docs/thanks.md` are consumed by
+  the `editor` job's "Generate third-party notices" step, and `tools/font-check.mjs` and
+  `tools/overflow-check.mjs` run in `editor-layout`, but none of the six notice inputs were in the
+  `editor` filter and the two scripts were missing from `TESTS.editor`. All six are now in the
+  filter and in `ALSO_READS`, and both check scripts are in `TESTS.editor`.
 

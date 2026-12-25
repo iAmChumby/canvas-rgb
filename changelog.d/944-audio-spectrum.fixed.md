@@ -1,2 +1,2 @@
-- Audio Spectrum bars now fill the full width of the canvas instead of leaving the right side dark. (#944)
-- Audio Spectrum's Peak Hold slider now holds peaks longer as you turn it up and drops them quickly at zero, while saved scenes and presets keep their previous look. (#944)
+- Audio Spectrum bars now fill the full width instead of leaving the right side dark. (#944)
+- Audio Spectrum's Peak Hold slider is now called Peak Decay, because turning it up always made the peaks drop sooner. Your saved looks stay the same. (#944)

@@ -144,3 +144,14 @@ pub(super) fn write_new_file(path: &str, bytes: &[u8]) -> Result<(), CliError> {
     file.write_all(bytes)
         .map_err(|e| CliError::Other(format!("could not write {path}: {e}")))
 }
+
+/// Refuses saving a document that carries a `rev` when the target does not exist yet: sending
+/// `?expected_rev=` would make the daemon answer "removed in another window".
+pub(super) fn refuse_rev_on_missing(what: &str, file_rev: Option<u64>) -> Result<(), CliError> {
+    if let Some(rev) = file_rev {
+        return Err(CliError::Other(format!(
+            "{what} does not exist, and the file carries rev {rev}; remove rev from the file to create it"
+        )));
+    }
+    Ok(())
+}

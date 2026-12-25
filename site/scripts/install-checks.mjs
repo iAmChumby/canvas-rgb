@@ -44,3 +44,26 @@ export function checkReleaseHash(release, setup) {
     message: `the release v${setup.version} carries the same hash (${release})`,
   };
 }
+
+/**
+ * Whether the install section's Download link points at the exact release asset described by
+ * `setup` (`{ version, file, sha256 }`), not an unpinned `releases/latest` link.
+ */
+export function checkInstallDownloadLink(html, setup) {
+  const expected = `https://github.com/iAmChumby/canvas-rgb/releases/download/v${setup.version}/${setup.file}`;
+  const start = html.indexOf('id="install"');
+  const section = start >= 0 ? html.slice(start) : html;
+  const end = section.indexOf("</section>");
+  const scope = end >= 0 ? section.slice(0, end) : section;
+  const m = /href="([^"]+)"[^>]*>Download<\/a>/.exec(scope);
+  const actual = m?.[1] ?? null;
+  return {
+    passed: actual === expected,
+    expected,
+    actual,
+    message:
+      actual === expected
+        ? `the install Download link points at ${expected}`
+        : `the install Download link points at ${actual ?? "none"}, expected ${expected}`,
+  };
+}

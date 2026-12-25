@@ -43,6 +43,17 @@ pub enum CliError {
         /// The error body the API sent, whole: a `409` carries the current scene or order.
         body: Option<serde_json::Value>,
     },
+    /// A command returned a structured answer that still means failure (such as a broken effect
+    /// report or a draft clear with a mismatched epoch). `--json` prints `body` on stdout, once.
+    #[error("{message}")]
+    Refused {
+        message: String,
+        body: serde_json::Value,
+    },
+    /// The daemon applied the `--run` write, then the local run record could not be written.
+    /// `--json` reports `saved: true` so scripts do not repeat a change that already landed.
+    #[error("{0}")]
+    SavedWithoutRecord(String),
     #[error("{0}")]
     Other(String),
 }
@@ -97,12 +108,19 @@ impl CliError {
         }
     }
 
-    /// The error body the API sent, for `--json`: it goes to stdout while stderr gets the message.
+    /// The error body to print on stdout with `--json`: the API's error body, or the structured
+    /// refusal body when a command failed after reading one.
     pub fn json_body(&self) -> Option<&serde_json::Value> {
         match self {
             CliError::Api { body, .. } => body.as_ref(),
+            CliError::Refused { body, .. } => Some(body),
             _ => None,
         }
+    }
+
+    /// True when the daemon already saved the change and only the local run record failed.
+    pub fn is_saved(&self) -> bool {
+        matches!(self, CliError::SavedWithoutRecord(_))
     }
 }
 
@@ -123,7 +141,7 @@ impl CliError {
     pub fn exit_code(&self) -> i32 {
         match self {
             CliError::NotRunning(_) | CliError::NotTrusted(_) | CliError::NoAnswer(_) => 2,
-            CliError::Api { .. } => 1,
+            CliError::Api { .. } | CliError::Refused { .. } | CliError::SavedWithoutRecord(_) => 1,
             CliError::Other(_) => 1,
         }
     }
