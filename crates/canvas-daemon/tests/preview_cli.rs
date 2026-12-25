@@ -115,7 +115,9 @@ async fn rig(name: &str) -> Rig {
                 brightness: 100,
                 sequence: None,
             }],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     };
     let router = api::router(app);
     let served = router.clone().layer(axum::middleware::map_request(|mut request: axum::extract::Request| async {

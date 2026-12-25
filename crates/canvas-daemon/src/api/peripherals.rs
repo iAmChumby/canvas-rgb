@@ -176,11 +176,26 @@ pub async fn patch_peripheral(
 pub async fn put_peripheral_access(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(body): Json<serde_json::Value>,
+    Json(mut body): Json<serde_json::Value>,
 ) -> ApiResult<Json<PeripheralAccess>> {
     // `PeripheralAccess` is also the shape saved in `peripherals.json`, so it stays
-    // lenient for files; the route refuses an unknown field by name (#913 A-256).
-    crate::api::strict_object_keys(&body, "peripheral access", &["reads", "writes"])?;
+    // lenient for files; the route refuses an unknown field by name (#913 A-256). A
+    // field the saved entry holds in `extra` may be echoed back whole:
+    // stripped here, merged back by `PeripheralsFile::set`'s call below.
+    let saved_extra = app
+        .store
+        .read()
+        .await
+        .peripherals
+        .access(&DeviceId(id.clone()))
+        .extra
+        .clone();
+    crate::api::strict_object_keys_saved(
+        &mut body,
+        "peripheral access",
+        &["reads", "writes"],
+        &saved_extra,
+    )?;
     let access: PeripheralAccess = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the peripheral access does not parse: {e}")))?;
     if access.writes && !access.reads {
@@ -195,7 +210,8 @@ pub async fn put_peripheral_access(
         // Published to memory only after the file is written: an access that failed to save never
         // takes effect, which is the fail-closed direction.
         let key = device.clone();
-        crate::store_io::store_publish(
+        // The answer is the access as stored (#913), kept fields included, not the stripped body.
+        let stored = crate::store_io::store_publish(
             &app,
             |store| {
                 // The decision runs under the writer mutex, so two PUTs cannot both find the map
@@ -216,10 +232,10 @@ pub async fn put_peripheral_access(
                         "at most {PERIPHERAL_ACCESS_MAX_DEVICES} devices can carry an access"
                     )));
                 }
-                store.peripherals.set(&key, access);
-                Ok(())
+                store.peripherals.set(&key, access.clone());
+                Ok(store.peripherals.access(&key))
             },
-            |store, ()| {
+            |store, _stored| {
                 store.save_peripherals().map_err(|e| {
                     ApiFailure::internal(
                         "The change could not be saved. In Settings, choose Open logs folder to see why.",
@@ -230,7 +246,7 @@ pub async fn put_peripheral_access(
         )
         .await?;
         // Then the hardware follows it.
-        match app.peripherals.apply(&device, access).await {
+        match app.peripherals.apply(&device, access.clone()).await {
             Ok(()) => {}
             Err(AdapterError::UnknownDevice(_)) => {
                 // The device is not here. The access is saved and applies when it comes back.
@@ -245,7 +261,7 @@ pub async fn put_peripheral_access(
             }
         }
         tracing::info!(device = %id, reads = access.reads, writes = access.writes, "the peripheral access was saved");
-        Ok(Json(access))
+        Ok(Json(stored))
     })
     .await
 }

@@ -186,6 +186,7 @@ fn light(id: &str, name: &str) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -288,6 +289,7 @@ async fn a_patch_racing_a_delete_of_another_light_patches_the_right_light() {
         chains: Vec::new(),
         schema_version: LIGHTS_SCHEMA,
         lights: vec![light(&a, "First"), light(&b, "Second")],
+        extra: Default::default(),
     };
     let (router, app) = build(&home, store);
     let (gate, stalled) = park_a_settings_write(&home, &router).await;
@@ -350,6 +352,7 @@ async fn a_failed_displays_save_leaves_memory_as_it_was() {
             unit: DisplayUnit::Celsius,
             decimals,
             blink_above: None,
+            extra: Default::default(),
         })
         .expect("the config serialises")
     };
@@ -441,6 +444,7 @@ async fn a_light_delete_whose_scenes_write_fails_puts_lights_json_back() {
         chains: Vec::new(),
         schema_version: LIGHTS_SCHEMA,
         lights: vec![light(&a, "First"), light(&b, "Second")],
+        extra: Default::default(),
     };
     store.save_lights().expect("lights.json is written");
     store.save_scenes().expect("scenes.json is written");
@@ -545,6 +549,7 @@ fn save_stack(app: &Arc<App>, name: &str) -> String {
             visible: true,
             mask: None,
         }],
+        extra: Default::default(),
     };
     let known = canvas_daemon::stacks::KnownEffects::from_user(&app.user_effects);
     app.stacks.put(stack, &known).expect("the stack is saved");

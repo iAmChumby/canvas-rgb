@@ -78,7 +78,9 @@ async fn rig(name: &str) -> Rig {
             name: "Main".into(),
             rev: 1,
             groups: vec![group("left"), group("right")],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     };
     let server = common::serve_in_memory(api::router(app.clone()));
     Rig { server, app, engine, _home: home }

@@ -476,6 +476,7 @@ fn light_of(member: &Member) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 

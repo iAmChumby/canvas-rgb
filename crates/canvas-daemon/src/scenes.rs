@@ -72,18 +72,19 @@ pub fn default_scene(lights: &[Light]) -> Scene {
         name: DEFAULT_SCENE_NAME.into(),
         rev: 1,
         groups: everything_group(lights).into_iter().collect(),
+        extra: Default::default(),
     }
 }
 
 /// A scenes file of one default scene, active.
 pub fn default_scenes(lights: &LightsFile) -> ScenesFile {
     let scene = default_scene(&lights.lights);
-    ScenesFile { schema_version: SCENES_SCHEMA, active: scene.id.clone(), scenes: vec![scene] }
+    ScenesFile { schema_version: SCENES_SCHEMA, active: scene.id.clone(), scenes: vec![scene], extra: Default::default() }
 }
 
 /// An empty lights file.
 pub fn empty_lights() -> LightsFile {
-    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: Vec::new() }
+    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: Vec::new(), extra: Default::default() }
 }
 
 /// The arrangement a whole-zone light on this device and zone starts with (`sync_lights`).
@@ -115,6 +116,7 @@ fn whole_zone_light(device: &DeviceInfo, zone: &ZoneInfo) -> Light {
         kind: None,
         copies: None,
         first_led: stick_ring.then_some(RING_TOP_LED),
+        extra: Default::default(),
     }
 }
 
@@ -170,8 +172,10 @@ fn cut_chars(text: &mut String, max: usize) -> bool {
 }
 
 /// Makes a loaded file safe: after it, every scene passes
-/// [`canvas_proto::scene::validate_scene`] against `lights`. It cuts scene and group names to
-/// their maximum (by characters), clamps brightness to 100, gives a scene id used twice a numeric
+/// [`canvas_proto::scene::validate_scene`] against `lights`. It gives a blank scene or group
+/// name a plain one (#912 A-136: a file 0.24.0 wrote can hold a blank name, and no version
+/// stamp can tell which files do, so every load and import heals it the same way), cuts scene
+/// and group names to their maximum (by characters), clamps brightness to 100, gives a scene id used twice a numeric
 /// suffix (the first keeps it), gives a group id used twice one too, drops a light's second
 /// membership (the FIRST group that names it keeps it), drops members that name no light, then
 /// empty groups. It points `active` at the first scene if it names none, and makes the default
@@ -193,11 +197,19 @@ pub fn repair(scenes: &mut ScenesFile, lights: &LightsFile) -> Vec<String> {
             scene.id = new;
         }
         scene_ids.push(scene.id.clone());
+        if scene.name.trim().is_empty() {
+            scene.name = "Unnamed scene".into();
+            changes.push(format!("scene {} had no name; named Unnamed scene", scene.id));
+        }
         if cut_chars(&mut scene.name, SCENE_NAME_MAX) {
             changes.push(format!("scene {}: its name was cut to {SCENE_NAME_MAX} characters", scene.id));
         }
         let mut held: HashSet<LightId> = HashSet::new();
         for group in &mut scene.groups {
+            if group.name.trim().is_empty() {
+                group.name = "Unnamed group".into();
+                changes.push(format!("scene {}: group {} had no name; named Unnamed group", scene.id, group.id));
+            }
             if cut_chars(&mut group.name, GROUP_NAME_MAX) {
                 changes.push(format!(
                     "scene {}: group {} name was cut to {GROUP_NAME_MAX} characters",
@@ -844,6 +856,7 @@ fn safe_scene(app: &App, lights: &[Light]) -> Scene {
         rev: 0,
         // With no light there is nothing to build, and that is not a failure.
         groups: if lights.is_empty() { Vec::new() } else { vec![group] },
+        extra: Default::default(),
     }
 }
 
@@ -2576,7 +2589,9 @@ pub(crate) mod tests {
                 name: "S".into(),
                 rev: 3,
                 groups: vec![group("a", &["b#z0"]), group("b", &["b#z0", "b#z1"]), group("empty", &[])],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let changes = repair(&mut scenes, &lights);
         assert_eq!(changes.len(), 3, "{changes:?}");
@@ -2591,7 +2606,7 @@ pub(crate) mod tests {
         assert_eq!(s.rev, 3, "repair keeps the revision");
 
         // No scene at all: the default scene, with every light in one group, playing something.
-        let mut none = ScenesFile { schema_version: SCENES_SCHEMA, active: "x".into(), scenes: vec![] };
+        let mut none = ScenesFile { schema_version: SCENES_SCHEMA, active: "x".into(), scenes: vec![] , extra: Default::default() };
         repair(&mut none, &lights);
         let d = active_scene(&none);
         assert_eq!(d.name, DEFAULT_SCENE_NAME);
@@ -2605,7 +2620,8 @@ pub(crate) mod tests {
         ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "s".into(),
-            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups }],
+            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups , extra: Default::default() }],
+            extra: Default::default(),
         }
     }
 
@@ -2707,7 +2723,9 @@ pub(crate) mod tests {
                 kind: None,
                 copies: None,
                 first_led: None,
+                extra: Default::default(),
             }).collect(),
+            extra: Default::default(),
         };
         let g = |id: &str, member: &str, effect: &str| Group {
             id: id.into(),
@@ -2732,7 +2750,9 @@ pub(crate) mod tests {
                     g("g3", "c", "html:wet-smear"),
                     g("g4", "d", "html:palette-knife"),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let written = file.clone();
         let changes = repair(&mut file, &ls);
@@ -2757,7 +2777,7 @@ pub(crate) mod tests {
         };
         for round in 0..200 {
             let scene_count = 1 + next(3);
-            let mut scenes = ScenesFile { schema_version: SCENES_SCHEMA, active: "nope".into(), scenes: Vec::new() };
+            let mut scenes = ScenesFile { schema_version: SCENES_SCHEMA, active: "nope".into(), scenes: Vec::new() , extra: Default::default() };
             for _ in 0..scene_count {
                 let mut groups = Vec::new();
                 for _ in 0..next(4) {
@@ -2772,6 +2792,7 @@ pub(crate) mod tests {
                     name: "x".repeat(next(90)),
                     rev: 1,
                     groups,
+                    extra: Default::default(),
                 });
             }
             repair(&mut scenes, &lights);
@@ -2792,7 +2813,8 @@ pub(crate) mod tests {
         let mut scenes = ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "s".into(),
-            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups: vec![group("a", &["x"]), group("a", &["y"])] }],
+            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups: vec![group("a", &["x"]), group("a", &["y"])] , extra: Default::default() }],
+            extra: Default::default(),
         };
         assert_eq!(repair(&mut scenes, &lights).len(), 1);
         let ids: Vec<_> = scenes.scenes[0].groups.iter().map(|g| g.id.as_str()).collect();
@@ -2818,6 +2840,7 @@ pub(crate) mod tests {
                 play("d", "aurora"),
                 group("e", &["y"]),
             ],
+            extra: Default::default(),
         };
         let slots = |id: &str| if id == "stack:glow" { 2 } else { 0 };
         assert_eq!(html_runtime_count(&scene, &slots), 3, "the html: group and two HTML layers");

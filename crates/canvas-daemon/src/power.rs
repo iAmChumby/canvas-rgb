@@ -550,6 +550,8 @@ pub mod windows_watcher {
         /// writes no closing line. With a logoff or a forced shutdown the process does end.
         #[test]
         fn a_restart_manager_close_request_is_not_the_end_of_the_session() {
+        // The ending lines go straight to the log file while another test has one set up.
+        let _serial = crate::exit_log::tests::real_hook_lock();
             const CLOSEAPP: isize = 0x1;
             let heard = |message: u32, wparam: usize, lparam: isize| unsafe {
                 let hwnd = create_window().expect("the window");

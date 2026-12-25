@@ -128,6 +128,7 @@ const SLEEP_ASSERT_ALLOWED: &[(&str, &str, &str)] = &[
     ("canvas-svc/src/update_install_tests.rs", "sleep(Duration::from_millis(10))", "safe: the poll loop of a killed child, with a 10 s deadline that fails"),
     ("canvas-svc/src/update_install_tests.rs", "sleep(Duration::from_millis(300))", "safe: asserts a suspended setup has NOT run"),
     ("app/src-tauri/src/update/tests.rs", "sleep(Duration::from_millis(500))", "safe: the settle window after an aborted download; the assert checks that the fake server wrote NO more bytes during it, which a slower runner can only make more true, #752"),
+    ("canvas-daemon/tests/blocking_saves.rs", "tokio::time::sleep(Duration::from_millis(10)).await;", "safe: the poll loop for the dropped save's memory update, with a 10 s deadline that fails"),
 ];
 
 #[derive(Debug, PartialEq, Eq)]

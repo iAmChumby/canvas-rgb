@@ -94,6 +94,7 @@ fn whole_zone(device: &str, zone: u32) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -103,6 +104,7 @@ fn rig_lights() -> LightsFile {
         schema_version: LIGHTS_SCHEMA,
         lights: vec![whole_zone(BOARD, 0), whole_zone(BOARD, 1)],
         chains: Vec::new(),
+        extra: Default::default(),
     }
 }
 
@@ -125,7 +127,9 @@ fn rig_scenes(lights: &[Light]) -> ScenesFile {
                 brightness: 100,
                 sequence: None,
             }],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
@@ -159,6 +163,7 @@ async fn rig(name: &str, server: FakeOpenRgbServer) -> Rig {
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     store.save_zones().expect("zones.json");
     let sizes = store.zones.sizes.clone();

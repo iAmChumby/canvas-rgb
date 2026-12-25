@@ -521,7 +521,7 @@ fn checked_for_load(stack: &Stack, layers: Vec<StackLayer>, known: &KnownEffects
             layer
         })
         .collect();
-    Stack { rev: 0, id: stack.id.clone(), layers }
+    Stack { rev: 0, id: stack.id.clone(), layers, extra: stack.extra.clone() }
 }
 
 /// Why a stack could not be saved.
@@ -660,7 +660,7 @@ impl Stacks {
                 dropped = true;
                 continue;
             }
-            accepted.push(Stack { rev: stack.rev, id: stack.id.clone(), layers });
+            accepted.push(Stack { rev: stack.rev, id: stack.id.clone(), layers, extra: stack.extra.clone() });
         }
         if dropped {
             // The stack that was dropped is still in the file; the first write must not erase it
@@ -668,7 +668,7 @@ impl Stacks {
             self.dropped_on_load.store(true, Ordering::SeqCst);
         }
         let mut guard = write_recovering(&self.file);
-        *guard = StackFile { schema_version: STACKS_SCHEMA, stacks: accepted };
+        *guard = StackFile { schema_version: STACKS_SCHEMA, stacks: accepted, extra: file.extra.clone() };
         drop(guard);
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
@@ -810,7 +810,12 @@ impl Stacks {
             )));
         }
         validate_stack(&stack, known, &others).map_err(StacksError::Invalid)?;
-        let parsed = Stack { rev: stack.rev, id: stack.id.clone(), layers: stack.layers.clone() };
+        let mut parsed = Stack { rev: stack.rev, id: stack.id.clone(), layers: stack.layers.clone(), extra: stack.extra.clone() };
+        if let Some(old) = &saved {
+            for (key, value) in &old.extra {
+                parsed.extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
         let mut file = guard.clone();
         match file.stacks.iter_mut().find(|existing| existing.id == parsed.id) {
             Some(existing) => *existing = parsed.clone(),
@@ -1229,7 +1234,7 @@ pub fn read_file(home: &Path) -> StackFile {
 /// The bytes a `stacks.json` carrying these stacks has, for a set write that lands several files
 /// together.
 pub fn file_bytes(stacks: &[Stack]) -> std::io::Result<Vec<u8>> {
-    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: stacks.to_vec() };
+    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: stacks.to_vec(), extra: Default::default() };
     serde_json::to_vec_pretty(&file)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
@@ -1266,7 +1271,7 @@ mod tests {
     }
 
     fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-        Stack { rev: 0, id: id.to_string(), layers }
+        Stack { rev: 0, id: id.to_string(), layers , extra: Default::default() }
     }
 
     fn layer(id: &str, effect: &str) -> StackLayer {
@@ -1561,6 +1566,44 @@ mod tests {
 
         assert!(again.delete("stack:Sunset glow").expect("the delete is written").is_some());
         assert!(again.all().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: a stack copied inside `stacks.json` loads once, the first copy, and the file
+    /// as it loaded is kept aside before the first save erases the second copy.
+    #[test]
+    fn a_stacks_file_with_a_copied_entry_loads_the_first_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "canvas-rgb-stacks-duplicate-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(STACKS_FILE),
+            r#"{"schema_version":1,"stacks":[
+                {"id":"stack:Hand","layers":[
+                  {"id":"l1","name":"First","effect":"solid","area":{"kind":"canvas"}}]},
+                {"id":"stack:Hand","layers":[
+                  {"id":"l1","name":"Second","effect":"solid","area":{"kind":"canvas"}}]}]}"#,
+        )
+        .unwrap();
+        let store = Stacks::new(&dir);
+        store.reload(&UserEffects::new(crate::user_effects::html_builder()));
+        let hands = store.all();
+        assert_eq!(hands.len(), 1, "the stack loads once");
+        assert_eq!(hands[0].layers[0].name, "First", "the first copy is the one kept");
+
+        store.save().expect("the save is written");
+        let aside = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(STACKS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        let text = std::fs::read_to_string(dir.join(&aside)).unwrap();
+        assert!(text.contains("Second"), "the kept file still holds the second copy: {text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

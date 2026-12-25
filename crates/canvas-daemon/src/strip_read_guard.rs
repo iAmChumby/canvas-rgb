@@ -84,6 +84,7 @@ mod tests {
             rev: 0,
             id: "stack:Guard".into(),
             layers: vec![layer("l1", "fire"), layer("l2", "fire")],
+            extra: Default::default(),
         };
         let fire = StackEffect::new(&flames, leaves(), live(&flames), areas());
         assert_eq!(
@@ -95,6 +96,7 @@ mod tests {
             rev: 0,
             id: "stack:Guard".into(),
             layers: vec![layer("l1", "fire"), layer("l2", "rain")],
+            extra: Default::default(),
         };
         let leaves: LeafBuilder = Arc::new(|id: &str| match id {
             "fire" => Ok(Box::new(canvas_effects::fire::Fire::with_seed(372)) as Box<dyn Effect>),

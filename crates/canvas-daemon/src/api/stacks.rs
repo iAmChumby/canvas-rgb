@@ -130,19 +130,25 @@ pub async fn put_stack(
     // `Stack` is also the shape saved in `stacks.json`, so it stays lenient for files;
     // the route refuses an unknown top-level field by name (#913 A-256). Fields inside
     // a layer stay lenient: they are the saved document's, kept for a newer build.
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
-    crate::api::strict_object_keys(&value, "stack", &["id", "rev", "layers"])?;
-    let mut stack: Stack = serde_json::from_value(value)
-        .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
-
     // The id is the path: `stack:<name>`, or the bare name the builder uses. A save never
-    // renames, so a body that names a different stack is refused.
+    // renames, so a body that names a different stack is refused. A field the saved stack
+    // holds in `extra` may be echoed back whole: stripped here, merged back
+    // by `Stacks::put_checked`.
     let canonical = if id.starts_with(STACK_ID_PREFIX) {
         id.clone()
     } else {
         format!("{STACK_ID_PREFIX}{id}")
     };
+    let saved_extra = app
+        .stacks
+        .get(&canonical)
+        .map(|saved| saved.extra)
+        .unwrap_or_default();
+    crate::api::strict_object_keys_saved(&mut value, "stack", &["id", "rev", "layers"], &saved_extra)?;
+    let mut stack: Stack = serde_json::from_value(value)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
     if stack.id != canonical {
         return Err(ApiFailure::validation(format!(
             "the stack's id in the body ({}) does not match the path ({canonical})",

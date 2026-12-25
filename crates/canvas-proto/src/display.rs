@@ -79,4 +79,8 @@ pub struct DisplayConfig {
     pub unit: DisplayUnit,
     pub decimals: u8,
     pub blink_above: Option<f32>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }

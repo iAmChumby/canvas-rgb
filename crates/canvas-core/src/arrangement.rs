@@ -529,6 +529,7 @@ mod tests {
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         }
     }
 

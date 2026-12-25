@@ -167,6 +167,7 @@ fn light(device: &str) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -212,14 +213,17 @@ fn scenes_file() -> ScenesFile {
                     group("left", &["fake:a#z0"], "solid", color(RED)),
                     group("right", &["fake:b#z0"], "solid", color(BLUE)),
                 ],
+                extra: Default::default(),
             },
             Scene {
                 id: "other".into(),
                 name: "Other".into(),
                 rev: 1,
                 groups: vec![group("all", &["fake:a#z0", "fake:b#z0"], "solid", color(GREEN))],
+                extra: Default::default(),
             },
         ],
+        extra: Default::default(),
     }
 }
 
@@ -303,14 +307,17 @@ fn draft_scenes_file() -> ScenesFile {
                     group("left", &["fake:a#z0"], "html:mine", Props::new()),
                     group("right", &["fake:b#z0"], "solid", color(BLUE)),
                 ],
+                extra: Default::default(),
             },
             Scene {
                 id: "other".into(),
                 name: "Other".into(),
                 rev: 1,
                 groups: vec![group("all", &["fake:a#z0", "fake:b#z0"], "solid", color(GREEN))],
+                extra: Default::default(),
             },
         ],
+        extra: Default::default(),
     }
 }
 
@@ -363,7 +370,7 @@ async fn rig_unstarted_with(
         std::fs::write(effects.join(name), source).expect("the effect file is written");
     }
     let mut store = canvas_daemon::storage::Store::at(&home.path);
-    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: vec![light(A), light(B)] };
+    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: vec![light(A), light(B)] , extra: Default::default() };
     store.scenes = scenes;
     rig_of(home, store, builder, &[A, B]).await
 }
@@ -382,6 +389,7 @@ async fn rig_loaded(scenes: &ScenesFile, html: &[(&str, &str)]) -> Rig {
         chains: Vec::new(),
         schema_version: LIGHTS_SCHEMA,
         lights: vec![light(A), light(B), light(C)],
+        extra: Default::default(),
     };
     std::fs::write(home.path.join("lights.json"), serde_json::to_vec(&lights).unwrap())
         .expect("lights.json is written");
@@ -1049,6 +1057,7 @@ async fn the_sized_jargb_headers_join_the_first_run_scene() {
         chains: Vec::new(),
         schema_version: LIGHTS_SCHEMA,
         lights: Vec::new(),
+        extra: Default::default(),
     };
     store.scenes = canvas_daemon::scenes::default_scenes(&store.lights);
     let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {
@@ -1183,6 +1192,7 @@ fn write_empty_zones(home: &TempHome) -> Vec<u8> {
     let bytes = serde_json::to_vec_pretty(&canvas_proto::config::ZonesFile {
         schema_version: canvas_proto::config::ZONES_SCHEMA,
         sizes: std::collections::BTreeMap::new(),
+        extra: Default::default(),
     })
     .expect("the zones file serialises");
     std::fs::write(home.path.join(canvas_proto::config::ZONES_FILE), &bytes)
@@ -1356,6 +1366,7 @@ async fn the_first_run_leaves_an_unreadable_lights_file_alone_but_writes_the_sce
         chains: Vec::new(),
         schema_version: LIGHTS_SCHEMA,
         lights: vec![light("fake:other")],
+        extra: Default::default(),
     });
     std::fs::write(
         home.path.join(canvas_proto::scene::SCENES_FILE),
@@ -3639,7 +3650,9 @@ fn three_html_scenes() -> ScenesFile {
                 group("two", &["fake:b#z0"], "html:mine", Props::new()),
                 group("three", &["fake:c#z0"], "html:audio", Props::new()),
             ],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
@@ -3649,6 +3662,7 @@ fn three_html_lights() -> LightsFile {
         chains: Vec::new(),
         schema_version: LIGHTS_SCHEMA,
         lights: vec![light(A), light(B), light(C)],
+        extra: Default::default(),
     }
 }
 
@@ -3825,8 +3839,9 @@ async fn a_group_save_beside_a_scene_over_the_html_limit_builds_nothing() {
             group("two", &["fake:b#z0"], "html:spark", Props::new()),
             group("three", &["fake:c#z0"], "html:spark", Props::new()),
         ],
+        extra: Default::default(),
     };
-    let written = ScenesFile { schema_version: SCENES_SCHEMA, active: "main".into(), scenes: vec![scene] };
+    let written = ScenesFile { schema_version: SCENES_SCHEMA, active: "main".into(), scenes: vec![scene] , extra: Default::default() };
     // The real HTML builder, so the effect's own schema keeps the property the patch names: a
     // props route that changes nothing would not exercise the path a slider or an editor takes.
     let rig = rig_unstarted_with(written, &[("spark.html", SPARK)], canvas_daemon::user_effects::html_builder()).await;
@@ -4209,7 +4224,7 @@ mod scene_ops {
     /// `spare` (rev 1): no group at all.
     fn ops_file() -> ScenesFile {
         let mut file = scenes_file();
-        file.scenes.push(Scene { id: "spare".into(), name: "Spare".into(), rev: 1, groups: Vec::new() });
+        file.scenes.push(Scene { id: "spare".into(), name: "Spare".into(), rev: 1, groups: Vec::new() , extra: Default::default() });
         file
     }
 
@@ -4699,7 +4714,7 @@ mod scene_ops {
         let rig = ops_rig().await;
         let before = all_scenes(&rig).await;
         let bytes = file_bytes(&rig);
-        let ghost = Scene { id: "ghost".into(), name: "Ghost".into(), rev: 1, groups: Vec::new() };
+        let ghost = Scene { id: "ghost".into(), name: "Ghost".into(), rev: 1, groups: Vec::new() , extra: Default::default() };
         let (status, answer) = send(&rig, "PUT", routes::SCENES, Some(write(vec![(ghost, 1)], None, None))).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
         assert_eq!(answer["message"], "there is no scene with the id ghost");
@@ -5189,7 +5204,9 @@ async fn a_scene_saved_before_this_change_loads_with_the_same_groups_on() {
                 group("alpha", &["fake:b#z0"], "html:audio", Props::new()),
                 group("middle", &["fake:c#z0"], "html:more", Props::new()),
             ],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     };
     let rig = rig_loaded(&written, &[]).await;
     assert_eq!(rig.app.scene.builds(), 2, "the first two in the saved order were built");
@@ -5303,6 +5320,7 @@ async fn deleting_a_scene_over_the_html_limit_forgets_the_groups_it_kept() {
         name: "Other".into(),
         rev: 1,
         groups: vec![group("all", &["fake:a#z0"], "html:mine", Props::new())],
+        extra: Default::default(),
     });
     let rig = rig_loaded(&written, &[]).await;
     assert_eq!(rig.app.scene.html_kept("main").len(), 2, "the first build kept two groups on");
@@ -5383,7 +5401,9 @@ fn broken_scene(effect: &str) -> ScenesFile {
                 group("broken", &["fake:a#z0"], effect, Props::new()),
                 group("good", &["fake:b#z0"], "solid", color(BLUE)),
             ],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
