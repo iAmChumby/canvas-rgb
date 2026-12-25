@@ -75,3 +75,10 @@ loading, failed-read and empty states and keeps each state distinct.
   and Devices. A digit count of 0 is the daemon's unknown sentinel and reads as not connected.
   `DisplayStatus.saved` says whether a config is stored, so a stored display that shows nothing
   is not marked Unsaved; an older daemon without the field falls back to what the head shows.
+- [#919](https://github.com/iAmChumby/canvas-rgb/issues/919): the last reading stays up as if current
+  after its source stops. The rail decides from one place, `serviceDown` in `app/web/src/lib/store.ts`
+  (the store's `statusError` once the held status is dropped on the second failed read, so one missed
+  poll holds the values and the second blanks them), and the status details say "not answering" for
+  the links behind a stopped service instead of "connecting". Tests:
+  `app/web/src/shell/__tests__/RailOldReadings919.test.tsx`. **The rule:** a value whose source has
+  stopped is blank, and the one store answer that says so is the only gate.

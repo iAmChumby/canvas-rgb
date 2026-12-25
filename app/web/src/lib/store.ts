@@ -155,6 +155,16 @@ export function getSnap(): Snap {
   return snap;
 }
 
+/**
+ * True when the daemon has stopped answering: the status read failed and no status is held.
+ * One missed poll sets `statusError` but keeps the last status (see `refreshStatus`), so a
+ * single miss is not this: the values on screen hold until the second miss drops the status.
+ * Every reading that would otherwise look current is blanked from this one answer (#919).
+ */
+export function serviceDown(s: Snap): boolean {
+  return s.status === null && s.statusError !== null;
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
