@@ -82,7 +82,7 @@ All top-level scripts share one two-second load budget. The time spent by earlie
 
 The engine is QuickJS, so ordinary JavaScript works: arrays, objects, closures, `var`, `let`, `const`, functions, `Math`, `JSON`, `String`, `Array`, `Object`, `Number`, `Date`, `RegExp`, `Promise` and the usual operators. Scripts run in sloppy mode.
 
-The host adds `window`, `document.getElementById`, `canvas.getContext("2d")`, `requestAnimationFrame`, `cancelAnimationFrame`, `setTimeout`, a seeded `Math.random()`, `performance.now()`, `Date.now()` and `console`. `setTimeout` queues a callback with a due time on the effect clock. The host runs it on the first frame at or after that time; a missing, negative or NaN delay counts as zero.
+The host adds `window`, `document.getElementById`, `canvas.getContext("2d")`, `requestAnimationFrame`, `cancelAnimationFrame`, `setTimeout`, a seeded `Math.random()`, `performance.now()`, `Date.now()` and `console`. Several `requestAnimationFrame` callbacks, up to 64, may wait for the next frame; a function that is already waiting is not queued a second time. `setTimeout` queues a callback with a due time on the effect clock. The host runs it on the first frame at or after that time; a missing, negative or NaN delay counts as zero.
 
 The 2D context has these properties:
 
