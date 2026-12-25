@@ -3839,6 +3839,16 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex-direction: column;
   gap: var(--s3);
   min-height: 0;
+  /* The chooser takes the pane's height so the copy list can grow into what is left (A-281). */
+  flex: 1 1 auto;
+}
+
+/* The copy panel is the chooser's growing part; Start blank keeps its own height below it. */
+.eff-choose-panel:first-of-type {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .eff-choose-head {
@@ -3866,12 +3876,16 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  max-height: 240px;
+  /* Grows into the panel's spare height and scrolls only when the window is too short for
+     every copy (A-281). */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
 }
 
 .eff-choose-row {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--s2);
   width: 100%;
@@ -3907,6 +3921,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex: none;
   border-radius: var(--r-xs);
   overflow: hidden;
+}
+
+/* The thumb sized to the box it sits in: at 64px the waiting words give way to the mark
+   alone (ThumbState), instead of running past the box and being clipped (A-282). */
+.eff-choose-thumb .thumb-sm {
+  width: 64px;
+  height: 40px;
 }
 
 .eff-choose-name {
@@ -7563,6 +7584,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     flex: 0 0 auto;
     height: 320px;
   }
+
+  /* In a short window the stack's own layers come before the effect library: they are what
+     is being built, and the library is reached by scrolling past them (A-109). */
+  .rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main .rd-library-panel,
+  .rd-stacks .rd-stack-body[data-library="tab"] .rd-stack-main .rd-library-panel {
+    order: 1;
+  }
 }
 
 .rd-stack-side {
@@ -8125,6 +8153,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* The rows key off this panel's own width: the rail and tray widths differ, and the
+     viewport width says nothing about either (A-105). */
+  container: rd-layers / inline-size;
 }
 
 .rd-layers .panel-head {
@@ -8367,6 +8398,26 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   }
 
   .rd-layers .layer-keys > .btn .rd-btn-text::after {
+    content: attr(data-short);
+    font-size: var(--t14);
+  }
+}
+
+/* A panel too narrow for the meta line beside the keys: the keys wrap under the text (which
+   then has the row's whole width) and the mask key takes its short label. The short label
+   alone is not enough at the rail widths, where the meta still truncates (A-105). */
+@container rd-layers (max-width: 600px) {
+  .rd-layers .layer-row .layer-keys {
+    flex-basis: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .rd-layers .layer-row .layer-keys > .btn .rd-btn-text {
+    font-size: 0;
+  }
+
+  .rd-layers .layer-row .layer-keys > .btn .rd-btn-text::after {
     content: attr(data-short);
     font-size: var(--t14);
   }
@@ -9635,6 +9686,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   touch-action: none;
   user-select: none;
   pointer-events: auto;
+}
+
+/* While the part outlines are drawn, their name chips sit along the frame's foot: the pill
+   rises above them instead of lying over a name (A-107). */
+.rd-canvas:has(> .rd-parts) .rd-speed-pill {
+  bottom: 24px;
 }
 
 /* The band's foot is the stage's edge (the pill sits 4px up), because the stage clips what

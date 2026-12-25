@@ -251,6 +251,22 @@ scroll, so the content was clipped and unreachable.
   a `SettingsShape` shape case, a scene-strip renaming case, the LED 1 thumb case and a
   `dotLayout` case for the dots' size on the shallow surface. Measured in headless Chromium at 900x600 and 1440x900 in both themes,
   long and short names.
+- **#933 continued (stack builder, new effect):** more instances of a place taken from the wrong
+  box. The drop pill's inside-top fallback forgot the Whole canvas strip's height and sat under
+  it; the layers panel's rows keyed their short label off the viewport width, so at the rail
+  widths the meta line truncated beside keys that never wrapped; the speed pill sat on the
+  frame's foot, where the part-name chips are drawn; the short-window column kept the library
+  tray ahead of the layers being built; the new-effect copy list stopped at a fixed 240px inside
+  a column with room to spare; and its thumbnail kept its own 96px size inside a 64px clipped
+  box, cutting its waiting words in half. Fixes: the fallback clears `STRIP_PX`; `.rd-layers`
+  is a named container and `@container rd-layers (max-width: 600px)` wraps the row keys under
+  the text with the short label; the pill rises only while `.rd-parts` is drawn
+  (`.rd-canvas:has(> .rd-parts)`); the short-window block orders the library panel after the
+  layers; `.eff-choose` and its first panel flex so `.eff-choose-list` grows and scrolls only
+  when the window is too short; and `.eff-choose-thumb .thumb-sm` takes the box's 64x40, where
+  the waiting words give way to the mark. Guarded by six contracts in
+  `app/web/src/test/layout933.test.ts`. Measured in headless Chromium at 900x600, 1024x768,
+  1280x860, 1440x900 and 1920x1040 in both themes.
 
 - Website frame (#957): `.site-section` lacked `scroll-margin-top: var(--header-h)` so sticky
   header jumps hid section headings; `.site-code pre` wrapped the 64-character SHA-256 hash;

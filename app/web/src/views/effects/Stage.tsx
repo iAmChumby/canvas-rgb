@@ -352,7 +352,9 @@ export function Stage({
     const base = { left: `${cx}%`, transform: `translateX(-${cx}%)` };
     if (roomBelow) return { ...base, top: `calc(${(dropBox.y1 / CANVAS_H) * 100}% + 6px)` };
     if (roomAbove) return { ...base, bottom: `calc(${100 - (dropBox.y0 / CANVAS_H) * 100}% + 6px)` };
-    return { ...base, top: `calc(${(dropBox.y0 / CANVAS_H) * 100}% + 6px)` };
+    // No room either side (the box fills the picture): inside its top edge, but under the
+    // Whole canvas strip rather than covered by it (A-104).
+    return { ...base, top: `max(calc(${(dropBox.y0 / CANVAS_H) * 100}% + 6px), ${STRIP_PX + 6}px)` };
   })();
 
   /** Whether a side of `units` long has room for its bar (unmeasured: yes). */

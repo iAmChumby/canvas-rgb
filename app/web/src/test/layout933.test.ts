@@ -48,6 +48,51 @@ describe("layout contracts (#933)", () => {
     expect(left).toContain("right: auto");
   });
 
+  it("stack builder: the drop pill's fallback sits under the Whole canvas strip (A-104)", () => {
+    // A target box that fills the picture leaves no room below or above for its name; the
+    // inside-top fallback must clear the strip (STRIP_PX) plus its own 6px gap.
+    const stage = read("views/effects/Stage.tsx");
+    expect(stage).toContain("max(calc(");
+    expect(stage).toContain("STRIP_PX + 6");
+  });
+
+  it("stack builder: a narrow layers panel wraps the row keys under the text (A-105)", () => {
+    const css = read("styles/app.css");
+    expect(block(css, ".rd-layers")).toContain("container: rd-layers / inline-size");
+    const narrow = css.slice(css.indexOf("@container rd-layers"));
+    expect(block(narrow, ".rd-layers .layer-row .layer-keys")).toContain("flex-basis: 100%");
+    expect(narrow).toContain("content: attr(data-short)");
+  });
+
+  it("stack builder: the speed pill clears the part names when they are drawn (A-107)", () => {
+    const pill = block(read("styles/app.css"), ".rd-canvas:has(> .rd-parts) .rd-speed-pill");
+    expect(pill).toContain("bottom: 24px");
+  });
+
+  it("stack builder: in a short window the layers come before the library (A-109)", () => {
+    const css = read("styles/app.css");
+    const short = css.slice(css.indexOf("@container page (max-height: 820px)"), css.indexOf("@container page (max-height: 820px)") + 1600);
+    expect(short).toContain(".rd-library-panel");
+    expect(short).toContain("order: 1");
+  });
+
+  it("new effect: the copy list grows into the column instead of stopping at 240px (A-281)", () => {
+    const css = read("styles/app.css");
+    const list = block(css, ".eff-choose-list");
+    expect(list).not.toContain("max-height: 240px");
+    expect(list).toContain("flex: 1 1 auto");
+    expect(list).toContain("min-height: 0");
+    expect(block(css, ".eff-choose")).toContain("flex: 1 1 auto");
+    expect(block(css, ".eff-choose-panel:first-of-type")).toContain("flex: 1 1 auto");
+    expect(block(css, ".eff-choose-row")).toContain("flex: none");
+  });
+
+  it("new effect: the chooser thumb is sized to its 64px box (A-282)", () => {
+    const thumb = block(read("styles/app.css"), ".eff-choose-thumb .thumb-sm");
+    expect(thumb).toContain("width: 64px");
+    expect(thumb).toContain("height: 40px");
+  });
+
   it("scenes: the where line truncates before the device name does (A-216)", () => {
     const where = block(read("views/scenes/scenes.module.css"), ".addWhere");
     expect(where).toContain("min-width: 0");
