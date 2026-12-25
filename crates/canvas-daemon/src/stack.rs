@@ -845,7 +845,11 @@ pub fn stack_props(stack: &Stack, resolve: &dyn Fn(&str) -> Option<PropertySchem
                 props.insert(format!("{}.{key}", layer.id), value);
             }
         }
-        for (key, value) in &layer.props {
+        let mut layer_props = layer.props.clone();
+        if layer.effect == "audio_spectrum" {
+            canvas_effects::audio_spectrum::normalize_legacy_props(&mut layer_props);
+        }
+        for (key, value) in &layer_props {
             props.insert(format!("{}.{key}", layer.id), value.clone());
         }
     }

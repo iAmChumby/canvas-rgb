@@ -42,28 +42,6 @@ function mulberry32(a) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-// Seeded value noise. 64x64 tiling lattice for 2D, 256 entries for 1D.
-var NT = new Float32Array(4096), N1 = new Float32Array(256);
-function seedNoise(seed) {
-  var r = mulberry32((seed * 7919 + 13) | 0), i;
-  for (i = 0; i < 4096; i++) NT[i] = r();
-  for (i = 0; i < 256; i++) N1[i] = r();
-}
-function noise2(x, y) {
-  x += 4096; y += 4096;
-  var xi = x | 0, yi = y | 0, xf = x - xi, yf = y - yi;
-  var u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  var i0 = (xi & 63) + ((yi & 63) << 6), i1 = ((xi + 1) & 63) + ((yi & 63) << 6);
-  var j0 = (xi & 63) + (((yi + 1) & 63) << 6), j1 = ((xi + 1) & 63) + (((yi + 1) & 63) << 6);
-  var a = NT[i0], b = NT[i1], c = NT[j0], d = NT[j1];
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-function noise1(x) {
-  x += 4096;
-  var xi = x | 0, xf = x - xi, u = xf * xf * (3 - 2 * xf);
-  var a = N1[xi & 255], b = N1[(xi + 1) & 255];
-  return a + (b - a) * u;
-}
 // Presents a coarse grid (gw x gh cells of r,g,b triples) as an 80x50 picture: a quadratic
 // B-spline upsample into ImageData and one putImageData. The canvas is 80x50 and the engine scales
 // it up to the lights' canvas.
@@ -180,8 +158,10 @@ function spawn(S) {
   var ang = (rng() - 0.5) * 0.8;
   var hw = 44 + rng() * 26;
   var y0 = 25 + rng() * 150;
+  // Draw and discard the unused value so the PRNG sequence stays the same.
+  rng();
   var b = { dx: sign * Math.cos(ang), dy: sign * Math.sin(ang), hw: hw, total: 420, trav: 0,
-            seed: rng() * 200, vk: 0.85 + rng() * 0.3, sl: [] };
+            vk: 0.85 + rng() * 0.3, sl: [] };
   b.sx = 160 - b.dx * 210; b.sy = y0 - b.dy * 210;
   b.x = b.sx; b.y = b.sy;
   for (var k = 0; k < K; k++) b.sl.push([col[0], col[1], col[2]]);
@@ -226,17 +206,16 @@ function step(S) {
         var u = rx * b.dx + ry * b.dy, w = rx * px + ry * py;
         var au = u / L;
         if (au > 1 || au < -1) continue;
-        var br = noise1(w * 0.12 + b.seed);
-        var aw = (w < 0 ? -w : w) / b.hw + (br - 0.5) * 0.3;
+        var aw = (w < 0 ? -w : w) / b.hw - 0.15;
         if (aw > 1) continue;
         var a2 = aw * aw, u2 = au * au, rr = Math.sqrt(Math.sqrt(a2 * a2 + u2 * u2));
         // The brush fades out over most of its width, so a stroke has a soft edge and not a
         // hard rectangle: the paint thins out before the bristles leave the paper.
         var wgt = smooth(1, 0.45, rr);
-        var cov = clamp((load * 1.5 - br * 0.8) * 4, 0, 1) * wgt;
+        var cov = clamp(load * 1.5 * 4, 0, 1) * wgt;
         if (cov <= 0) continue;
         k = clamp(((w / b.hw * 0.5 + 0.5) * K) | 0, 0, K - 1);
-        var tone = 1 + (noise1(w * 0.05 + b.seed * 3) - 0.5) * 0.06 + (noise1(w * 0.6 + b.seed) - 0.5) * 0.12;
+        var tone = 1 - 0.03 - 0.06;
         var s2 = b.sl[k], a = cov * 0.45;
         i = (cy * GW + cx) * 3;
         F[i] += (s2[0] * tone - F[i]) * a;

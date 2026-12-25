@@ -470,9 +470,11 @@ fn strip_cells_and_band(bands: usize, index: usize) -> (Vec<(u32, u32)>, (u32, u
             (x0, x1)
         })
         .collect();
-    // The band: the effect draws one bar per band, two pixels wide on an 80 pixel canvas.
-    let bar_w = (80u32 / bands as u32).max(1);
-    let band = (index as u32 * bar_w, ((index as u32 + 1) * bar_w).min(80));
+    // The band: the effect spreads the bands across the full 80-pixel canvas.
+    let band = (
+        (index * 80 / bands) as u32,
+        ((index + 1) * 80 / bands) as u32,
+    );
     (cells, band)
 }
 

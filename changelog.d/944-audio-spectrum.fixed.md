@@ -1,0 +1,2 @@
+- Audio Spectrum bars now fill the full width of the canvas instead of leaving the right side dark. (#944)
+- Audio Spectrum's Peak Hold slider now holds peaks longer as you turn it up and drops them quickly at zero, while saved scenes and presets keep their previous look. (#944)

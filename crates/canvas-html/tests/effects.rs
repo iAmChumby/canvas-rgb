@@ -1599,3 +1599,57 @@ fn a_tile_frame_is_never_dropped_for_being_slow_and_a_live_frame_is() {
     assert!(tile_errors.is_empty(), "a slow tile frame is not an error: {tile_errors:?}");
     assert!(tile_pixel[1] > 0.9 && tile_pixel[0] < 0.1, "the slow tile frame completed: {tile_pixel:?}");
 }
+
+#[test]
+fn wet_smear_keeps_its_properties_and_has_no_unused_noise_code() {
+    for dead in ["seedNoise", "noise1", "noise2", "var NT", "var N1", "b.seed"] {
+        assert!(
+            !WET_SMEAR.contains(dead),
+            "wet-smear.html still contains unused texture code: {dead}"
+        );
+    }
+    let effect = stock("wet-smear", WET_SMEAR);
+    let keys: Vec<String> = effect.schema().properties.into_iter().map(|p| p.key).collect();
+    assert_eq!(keys, ["ground", "paint1", "paint2", "paint3", "speed", "smear", "seed"]);
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "the paint effects run fast in release; CI runs these with --release")]
+fn wet_smear_matches_pre_cleanup_frames_exactly() {
+    let cases: [(f64, f64, f64, u64); 4] = [
+        (7.0, 40.0, 45.0, 0x773f_c842_ab5b_def9),
+        (0.0, 100.0, 0.0, 0xe65b_2ec0_3246_fe90),
+        (42.0, 20.0, 100.0, 0xa7aa_3661_d89a_5805),
+        (999.0, 80.0, 75.0, 0x1929_f081_3893_fda6),
+    ];
+    for (seed, speed, smear, expected) in cases {
+        let mut effect = HtmlEffect::from_source_seeded("wet-smear", WET_SMEAR, &Props::new(), LUMEN_SEED)
+            .expect("loads")
+            .tile_mode();
+        let mut props = effect.schema().defaults();
+        props.insert("seed".into(), canvas_proto::PropValue::Number(seed));
+        props.insert("speed".into(), canvas_proto::PropValue::Number(speed));
+        props.insert("smear".into(), canvas_proto::PropValue::Number(smear));
+        effect.init(&props);
+
+        let mut canvas = Canvas::new(80, 50);
+        let inputs = Inputs::default();
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for _ in 0..300 {
+            effect.update(DT, &mut canvas, &inputs);
+            for px in &canvas.pixels {
+                for ch in px {
+                    for b in ch.to_bits().to_le_bytes() {
+                        hash ^= u64::from(b);
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                }
+            }
+        }
+        assert!(effect.errors().is_empty(), "reported errors: {:?}", effect.errors());
+        assert_eq!(
+            hash, expected,
+            "seed={seed} speed={speed} smear={smear}: got 0x{hash:016x}, expected 0x{expected:016x}"
+        );
+    }
+}

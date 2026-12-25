@@ -232,7 +232,7 @@ export const EFFECTS: DemoEffect[] = [
       { key: "color_high", label: "High Color", kind: colorKind("#00ff9c") },
       { key: "sensitivity", label: "Sensitivity", kind: numberKind(0, 500, 1, 100) },
       { key: "decay", label: "Decay", kind: numberKind(0, 100, 1, 40) },
-      { key: "peak_hold", label: "Peak Hold", kind: numberKind(0, 100, 1, 30) },
+      { key: "peak_linger", label: "Peak Hold", kind: numberKind(0, 100, 1, 70) },
     ],
     [
       { name: "Neon", over: { color_low: c("#ff00a0"), color_high: c("#00fff0") } },
