@@ -12,7 +12,6 @@
 //!   (implements [`DeviceAdapter`])
 //! - `canvas_adapters::fake::FakeOpenRgbServer::start(devices) -> FakeOpenRgbServer`
 //!   (a real TCP server speaking the OpenRGB SDK protocol, for tests)
-//! - `canvas_adapters::zones::ZoneStore` (zones.json load/save/apply)
 //! - `canvas_adapters::chione::ChioneDisplay::new() -> ChioneDisplay` (implements
 //!   [`NumericDisplayAdapter`]; the GAMDIAS CHIONE Digital Display, USB HID 1B80:B53C)
 
