@@ -545,18 +545,20 @@ fn preset_named(preset: &Preset, name: &str) -> bool {
     preset.name.eq_ignore_ascii_case(name)
 }
 
-/// The place of the preset named `name`, ignoring ASCII case.
+/// The place of the preset named `name`: the exact name first, then ignoring ASCII case. A saved
+/// list can already hold two names that differ only in case, and each must stay reachable.
 fn preset_index(presets: &[Preset], name: &str) -> Option<usize> {
-    presets.iter().position(|p| preset_named(p, name))
+    presets
+        .iter()
+        .position(|p| p.name == name)
+        .or_else(|| presets.iter().position(|p| preset_named(p, name)))
 }
 
 /// Whether a name is taken by a built-in or user preset, ignoring ASCII case. `except` is the
-/// user preset being renamed, which may keep its own name in another case.
-fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<&str>) -> bool {
+/// place of the user preset being renamed, which may keep its own name in another case.
+fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<usize>) -> bool {
     schema.presets.iter().any(|p| preset_named(p, name))
-        || user.iter().any(|p| {
-            preset_named(p, name) && !except.is_some_and(|e| preset_named(p, e))
-        })
+        || user.iter().enumerate().any(|(i, p)| preset_named(p, name) && except != Some(i))
 }
 
 /// Puts an effect's preset list back after a failed save, so the answer to the client and the
@@ -652,7 +654,7 @@ pub async fn replace_preset(
                 return Err(ApiFailure::conflict(format!("{name} was changed in another window")));
             }
             if let Some(new_name) = &rename_to {
-                if clash(&schema, &list, new_name, Some(&name)) {
+                if *new_name != list[index].name && clash(&schema, &list, new_name, Some(index)) {
                     return Err(ApiFailure::conflict(format!(
                         "{new_name} is already a preset of this effect"
                     )));

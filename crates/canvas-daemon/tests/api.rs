@@ -3830,6 +3830,43 @@ async fn a_preset_can_be_renamed_and_deleted_under_a_different_case() {
     }
 }
 
+/// #946 (A-087): `effects edit` can save two presets whose names differ only in case. Each one
+/// stays reachable under its own name: a rename or delete of one leaves the other alone.
+#[tokio::test]
+async fn two_saved_presets_that_differ_only_in_case_stay_apart() {
+    let (router, app, _home) = build();
+    let preset = |name: &str, speed: f64| canvas_proto::props::Preset {
+        name: name.to_string(),
+        props: serde_json::from_value(serde_json::json!({ "speed": num(speed) })).expect("props"),
+    };
+    app.store
+        .write()
+        .await
+        .effects
+        .presets
+        .insert("aurora".to_string(), vec![preset("Night", 10.0), preset("night", 20.0)]);
+
+    let (status, body) = send(
+        &router,
+        "PUT",
+        "/api/v1/effects/aurora/presets/night",
+        serde_json::json!({
+            "props": { "speed": num(30.0) },
+            "expected": { "speed": num(20.0) },
+            "rename_to": "night",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["user_presets"][0]["props"]["speed"]["value"], 10.0, "Night is untouched");
+    assert_eq!(body["user_presets"][1]["props"]["speed"]["value"], 30.0);
+
+    let (status, body) =
+        send(&router, "DELETE", "/api/v1/effects/aurora/presets/night", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(preset_names(&body), ["Night"]);
+}
+
 #[tokio::test]
 async fn user_presets_are_saved_to_disk_and_survive_a_restart() {
     let (router, app, home) = build();

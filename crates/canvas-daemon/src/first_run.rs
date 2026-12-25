@@ -113,7 +113,7 @@ fn find_in_registry() -> JargbCounts {
 #[cfg(windows)]
 fn find_in_registry_under(devices_key: &str) -> JargbCounts {
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, HKEY,
         HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ,
@@ -161,10 +161,15 @@ fn find_in_registry_under(devices_key: &str) -> JargbCounts {
                     Some(&mut size),
                 );
                 value_index += 1;
-                if enumerated == ERROR_NO_MORE_ITEMS {
+                // A name longer than the buffer is skipped. Any other answer ends this device: a
+                // key deleted under the walk answers every index with the same error.
+                if enumerated == ERROR_MORE_DATA {
+                    continue;
+                }
+                if enumerated.0 != 0 {
                     break;
                 }
-                if enumerated.0 != 0 || size == 0 {
+                if size == 0 {
                     continue;
                 }
                 if value_type != REG_SZ.0 && value_type != REG_EXPAND_SZ.0 && value_type != REG_MULTI_SZ.0 {
