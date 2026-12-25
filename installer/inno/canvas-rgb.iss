@@ -893,7 +893,8 @@ begin
       Result := False;
       Exit;
     end;
-    if MsgBox('Also delete your canvas-rgb settings and saved fan settings?' + #13#10 +
+    if MsgBox('Also delete your canvas-rgb data?' + #13#10 +
+        'This deletes your settings, saved fan settings, logs, diagnostics files, tray preferences, window position, and saved editor data.' + #13#10 +
         'Choose No to keep them for a later reinstall.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       FPurge := ' -PurgeConfig';
   end;

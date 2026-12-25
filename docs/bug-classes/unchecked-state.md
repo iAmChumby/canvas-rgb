@@ -74,7 +74,11 @@ or acts as if a step worked without checking that it did.
 - **Sibling search:** every area (`crates/*`, the tray, the editor, the installer). Fixed in PR #23:
   the tray's silent menu, tooltip and icon updates, the daemon's quit that said `quitting` without
   reaching the main task, and the dropped saves after a reported success. Fixed after: #24 (the
-  uninstaller skipped an unreadable SignalRGB restore record and still said it finished). Left on
+  uninstaller skipped an unreadable SignalRGB restore record and still said it finished), and #951
+  (`setup.ps1` claimed SignalRGB was installed without checking detection state,
+  `Find-SignalRgbAutostart` matched non-`.lnk` Startup files that uninstall refuses, `setup-user.ps1`
+  removed or moved entries even when `Write-RestoreFile -KeepExisting` kept an earlier record, and
+  `-PurgeConfig` left both `%LOCALAPPDATA%` folders behind). Left on
   purpose: `composite.rs` `ensure_royuan` (the keyboard is optional), `state.rs` `try_send` (a full
   queue drops a refresh hint), and best-effort UI calls that claim nothing afterwards.
 - **How to check a new notice or log line:** name the field or the measurement behind it. If there

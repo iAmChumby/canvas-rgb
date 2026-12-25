@@ -39,24 +39,37 @@ if ($SignalRgb -eq 'Y') {
     $restore = Join-Path $appData $c.RestoreFile
     $backupDir = Join-Path $appData 'signalrgb-startup-backup'
     $moved = @()
+    $skippedBackup = @()
     foreach ($f in $found.StartupFiles) {
-        New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
         $dest = Join-Path $backupDir (Split-Path -Leaf $f)
+        if (Test-Path -LiteralPath $dest) {
+            $skippedBackup += $f
+            continue
+        }
         $moved += [pscustomobject]@{ name = (Split-Path -Leaf $f); originalPath = $f; backupPath = $dest }
     }
     $data = [ordered]@{
         version = 1; recordedAt = (Get-Date).ToString('o')
         runValues = @($found.RunValues); startupShortcuts = @($moved)
     }
-    if (Write-RestoreFile -Path $restore -Data $data -KeepExisting) { Write-Host "recorded SignalRGB autostart in $restore" }
-    else { Write-Host "kept the earlier SignalRGB record in $restore" }
-    foreach ($r in $found.RunValues) {
-        Remove-ItemProperty -LiteralPath $runKey -Name $r.name
-        Write-Host "HKCU Run: removed SignalRGB value $($r.name)"
-    }
-    foreach ($m in $moved) {
-        Move-Item -LiteralPath $m.originalPath -Destination $m.backupPath -Force
-        Write-Host "Startup: moved $($m.originalPath) aside to $($m.backupPath)"
+    if (Write-RestoreFile -Path $restore -Data $data -KeepExisting) {
+        Write-Host "recorded SignalRGB autostart in $restore"
+        foreach ($r in $found.RunValues) {
+            Remove-ItemProperty -LiteralPath $runKey -Name $r.name
+            Write-Host "HKCU Run: removed SignalRGB value $($r.name)"
+        }
+        foreach ($m in $moved) {
+            if (-not (Test-Path -LiteralPath $backupDir)) { New-Item -ItemType Directory -Path $backupDir -Force | Out-Null }
+            Move-Item -LiteralPath $m.originalPath -Destination $m.backupPath -Force
+            Write-Host "Startup: moved $($m.originalPath) aside to $($m.backupPath)"
+        }
+        foreach ($s in $skippedBackup) {
+            Write-Host "Startup: left $s in place (a backup with the same name already exists in $backupDir)"
+        }
+    } else {
+        Write-Host "kept the earlier SignalRGB record in $restore; left current SignalRGB startup entries as they are so nothing unrecorded is lost"
+        foreach ($r in $found.RunValues) { Write-Host "HKCU Run: left $($r.name) in place" }
+        foreach ($f in $found.StartupFiles) { Write-Host "Startup: left $f in place" }
     }
 }
 

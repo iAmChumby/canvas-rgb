@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   The per-user half of a canvas-rgb uninstall: HKCU Run entries, SignalRGB autostart restore, user PATH,
-  and %APPDATA%\canvas-rgb only with -PurgeConfig. uninstall.ps1 runs it after its elevated child; the
+  and %APPDATA%\canvas-rgb plus the two %LOCALAPPDATA% canvas-rgb folders only with -PurgeConfig.
+  uninstall.ps1 runs it after its elevated child; the
   Inno uninstaller runs it (it cannot hand work to the original user at uninstall time, so it runs in the
   elevated process: right when the user elevated their own account, the usual case).
 #>
@@ -84,5 +85,23 @@ if ($PurgeConfig -and $userRestoreError) {
     }
 } else {
     Write-Host "kept $appData"
+}
+$localDataDirs = @(Get-UserLocalDataDirs)
+if ($PurgeConfig) {
+    foreach ($d in $localDataDirs) {
+        if (-not (Test-Path -LiteralPath $d)) { continue }
+        try {
+            Remove-UserTreeNoFollow -Root $d
+            Write-Host "deleted $d (-PurgeConfig)"
+        } catch {
+            Write-Host $_.Exception.Message
+            Write-Host "kept $d"
+            $failed = $true
+        }
+    }
+} else {
+    foreach ($d in $localDataDirs) {
+        if (Test-Path -LiteralPath $d) { Write-Host "kept $d" }
+    }
 }
 exit $(if ($failed) { 1 } else { 0 })
