@@ -94,6 +94,11 @@ describe("the Fans page with no header reported (#910)", () => {
     fireEvent.click(save);
     expect(write).not.toHaveBeenCalled();
     expect(screen.queryByText("Saved")).toBeNull();
+    // A-054: one line in the Headers panel says so, with no empty table and no bulk bar.
+    expect(screen.getByText("No fan headers are reported, so there is nothing to set here.")).toBeTruthy();
+    expect(document.querySelector(".fan-table")).toBeNull();
+    expect(document.querySelector(".fan-bulk")).toBeNull();
+    expect(document.querySelector(".fan-cards")).toBeNull();
   });
 });
 

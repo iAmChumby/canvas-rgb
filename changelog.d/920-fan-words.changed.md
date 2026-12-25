@@ -1,0 +1,1 @@
+- With no fan headers reported the Fans page now says so in one line, with Select and Save off, and a curve with no temperature reading no longer names an invented percentage. (#920)
