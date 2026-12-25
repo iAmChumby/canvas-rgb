@@ -49,6 +49,10 @@ const sameName = (a: string, b: string) => {
   return [...a].length === bs.length && [...a].every((c, i) => fold(c) === fold(bs[i] as string));
 };
 
+/** The preset of this name: the exact spelling first, then any case, as the daemon looks (#990). */
+const named = (presets: EffectDetail["user_presets"], name: string) =>
+  presets.find((p) => p.name === name) ?? presets.find((p) => sameName(p.name, name));
+
 /** Which preset the detail's live values mean: a match, else the one applied last, modified. */
 export function runningOf(detail: EffectDetail, live = detail.props): RunningPreset | null {
   const defs = detail.schema.properties;
@@ -57,9 +61,7 @@ export function runningOf(detail: EffectDetail, live = detail.props): RunningPre
   // The daemon resolves a name built-ins first, so a name applied for either spelling runs
   // the built-in when both spellings exist: it is the running preset, in its own spelling.
   const lastPreset = last
-    ? (detail.schema.presets.find((p) => sameName(p.name, last)) ??
-      detail.user_presets.find((p) => sameName(p.name, last)) ??
-      null)
+    ? (named(detail.schema.presets, last) ?? named(detail.user_presets, last) ?? null)
     : null;
   // The one applied last wins a tie, so two presets with equal values do not swap names.
   const equalLast = lastPreset && matchingPreset(defs, [lastPreset], live);

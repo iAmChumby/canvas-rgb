@@ -49,6 +49,19 @@ describe("runningOf", () => {
     expect(runningOf(shadowed({ speed: num(60) }, "e"))).toEqual({ name: "Ember", modified: true });
   });
 
+  it("keeps two saved presets that differ only in case apart (#990)", () => {
+    const twins = (props: EffectDetail["props"], id: string): EffectDetail => ({
+      ...detail(props, id),
+      user_presets: [
+        { name: "Glow", props: { speed: num(60) } },
+        { name: "glow", props: { speed: num(70) } },
+      ],
+    });
+    setApplied("f", "glow");
+    expect(runningOf(twins({ speed: num(70) }, "f"))).toEqual({ name: "glow", modified: false });
+    expect(runningOf(twins({ speed: num(75) }, "f"))).toEqual({ name: "glow", modified: true });
+  });
+
   it("forgets an applied preset that was deleted", () => {
     setApplied("d", "Gone");
     expect(runningOf(detail({ speed: num(75) }, "d"))).toBeNull();
