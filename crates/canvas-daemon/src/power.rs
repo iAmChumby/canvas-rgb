@@ -25,8 +25,8 @@ pub enum PowerEvent {
     Resume,
     /// The machine is shutting down or logging off.
     Shutdown,
-    /// The shutdown or sign-out was cancelled.
-    ShutdownCancelled,
+    /// The shutdown or sign-out was canceled.
+    ShutdownCanceled,
     /// The session was locked.
     Lock,
     /// The session was unlocked.
@@ -94,12 +94,12 @@ pub fn serve(app: Arc<App>, notices: Receiver<Notice>, handle: tokio::runtime::H
 }
 
 /// The event for one session-end message. `WM_QUERYENDSESSION` asks whether the session may end;
-/// `WM_ENDSESSION` says whether it does (`wParam` FALSE: someone cancelled).
+/// `WM_ENDSESSION` says whether it does (`wParam` FALSE: someone canceled).
 pub fn session_event(message: u32, wparam: usize) -> Option<PowerEvent> {
     use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
     match message {
         WM_QUERYENDSESSION => Some(PowerEvent::Shutdown),
-        WM_ENDSESSION if wparam == 0 => Some(PowerEvent::ShutdownCancelled),
+        WM_ENDSESSION if wparam == 0 => Some(PowerEvent::ShutdownCanceled),
         WM_ENDSESSION => Some(PowerEvent::Shutdown),
         _ => None,
     }
@@ -220,7 +220,7 @@ pub async fn handle(app: &Arc<App>, watcher: &mut PowerWatcher, event: PowerEven
                 PowerAction::None
             }
         }
-        PowerEvent::ShutdownCancelled => {
+        PowerEvent::ShutdownCanceled => {
             watcher.suspended = false;
             end(app, event, Hold::Suspend).await
         }
@@ -492,9 +492,9 @@ pub mod windows_watcher {
         }
 
         /// #947: Windows sends the session-end messages to top-level windows, the ones
-        /// `EnumWindows` lists. A cancelled end is not another shutdown.
+        /// `EnumWindows` lists. A canceled end is not another shutdown.
         #[test]
-        fn the_watcher_window_is_top_level_and_hears_a_cancelled_shutdown() {
+        fn the_watcher_window_is_top_level_and_hears_a_canceled_shutdown() {
             unsafe {
                 let hwnd = create_window().expect("the window");
                 // `EnumWindows` fails when the callback stops it, which is when it found ours.
@@ -506,7 +506,7 @@ pub mod windows_watcher {
                 let heard = std::thread::spawn(move || rx.iter().take(2).map(|n| n.event).collect::<Vec<_>>());
                 assert_eq!(SendMessageW(hwnd, WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))).0, 1);
                 SendMessageW(hwnd, WM_ENDSESSION, Some(WPARAM(0)), Some(LPARAM(0)));
-                assert_eq!(heard.join().unwrap(), [PowerEvent::Shutdown, PowerEvent::ShutdownCancelled]);
+                assert_eq!(heard.join().unwrap(), [PowerEvent::Shutdown, PowerEvent::ShutdownCanceled]);
                 SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
                 assert!(IsWindow(Some(hwnd)).as_bool(), "a close destroyed the window");
                 DestroyWindow(hwnd).expect("the window goes");

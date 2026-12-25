@@ -30,11 +30,11 @@ once per connection or once per start and trusts it forever.
 - [#947](https://github.com/iAmChumby/canvas-rgb/issues/947): each event changed the lights by itself.
   A pause wrote black once (the engine writes nothing while already paused), so a wake, a replug, a
   reconnect or a start while paused left the controller's own lighting. A failed power save kept the
-  lock's hold ended, a cancelled shutdown kept the lights black, and a suspend returned before the
+  lock's hold ended, a canceled shutdown kept the lights black, and a suspend returned before the
   black frame was written. Fixed: the wanted state is in `OutputPending`
   (`crates/canvas-daemon/src/api/output.rs`: paused or running, the holds, and the holds an unsaved
   request ended), every event and every device list brings the lights to it, the session window is a
-  hidden top-level window that tells an ended session from a cancelled one, and a suspend or shutdown
+  hidden top-level window that tells an ended session from a canceled one, and a suspend or shutdown
   notification waits up to `GOODBYE_WAIT` for the frame (`crates/canvas-daemon/src/power.rs`).
   Regression tests: `crates/canvas-daemon/tests/power_state.rs`. UNKNOWN until one real sleep and one
   real shutdown: whether the frame reaches the controllers before the machine stops.

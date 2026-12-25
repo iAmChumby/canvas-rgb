@@ -201,7 +201,7 @@ enum Happens {
     Replug,
     Reconnect,
     FailedSave,
-    CancelledShutdown,
+    CanceledShutdown,
 }
 
 async fn case(state: State, happens: Happens) -> Vec<String> {
@@ -240,7 +240,7 @@ async fn case(state: State, happens: Happens) -> Vec<String> {
             let asked = if state == State::Playing { "paused" } else { "running" };
             assert_eq!(rig.patch(asked).await, StatusCode::INTERNAL_SERVER_ERROR, "{tag}");
         }
-        Happens::CancelledShutdown => {
+        Happens::CanceledShutdown => {
             use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
             for (message, wparam) in [(WM_QUERYENDSESSION, 0), (WM_ENDSESSION, 0)] {
                 if let Some(event) = power::session_event(message, wparam) {
@@ -295,8 +295,8 @@ async fn a_failed_save_keeps_the_wanted_state() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cancelled_shutdown_keeps_the_wanted_state() {
-    all(Happens::CancelledShutdown).await;
+async fn a_canceled_shutdown_keeps_the_wanted_state() {
+    all(Happens::CanceledShutdown).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

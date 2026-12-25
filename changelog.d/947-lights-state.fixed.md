@@ -1,3 +1,3 @@
 - Paused lights stay dark after a sleep, a replug, a lighting server restart or a start while paused. (#947)
 - A resume that could not be saved during a lock or monitors-off no longer leaves the lights on. (#947)
-- A cancelled shutdown or sign-out brings the lights back, and going to sleep waits briefly for them to go dark. (#947)
+- A canceled shutdown or sign-out brings the lights back, and going to sleep waits briefly for them to go dark. (#947)
