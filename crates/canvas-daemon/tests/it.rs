@@ -28,6 +28,7 @@ mod error_codes;
 mod exit_lines;
 mod fake_settings_hang;
 mod fakes_safety;
+mod fan_service_age;
 mod faults;
 mod frame_latest;
 mod fuzz_preview;

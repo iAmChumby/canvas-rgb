@@ -94,6 +94,7 @@ impl Service {
             chip_problem: None,
             chip_checked: true,
             gpu_fans_without_board: false,
+            read_at_ms: None,
         }
     }
 }

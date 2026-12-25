@@ -550,6 +550,7 @@ impl PipeLink for FakePipe {
                     profiles: vec!["Default".into()],
                     floor_percent: 20,
                     hot: Vec::new(),
+                    read_at_ms: None,
                 },
             }),
             // The service knows its profiles: an unknown one is `not_found`, as the real

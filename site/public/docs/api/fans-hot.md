@@ -55,6 +55,7 @@ const data = await response.json();
 | `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
+| `read_at_ms` | `integer` | When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none. Optional. |
 
 ## Route index
 

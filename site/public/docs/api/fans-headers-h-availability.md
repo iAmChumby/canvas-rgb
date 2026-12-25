@@ -55,6 +55,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
+| `read_at_ms` | `integer` | When the daemon last read the fan status from the fan service, in Unix milliseconds. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |

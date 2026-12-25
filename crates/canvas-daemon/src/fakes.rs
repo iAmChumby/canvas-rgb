@@ -749,6 +749,7 @@ pub fn fake_fans_status() -> FansStatus {
                 canvas_proto::fans::hot_limit_status(k, &canvas_proto::fans::HotLimits::default(), rated)
             })
             .collect(),
+        read_at_ms: None,
     }
 }
 

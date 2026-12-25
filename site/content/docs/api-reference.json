@@ -2726,7 +2726,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "GET": "Reports the fan headers, the temperatures and the active profile."
+        "GET": "Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings."
       },
       "examples": {
         "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/fans\""
@@ -2803,6 +2803,12 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+            },
+            {
+              "name": "read_at_ms",
+              "type": "integer",
+              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none.",
+              "optional": true
             }
           ]
         }
@@ -2909,6 +2915,12 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+            },
+            {
+              "name": "read_at_ms",
+              "type": "integer",
+              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none.",
+              "optional": true
             }
           ]
         }
@@ -3106,6 +3118,11 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+            },
+            {
+              "name": "read_at_ms",
+              "type": "integer",
+              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds."
             }
           ]
         }
@@ -3225,6 +3242,12 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+            },
+            {
+              "name": "read_at_ms",
+              "type": "integer",
+              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none.",
+              "optional": true
             }
           ]
         }
@@ -3244,7 +3267,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "GET": "Returns the name of the active fan profile.",
+        "GET": "Returns the name of the active fan profile. When the fan service is down answers 503.",
         "PATCH": "Changes the active fan profile."
       },
       "examples": {
@@ -6992,6 +7015,12 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+        },
+        {
+          "name": "read_at_ms",
+          "type": "integer",
+          "optional": true,
+          "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none."
         }
       ]
     },

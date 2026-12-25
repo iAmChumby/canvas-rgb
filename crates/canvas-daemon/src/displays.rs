@@ -690,6 +690,7 @@ mod tests {
             profiles: vec![],
             floor_percent: 30,
             hot: Vec::new(),
+            read_at_ms: None,
         }
     }
 

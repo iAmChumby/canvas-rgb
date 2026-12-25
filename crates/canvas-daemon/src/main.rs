@@ -242,7 +242,9 @@ async fn daemon_main(fakes: bool) -> Exit {
     }
     let app = Arc::new(app_inner);
     if fakes {
-        *app.fans.write().await = Some(canvas_daemon::fakes::fake_fans_status());
+        let mut status = canvas_daemon::fakes::fake_fans_status();
+        canvas_daemon::api::fans::stamp_read_at_ms(&mut status);
+        *app.fans.write().await = Some(status);
         tracing::info!(
             api_port = canvas_proto::consts::api_port(),
             openrgb_port = canvas_daemon::fakes::fake_openrgb_port(),
@@ -592,61 +594,10 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
 
 /// Keeps the pipe client connected.
 fn spawn_pipe_client(app: Arc<App>) {
-    tokio::spawn(async move {
-        let mut down_since = std::time::Instant::now();
-        loop {
-            if let Ok(mut client) = canvas_daemon::pipe_client::PipeClient::connect().await {
-                let hello = canvas_proto::pipe::PipeRequest::Hello {
-                    protocol: canvas_proto::pipe::PROTOCOL_VERSION,
-                    daemon_pid: std::process::id(),
-                };
-                match client.request(&hello).await {
-                        Ok(canvas_proto::pipe::PipeResponse::Hello {
-                            protocol,
-                            service_version,
-                            start_mode,
-                            last_exit,
-                            safe_start,
-                        }) => {
-                            tracing::info!(protocol, service_version, "the service is up");
-                            // Help & About shows the service that answered, not a guess (#574 R6).
-                            app.set_service_version(service_version.clone());
-                            app.service_down_ms.store(0, Ordering::SeqCst);
-                            down_since = std::time::Instant::now();
-                            // A start that got no answer learns its mode here (#577). On its
-                            // own task: the heartbeats do not wait for the lights.
-                            let late = app.clone();
-                            tokio::spawn(async move {
-                                canvas_daemon::pipe_client::apply_hello(&late, start_mode, last_exit, safe_start).await;
-                            });
-                            // The heartbeat goes every second.
-                            loop {
-                                tokio::time::sleep(std::time::Duration::from_millis(
-                                    canvas_proto::consts::HEARTBEAT_INTERVAL_MS,
-                                ))
-                                .await;
-                                if client.request(&canvas_proto::pipe::PipeRequest::Heartbeat).await.is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                        Ok(other) => {
-                            tracing::warn!(response = ?other, "the service answered the hello differently");
-                        }
-                        Err(e) => {
-                            tracing::debug!(error = %e, "the service did not answer the hello");
-                        }
-                    }
-            }
-
-            // The service is down: the old `Hello` no longer describes what answers now, so
-            // Help & About must not keep showing it (#574).
-            app.clear_service_version();
-            let down = down_since.elapsed().as_millis() as u64;
-            app.service_down_ms.store(down.max(1), Ordering::SeqCst);
-            tokio::time::sleep(canvas_daemon::pipe_client::RECONNECT_INTERVAL).await;
-        }
-    });
+    tokio::spawn(canvas_daemon::pipe_client::run_pipe_client(
+        app,
+        canvas_daemon::pipe_client::PipeClient::connect,
+    ));
 }
 
 /// Polls the fan status from the service, so `/fans` has something to show.
@@ -657,12 +608,13 @@ fn spawn_fan_poller(app: Arc<App>) {
                 return;
             }
             if let Ok(mut client) = canvas_daemon::pipe_client::PipeClient::connect().await {
-                if let Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) =
+                if let Ok(canvas_proto::pipe::PipeResponse::FanStatus { mut status }) =
                     canvas_daemon::pipe_client::fan_poll(&mut client).await
                 {
                     // #580 R4: only a checked, healthy chip clears a fan dismissal. The
                     // service being up with no fans cache, or an older unchecked answer,
                     // leaves the key alone.
+                    canvas_daemon::api::fans::stamp_read_at_ms(&mut status);
                     canvas_daemon::faults::clear_fan_if_healthy(&app, &status).await;
                     let mut fans = app.fans.write().await;
                     *fans = Some(status);

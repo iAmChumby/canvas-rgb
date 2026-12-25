@@ -63,6 +63,7 @@ impl Service {
             chip_problem: None,
             chip_checked: true,
             gpu_fans_without_board: self.2.load(std::sync::atomic::Ordering::SeqCst),
+            read_at_ms: None,
         }
     }
 }

@@ -1036,6 +1036,7 @@ fn fans_with_hot() -> canvas_proto::fans::FansStatus {
         profiles: vec!["Default".into()],
         floor_percent: 20,
         hot: Vec::new(),
+        read_at_ms: None,
     };
     let limits = HotLimits::default();
     status.hot = vec![
@@ -2759,6 +2760,7 @@ fn fans(temps: Vec<(TempSource, f32)>, headers: Vec<(&str, u32)>) -> FansStatus 
         profiles: vec!["Default".into()],
         floor_percent: 30,
         hot: Vec::new(),
+        read_at_ms: None,
     }
 }
 

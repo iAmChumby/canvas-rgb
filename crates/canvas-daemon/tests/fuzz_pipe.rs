@@ -189,6 +189,7 @@ fn valid_frames() -> Vec<Vec<u8>> {
                 profile_revs: Default::default(),
                 floor_percent: 20,
                 hot: Vec::new(),
+                read_at_ms: None,
             },
         },
         PipeResponse::FanConfig { config: canvas_proto::config::FansFile::default() },

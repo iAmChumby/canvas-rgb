@@ -212,6 +212,74 @@ pub async fn apply_hello(
     crate::api::fans::spawn_boot_color_sync(app);
 }
 
+/// Keeps one connection to the service alive: greets it, heartbeats it, clears the service
+/// version when it stops answering, and reconnects after [`RECONNECT_INTERVAL`].
+///
+/// `connect` opens a fresh connection each pass: [`PipeClient::connect`] in the daemon, a
+/// private named pipe in the tests.
+pub async fn run_pipe_client<F, Fut>(app: std::sync::Arc<crate::state::App>, mut connect: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<PipeClient>>,
+{
+    let mut down_since = tokio::time::Instant::now();
+    loop {
+        if let Ok(mut client) = connect().await {
+            let hello = PipeRequest::Hello {
+                protocol: canvas_proto::pipe::PROTOCOL_VERSION,
+                daemon_pid: std::process::id(),
+            };
+            match client.request(&hello).await {
+                Ok(PipeResponse::Hello {
+                    protocol,
+                    service_version,
+                    start_mode,
+                    last_exit,
+                    safe_start,
+                }) => {
+                    tracing::info!(protocol, service_version, "the service is up");
+                    // Help & About shows the service that answered, not a guess (#574 R6).
+                    app.set_service_version(service_version.clone());
+                    app.service_down_ms.store(0, std::sync::atomic::Ordering::SeqCst);
+                    down_since = tokio::time::Instant::now();
+                    // A start that got no answer learns its mode here (#577). On its
+                    // own task: the heartbeats do not wait for the lights.
+                    let late = app.clone();
+                    tokio::spawn(async move {
+                        apply_hello(&late, start_mode, last_exit, safe_start).await;
+                    });
+                    // The heartbeat goes every second.
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(
+                            canvas_proto::consts::HEARTBEAT_INTERVAL_MS,
+                        ))
+                        .await;
+                        if client.request(&PipeRequest::Heartbeat).await.is_err() {
+                            break;
+                        }
+                        // The service answered: an outage that follows counts from this answer,
+                        // not from the connection's start.
+                        down_since = tokio::time::Instant::now();
+                    }
+                }
+                Ok(other) => {
+                    tracing::warn!(response = ?other, "the service answered the hello differently");
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "the service did not answer the hello");
+                }
+            }
+        }
+
+        // The service is down: the old `Hello` no longer describes what answers now, so
+        // Help & About must not keep showing it (#574).
+        app.clear_service_version();
+        let down = down_since.elapsed().as_millis() as u64;
+        app.service_down_ms.store(down.max(1), std::sync::atomic::Ordering::SeqCst);
+        tokio::time::sleep(RECONNECT_INTERVAL).await;
+    }
+}
+
 /// Sends one request through the app's [`PipeLink`], bounded by [`limit_for`] (issue #628).
 ///
 /// The real link is [`ServicePipe`], whose own client is bounded as well; this outer bound also

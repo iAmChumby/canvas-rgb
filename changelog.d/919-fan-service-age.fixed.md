@@ -1,0 +1,1 @@
+- With the fan service down, the fans and active-profile reads answer unavailable instead of showing old readings as current, the kept fan readings say when they were read, and the status counts how long the service has not answered from its last answer. (#919)
