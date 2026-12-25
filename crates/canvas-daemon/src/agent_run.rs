@@ -6,8 +6,9 @@
 //! `com0`...), checked before it is ever joined to a path. The record is
 //! `<home>/agent-runs/<run>.json`, where `<home>` is [`crate::paths::home`], so
 //! `CANVAS_RGB_HOME` moves it. Every scene an `edit` or a `delete` is about to change is
-//! written whole, first, to `<home>/agent-runs/<run>/<scene>.rev<rev>.json`: that copy is the
-//! undo.
+//! written whole, first, to `<home>/agent-runs/<run>/<scene>.rev<rev>.json` (an id that is no
+//! plain file name gets a hashed ASCII name there instead, see [`scene_copy_path`]): that copy is
+//! the undo.
 //!
 //! Both files are written with [`crate::storage::write_json`] (a temporary file, then a rename),
 //! so a crash leaves the file it had and never half of a new one.
@@ -87,8 +88,22 @@ pub fn run_dir(run: &str) -> PathBuf {
 
 /// The copy of one scene taken before a write:
 /// `<home>/agent-runs/<run>/<id>.rev<rev>.json`.
+///
+/// That plain name is kept for the ids it always worked for — a run id in lower case — so
+/// copies the released version wrote are still found. Any other id the daemon can mint (the
+/// slug of "Café lights" is `café-lights`; "日本" slugs to itself) or hold gets
+/// `<hash>.<stem>.rev<rev>.json` instead (#946, A-211): ASCII, in the same folder, unique
+/// per id (the hash covers the whole id, so ids that differ only in their letters, or only
+/// past the stem's length, are still two files), and never a device name, because it starts
+/// with the hash. The scene inside carries its own id, so the name need not be reversible.
 pub fn scene_copy_path(run: &str, id: &str, rev: u64) -> PathBuf {
-    run_dir(run).join(format!("{id}.rev{rev}.json"))
+    if is_run_id(id) && id == id.to_ascii_lowercase() {
+        return run_dir(run).join(format!("{id}.rev{rev}.json"));
+    }
+    let hash = fnv1a(id);
+    let stem = safe_stem(id);
+    let stem = if stem.is_empty() { "scene" } else { stem.as_str() };
+    run_dir(run).join(format!("{hash:016x}.{stem}.rev{rev}.json"))
 }
 
 /// True when a `changed_by_other` is false: the flag is left out of the record then, so a
@@ -612,9 +627,8 @@ pub fn save_scene_copy(run: &str, scene: &serde_json::Value) -> Result<PathBuf, 
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or_else(|| "the scene has no id, so it cannot be copied".to_string())?;
-    if !is_run_id(id) {
-        return Err(format!("{id:?} cannot be a file name, so the scene is not copied"));
-    }
+    // Any id the daemon minted can be copied: `scene_copy_path` gives an id that is no
+    // plain file name a hashed ASCII one instead of refusing the scene (#946, A-211).
     let rev = scene
         .get("rev")
         .and_then(|v| v.as_u64())
@@ -958,6 +972,35 @@ mod tests {
         assert_eq!(a.parent().unwrap(), run_dir("r").join("effects"));
         let file = a.file_name().unwrap().to_string_lossy().into_owned();
         assert!(file.ends_with(".html_con.json"), "{file}");
+    }
+
+    #[test]
+    fn a_scene_copy_name_works_for_the_ids_the_daemon_mints() {
+        // A plain id keeps the released name, so copies already on disk are still found.
+        let plain = scene_copy_path("r", "movie", 7);
+        assert_eq!(plain.file_name().unwrap().to_string_lossy(), "movie.rev7.json");
+
+        // The daemon slugs "Café lights" to "café-lights" and "日本" to itself: neither is
+        // a run id, and both must still copy under an ASCII name in the run's folder.
+        for id in ["café-lights", "日本", "con", "CON"] {
+            let path = scene_copy_path("r", id, 7);
+            assert_eq!(path.parent().unwrap(), run_dir("r"), "{id}: stays in the run's folder");
+            let file = path.file_name().unwrap().to_string_lossy();
+            assert!(file.is_ascii(), "{id}: {file} works as a file name");
+            assert!(file.ends_with(".rev7.json"), "{id}: {file} keeps the rev");
+            assert!(!is_device_name(&file), "{id}: {file} is no device name");
+            assert!(!file.contains(".."), "{id}: {file}");
+        }
+
+        // Two ids that differ only in their letters are two copies, even read case-blind
+        // (Windows file names are): "Night" must not land on "night"'s file.
+        let lower = scene_copy_path("r", "night", 7).file_name().unwrap().to_string_lossy().into_owned();
+        let upper = scene_copy_path("r", "Night", 7).file_name().unwrap().to_string_lossy().into_owned();
+        assert_ne!(lower.to_lowercase(), upper.to_lowercase(), "{lower} vs {upper}");
+        let cafe_lower = scene_copy_path("r", "café", 7).file_name().unwrap().to_string_lossy().into_owned();
+        let cafe_upper = scene_copy_path("r", "Café", 7).file_name().unwrap().to_string_lossy().into_owned();
+        assert_ne!(cafe_lower.to_lowercase(), cafe_upper.to_lowercase(), "{cafe_lower} vs {cafe_upper}");
+        assert_ne!(scene_copy_path("r", "café-lights", 7), scene_copy_path("r", "cafe-lights", 7));
     }
 
     #[test]

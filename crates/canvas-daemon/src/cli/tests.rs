@@ -2360,6 +2360,60 @@ fn a_scene_copy_that_cannot_be_written_sends_nothing() {
     assert_eq!(std::fs::read_to_string(record_at(&home)).unwrap(), record);
 }
 
+/// #946 (A-211): the daemon slugs "Café lights" to `café-lights`, an id no run id allows.
+/// A run could neither edit nor delete such a scene, because its safety copy was refused.
+/// The copy now gets a hashed ASCII name and the edit goes through.
+#[test]
+fn a_run_edits_a_scene_whose_id_has_letters_outside_ascii() {
+    let home = TempHome::new("scene-cafe-copy");
+    let record = a_record(
+        serde_json::json!([{ "id": "café-lights", "name": "Café lights", "rev": 7 }]),
+        "gaming",
+    );
+    home.write("agent-runs/agent-1.json", &record);
+    let list = serde_json::json!({
+        "active": "gaming",
+        "scenes": [
+            { "id": "gaming", "name": "Gaming", "rev": 4, "groups": [
+                { "id": "desk", "name": "Desk", "members": ["fake:a#z0"], "plays": { "type": "off" } } ] },
+            { "id": "café-lights", "name": "Café lights", "rev": 7, "groups": [
+                { "id": "lamp", "name": "Lamp", "members": ["fake:b#z0"], "plays": { "type": "off" } } ] },
+        ],
+        "group_states": []
+    });
+    let api = RunApi::answering(
+        list,
+        serde_json::json!({
+            "id": "café-lights", "name": "Café lights", "rev": 8,
+            "groups": [
+                { "id": "lamp", "name": "Lamp", "members": ["fake:b#z0"], "plays": { "type": "off" } }
+            ]
+        }),
+    );
+    let groups = home.write(
+        "groups.json",
+        r#"[{"name":"Lamp","members":["fake:b#z0"],"plays":{"type":"off"}}]"#,
+    );
+    let args = EditArgs { scene: "Café lights".into(), from: groups, run: "agent-1".into(), dry_run: false };
+    assert_eq!(text_of(scenes_edit(&api, &args, false).unwrap()), "saved café-lights: 1 group\n");
+
+    let (method, path, _) = api.write();
+    assert_eq!((method.as_str(), path.as_str()), ("PUT", "/api/v1/scenes/café-lights"));
+
+    // The copy is written first, under a name that works, holding the whole scene.
+    let run_folder = home.path().join("agent-runs/agent-1");
+    let copies: Vec<_> = std::fs::read_dir(&run_folder)
+        .expect("the run folder exists")
+        .map(|entry| entry.expect("a copy").path())
+        .collect();
+    assert_eq!(copies.len(), 1, "one copy: {copies:?}");
+    let file = copies[0].file_name().unwrap().to_string_lossy().into_owned();
+    assert!(file.is_ascii(), "the copy's name works: {file}");
+    assert!(file.ends_with(".rev7.json"), "the copy keeps the rev: {file}");
+    let copy = std::fs::read_to_string(&copies[0]).unwrap();
+    assert!(copy.contains("Café lights"), "the copy is the whole scene: {copy}");
+}
+
 #[test]
 fn a_bad_run_id_is_refused_before_anything_is_read_or_written() {
     let home = TempHome::new("bad-id");
