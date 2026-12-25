@@ -82,6 +82,22 @@ function Test-OwnerSidAllowed {
     return ($Sid -eq 'S-1-5-18' -or $Sid -eq 'S-1-5-32-544')
 }
 
+# The attributes of a path, or $null when it is not there. Only FileNotFound and
+# DirectoryNotFound mean "not there": anything else (unreadable, illegal name, too long)
+# fails with its own message, so a folder that is there but cannot be read is never
+# mistaken for a missing one.
+function Get-PathAttributesIfThere {
+    param([string]$Path)
+    try { return [System.IO.File]::GetAttributes($Path) }
+    catch {
+        $e = $_.Exception
+        foreach ($x in @($e, $e.InnerException)) {
+            if ($x -is [System.IO.FileNotFoundException] -or $x -is [System.IO.DirectoryNotFoundException]) { return $null }
+        }
+        throw "the path '$Path' could not be read ($($e.Message))."
+    }
+}
+
 function Get-PathOwnerSid {
     param([string]$Path)
     $acl = Get-Acl -LiteralPath $Path
@@ -92,7 +108,7 @@ function Get-PathOwnerSid {
 # Plan-time check. Never deletes or takes over an existing folder; it stops with a message.
 function Assert-MachineHomeSafe {
     param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return }
+    if ($null -eq (Get-PathAttributesIfThere -Path $Path)) { return }
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         throw ("STOP: '$Path' is a junction or symbolic link. " +
@@ -1657,10 +1673,8 @@ function Get-ReparseInChain {
     param([string]$Path)
     $p = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
     while ($p -and $p -notmatch '^[A-Za-z]:$') {
-        if (Test-Path -LiteralPath $p) {
-            $it = Get-Item -LiteralPath $p -Force
-            if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $p }
-        }
+        $attrs = Get-PathAttributesIfThere -Path $p
+        if ($null -ne $attrs -and ($attrs -band [System.IO.FileAttributes]::ReparsePoint)) { return $p }
         $parent = [System.IO.Path]::GetDirectoryName($p)
         if (-not $parent -or $parent -eq $p) { break }
         $p = $parent
@@ -1848,7 +1862,7 @@ function Find-UntrustedAceSid {
 # Rust check in crates/canvas-svc/src/secure.rs).
 function New-InstallDirReader {
     return @{
-        Exists    = { param($p) try { [System.IO.File]::GetAttributes($p) | Out-Null; $true } catch { $false } }
+        Exists    = { param($p) $null -ne (Get-PathAttributesIfThere -Path $p) }
         IsDir     = { param($p) [bool]([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::Directory) }
         IsReparse = { param($p) [bool]([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) }
         List      = { param($p) [System.IO.Directory]::GetFileSystemEntries($p) }
@@ -2032,7 +2046,7 @@ function Copy-InstallDirCheck {
     param([Parameter(Mandatory)][string]$SourceDir, [Parameter(Mandatory)][string]$MachineHome)
     $dest = Join-Path $MachineHome 'check'
     foreach ($p in @($dest) + @('check-install-dir.ps1', 'lib.ps1' | ForEach-Object { Join-Path $dest $_ })) {
-        if (-not (Test-Path -LiteralPath $p)) { continue }
+        if ($null -eq (Get-PathAttributesIfThere -Path $p)) { continue }
         if ((Get-Item -LiteralPath $p -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             throw "STOP: '$p' is a junction or symbolic link. Setup never follows or deletes it. Check it yourself and remove it, then run setup again."
         }

@@ -646,6 +646,23 @@ Test-Case 'uninstall: with the check copy missing, InitializeUninstall runs AppC
     Assert-True ($iss -match "(?s)function AppFolderPassesCheck.*?token:") 'the Exec says which token it runs with'
 }
 
+Test-Case 'the real reader: a path that cannot be read is an error, not "missing" (only FileNotFound and DirectoryNotFound mean missing)' {
+    $rd = New-InstallDirReader
+    $here = $PSScriptRoot
+    Assert-True (& $rd.Exists $here) 'an existing folder exists'
+    Assert-True (-not (& $rd.Exists (Join-Path $here 'no-such-folder-xyz'))) 'a missing folder does not'
+    Assert-True (-not (& $rd.Exists (Join-Path $here 'no-such-folder-xyz\file.txt'))) 'a file under a missing folder does not'
+    # A path that is there to be read but cannot be: illegal characters and an over-long name
+    # both make GetAttributes throw something other than not-found. -Mode Verify must fail on
+    # these, never pass as if the folder were absent.
+    Assert-Throws { & $rd.Exists ('C:\bad' + [char]0 + 'name') } 'could not be read|Illegal characters'
+    Assert-Throws { & $rd.Exists ('C:\' + ('a' * 300)) } 'could not be read|too long'
+}
+Test-Case 'the chain check: a path that cannot be read fails instead of reading as junction-free' {
+    Assert-Throws { Get-ReparseInChain -Path ('C:\bad' + [char]0 + 'name') } 'could not be read|Illegal characters'
+    Assert-True ($null -eq (Get-ReparseInChain -Path (Join-Path $PSScriptRoot 'no-such-folder-xyz\file.txt'))) 'a missing path still reads as no junction'
+}
+
 $realApp = Join-Path $env:ProgramFiles 'canvas-rgb'
 if (Test-Path -LiteralPath (Join-Path $realApp 'canvas-rgb-svc.exe')) {
     Test-Case 'real ACLs: the default Program Files folder passes the guard in Verify mode (read-only)' {
