@@ -276,6 +276,42 @@ describe("the fans page words and states (B19)", () => {
     expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(32);
   });
 
+  it("a write whose refresh fails does not rewind the undo baseline to the stale status (#916 review)", async () => {
+    await page({ cpu_fan: CURVE });
+    const sent: FanMode[] = [];
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      service.modes.cpu_fan = mode;
+      return {} as never;
+    });
+    // The status read right after the first write fails once: the page still shows 30 afterwards.
+    const answering = api.fans.bind(api);
+    let failRefresh = false;
+    vi.spyOn(api, "fans").mockImplementation(async () => {
+      if (failRefresh) {
+        failRefresh = false;
+        throw new Error("the status did not answer");
+      }
+      return answering();
+    });
+    const point = () => screen.getByRole("slider", { name: "Point 1: 30 °C" });
+    const bump = () => fireEvent.keyDown(point(), { key: "ArrowUp" });
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    failRefresh = true;
+    bump(); // 30 -> 31: committed, its debounce sends it, the refresh after it fails.
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await wait(150); // The failed refresh lands and the write settles.
+
+    bump(); // 31 -> 32: its undo snapshot must be 31, the value the write saved, never the stale 30.
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await wait(300); // The 32 write's own timer and refresh settle.
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the move of point 1" }));
+    await wait(300);
+    const lastCurve = [...sent].reverse().find((m) => m.mode === "curve");
+    expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(31);
+  });
+
   it("a fan at 0 RPM under a curve is Stopped, and the panel sentence follows the measured duty", async () => {
     await page({ cpu_fan: CURVE });
     const fans = getSnap().fans!;

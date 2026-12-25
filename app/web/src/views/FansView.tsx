@@ -1222,10 +1222,25 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   // an adopted curve (or the confirmation of our own commit) is what an undo would replace. While
   // a write of ours is in flight or a curve edit waits for its timer, the draft is ahead of the
   // service, so a poll landing then is stale (#916): taking it as the baseline would rewind the
-  // next commit's undo snapshot to a list the draft has already moved past.
+  // next commit's undo snapshot to a list the draft has already moved past. The effect runs on the
+  // status key alone and remembers the key it last saw: a write settling (writing/unsent clearing)
+  // after its refresh failed must not re-apply the stale status it left behind (#916 review).
+  const baselineKey = useRef(serverKey);
   useEffect(() => {
+    if (baselineKey.current === serverKey) return;
+    baselineKey.current = serverKey;
     if (mode.mode === "curve" && writing === 0 && !unsent) committedPoints.current = mode.points.map((p) => ({ ...p }));
-  }, [serverKey, writing, unsent]); // eslint-disable-line react-hooks/exhaustive-deps -- serverKey names the mode
+  }, [serverKey]); // eslint-disable-line react-hooks/exhaustive-deps -- serverKey names the mode
+
+  // An adoption that lands after a busy spell (its key already passed through the effect above
+  // while the draft was ahead) still moves the baseline to the adopted curve, exactly once per
+  // adopted key — never on a write merely settling (#916 review).
+  const adoptedSyncKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (adopted !== serverKey || adoptedSyncKey.current === serverKey) return;
+    adoptedSyncKey.current = serverKey;
+    if (mode.mode === "curve" && writing === 0 && !unsent) committedPoints.current = mode.points.map((p) => ({ ...p }));
+  }, [adopted, serverKey, writing, unsent]); // eslint-disable-line react-hooks/exhaustive-deps -- adopted and serverKey name the mode
 
   useEffect(
     () => () => {

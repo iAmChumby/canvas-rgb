@@ -519,13 +519,17 @@ export function StackBuilder({
                   )
                 }
                 onPropChangeEnd={() => {
+                  areaDraggingRef.current = false;
                   dragSnapshot.current = null;
                   setEdit((current) => endRun(current));
                 }}
                 onHandleDragStart={() => {
+                  // A handle drag blocks Undo keys mid-gesture, as an area drag does (#916 review).
+                  areaDraggingRef.current = true;
                   dragSnapshot.current = edit;
                 }}
                 onHandleCancel={() => {
+                  areaDraggingRef.current = false;
                   const snapshot = dragSnapshot.current;
                   dragSnapshot.current = null;
                   if (snapshot) setEdit(() => snapshot);

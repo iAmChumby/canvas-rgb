@@ -640,18 +640,29 @@ export function EffectsView() {
   const deleteEffect = async (id: string, keepPresets = false) => {
     setDeleting(null);
     clearWrite(null);
-    const name = detailRef.current?.schema.name ?? id;
+    // What is true at the delete is captured, not the detail as it loaded: edits since then may
+    // still be in their debounce (flushed here first) and the star may have been toggled since,
+    // so the loaded detail's values would reverse both on Undo (#916 review).
+    await flush();
+    let fresh: EffectDetail | null = null;
+    try {
+      fresh = await api.effect(id);
+    } catch {
+      fresh = null;
+    }
+    const name = fresh?.schema.name ?? detailRef.current?.schema.name ?? id;
     // What the delete takes with the file — starting values, the star, the presets — is held
     // here so Undo can replay it onto the re-imported effect (#916). `props` is the saved values
-    // over the schema defaults, which is what the defaults write expects.
-    const goneDetail = detailRef.current && detailRef.current.schema.id === id ? detailRef.current : null;
-    const heldDetail = goneDetail
+    // over the schema defaults, which is what the defaults write expects. A detail that could
+    // not be read leaves Undo to say which pieces it could not put back.
+    const heldDetail = fresh
       ? {
-          props: { ...goneDetail.props },
-          favorite: goneDetail.favorite,
-          user_presets: goneDetail.user_presets.map((p) => ({ name: p.name, props: { ...p.props } })),
+          props: { ...fresh.props },
+          favorite: fresh.favorite,
+          user_presets: fresh.user_presets.map((p) => ({ name: p.name, props: { ...p.props } })),
         }
       : null;
+    const detailLost = fresh === null;
     // The file's source is read before the delete, so the offer to Undo can put the effect
     // back exactly as it was (#737). Without a source the delete still goes, with no offer.
     let held: { file_name: string; source: string } | null = null;
@@ -715,6 +726,11 @@ export function EffectsView() {
               if (missing.length > 0) {
                 notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
               }
+            } else if (detailLost) {
+              // The detail could not be read before the delete, so nothing was captured to
+              // replay: the file is back, and what went with it is named rather than silent.
+              const missing = ["starting values", "star", ...(keepPresets ? [] : ["presets"])];
+              notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
             }
             setPicked(r.effect.id);
             await refreshAll();

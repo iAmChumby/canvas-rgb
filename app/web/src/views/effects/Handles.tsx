@@ -243,7 +243,7 @@ export function FrameHandles({
           onPointerMove={onMove}
           onPointerUp={onUp}
           onPointerCancel={onCancel}
-          onLostPointerCapture={onUp}
+          onLostPointerCapture={onCancel}
           onKeyDown={onKey}
           onKeyUp={onKeyUp}
           onBlur={() => held.current && end()}
@@ -346,7 +346,7 @@ export function FrameHandles({
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={onCancel}
-      onLostPointerCapture={onUp}
+      onLostPointerCapture={onCancel}
       onKeyDown={onKey}
       onKeyUp={onKeyUp}
       onBlur={() => held.current && end()}
