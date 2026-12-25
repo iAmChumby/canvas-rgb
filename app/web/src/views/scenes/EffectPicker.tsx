@@ -49,27 +49,40 @@ function fitMark(flagged: number): string {
   return `${flagged} ${flagged === 1 ? "device" : "devices"} would be stretched`;
 }
 
-/** The effect details this window has read: one read per effect, kept while the window lives. */
+/**
+ * The effect details this window has read last, kept so a sheet can show them at once while a
+ * fresh read is on its way. A completed read is never answered from here (#919 A-222): starting
+ * values and presets change in the Effects page and in other windows, and answering from this
+ * memory applied the old ones until the window reloaded. Only a read still on its way is shared.
+ */
 const details = new Map<string, EffectDetail>();
 const waits = new Map<string, Promise<EffectDetail | null>>();
+/** Bumped by `forgetEffectDetails`: a read asked before the forgetting must not refill the memory. */
+let detailsEpoch = 0;
 
-/** One effect's detail: its schema, its presets and its starting values. Read once per effect. */
+/** Drops every remembered detail. The picker calls this when it opens, so each visit reads anew. */
+export function forgetEffectDetails(): void {
+  details.clear();
+  waits.clear();
+  detailsEpoch += 1;
+}
+
+/** One effect's detail: its schema, its presets and its starting values, read from the daemon. */
 export function effectDetail(id: string, fresh = false): Promise<EffectDetail | null> {
-  if (!fresh) {
-    const known = details.get(id);
-    if (known) return Promise.resolve(known);
-  }
   const wait = fresh ? null : waits.get(id);
   if (wait) return wait;
+  const epoch = detailsEpoch;
   const asked = api
     .effect(id)
     .then((detail) => {
-      details.set(id, detail);
-      waits.delete(id);
+      if (detailsEpoch === epoch) {
+        details.set(id, detail);
+        if (waits.get(id) === asked) waits.delete(id);
+      }
       return detail;
     })
     .catch(() => {
-      waits.delete(id);
+      if (detailsEpoch === epoch && waits.get(id) === asked) waits.delete(id);
       return null;
     });
   waits.set(id, asked);
@@ -77,15 +90,16 @@ export function effectDetail(id: string, fresh = false): Promise<EffectDetail | 
 }
 
 /**
- * The detail of one effect, as it arrives. `reload` asks for it again: the effect's presets
- * change under the sheet when the owner saves one.
+ * The detail of one effect, as it arrives. Opening (mounting, or the id changing) always asks
+ * again, and `reload` asks once more: the effect's starting values and presets change under the
+ * sheet and in other windows (#919 A-222). The remembered detail shows meanwhile.
  */
 export function useEffectDetail(id: string | null, reload = 0): EffectDetail | null {
   const [answer, setAnswer] = useState<{ id: string; detail: EffectDetail | null } | null>(null);
   useEffect(() => {
     if (!id) return;
     let alive = true;
-    void effectDetail(id, reload > 0).then((detail) => {
+    void effectDetail(id, true).then((detail) => {
       if (alive) setAnswer({ id, detail });
     });
     return () => {
@@ -184,6 +198,11 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   const chosen = useRef(false);
   /** The restore, kept where the way out of the picker can reach it. */
   const restoreRef = useRef<() => void>(() => undefined);
+  // Opening the picker forgets the remembered details (#919 A-222): a preview or a choice made
+  // in this visit reads the daemon's current starting values, never a previous visit's.
+  useEffect(() => {
+    forgetEffectDetails();
+  }, []);
 
   /**
    * The scene's saved stacks and the HTML slots each takes: what a group playing one starts

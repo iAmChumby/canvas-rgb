@@ -62,6 +62,18 @@ toast at the bottom right.
   re-read, failed save), `HelpView.test.tsx`, `site/tests/clipboard.test.mjs`; red before the
   fixes, green after. **The rule:** a control claims success only after the action confirmed it,
   and a later refusal clears the earlier success.
+- [#919](https://github.com/iAmChumby/canvas-rgb/issues/919): a control or choice kept an old
+  value because nothing re-checked it. The effect picker answered starting values and presets
+  from a session memory nothing invalidated (only the sheet's own preset save refetched), so a
+  change made on the Effects page or in another window applied stale values until a reload.
+  Now opening the picker or the sheet always reads the detail again (an in-flight read is still
+  shared, and the remembered detail shows while the fresh one is on its way).
+  And the peripheral access switches kept the old position after a refused toggle, although the
+  daemon saves the access first and only then can fail to open the device; the page now reads
+  the device again after any access failure, keeping the refusal readable.
+  Tests: `EffectPicker.test.tsx` (reopening previews the new starting values),
+  `PeripheralWriteErrorPerDevice.test.tsx` (saved access shown after the open failure).
+  **The rule:** a remembered or refused value is re-read before it is shown or applied again.
 
 ## Command-line exit codes and JSON answers
 
