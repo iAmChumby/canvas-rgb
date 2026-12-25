@@ -1552,26 +1552,28 @@ impl FanController {
         Ok(())
     }
 
-    /// The headers of a saved profile or a whole config, checked against the chip. A header the
-    /// chip does not report is accepted when a saved profile already holds it, or when it belongs
-    /// to hardware that is absent now: a graphics fan with no graphics card, a board header with
-    /// no board chip (#910). Any other name is refused.
+    /// The headers of a saved profile or a whole config. One the chip does not report is accepted
+    /// when a saved profile already holds it, or when it belongs to hardware that is absent now: a
+    /// graphics fan with no graphics card, a board header with no board chip (#910). Any other name
+    /// is refused, and so is a mode on a tach-only header, absent or not.
     fn check_saved_headers(&self, headers: &BTreeMap<String, FanMode>) -> Result<(), FanError> {
-        let Some(chip) = self.chip.as_ref() else { return Ok(()) };
-        let stored = |id: &str| self.config.profiles.iter().any(|p| p.headers.contains_key(id));
-        let is_gpu = |id: &str| crate::gpu_fans::GPU_CHANNELS.iter().any(|c| c.id == id);
-        let no_card = !chip.channels().iter().any(|c| is_gpu(c.id));
-        let no_board = chip.map_name() == crate::gpu_fans::NVML_ONLY_MAP;
-        let is_board = |id: &str| crate::chip::MAPS.iter().any(|map| map.channels.iter().any(|c| c.id == id));
+        use crate::gpu_fans::{GPU_CHANNELS, NVML_ONLY_MAP};
+        let reported = self.chip.as_ref().map_or(&[][..], |chip| chip.channels());
+        let no_card = !reported.iter().any(|r| GPU_CHANNELS.iter().any(|c| c.id == r.id));
+        let no_board = self.chip.as_ref().is_none_or(|chip| chip.map_name() == NVML_ONLY_MAP);
         for (id, mode) in headers {
-            if let Some(spec) = chip.channels().iter().find(|c| c.id == id.as_str()) {
-                if !spec.controllable() && *mode != FanMode::Bios {
-                    return Err(FanError::Validation(format!("{id} is tach-only and cannot take a mode")));
-                }
-                continue;
-            }
-            if !(stored(id) || (no_card && is_gpu(id)) || (no_board && is_board(id))) {
+            let named = |c: &&crate::chip::Channel| c.id == id.as_str();
+            let stored = |same: &dyn Fn(&FanMode) -> bool| self.config.profiles.iter().any(|p| p.headers.get(id).is_some_and(same));
+            let here = reported.iter().find(named);
+            let gpu = GPU_CHANNELS.iter().find(named);
+            let board = crate::chip::MAPS.iter().flat_map(|map| map.channels).find(named);
+            if here.is_none() && !stored(&|_| true) && !(no_card && gpu.is_some()) && !(no_board && board.is_some()) {
                 return Err(FanError::Validation(format!("unknown header {id}")));
+            }
+            let tach_only = here.or(gpu).or(board).is_some_and(|c| !c.controllable());
+            // A file that already holds such an entry can still be sent back while nothing reports it.
+            if tach_only && *mode != FanMode::Bios && (here.is_some() || !stored(&|m| m == mode)) {
+                return Err(FanError::Validation(format!("{id} is tach-only and cannot take a mode")));
             }
         }
         Ok(())

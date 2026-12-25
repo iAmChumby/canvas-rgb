@@ -3137,7 +3137,8 @@ fn issue910_with_only_graphics_fans_a_save_keeps_the_board_curves() {
 
     // The board headers are known names while the board chip is absent; a misspelt one, and a fan
     // the card in the PC does not have, are not.
-    for (id, known) in [("sys_fan2", true), ("cpu_fna", false), ("gpu_fan3", false), ("gpu_fan01", false)] {
+    // Neither is a mode on a header that only reads a speed.
+    for (id, known) in [("sys_fan2", true), ("cpu_fna", false), ("gpu_fan3", false), ("gpu_fan01", false), ("pump_fan2", false)] {
         let headers = BTreeMap::from([(id.to_string(), FanMode::Fixed { percent: 60 })]);
         let answer = fans.put_profile(FanProfile { name: "Default".into(), rev: 0, headers }, t0);
         assert_eq!(answer.is_ok(), known, "{id}: {answer:?}");
@@ -3261,6 +3262,11 @@ fn issue910_a_new_unreported_header_is_saved_as_sent_and_imported_configs_keep_t
         Some(&curve),
         "a new profile keeps the headers a save from a file sends"
     );
+    for id in ["cpu_fna", "pump_fan2"] {
+        let headers = BTreeMap::from([(id.to_string(), FanMode::Fixed { percent: 60 })]);
+        let answer = fans.put_profile(FanProfile { name: "Night".into(), rev: 0, headers }, t0);
+        assert!(matches!(answer, Err(FanError::Validation(_))), "{id} with no chip: {answer:?}");
+    }
     let mut imported = fans.config().clone();
     let night = imported.profiles.iter_mut().find(|p| p.name == "Night").unwrap();
     night.headers.insert("cpu_fan".into(), FanMode::Fixed { percent: 50 });
