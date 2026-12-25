@@ -57,8 +57,8 @@ runs without it.
   with only duplicate-but-valid temperatures is left as it is); any NaN, or points not strictly
   rising as written, becomes fixed at 100% (never automatic, never re-sorted); otherwise points
   clamp to the bounds, a bound takes the faster of the percents clamped onto it and the written
-  curve priced at the bound rounded up, and one point left is fixed at its percent, so the
-  repaired curve runs at least as fast as the written one at every temperature. The service
+  curve priced at the bound rounded up, and one point left becomes a flat curve at its percent
+  (it keeps its sensor, and with it that sensor's overheating protection), so the repaired curve runs at least as fast as the written one at every temperature. The service
   repairs at load (`correct_curve_temps` in `crates/canvas-svc/src/fans.rs`, beside the hot-limit
   correction) and copies the file as written aside before the first repaired config can be
   saved over it, naming the copy in the one WARN per repaired header; the config import repairs
