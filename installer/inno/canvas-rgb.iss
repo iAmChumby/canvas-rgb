@@ -595,6 +595,7 @@ begin
   WizardForm.PreparingLabel.Caption := 'Checking this PC...';
   Args := '-LogFile "' + Log + '"';
   if GetPawnIoPath <> '' then Args := Args + ' -PawnIoInstaller "' + GetPawnIoPath + '"';
+  if IsServiceUpdateRun then Args := Args + ' -ServiceUpdate';
   if not RunPs(ExpandConstant('{tmp}\preflight.ps1'), Args, False, Code) or (Code <> 0) then
   begin
     Result := PrepFail('Setup found a problem before copying anything. Nothing was changed.' + #13#10 + #13#10 + LogTail(Log));

@@ -910,20 +910,34 @@ fn rig_with_clock(
     )
 }
 
+/// A setup that hangs after it started the new service: waited for up to the limit, then ended, and
+/// the tray comes back (#950).
 #[test]
-fn the_wait_for_setup_is_bounded() {
+fn the_wait_for_setup_is_bounded_and_then_ends_it() {
     // The clock is the test's: the marker was written a moment ago, so the setup is inside its
-    // wait limit. The wait itself is bounded by the real clock, and the update stays pending.
+    // wait limit. The wait itself is bounded by the real clock.
     let clock = Arc::new(AtomicU64::new(FIXED_NOW_MS));
     let r = rig_with_clock("0.1.1", &clock, |c| {
         c.setup_wait_limit = Duration::from_millis(40);
     });
     r.leave_pending_at_ms(5000, 99, FIXED_NOW_MS);
     r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    assert_eq!(r.installer.resume_pending(), Some(Finish::Done));
+    assert_eq!(*r.probe.terminated.lock().unwrap(), vec![5000]);
+    assert_eq!(r.commands().len(), 1, "the tray");
+    assert!(!r.marker_exists());
+    assert!(!r.installer.is_busy());
+
+    // One that will not end leaves the update pending.
+    let r = rig_with_clock("0.1.1", &clock, |c| {
+        c.setup_wait_limit = Duration::from_millis(40);
+    });
+    r.leave_pending_at_ms(5000, 99, FIXED_NOW_MS);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(5000);
     assert_eq!(r.installer.resume_pending(), None);
     assert!(r.commands().is_empty(), "does not finish under a setup that is still running");
     assert!(r.marker_exists(), "the update stays pending for the next start");
-    assert!(!r.installer.is_busy());
 }
 
 #[test]
@@ -1426,6 +1440,77 @@ fn a_stranded_setup_is_ended_by_the_new_service_on_start() {
     assert!(!Path::new(&old.staged).exists());
     let tray = format!("\"{}\\canvas-rgb.exe\" --after-update", r.app.display());
     assert_eq!(r.commands(), [tray], "the tray comes back; setup never completed, so no user script runs");
+}
+
+#[test]
+fn a_day_old_marker_whose_setup_still_runs_is_not_just_dropped() {
+    let r = rig("0.1.1");
+    r.leave_pending(5000, 99, now() - 25 * 60 * 60);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(*r.probe.terminated.lock().unwrap(), vec![5000], "ended, not forgotten");
+    assert_eq!(r.commands().len(), 1);
+
+    let r = rig("0.1.1");
+    r.leave_pending(5000, 99, now() - 25 * 60 * 60);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(5000);
+    assert_eq!(r.installer.resume_once(), None);
+    assert!(r.marker_exists());
+}
+
+/// The marker as the released version writes it: no `survivors` field.
+#[test]
+fn a_marker_without_survivors_still_loads_and_is_finished() {
+    let r = rig("0.1.1");
+    let pending = r.leave_pending(0, 0, now());
+    let mut json = serde_json::to_value(&pending).unwrap();
+    assert!(json.as_object_mut().unwrap().remove("survivors").is_none(), "an empty list is not written either");
+    std::fs::write(r.installer.marker_path(), serde_json::to_vec(&json).unwrap()).unwrap();
+    r.write_result(true, "0.1.1");
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert!(!r.marker_exists());
+}
+
+/// A process of the test's own that sleeps, with its creation time.
+fn sleeper() -> (std::process::Child, u64) {
+    use std::os::windows::io::AsRawHandle;
+    let child = std::process::Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let created = crate::update_install::win::creation_time(child.as_raw_handle()).unwrap();
+    (child, created)
+}
+
+#[test]
+fn a_process_list_that_cannot_be_had_reports_the_setup_as_still_running() {
+    use crate::update_install::win::end_tree;
+    let (mut child, created) = sleeper();
+    let left = end_tree(&[(child.id(), created)], &|| Err(io::Error::from(io::ErrorKind::Other)));
+    std::thread::sleep(Duration::from_millis(100));
+    let running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert_eq!(left, [(child.id(), created)], "not \"gone\": what it started is unknown");
+    assert!(running, "nothing is ended without the list: the next try can still find the tree");
+}
+
+#[test]
+fn a_survivor_with_no_creation_time_is_running_to_both_questions() {
+    use crate::update_install::win::WinProbe;
+    let (mut child, _) = sleeper();
+    let mut probe = WinProbe;
+    let alive = probe.alive(child.id(), 0);
+    let left = probe.terminate(&[(child.id(), 0)]);
+    std::thread::sleep(Duration::from_millis(100));
+    let running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(alive);
+    assert_eq!(left, [(child.id(), 0)]);
+    assert!(running, "never ended: it cannot be told from another process with that PID");
 }
 
 #[test]

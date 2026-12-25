@@ -36,6 +36,11 @@ try {
 
     # 1. Safety check first, before anything is touched.
     Assert-MachineHomeSafe -Path $programData
+    # The script install has no preflight step (Inno's asked before it copied).
+    if (-not $InnoMode) {
+        $busy = Get-RunningUpdateRefusal
+        if ($busy) { throw $busy }
+    }
 
     # 2. Re-verify the OpenRGB zip against the repo lock before extracting anything.
     $lock = Test-OpenRgbLock -Path (Join-Path $PSScriptRoot 'openrgb.lock.json')

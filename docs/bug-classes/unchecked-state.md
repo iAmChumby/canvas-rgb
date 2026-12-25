@@ -579,3 +579,6 @@ or acts as if a step worked without checking that it did.
   is kept in the marker and refuses the next install (`update_install.rs`). **Sibling search:**
   every `TerminateProcess` in the service: the daemon and the user-step kills end one process of
   their own by design.
+  The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
+  no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
+  reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).

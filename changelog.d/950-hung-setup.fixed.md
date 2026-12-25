@@ -1,1 +1,2 @@
 - When an update hangs, canvas-rgb now ends everything the update started before another one can run, and the tray icon comes back. If something will not end, a new update is refused until you restart the PC. (#950)
+- Running setup by hand while an earlier update is still running now stops with a message to wait or restart your PC. (#950)

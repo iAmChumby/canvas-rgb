@@ -1004,7 +1004,8 @@ impl UpdateInstaller {
                 return None;
             }
         };
-        if self.marker_age_ms(&pending) > MARKER_MAX_AGE.as_millis() {
+        // A marker this old says nothing any more, unless its setup still runs: then it is ended below.
+        if self.marker_age_ms(&pending) > MARKER_MAX_AGE.as_millis() && !(pending.setup_pid != 0 && self.setup_alive(&pending)) {
             tracing::warn!(version = %pending.version, "dropping a stale update marker");
             self.discard(updates, &pending);
             return None;
@@ -1022,8 +1023,11 @@ impl UpdateInstaller {
             let deadline = Instant::now() + self.cfg.setup_wait_limit;
             while self.setup_alive(&pending) {
                 if Instant::now() >= deadline {
-                    tracing::error!(setup_pid = pending.setup_pid, "setup is still running after the wait limit; the update stays pending");
-                    return None;
+                    // It hung after it started this service: ended, so the user steps follow.
+                    if !self.end_stranded_setup(updates, &pending) {
+                        return None;
+                    }
+                    break;
                 }
                 std::thread::sleep(self.cfg.poll);
             }
@@ -1533,10 +1537,22 @@ pub mod win {
         }
 
         fn terminate(&mut self, roots: &[ProcessId]) -> Vec<ProcessId> {
+            end_tree(roots, &process_parents)
+        }
+    }
+
+    /// Lists `(pid, parent pid)` of every running process.
+    pub type ProcessList<'a> = &'a dyn Fn() -> io::Result<Vec<(u32, u32)>>;
+
+    /// [`ProcessProbe::terminate`] over a given process list, so a test can make the list fail.
+    pub fn end_tree(roots: &[ProcessId], list: ProcessList) -> Vec<ProcessId> {
             let mut held: Vec<Held> = Vec::new();
             let mut unseen: Vec<ProcessId> = Vec::new();
             for &(pid, created) in roots {
                 match Held::open(pid) {
+                    // A creation time that was never read (0): the PID cannot be told from a reused
+                    // one, so it is never ended and counts as still running.
+                    Ok(Some(_)) if created == 0 => unseen.push((pid, created)),
                     Ok(Some(process)) if process.created == created => held.push(process),
                     // Gone, or the PID now names another process.
                     Ok(_) => {}
@@ -1545,9 +1561,13 @@ pub mod win {
             }
             let end = Instant::now() + Duration::from_secs(10);
             let mut ended = 0;
+            let mut listed = true;
             // Again until a look finds nothing new: a process can start another just before it ends.
             for _ in 0..8 {
-                adopt_descendants(&mut held, &mut unseen);
+                if adopt_descendants(&mut held, &mut unseen, list).is_err() {
+                    listed = false;
+                    break;
+                }
                 if held.len() == ended {
                     break;
                 }
@@ -1564,11 +1584,12 @@ pub mod win {
                 }
                 ended = held.len();
             }
+            // Without the list, what was started is unknown, so nothing is reported gone. Before the
+            // first end that also leaves the tree whole for the next try.
             // SAFETY: live handles.
-            let running = held.iter().filter(|p| unsafe { WaitForSingleObject(p.handle, 0) } == WAIT_TIMEOUT);
+            let running = held.iter().filter(|p| !listed || unsafe { WaitForSingleObject(p.handle, 0) } == WAIT_TIMEOUT);
             unseen.extend(running.map(|p| (p.pid, p.created)));
             unseen
-        }
     }
 
     /// An open process. While the handle is open its PID names no other process.
@@ -1606,13 +1627,13 @@ pub mod win {
     }
 
     /// `(pid, parent pid)` of every running process. Empty when the list cannot be had.
-    fn process_parents() -> Vec<(u32, u32)> {
+    fn process_parents() -> io::Result<Vec<(u32, u32)>> {
         let mut all = Vec::new();
         // SAFETY: the snapshot handle is closed here; `entry` is sized as the calls require.
         unsafe {
             let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snapshot == INVALID_HANDLE_VALUE {
-                return all;
+                return Err(io::Error::last_os_error());
             }
             let mut entry: PROCESSENTRY32W = std::mem::zeroed();
             entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
@@ -1623,30 +1644,30 @@ pub mod win {
             }
             CloseHandle(snapshot);
         }
-        all
+        Ok(all)
     }
 
     /// Adds every descendant of a held process. A child is one only if it was created after its
     /// parent: an older process that names the same parent PID belongs to an earlier owner of it.
     /// Never this process.
-    fn adopt_descendants(held: &mut Vec<Held>, unseen: &mut Vec<ProcessId>) {
+    fn adopt_descendants(held: &mut Vec<Held>, unseen: &mut Vec<ProcessId>, list: ProcessList) -> io::Result<()> {
         loop {
             let before = held.len();
-            for (pid, parent) in process_parents() {
+            for (pid, parent) in list()? {
                 if pid == std::process::id() || held.iter().any(|h| h.pid == pid) {
                     continue;
                 }
                 let Some(born) = held.iter().find(|h| h.pid == parent).map(|h| h.created) else { continue };
                 match Held::open(pid) {
                     // Listed again with the handle open: the PID was not reused between the two looks.
-                    Ok(Some(child)) if child.created >= born && process_parents().contains(&(pid, parent)) => held.push(child),
+                    Ok(Some(child)) if child.created >= born && list()?.contains(&(pid, parent)) => held.push(child),
                     Ok(_) => {}
                     Err(_) if !unseen.iter().any(|u| u.0 == pid) => unseen.push((pid, 0)),
                     Err(_) => {}
                 }
             }
             if held.len() == before {
-                return;
+                return Ok(());
             }
         }
     }

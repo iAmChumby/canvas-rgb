@@ -4,7 +4,7 @@
   (Inno exit code 7) with nothing changed: OpenRGB lock, the fail-closed ProgramData check, and the
   optional PawnIO installer (exists, signed by the official PawnIO publisher). Changes nothing.
 #>
-param([string]$PawnIoInstaller = '', [string]$LogFile = '')
+param([string]$PawnIoInstaller = '', [string]$LogFile = '', [switch]$ServiceUpdate)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $c = Get-CanvasConst
@@ -13,6 +13,11 @@ try {
     $lock = Test-OpenRgbLock -Path (Join-Path $PSScriptRoot 'openrgb.lock.json')
     if (-not $lock.Ok) { throw $lock.Message }
     Assert-MachineHomeSafe -Path (Join-Path $env:ProgramData $c.AppName)
+    # A service update is the run the marker names; every other run must not join a setup that runs.
+    if (-not $ServiceUpdate) {
+        $busy = Get-RunningUpdateRefusal
+        if ($busy) { throw $busy }
+    }
     if ($PawnIoInstaller) {
         if (-not (Test-Path -LiteralPath $PawnIoInstaller -PathType Leaf)) { throw "PawnIO installer not found: $PawnIoInstaller" }
         # An early, friendly stop. The binding check happens again on a protected copy right before it runs.
