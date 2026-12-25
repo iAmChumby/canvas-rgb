@@ -126,6 +126,7 @@ function mouse(id: string, count: number): PeripheralDetail {
       serial: "",
       location: "hid:1d57:fa60",
       connected: true,
+      settings_rev: 0,
     },
     schema: {
       device: id,

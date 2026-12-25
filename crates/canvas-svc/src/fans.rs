@@ -1338,10 +1338,6 @@ impl FanController {
         if slot.manual_since.is_none() && !self.stuck.contains(&ch) {
             return;
         }
-        // Issue #255: the closed loop ends with the header. The boost is dropped with it.
-        slot.curve.hot_boost = 0.0;
-        slot.curve.boost_last_at = None;
-        slot.mode = None;
         slot.handback_reason = None;
         slot.startup_deferred = false;
         let id = self.chip.as_ref().and_then(|c| c.channels().get(ch)).map_or("", |s| s.id);
@@ -1353,6 +1349,11 @@ impl FanController {
             Ok(()) => {
                 self.stuck.remove(&ch);
                 if let Some(slot) = self.slots.get_mut(ch) {
+                    // Issue #255: the closed loop ends with the header. The boost is dropped
+                    // with it.
+                    slot.curve.hot_boost = 0.0;
+                    slot.curve.boost_last_at = None;
+                    slot.mode = None;
                     slot.manual_since = None;
                     slot.stuck_retries = 0;
                     slot.stuck_retry_at = None;
@@ -1483,8 +1484,9 @@ impl FanController {
     }
 
     /// The machine is going to sleep (`PBT_APMSUSPEND`): stop writing. The headers under control
-    /// now are re-applied after the resume. Nothing is handed back on purpose; the chip keeps the
-    /// last duty, and firmware takes over whatever it takes over.
+    /// now are re-applied after the resume. Beside a motherboard chip nothing is handed back on
+    /// purpose; the chip keeps the last duty, and firmware takes over whatever it takes over.
+    /// Graphics fans with no motherboard chip are handed back (issue #925).
     pub fn on_suspend(&mut self) {
         self.sleep.suspended = true;
         self.sleep.held_ticks = 0;
@@ -1667,21 +1669,30 @@ impl FanController {
         if !self.hold && !self.stuck.is_empty() {
             self.retry_stuck(now);
         }
-        if !self.writes_allowed {
+        // Issue #925: graphics fans with no motherboard chip that were switched off but did not
+        // confirm automatic are still manual, so their mode and hot limits keep running while
+        // the retries go on. A confirmed hand-back clears `manual_since`, so none is taken again.
+        if !self.writes_allowed && !self.no_board_chip() {
             return;
         }
         for ch in 0..self.slots.len() {
             let slot = &self.slots[ch];
             if slot.manual_since.is_some() && !slot.handed_back {
+                // Why it is still manual stays on screen, unless the drive has more to say.
+                let stuck = (!self.writes_allowed).then(|| slot.override_reason.clone()).flatten();
                 self.drive(ch, now);
+                let slot = &mut self.slots[ch];
+                if slot.override_reason.is_none() {
+                    slot.override_reason = stuck;
+                }
             }
         }
     }
 
     /// The temperature a Fixed duty is watched against: the CPU's, or (issue #925) the card's own
-    /// when there is no motherboard chip and no CPU sensor at all, as without PawnIO.
+    /// when there is no motherboard chip, since the only fans then are the card's.
     fn fixed_source(&self) -> TempSource {
-        if self.no_board_chip() && !self.temps.contains_key(&TempSource::Cpu) {
+        if self.no_board_chip() {
             TempSource::Gpu
         } else {
             TempSource::Cpu
@@ -1786,11 +1797,21 @@ impl FanController {
         let ceiling_latched = self.slots[ch].curve.ceiling_latched;
         // Issue #255 review: a Fixed header needs no sensor, so a lost reading is not a
         // handback by itself. Its kept boost lives through the short gap, and after the
-        // sensor-loss timeout it is dropped so the plain Fixed duty returns.
+        // sensor-loss timeout it is dropped so the plain Fixed duty returns. Issue #925: with no
+        // motherboard chip that reading is all that protects the card, so the header goes back
+        // to automatic then, hot or not.
         if matches!(mode, FanMode::Fixed { .. }) && reference.is_none() {
             let since = self.slots[ch].manual_since.unwrap_or(now);
             let last = self.last_good.get(&fixed_source).copied().unwrap_or(since);
             if now.saturating_duration_since(last) >= Duration::from_millis(SENSOR_LOSS_TIMEOUT_MS) {
+                if self.no_board_chip() {
+                    self.hand_back(
+                        ch,
+                        format!("{fixed_name} unavailable for over {} ms", SENSOR_LOSS_TIMEOUT_MS),
+                        now,
+                    );
+                    return;
+                }
                 self.slots[ch].curve.hot_boost = 0.0;
             }
         }

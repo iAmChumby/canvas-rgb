@@ -21,8 +21,11 @@ use tower::ServiceExt;
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const HEADERS: [&str; 2] = ["cpu_fan", "sys_fan1"];
 
-/// What the service holds and does for the fan requests, as `canvas-svc` does.
-struct Service(Mutex<FansFile>, std::sync::atomic::AtomicBool, std::sync::atomic::AtomicBool);
+const GPU_HEADERS: [&str; 2] = ["gpu_fan1", "gpu_fan2"];
+
+/// What the service holds and does for the fan requests, as `canvas-svc` does. The last field
+/// stands for a PC with no motherboard fan chip.
+struct Service(Mutex<FansFile>, std::sync::atomic::AtomicBool, std::sync::atomic::AtomicBool, std::sync::atomic::AtomicBool);
 
 impl Service {
     fn status(&self) -> FansStatus {
@@ -31,7 +34,7 @@ impl Service {
         FansStatus {
             chip: Some("fake".into()),
             hardware_watchdog: None,
-            headers: HEADERS
+            headers: if self.3.load(std::sync::atomic::Ordering::SeqCst) { GPU_HEADERS } else { HEADERS }
                 .iter()
                 .map(|id| {
                     let mode = active.and_then(|p| p.headers.get(*id).cloned()).unwrap_or(FanMode::Bios);
@@ -150,7 +153,7 @@ impl Daemon {
             canvas_daemon::version(),
             tx,
         );
-        let service = Arc::new(Service(Mutex::new(FansFile::default()), Default::default(), Default::default()));
+        let service = Arc::new(Service(Mutex::new(FansFile::default()), Default::default(), Default::default(), Default::default()));
         app.pipe = service.clone();
         let app = Arc::new(app);
         let daemon = Self {
@@ -389,6 +392,16 @@ fn a_shown_profile_can_be_edited_and_saved_back_and_a_stale_file_is_a_conflict()
 #[test]
 fn gpu_without_board_reaches_the_service() {
     let daemon = Daemon::new("gpu-without-board");
+    // A motherboard fan chip is there, so neither word changes anything on this PC.
+    for (word, saved) in [("on", "on"), ("off", "off")] {
+        assert_eq!(
+            daemon.text(&["gpu-without-board", word]),
+            format!("graphics fan control without a motherboard fan chip is saved as {saved}; this PC has a motherboard fan chip, so nothing changes now\n")
+        );
+    }
+    daemon.service.3.store(true, std::sync::atomic::Ordering::SeqCst);
+    daemon.poll();
+    assert_eq!(daemon.text(&["gpu-without-board", "off"]), "graphics fan control without a motherboard fan chip is off; the graphics fans are on automatic\n");
     assert_eq!(daemon.text(&["gpu-without-board", "on"]), "graphics fan control without a motherboard fan chip is on\n");
     assert!(daemon.service.2.load(std::sync::atomic::Ordering::SeqCst));
     let Ok(Output::Json(status)) = daemon.run(&["gpu-without-board", "off", "--json"]) else { panic!("json") };

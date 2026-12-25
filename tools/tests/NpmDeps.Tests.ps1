@@ -404,6 +404,13 @@ try {
         $result = Invoke-Check -Repo $r -AuditJson '{ "auditReportVersion": 2, "vulnerabilities": null, "metadata": {} }'
         Assert-True ($result.Exit -ne 0) "a null list is not an empty one: $($result.Output)"
     }
+
+    Test-Case 'a folder with no npm project fails instead of passing with nothing checked' {
+        $r = New-ThrowawayRepo; [void]$repos.Add($r)
+        Remove-Item -LiteralPath (Join-Path $r 'app/web/package.json')
+        $result = Invoke-Check -Repo $r
+        Assert-True ($result.Exit -ne 0) "nothing was checked: $($result.Output)"
+    }
 } finally {
     foreach ($r in $repos) {
         if (Test-Path -LiteralPath $r) { Remove-Item -LiteralPath $r -Recurse -Force }

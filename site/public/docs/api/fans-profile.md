@@ -79,6 +79,7 @@ No field list is published for this body.
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |

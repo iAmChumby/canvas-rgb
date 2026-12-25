@@ -447,7 +447,16 @@ pub fn fans_gpu_without_board(api: &dyn Api, switch: SwitchWord, json: bool) -> 
     Ok(if json {
         Output::Json(answer)
     } else {
-        let said = if enabled { "on" } else { "off; the graphics fans are on automatic" };
+        let headers = answer["headers"].as_array().map_or(&[][..], Vec::as_slice);
+        let graphics = |h: &serde_json::Value| str_of(h, "id").starts_with(canvas_proto::fans::GPU_FAN_HEADER_PREFIX);
+        let word = if enabled { "on" } else { "off" };
+        let said = if !headers.iter().all(graphics) {
+            format!("saved as {word}; this PC has a motherboard fan chip, so nothing changes now")
+        } else if !enabled && !headers.is_empty() && headers.iter().all(|h| h["on_bios"] == true) {
+            "off; the graphics fans are on automatic".to_string()
+        } else {
+            word.to_string()
+        };
         Output::Text(format!("graphics fan control without a motherboard fan chip is {said}\n"))
     })
 }

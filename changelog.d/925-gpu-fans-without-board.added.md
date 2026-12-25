@@ -1,1 +1,1 @@
-- Without the fan driver or a supported fan chip, an advanced setting (off by default) now lets you control the graphics card's fans; while it is off, the app names the real cause instead of an unconfirmed fan map. (#925)
+- Without the fan driver or a supported fan chip, an advanced setting (off by default) now lets you control the graphics card's fans; while it is off, the app names the real cause instead of an unconfirmed fan map. If confirming the graphics-only map used to drive the card, turn the setting on. (#925)
