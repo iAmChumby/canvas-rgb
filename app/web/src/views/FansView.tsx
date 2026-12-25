@@ -1219,27 +1219,25 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   }
 
   // The last committed list follows the service's curve when the service's curve changes (#737):
-  // an adopted curve (or the confirmation of our own commit) is what an undo would replace. While
-  // a write of ours is in flight or a curve edit waits for its timer, the draft is ahead of the
-  // service, so a poll landing then is stale (#916): taking it as the baseline would rewind the
-  // next commit's undo snapshot to a list the draft has already moved past. The effect runs on the
-  // status key alone and remembers the key it last saw: a write settling (writing/unsent clearing)
-  // after its refresh failed must not re-apply the stale status it left behind (#916 review).
-  const baselineKey = useRef(serverKey);
+  // an adopted curve (or the confirmation of our own commit) is what an undo would replace, and
+  // it is synced exactly once per adopted key, tracked in this one ref (#916 round 2). While a
+  // write of ours is in flight or a curve edit waits for its timer, the draft is ahead of the
+  // service, so a poll landing then is stale (#916): the sync waits for idle rather than taking
+  // it, and a write merely settling never re-applies a key already synced — a failed refresh
+  // after a good write must not rewind the baseline to the stale status (#916 review). A refused
+  // write clears `applied` beside `setAdopted(null)` in `apply`, so when the draft snaps back
+  // to the service's curve the baseline re-syncs with it, key unchanged or not.
+  const baselineSync = useRef<{ key: string; applied: boolean }>({ key: serverKey, applied: true });
   useEffect(() => {
-    if (baselineKey.current === serverKey) return;
-    baselineKey.current = serverKey;
-    if (mode.mode === "curve" && writing === 0 && !unsent) committedPoints.current = mode.points.map((p) => ({ ...p }));
-  }, [serverKey]); // eslint-disable-line react-hooks/exhaustive-deps -- serverKey names the mode
-
-  // An adoption that lands after a busy spell (its key already passed through the effect above
-  // while the draft was ahead) still moves the baseline to the adopted curve, exactly once per
-  // adopted key — never on a write merely settling (#916 review).
-  const adoptedSyncKey = useRef<string | null>(null);
-  useEffect(() => {
-    if (adopted !== serverKey || adoptedSyncKey.current === serverKey) return;
-    adoptedSyncKey.current = serverKey;
-    if (mode.mode === "curve" && writing === 0 && !unsent) committedPoints.current = mode.points.map((p) => ({ ...p }));
+    if (adopted !== serverKey) return;
+    const sync = baselineSync.current;
+    if (sync.key === serverKey && sync.applied) return;
+    if (writing > 0 || unsent) {
+      baselineSync.current = { key: serverKey, applied: false };
+      return;
+    }
+    baselineSync.current = { key: serverKey, applied: true };
+    if (mode.mode === "curve") committedPoints.current = mode.points.map((p) => ({ ...p }));
   }, [adopted, serverKey, writing, unsent]); // eslint-disable-line react-hooks/exhaustive-deps -- adopted and serverKey name the mode
 
   useEffect(
@@ -1272,9 +1270,11 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     try {
       await writeFanMode(header.id, next, (e) => {
         setErr(caught(e));
-        // A refused write: the draft goes back to whatever the service says.
+        // A refused write: the draft goes back to whatever the service says, and the baseline
+        // sync re-applies to that curve when it snaps back (#916 round 2).
         setSentKey(null);
         setAdopted(null);
+        baselineSync.current = { ...baselineSync.current, applied: false };
       });
       await refreshFans();
     } finally {

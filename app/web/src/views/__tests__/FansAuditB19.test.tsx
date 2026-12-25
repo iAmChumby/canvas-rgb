@@ -312,6 +312,50 @@ describe("the fans page words and states (B19)", () => {
     expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(31);
   });
 
+  it("a refused curve write re-syncs the undo baseline to the service curve (#916 round 2)", async () => {
+    await page({ cpu_fan: CURVE });
+    const attempts: FanMode[] = [];
+    let refuseNext = true;
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      attempts.push(mode);
+      if (refuseNext) {
+        refuseNext = false;
+        throw new Error("the curve was refused");
+      }
+      service.modes.cpu_fan = mode;
+      return {} as never;
+    });
+    const point = () => screen.getByRole("slider", { name: "Point 1: 30 °C" });
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const percentField = () => {
+      const input = screen.getByLabelText("Point 1 percent") as HTMLInputElement;
+      fireEvent.focus(input);
+      return input;
+    };
+
+    // 30 -> 31 is refused: the draft snaps back to the service's 30.
+    fireEvent.keyDown(point(), { key: "ArrowUp" });
+    await waitFor(() => expect(attempts).toHaveLength(1));
+    await waitFor(() => expect(percentField().value).toBe("30"));
+    await wait(150); // The snap-back settles.
+
+    // The next commit, in one step to 35: its undo snapshot must be the service's 30, never the
+    // refused 31 the draft briefly held.
+    const input = await screen.findByLabelText("Point 1 percent");
+    fireEvent.change(input, { target: { value: "35" } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(attempts.some((m) => m.mode === "curve" && m.points[0]?.percent === 35)).toBe(true),
+    );
+    await wait(300); // The 35 write's refresh settles.
+
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the move of point 1" }));
+    await waitFor(() => {
+      const lastCurve = [...attempts].reverse().find((m) => m.mode === "curve");
+      expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(30);
+    });
+  });
+
   it("a fan at 0 RPM under a curve is Stopped, and the panel sentence follows the measured duty", async () => {
     await page({ cpu_fan: CURVE });
     const fans = getSnap().fans!;

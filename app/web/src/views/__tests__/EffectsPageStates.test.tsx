@@ -218,6 +218,126 @@ describe("undoing an effect delete (#916 A-017)", () => {
     expect(star.mock.calls.slice(starsBeforeDelete)).toContainEqual([newId, { favorite: true }]);
   });
 
+  it("waits for a starting-values write already on its way before capturing at the delete (#916 round 2)", async () => {
+    // The daemon's truth. The first defaults write is held open: the debounce has fired and the
+    // batch has left `pending`, so a plain `await flush()` returns before it lands.
+    const daemon = { speed: 14, favorite: false };
+    const original = api.effect.bind(api);
+    vi.spyOn(api, "effect").mockImplementation(async (id: string) => {
+      const d = await original(id);
+      return {
+        ...d,
+        favorite: daemon.favorite,
+        props: { ...d.props, speed: { type: "number", value: daemon.speed } },
+        user_presets: [],
+      } as Awaited<ReturnType<typeof api.effect>>;
+    });
+    let landPatch: (() => void) | null = null;
+    let holdPatch = true;
+    const patch = vi.spyOn(api, "patchEffectDefaults").mockImplementation(
+      async (_id: string, props: Record<string, { type: string; value: unknown }>) => {
+        const speed = props.speed;
+        if (holdPatch) {
+          holdPatch = false;
+          await new Promise<void>((resolve) => {
+            landPatch = resolve;
+          });
+        }
+        if (speed?.type === "number" && typeof speed.value === "number") daemon.speed = speed.value;
+        return undefined as never;
+      },
+    );
+    const star = vi.spyOn(api, "setFavorite").mockResolvedValue(undefined);
+    await mount();
+    await openEffect(/^Ink Drop/);
+
+    const slider = await waitFor(() => {
+      const found = Array.from(document.querySelectorAll<HTMLElement>('[role="slider"]')).find(
+        (el) => el.getAttribute("aria-valuenow") === "14",
+      );
+      if (!found) throw new Error("no speed slider yet");
+      return found;
+    });
+    fireEvent.keyDown(slider, { key: "ArrowRight" }); // 14 -> 15
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(daemon.speed).toBe(14); // The write is on its way, not landed.
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Ink Drop" }));
+    // The delete cannot capture yet: the write it must capture after has not landed.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(screen.queryByText("Deleted Ink Drop")).toBeNull();
+
+    await act(async () => {
+      landPatch?.();
+    });
+    expect(await screen.findByText("Deleted Ink Drop")).toBeTruthy();
+    expect(daemon.speed).toBe(15);
+    const patchesBeforeUndo = patch.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(patch.mock.calls.length).toBeGreaterThan(patchesBeforeUndo));
+    const replay = patch.mock.calls.slice(patchesBeforeUndo);
+    expect(replay.some(([, props]) => (props as { speed?: { value: unknown } }).speed?.value === 15)).toBe(true);
+    expect(star).not.toHaveBeenCalled();
+  });
+
+  it("waits for a star write already on its way before capturing at the delete (#916 round 2)", async () => {
+    const daemon = { speed: 14, favorite: false };
+    const original = api.effect.bind(api);
+    vi.spyOn(api, "effect").mockImplementation(async (id: string) => {
+      const d = await original(id);
+      return {
+        ...d,
+        favorite: daemon.favorite,
+        props: { ...d.props, speed: { type: "number", value: daemon.speed } },
+        user_presets: [],
+      } as Awaited<ReturnType<typeof api.effect>>;
+    });
+    vi.spyOn(api, "patchEffectDefaults").mockResolvedValue(undefined);
+    let landStar: (() => void) | null = null;
+    let holdStar = true;
+    const star = vi.spyOn(api, "setFavorite").mockImplementation(async (_id: string, body: { favorite: boolean }) => {
+      if (holdStar) {
+        holdStar = false;
+        await new Promise<void>((resolve) => {
+          landStar = resolve;
+        });
+      }
+      daemon.favorite = body.favorite;
+      return undefined as never;
+    });
+    await mount();
+    await openEffect(/^Ink Drop/);
+
+    const starButtons = await screen.findAllByRole("button", { name: "Favorite Ink Drop" });
+    fireEvent.click(starButtons[0] as HTMLElement);
+    await waitFor(() => expect(star).toHaveBeenCalledTimes(1));
+    expect(daemon.favorite).toBe(false); // The star write is on its way, not landed.
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Ink Drop" }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(screen.queryByText("Deleted Ink Drop")).toBeNull();
+
+    await act(async () => {
+      landStar?.();
+    });
+    expect(await screen.findByText("Deleted Ink Drop")).toBeTruthy();
+    expect(daemon.favorite).toBe(true);
+    const starsBeforeUndo = star.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(star.mock.calls.length).toBeGreaterThan(starsBeforeUndo));
+    const replay = star.mock.calls.slice(starsBeforeUndo);
+    const newId = replay[0]?.[0] as string;
+    expect(replay).toContainEqual([newId, { favorite: true }]);
+  });
+
   it("says what could not be put back when the detail cannot be read at the delete (#916 review)", async () => {
     await mount();
     let broken = false;
