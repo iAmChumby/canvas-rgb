@@ -56,6 +56,12 @@ fn thrown_message(ctx: &rquickjs::Ctx<'_>, error: &rquickjs::Error) -> String {
 
 /// The most distinct error messages an instance keeps.
 const MAX_REPORTED: usize = 32;
+/// How many times a frame callback stopped by the deadline is run again on a later
+/// frame (#921). One busy moment on the PC must not freeze a playing effect for good,
+/// so a timed-out callback is queued again behind the callbacks that were already
+/// waiting; after this many retries in a row it is dropped, so a callback that loops
+/// for ever stalls the render thread a few frames and then no more.
+const MAX_TIMEOUT_RETRIES: usize = 3;
 /// The largest canvas edge an effect file may declare. A bigger canvas is a parse error,
 /// so a bad file cannot ask for a multi-gigabyte pixel buffer.
 const MAX_CANVAS_EDGE: u32 = 4096;
@@ -138,6 +144,9 @@ pub struct HtmlEffect {
     /// Whether a frame was stopped for running past its deadline (a timing outcome, unlike a
     /// script error, which fails the same way on every machine).
     timed_out: bool,
+    /// How many frames in a row the deadline has stopped. Reset by any frame that
+    /// finishes, so retries are granted per stall, not per lifetime (#921).
+    consecutive_timeouts: usize,
     /// The source sizes and destination sizes the blit maps were built for.
     blit_key: (usize, usize, usize, usize),
     /// The source column for each destination column, built once per size pair.
@@ -304,6 +313,7 @@ impl HtmlEffect {
             frame_budget_ms: FRAME_BUDGET_MS,
             give_up_at: None,
             timed_out: false,
+            consecutive_timeouts: 0,
             blit_key: (0, 0, 0, 0),
             blit_cols: Vec::new(),
             blit_rows: Vec::new(),
@@ -476,6 +486,9 @@ impl HtmlEffect {
                 ));
             }
         }
+        // A callback stopped by the deadline may run again on a later frame, a few
+        // times in a row (#921); the count is reset below by any frame that finishes.
+        let retry_timed_out = self.consecutive_timeouts < MAX_TIMEOUT_RETRIES;
         self.runtime.deadline.start(budget_ms);
         let result = self.runtime.context.with(|ctx| (|| -> rquickjs::Result<Option<String>> {
             let globals = ctx.globals();
@@ -505,6 +518,24 @@ impl HtmlEffect {
                                         break;
                                     }
                                     waiting.set(waiting.len(), list.get::<Value<'_>>(k)?)?;
+                                }
+                            }
+                            // The stopped callback itself runs again on a later frame
+                            // (#921), behind the ones that were already waiting, unless
+                            // the retries are used up, the queue is full, or the callback
+                            // re-registered itself before it stalled (then the fresh
+                            // registration already in `waiting` is its next run).
+                            if retry_timed_out && waiting.len() < js::MAX_QUEUED_FRAMES {
+                                let mut already_queued = false;
+                                for k in 0..waiting.len() {
+                                    let queued_entry = waiting.get::<rquickjs::Array<'_>>(k)?;
+                                    if queued_entry.get::<Value<'_>>(1)?.as_function() == Some(func) {
+                                        already_queued = true;
+                                        break;
+                                    }
+                                }
+                                if !already_queued {
+                                    waiting.set(waiting.len(), entry)?;
                                 }
                             }
                             globals.set(js::RAF_SLOT, waiting)?;
@@ -557,6 +588,11 @@ impl HtmlEffect {
         })().map_err(|e| thrown_message(&ctx, &e)));
         let timed_out = self.runtime.deadline.timed_out();
         self.runtime.deadline.clear();
+        if timed_out {
+            self.consecutive_timeouts += 1;
+        } else {
+            self.consecutive_timeouts = 0;
+        }
 
         match result {
             _ if timed_out => {
