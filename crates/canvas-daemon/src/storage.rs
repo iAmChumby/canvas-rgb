@@ -990,6 +990,61 @@ pub fn set_aside_in(home: &Path) -> Vec<SetAsideFile> {
         .unwrap_or_default()
 }
 
+/// The keys `key_of` gives two or more entries in `entries`, once each, in file order (#912
+/// A-300): an entry copied by hand inside a saved file.
+fn duplicate_keys<T>(entries: &[T], mut key_of: impl FnMut(&T) -> String) -> Vec<String> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut duplicated = Vec::new();
+    for entry in entries {
+        let key = key_of(entry);
+        if !seen.insert(key.clone()) && reported.insert(key.clone()) {
+            duplicated.push(key);
+        }
+    }
+    duplicated
+}
+
+/// Keeps the first entry for each key in `entries` and drops the rest (#912 A-300). Returns the
+/// dropped keys, once each, in file order.
+fn dedupe_first_by<T>(entries: &mut Vec<T>, mut key_of: impl FnMut(&T) -> String) -> Vec<String> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dropped = Vec::new();
+    entries.retain(|entry| {
+        let key = key_of(entry);
+        if seen.insert(key.clone()) {
+            return true;
+        }
+        if reported.insert(key.clone()) {
+            dropped.push(key);
+        }
+        false
+    });
+    dropped
+}
+
+/// Copies `path` aside as [`quarantine`] does and records it, for a load that is about to drop
+/// entries the file holds (#912 A-300): the dropped entries stay recoverable from the copy.
+/// True when nothing on disk can be lost (a copy was kept, or there is no file); false when the
+/// copy could not be made, so the caller keeps the entries as they are.
+fn copied_aside(path: &Path) -> bool {
+    match quarantine(path) {
+        Ok(Some(copy)) => {
+            record_set_aside(path, &copy);
+            true
+        }
+        Ok(None) => true,
+        Err(error) => {
+            tracing::error!(
+                path = %path.display(), error = %error,
+                "the file could not be copied aside; its copied entries load as they are"
+            );
+            false
+        }
+    }
+}
+
 /// Copies a file that would not parse aside as `<name>.<stamp>.corrupt`, so it is not lost when
 /// the next save replaces the original. The original is never renamed or deleted here: a failed
 /// save after a partly damaged load must leave it in place (#909 A-027). An identical copy
@@ -1512,10 +1567,49 @@ impl Store {
         let layouts_value: Option<LayoutsFile> = read_layouts_read_only(&layouts);
         let zones_value: Option<ZonesFile> =
             read_or_block(&zones, ZONES_SCHEMA, ZONES_FILE, &mut blocked);
-        let effects_value: Option<EffectsFile> =
+        let mut effects_value: Option<EffectsFile> =
             read_or_block(&effects, EFFECTS_SCHEMA, EFFECTS_FILE, &mut blocked);
-        let displays_value: Option<DisplaysFile> =
+        // #912 A-300: a preset copied inside the file (the same name twice) and a favorite
+        // listed twice load once, the first copies, with the file as it was kept beside it
+        // before a later save erases the second copies. Two presets whose names differ only in
+        // case are two entries, kept as they are: a saved file may hold them, and the editor
+        // lets the owner delete one while editing the other.
+        if let Some(effects_file) = &mut effects_value {
+            let copied_presets: Vec<String> = effects_file
+                .presets
+                .iter()
+                .flat_map(|(effect, presets)| {
+                    duplicate_keys(presets, |p| p.name.clone())
+                        .into_iter()
+                        .map(move |name| format!("{effect}:{name}"))
+                })
+                .collect();
+            let copied_favorites = duplicate_keys(&effects_file.favorites, |f| f.clone());
+            if (!copied_presets.is_empty() || !copied_favorites.is_empty()) && copied_aside(&effects) {
+                for presets in effects_file.presets.values_mut() {
+                    dedupe_first_by(presets, |p| p.name.clone());
+                }
+                dedupe_first_by(&mut effects_file.favorites, |f| f.clone());
+                tracing::warn!(
+                    presets = ?copied_presets, favorites = ?copied_favorites,
+                    "effects.json held an entry twice; the first copy loads and the file as it was is kept beside it"
+                );
+            }
+        }
+        let mut displays_value: Option<DisplaysFile> =
             read_or_block(&displays, DISPLAYS_SCHEMA, DISPLAYS_FILE, &mut blocked);
+        // #912 A-300: a display config copied inside the file loads once, the first copy, with
+        // the file as it was kept beside it.
+        if let Some(displays_file) = &mut displays_value {
+            let copied = duplicate_keys(&displays_file.displays, |d| d.device.0.clone());
+            if !copied.is_empty() && copied_aside(&displays) {
+                dedupe_first_by(&mut displays_file.displays, |d| d.device.0.clone());
+                tracing::warn!(
+                    displays = ?copied,
+                    "displays.json held an entry twice; the first copy loads and the file as it was is kept beside it"
+                );
+            }
+        }
         let peripherals_value: Option<PeripheralsFile> =
             read_or_block(&peripherals, PERIPHERALS_SCHEMA, PERIPHERALS_FILE, &mut blocked);
         // The fan config is the daemon's copy of what the service holds. It is read lazily by the
@@ -1585,7 +1679,26 @@ impl Store {
         let mut orphans: Vec<String> = Vec::new();
         let mut scenes_repaired = false;
         match lights {
-            Loaded::Parsed(lights) => {
+            Loaded::Parsed(mut lights) => {
+                // #912 A-300: a light (or a header's chain record) copied inside the file loads
+                // once, the first copy, with the file as it was kept beside it before a later
+                // save erases the second copies.
+                let copied_lights = duplicate_keys(&lights.lights, |l| l.id.clone());
+                let copied_chains = duplicate_keys(&lights.chains, |c| {
+                    format!("{} zone {}", c.device_id.0, c.zone_index)
+                });
+                if (!copied_lights.is_empty() || !copied_chains.is_empty())
+                    && copied_aside(&self.home.join(LIGHTS_FILE))
+                {
+                    dedupe_first_by(&mut lights.lights, |l| l.id.clone());
+                    dedupe_first_by(&mut lights.chains, |c| {
+                        format!("{} zone {}", c.device_id.0, c.zone_index)
+                    });
+                    tracing::warn!(
+                        lights = ?copied_lights, chains = ?copied_chains,
+                        "lights.json held an entry twice; the first copy loads and the file as it was is kept beside it"
+                    );
+                }
                 orphans = lights
                     .lights
                     .iter()
@@ -2335,6 +2448,22 @@ pub fn validate_bundle_rated(
     Ok(())
 }
 
+/// Whether `app_version` names 0.24.0 or older (#912 A-136). 0.24.0's import applied no
+/// blank-name check, so a file it wrote — and an export from such a file — can hold a blank
+/// scene or group name; a bundle that names a newer version could only hold one by hand, and
+/// the import refuses it as a save would. A version that does not parse is not an old one.
+fn from_0_24_or_older(app_version: &str) -> bool {
+    let version: Vec<u64> = app_version
+        .trim()
+        .trim_start_matches('v')
+        .split('.')
+        .take(3)
+        .map(|part| part.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+        .map(|digits| digits.parse::<u64>().unwrap_or(u64::MAX))
+        .collect();
+    version.as_slice() <= [0, 24, 0].as_slice()
+}
+
 /// Refuses a bundle whose scenes cannot be made valid. The bundle's scenes are repaired on the
 /// way in (a light in two groups, an empty group, an `active` that names nothing), and what the
 /// repair cannot fix is a validation error here, before anything is written.
@@ -2346,7 +2475,26 @@ fn validate_bundle_scenes(bundle: &ExportBundle, devices: &[DeviceInfo]) -> Resu
         return Ok(());
     };
     let before = scenes;
-    let (lights, scenes, _) = prepared_scenes(bundle.lights.as_ref(), scenes, devices);
+    // #912 A-136: the check a save makes (`check_names` in scenes.rs), with its words and the
+    // entry named. A 0.24.0 bundle is the exception: it can carry a blank name 0.24.0 itself
+    // imported, so it imports with a plain name instead (see `prepared_scenes`).
+    if !from_0_24_or_older(&bundle.app_version) {
+        for scene in &before.scenes {
+            if scene.name.trim().is_empty() {
+                return Err(ImportError::Scenes(format!("scene {}: a scene needs a name", scene.id)));
+            }
+            for group in &scene.groups {
+                if group.name.trim().is_empty() {
+                    return Err(ImportError::Scenes(format!(
+                        "scene {}: group {} needs a name",
+                        scene.id, group.id
+                    )));
+                }
+            }
+        }
+    }
+    let (lights, scenes, _) =
+        prepared_scenes(bundle.lights.as_ref(), scenes, devices, from_0_24_or_older(&bundle.app_version));
     // A member the repair had to drop on a device that IS known (a split light of a bundle exported
     // without its lights file) would be lost without a word: refuse and name it instead, so the owner
     // can export again with the lights. A member naming no known device is debris; repair drops it.
@@ -2388,19 +2536,60 @@ fn validate_bundle_scenes(bundle: &ExportBundle, devices: &[DeviceInfo]) -> Resu
 /// the scenes' whole-zone members are known lights again and the repair does not drop them. A
 /// member the devices do not bring back is still dropped, and the scenes are refused only if that
 /// leaves one invalid.
+///
+/// A light (or a header's chain record) the bundle carries twice is kept once, the first copy
+/// (#912 A-300), as at a normal load. When `rename_blank_names` holds — a 0.24.0 bundle, which
+/// can carry a blank scene or group name 0.24.0 itself imported — a blank name becomes a plain
+/// one instead of refusing the import (#912 A-136); a bundle from a newer version is refused
+/// before this runs (see [`validate_bundle_scenes`]).
 fn prepared_scenes(
     lights: Option<&LightsFile>,
     scenes: &ScenesFile,
     devices: &[DeviceInfo],
+    rename_blank_names: bool,
 ) -> (LightsFile, ScenesFile, Vec<String>) {
+    let mut changes = Vec::new();
     let mut lights = lights.cloned().unwrap_or_else(crate::scenes::empty_lights);
+    let copied_lights = dedupe_first_by(&mut lights.lights, |l| l.id.clone());
+    if !copied_lights.is_empty() {
+        changes.push(format!(
+            "the bundle carried {} twice; the first copy is kept",
+            copied_lights.join(", ")
+        ));
+    }
+    let copied_chains = dedupe_first_by(&mut lights.chains, |c| {
+        format!("{} zone {}", c.device_id.0, c.zone_index)
+    });
+    if !copied_chains.is_empty() {
+        changes.push(format!(
+            "the bundle carried a chain record twice ({}); the first copy is kept",
+            copied_chains.join(", ")
+        ));
+    }
     if lights.lights.is_empty() && !devices.is_empty() {
         crate::scenes::sync_lights(&mut lights, devices);
     }
     lights.schema_version = LIGHTS_SCHEMA;
     let mut scenes = scenes.clone();
     scenes.schema_version = SCENES_SCHEMA;
-    let changes = crate::scenes::repair(&mut scenes, &lights);
+    if rename_blank_names {
+        for scene in &mut scenes.scenes {
+            if scene.name.trim().is_empty() {
+                scene.name = "Unnamed scene".into();
+                changes.push(format!("scene {} had no name; named Unnamed scene", scene.id));
+            }
+            for group in &mut scene.groups {
+                if group.name.trim().is_empty() {
+                    group.name = "Unnamed group".into();
+                    changes.push(format!(
+                        "scene {}: group {} had no name; named Unnamed group",
+                        scene.id, group.id
+                    ));
+                }
+            }
+        }
+    }
+    changes.extend(crate::scenes::repair(&mut scenes, &lights));
     (lights, scenes, changes)
 }
 
@@ -2576,7 +2765,12 @@ pub fn import_bundle_with_saved(
     // would leave this machine's own `layouts.json` as the only source a restart could find, and
     // that is not the bundle's.
     let (lights, scenes, repairs) = match &bundle.scenes {
-        Some(scenes) => prepared_scenes(bundle.lights.as_ref(), scenes, devices),
+        Some(scenes) => prepared_scenes(
+            bundle.lights.as_ref(),
+            scenes,
+            devices,
+            from_0_24_or_older(&bundle.app_version),
+        ),
         None => {
             let held = bundle.lights.clone().unwrap_or_else(crate::scenes::empty_lights);
             let (lights, scenes) = Store::build_scenes(&held, Some(&layouts), devices);
@@ -3077,6 +3271,171 @@ power = "running"
             },
             "the landed curve is the repaired one, never slower"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bundle whose lights and one scene are valid, stamped with `app_version`.
+    fn valid_scenes_bundle(app_version: &str) -> ExportBundle {
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        let scenes = crate::scenes::default_scenes(&lights);
+        let mut bundle = bundle_of(default_layouts(), Some(lights), Some(scenes));
+        bundle.app_version = app_version.into();
+        bundle
+    }
+
+    /// #912 A-136: a bundle from a version whose saves refuse blank names cannot carry a blank
+    /// scene name in, so the import refuses it with the save's own words, naming the scene.
+    #[test]
+    fn a_bundle_with_a_blank_scene_name_is_refused_with_the_saves_words() {
+        let mut bundle = valid_scenes_bundle("0.25.0");
+        let scenes = bundle.scenes.as_mut().expect("the bundle has scenes");
+        let scene_id = scenes.scenes[0].id.clone();
+        scenes.scenes[0].name = "   ".into();
+        let refusal = validate_bundle(&bundle).expect_err("a blank scene name is refused");
+        let ImportError::Scenes(message) = &refusal else { panic!("{refusal} is not a scenes refusal") };
+        assert!(message.contains("a scene needs a name"), "{message}");
+        assert!(message.contains(&scene_id), "{message}");
+
+        let dir = temp_home("blank-scene-name");
+        assert!(import_bundle(&dir, &bundle, &[]).is_err(), "the import refuses too");
+        assert!(!dir.join(SCENES_FILE).exists(), "nothing is written for a refused import");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-136: the same for a group's name, with the save's words for a group.
+    #[test]
+    fn a_bundle_with_a_blank_group_name_is_refused_with_the_saves_words() {
+        let mut bundle = valid_scenes_bundle("0.25.0");
+        let scenes = bundle.scenes.as_mut().expect("the bundle has scenes");
+        let (scene_id, group_id) = {
+            let scene = &mut scenes.scenes[0];
+            scene.groups[0].name.clear();
+            (scene.id.clone(), scene.groups[0].id.clone())
+        };
+        let refusal = validate_bundle(&bundle).expect_err("a blank group name is refused");
+        let ImportError::Scenes(message) = &refusal else { panic!("{refusal} is not a scenes refusal") };
+        assert!(message.contains(&format!("group {group_id} needs a name")), "{message}");
+        assert!(message.contains(&scene_id), "{message}");
+    }
+
+    /// #912 A-136: 0.24.0's import had no blank-name check, so a 0.24.0 file (and an export from
+    /// it) can hold a blank name. Such a bundle still imports, with a plain name in its place.
+    #[test]
+    fn a_0_24_bundle_with_blank_names_imports_with_plain_names() {
+        let mut bundle = valid_scenes_bundle("0.24.0");
+        {
+            let scene = &mut bundle.scenes.as_mut().expect("the bundle has scenes").scenes[0];
+            scene.name = "  ".into();
+            scene.groups[0].name.clear();
+        }
+        let dir = temp_home("blank-names-0-24");
+        import_bundle(&dir, &bundle, &[]).expect("a 0.24.0 bundle with blank names imports");
+        let scenes = read_scenes(&dir);
+        assert_eq!(scenes.scenes[0].name, "Unnamed scene");
+        assert_eq!(scenes.scenes[0].groups[0].name, "Unnamed group");
+        let lights = read_lights(&dir);
+        canvas_proto::scene::validate_scene(&scenes.scenes[0], &lights.lights).expect("the imported scene is valid");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: an entry copied inside `lights.json` (a light, and a chain record for one
+    /// header) loads once, the first copy, with the file as it was kept beside it.
+    #[test]
+    fn a_lights_file_with_a_copied_entry_loads_the_first_once_and_keeps_a_copy_aside() {
+        use canvas_proto::device::DeviceId;
+        use canvas_proto::scene::{ChainRecord, ChainState};
+        let dir = temp_home("duplicate-light");
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        lights.lights[0].name = Some("First".into());
+        let mut copied = lights.lights[0].clone();
+        copied.name = Some("Second".into());
+        lights.lights.push(copied);
+        let device = DeviceId("openrgb:board".into());
+        lights.chains.push(ChainRecord { device_id: device.clone(), zone_index: 0, state: ChainState::Empty });
+        lights.chains.push(ChainRecord { device_id: device, zone_index: 0, state: ChainState::SetUp });
+        let bytes = serde_json::to_vec(&lights).unwrap();
+        std::fs::write(dir.join(LIGHTS_FILE), &bytes).unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.lights.lights.len(), 2, "each light loads once: {:?}", store.lights.lights.iter().map(|l| &l.id).collect::<Vec<_>>());
+        assert_eq!(store.lights.lights[0].name.as_deref(), Some("First"), "the first copy is the one kept");
+        assert_eq!(store.lights.chains.len(), 1, "each header's record loads once");
+        assert_eq!(store.lights.chains[0].state, ChainState::Empty, "the first record is the one kept");
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(LIGHTS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: a display config copied inside `displays.json` loads once, the first copy,
+    /// with the file as it was kept beside it.
+    #[test]
+    fn a_displays_file_with_a_copied_entry_loads_the_first_once_and_keeps_a_copy_aside() {
+        use canvas_proto::device::DeviceId;
+        use canvas_proto::display::{DisplayConfig, DisplaySource, DisplayUnit};
+        let dir = temp_home("duplicate-display");
+        let config = |decimals| DisplayConfig {
+            device: DeviceId("chione:1".into()),
+            source: DisplaySource::CpuTemp,
+            unit: DisplayUnit::Celsius,
+            decimals,
+            blink_above: None,
+        };
+        let file = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: vec![config(1), config(2)] };
+        let bytes = serde_json::to_vec(&file).unwrap();
+        std::fs::write(dir.join(DISPLAYS_FILE), &bytes).unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.displays.displays.len(), 1, "the display loads once");
+        assert_eq!(store.displays.displays[0].decimals, 1, "the first copy is the one kept");
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(DISPLAYS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: a preset copied inside `effects.json` (the same name twice) and a favorite
+    /// listed twice load once, the first copies, with the file as it was kept beside it.
+    #[test]
+    fn an_effects_file_with_a_copied_entry_loads_the_first_once_and_keeps_a_copy_aside() {
+        use canvas_proto::props::{Preset, PropValue};
+        let dir = temp_home("duplicate-preset");
+        let mut effects = EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() };
+        let second = Preset {
+            name: "Warm".into(),
+            props: BTreeMap::from([("speed".to_string(), PropValue::Number(2.0))]),
+        };
+        effects.presets.insert(
+            "solid".into(),
+            vec![Preset { name: "Warm".into(), props: Default::default() }, second],
+        );
+        effects.favorites = vec!["aurora".into(), "aurora".into()];
+        let bytes = serde_json::to_vec(&effects).unwrap();
+        std::fs::write(dir.join(EFFECTS_FILE), &bytes).unwrap();
+
+        let store = Store::load_from(&dir);
+        let presets = &store.effects.presets["solid"];
+        assert_eq!(presets.len(), 1, "the preset loads once");
+        assert_eq!(presets[0].name, "Warm", "the first copy is the one kept");
+        assert!(presets[0].props.is_empty(), "the kept preset is the first copy, not the copied entry's values");
+        assert_eq!(store.effects.favorites, vec!["aurora".to_string()], "the favorite loads once");
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(EFFECTS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
