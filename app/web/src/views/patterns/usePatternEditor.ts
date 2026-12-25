@@ -192,10 +192,11 @@ export function usePatternEditor(
   opts: {
     onDraft(pattern: Pattern): void;
     /**
-     * Writes a light's fields, for a shape or LED-order change's undo or redo (#481, #740). One
+     * Writes a light's fields, for a shape or LED-order change's undo or redo (#481, #740), and
+     * answers with the light the daemon returned — what the write left there (#916 round 2). One
      * that fails leaves the history where it was; the owner names the reason in its own row.
      */
-    onLightWrite?(lightId: string, fields: LightFields): Promise<void>;
+    onLightWrite?(lightId: string, fields: LightFields): Promise<LightFields | void>;
     /**
      * The light's fields now, when the owner can read them. An undo or redo writes only while the
      * light still holds what the change left: a change made in Devices is not overwritten (#491).
@@ -708,10 +709,13 @@ export function usePatternEditor(
       const g = gradientRef.current;
       if (g && snapshot.gradientStops) {
         // The stops go back with the wrap (#916 review): a colour drag's undo restores the stops
-        // it started from, or the next stop edit would blend the undone colour back in.
+        // it started from, or the next stop edit would blend the undone colour back in. The
+        // selected stop is clamped to the restored stops (#916 round 2), or it points past them.
+        const stops = snapshot.gradientStops.map((s) => ({ ...s }));
         setGradient({
           ...g,
-          stops: snapshot.gradientStops.map((s) => ({ ...s })),
+          stops,
+          selected: Math.max(0, Math.min(g.selected, stops.length - 1)),
           wrap: snapshot.gradientWrap ?? g.wrap,
         });
       } else if (g && snapshot.gradientWrap !== null && g.wrap !== snapshot.gradientWrap) {
@@ -727,34 +731,38 @@ export function usePatternEditor(
    * still hold for the write to be ours to make. A light the owner changed in Devices is left
    * alone and named in the note row (#491). "ok" is the only result that lets a history step move:
    * a failed or skipped write leaves the light and the step where they were, so they never come
-   * apart.
+   * apart. A landed write answers with the fields the daemon returned (the ones `target` wrote)
+   * and the light as it was rendered just before the write.
+   *
+   * A put-back passes `putBack`: `landed` is the answer the write before it returned (#916 round
+   * 2), and the light now must still hold that — the newest known light decides. The one
+   * exception is a rendered copy that has not moved since before that write (`before`): it is
+   * still showing the old end a render later, so it cannot veto the put-back (#916 review).
    */
   const writeLightEnd = useCallback(
     async (
       step: LightStep,
       target: LightFields,
       expected: LightFields,
-      landed?: LightFields,
-    ): Promise<"ok" | "failed" | "skipped"> => {
+      putBack?: { landed: LightFields; before?: LightFields },
+    ): Promise<{ status: "ok" | "failed" | "skipped"; answered?: LightFields; before?: LightFields }> => {
       const current = currentLight.current?.(step.light);
-      // `landed` is what the write just before this one answered (#916 review): the rendered
-      // copy can still show the old end a render later, so it cannot veto a put-back whose
-      // expected end is the one that write landed.
-      const ours =
-        current === undefined ||
-        fieldsMatch(current, expected) ||
-        (landed !== undefined && fieldsMatch(landed, expected));
+      const ours = putBack
+        ? current === undefined ||
+          fieldsMatch(current, putBack.landed) ||
+          (putBack.before !== undefined && fieldsMatch(current, putBack.before))
+        : current === undefined || fieldsMatch(current, expected);
       if (!ours) {
-        skippedLight.current?.(expected, current!);
-        return "skipped";
+        skippedLight.current?.(putBack ? putBack.landed : expected, current!);
+        return { status: "skipped" };
       }
       const write = lightWriter.current;
-      if (!write) return "ok";
+      if (!write) return { status: "ok", before: current };
       try {
-        await write(step.light, target);
-        return "ok";
+        const answer = await write(step.light, target);
+        return { status: "ok", answered: answer ? pickedFields(answer, target) : undefined, before: current };
       } catch {
-        return "failed";
+        return { status: "failed" };
       }
     },
     [],
@@ -876,9 +884,9 @@ export function usePatternEditor(
         done();
         return;
       }
-      void writeLight(step, "from").then((ok) => {
+      void writeLight(step, "from").then((landed) => {
         // A closed editor has no state to move: no history pop, no setter, no draft (#491).
-        if (ok !== "ok" || !mounted.current) {
+        if (landed.status !== "ok" || !mounted.current) {
           done();
           return;
         }
@@ -887,10 +895,15 @@ export function usePatternEditor(
           // (#491); put the light back to the step's starting end too — its shape fields follow the
           // shape the pattern now shows — or the light stays at the undone end, and a later Undo of
           // this step is refused as changed elsewhere forever (#916 A-189). The write is still ours
-          // only while the light holds the end this undo just wrote (`step.from`).
+          // only while the light holds what that write left: the fields the daemon answered
+          // (`step.from` for a writer that answers nothing), unless the rendered copy has not
+          // moved since before it (#916 round 2).
           const back: LightFields = { ...step.to };
           if (back.arrangement !== undefined) back.arrangement = builtOnRef.current.arrangement;
-          void writeLightEnd(step, back, step.from, step.from).then(() => done());
+          void writeLightEnd(step, back, step.from, {
+            landed: landed.answered ?? step.from,
+            before: landed.before,
+          }).then(() => done());
           return;
         }
         finishUndo(previous);
@@ -912,18 +925,23 @@ export function usePatternEditor(
         done();
         return;
       }
-      void writeLight(step, "to").then((ok) => {
-        if (ok !== "ok" || !mounted.current) {
+      void writeLight(step, "to").then((landed) => {
+        if (landed.status !== "ok" || !mounted.current) {
           done();
           return;
         }
         if (redoRef.current[redoRef.current.length - 1] !== next) {
           // Mirror of undo (#916 A-189): the light was written to `to`, but the pattern kept the
           // shape it shows, so put the light back to the step's starting end (its shape fields
-          // follow the pattern's shape) while it still holds the end this redo just wrote.
+          // follow the pattern's shape) while it still holds what that write left: the fields
+          // the daemon answered (`step.to` for a writer that answers nothing), unless the
+          // rendered copy has not moved since before it (#916 round 2).
           const back: LightFields = { ...step.from };
           if (back.arrangement !== undefined) back.arrangement = builtOnRef.current.arrangement;
-          void writeLightEnd(step, back, step.to, step.to).then(() => done());
+          void writeLightEnd(step, back, step.to, {
+            landed: landed.answered ?? step.to,
+            before: landed.before,
+          }).then(() => done());
           return;
         }
         finishRedo(next);
@@ -1122,6 +1140,15 @@ interface Snapshot {
 /** True when `current` holds every field `expected` names: the light has not been changed elsewhere. */
 function fieldsMatch(current: LightFields, expected: LightFields): boolean {
   return (Object.keys(expected) as (keyof LightFields)[]).every((key) => current[key] === expected[key]);
+}
+
+/** The fields `target` wrote, as the daemon answered them: what a write left on the light. */
+function pickedFields(answer: LightFields, target: LightFields): LightFields {
+  const picked: LightFields = {};
+  (Object.keys(target) as (keyof LightFields)[]).forEach((key) => {
+    if (answer[key] !== undefined) picked[key] = answer[key] as never;
+  });
+  return picked;
 }
 
 /** Motion is a small JSON value; equality by value keeps a re-pick off the history. */

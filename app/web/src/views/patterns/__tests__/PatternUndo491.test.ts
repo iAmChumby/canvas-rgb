@@ -430,4 +430,106 @@ describe("the pattern editor's undo window (#491)", () => {
     expect(write).toHaveBeenLastCalledWith("L", { first_led: 0 });
     expect(current.first_led).toBe(0);
   });
+
+  it("round 2: another window's change after the undo's write landed is left alone by the put-back", async () => {
+    // The daemon's light (`current`) and the rendered copy both take this window's undo write
+    // (first_led 0) and the answer it returned. Another window then sets 5 before the put-back
+    // decides, and the refresh after our write renders that 5: the newest known light is 5, not
+    // the 0 our write left, so the put-back must not write over it.
+    const current = { first_led: 1 };
+    const rendered = { first_led: 1 };
+    const landers: Array<() => void> = [];
+    let hold = true;
+    const write = vi.fn((_id: string, fields: { first_led?: number }) => {
+      Object.assign(current, fields);
+      const answered = { ...current };
+      if (!hold) return Promise.resolve(answered);
+      return new Promise<{ first_led?: number }>((resolve) => {
+        landers.push(() => resolve(answered));
+      });
+    });
+    const skipped = vi.fn();
+    const { result } = renderHook(() =>
+      usePatternEditor(ring({ 0: RED }), {
+        onDraft: () => {},
+        onLightWrite: write,
+        getLight: () => ({ ...rendered }),
+        onLightSkipped: skipped,
+      }),
+    );
+    act(() => result.current.recordLight({ light: "L", from: { first_led: 0 }, to: { first_led: 1 } }, "first LED"));
+
+    act(() => {
+      result.current.undo();
+    });
+    act(() => {
+      result.current.stroke([1]);
+    });
+    hold = false;
+    await act(async () => {
+      landers.forEach((l) => l());
+      // Our write landed (answer 0); another window sets 5, and the refresh renders it.
+      current.first_led = 5;
+      rendered.first_led = 5;
+      await drain();
+    });
+
+    // The only write was the undo's own; the other window's 5 stays.
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenLastCalledWith("L", { first_led: 0 });
+    expect(current.first_led).toBe(5);
+    expect(skipped).toHaveBeenCalledWith({ first_led: 0 }, { first_led: 5 });
+  });
+
+  it("round 2: another window's change after a redo's write landed is left alone by the put-back", async () => {
+    const current = { first_led: 1 };
+    const rendered = { first_led: 1 };
+    const landers: Array<() => void> = [];
+    let hold = false;
+    const write = vi.fn((_id: string, fields: { first_led?: number }) => {
+      Object.assign(current, fields);
+      const answered = { ...current };
+      if (!hold) return Promise.resolve(answered);
+      return new Promise<{ first_led?: number }>((resolve) => {
+        landers.push(() => resolve(answered));
+      });
+    });
+    const skipped = vi.fn();
+    const { result } = renderHook(() =>
+      usePatternEditor(ring({ 0: RED }), {
+        onDraft: () => {},
+        onLightWrite: write,
+        getLight: () => ({ ...rendered }),
+        onLightSkipped: skipped,
+      }),
+    );
+    act(() => result.current.recordLight({ light: "L", from: { first_led: 0 }, to: { first_led: 1 } }, "first LED"));
+    await act(async () => {
+      result.current.undo();
+      await drain();
+    });
+    rendered.first_led = current.first_led;
+    expect(current.first_led).toBe(0);
+
+    // Redo writes the light to 1; a stroke lands while that write is in flight.
+    hold = true;
+    act(() => {
+      result.current.redo();
+    });
+    act(() => {
+      result.current.stroke([1]);
+    });
+    hold = false;
+    await act(async () => {
+      landers.forEach((l) => l());
+      // Our write landed (answer 1); another window sets 5, and the refresh renders it.
+      current.first_led = 5;
+      rendered.first_led = 5;
+      await drain();
+    });
+
+    expect(write).toHaveBeenLastCalledWith("L", { first_led: 1 });
+    expect(current.first_led).toBe(5);
+    expect(skipped).toHaveBeenCalledWith({ first_led: 1 }, { first_led: 5 });
+  });
 });

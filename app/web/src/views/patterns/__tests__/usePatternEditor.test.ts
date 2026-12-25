@@ -269,4 +269,22 @@ describe("the pattern editor's state", () => {
     expect(colours(result.current.pattern)).not.toEqual(dragged);
     expect(result.current.gradient!.stops[selected]!.colour).toBe(stopBefore);
   });
+
+  it("restoring gradient stops clamps the selected stop to them (#916 round 2)", () => {
+    const { result } = editor(ring());
+    act(() => result.current.setTool("gradient"));
+    const seeded = result.current.gradient!.stops.length;
+    expect(seeded).toBe(3);
+
+    // Adding a stop selects it: the selection is past the seeded stops.
+    act(() => result.current.addStop());
+    expect(result.current.gradient!.stops.length).toBe(seeded + 1);
+    expect(result.current.gradient!.selected).toBe(seeded);
+
+    // Undoing the add restores the seeded stops; the selection must come back inside them.
+    act(() => result.current.undo());
+    expect(result.current.gradient!.stops.length).toBe(seeded);
+    expect(result.current.gradient!.selected).toBeLessThan(seeded);
+    expect(result.current.gradient!.stops[result.current.gradient!.selected]).toBeDefined();
+  });
 });
