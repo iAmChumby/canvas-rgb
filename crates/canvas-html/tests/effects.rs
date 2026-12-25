@@ -420,10 +420,10 @@ fn a_stalled_callback_that_queued_its_next_run_another_way_is_not_retried_beside
             )
         };
         let (smooth, _) = run_frames(&script(""), frames);
-        let (stalled, errors) = run_frames(&script("if (calls === 1) { while (true) {} }"), frames);
+        let (interrupted, errors) = run_frames(&script("if (calls === 1) { while (true) {} }"), frames);
         assert_eq!(errors.len(), 1, "{name}: {errors:?}");
-        let (smooth, stalled) = (px8(&smooth, 50, 50)[0], px8(&stalled, 50, 50)[0]);
-        assert!(stalled <= smooth, "{name}: {stalled} calls after a stall, {smooth} without one");
+        let (smooth, interrupted) = (px8(&smooth, 50, 50)[0], px8(&interrupted, 50, 50)[0]);
+        assert!(interrupted <= smooth, "{name}: {interrupted} calls after a stall, {smooth} without one");
     }
 }
 
