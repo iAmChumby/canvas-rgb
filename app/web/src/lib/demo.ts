@@ -864,6 +864,7 @@ function fansStatus(): FansStatus {
     chip: "NCT6687D-R @ 0xA20",
     chip_checked: true,
     chip_problem: null,
+    gpu_fans_without_board: false,
     hardware_watchdog: null,
     headers,
     temps: temperatures,

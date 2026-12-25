@@ -48,6 +48,8 @@ export const routes = {
   fans: "/api/v1/fans",
   // PUT a HotLimits: the user's "don't exceed" temperatures, one per kind of source.
   fanHot: "/api/v1/fans/hot",
+  // PUT a PutGpuFansWithoutBoard: the advanced setting of #925.
+  fanGpuWithoutBoard: "/api/v1/fans/gpu-without-board",
   fanHeader: (h: string) => `/api/v1/fans/headers/${h}`,
   fanHeaderAvailability: (h: string) => `/api/v1/fans/headers/${h}/availability`,
   fanProfile: "/api/v1/fans/profile",

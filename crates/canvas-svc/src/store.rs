@@ -113,15 +113,19 @@ pub struct ChipState {
     /// board" (the header is treated as absent). A header with no entry follows the table.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub header_overrides: BTreeMap<String, bool>,
+    /// Issue #925: the owner turned on control of the graphics fans with no motherboard fan
+    /// chip. Missing means off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gpu_fans_without_board: bool,
 }
 
 impl ChipState {
     pub fn unconfirmed() -> Self {
-        Self { schema_version: CHIP_SCHEMA, confirmed_map: None, header_overrides: BTreeMap::new() }
+        Self { schema_version: CHIP_SCHEMA, confirmed_map: None, header_overrides: BTreeMap::new(), gpu_fans_without_board: false }
     }
 
     pub fn confirmed(map: &str) -> Self {
-        Self { schema_version: CHIP_SCHEMA, confirmed_map: Some(map.to_string()), header_overrides: BTreeMap::new() }
+        Self { schema_version: CHIP_SCHEMA, confirmed_map: Some(map.to_string()), header_overrides: BTreeMap::new(), gpu_fans_without_board: false }
     }
 }
 

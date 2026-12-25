@@ -22,6 +22,15 @@ operating-system sentence or an error code.
   `ApiFailure::logged` also puts it in the answer's `details`, which the edge layer scrubs; the editor shows it
   only behind Details and Copy error (`detailsOf` in `app/web/src/lib/errors.ts`), never in the message.
 
+## A locked control that names the wrong cause
+
+The reason shown is true of the code path and false about what the person can do.
+
+- [#925](https://github.com/iAmChumby/canvas-rgb/issues/925): with no motherboard fan chip the graphics
+  fans said a fan map was not confirmed, which could not be done. The reason now comes from the chip
+  open's answer (`no_board_chip_reason` in `crates/canvas-svc/src/fans.rs`), pinned by
+  `off_by_default_the_fans_stay_automatic_and_the_reason_names_the_cause`.
+
 ## A failure said in the corner
 
 The control that failed is on screen and the person is looking at it, and the error arrives as a

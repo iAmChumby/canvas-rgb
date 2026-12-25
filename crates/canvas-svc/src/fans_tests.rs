@@ -3115,8 +3115,9 @@ fn issue910_with_only_graphics_fans_a_save_keeps_the_board_curves() {
         None,
         BTreeMap::new(),
         config,
-        Some(crate::gpu_fans::NVML_ONLY_MAP.to_string()),
+        None,
     );
+    fans.set_saved_gpu_fans_without_board(true);
     fans.startup(t0);
     let status = fans.status();
     assert_eq!(status.headers.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["gpu_fan1"]);
