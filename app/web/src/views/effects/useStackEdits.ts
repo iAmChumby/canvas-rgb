@@ -7,6 +7,7 @@
 import { useRef, useState, useEffect } from "react";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { isEffectMissing } from "@/lib/errors";
 import type { StarterStack } from "@/lib/demoStacks";
 import { freeLayerName } from "@/views/effects/layerText";
 import {
@@ -147,9 +148,12 @@ export function useStackEdits({
         detail = await api.effect(effect);
         if (!mounted.current) return;
         setSchemas((current) => ({ ...current, [effect]: detail!.schema }));
-      } catch {
+      } catch (e) {
         if (!mounted.current) return;
-        setSchemas((current) => ({ ...current, [effect]: null }));
+        // Only a 404 brands the effect missing; a transient failure stays retryable (#921, A-127).
+        if (isEffectMissing(e)) {
+          setSchemas((current) => ({ ...current, [effect]: null }));
+        }
       }
       // The draft may have moved while the effect was read: check the cap again.
       const latest = draftRef.current.layers.find((entry) => entry.id === id);
@@ -180,8 +184,11 @@ export function useStackEdits({
       schema = detail.schema;
       props = detail.props;
       setSchemas((current) => ({ ...current, [effect]: detail.schema }));
-    } catch {
-      setSchemas((current) => ({ ...current, [effect]: null }));
+    } catch (e) {
+      // Only a 404 brands the effect missing; a transient failure stays retryable (#921, A-127).
+      if (isEffectMissing(e)) {
+        setSchemas((current) => ({ ...current, [effect]: null }));
+      }
     }
     if (!mounted.current) return;
     // The draft may have moved while the effect was read: check the cap and pick the id
@@ -264,8 +271,10 @@ export function useStackEdits({
               const detail = await api.effect(id);
               if (mounted.current) setSchemas((current) => ({ ...current, [id]: detail.schema }));
               details.set(id, { schema: detail.schema, props: detail.props });
-            } catch {
-              if (mounted.current) setSchemas((current) => ({ ...current, [id]: null }));
+            } catch (e) {
+              if (mounted.current && isEffectMissing(e)) {
+                setSchemas((current) => ({ ...current, [id]: null }));
+              }
               details.set(id, { schema: null, props: {} });
             }
           }),

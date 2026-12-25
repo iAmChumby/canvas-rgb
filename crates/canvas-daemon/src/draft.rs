@@ -138,13 +138,36 @@ impl Slot {
     }
 }
 
+/// How many times a draft whose load ran out of time is built before its error stands (#921,
+/// A-086). A load timeout may only mean the machine was busy, so the draft is worth another
+/// build; a script slower than the load budget on every machine is not worth a core for ever.
+const LOAD_TIMEOUT_BUILDS: u32 = 3;
+
+/// The pause between two builds of a draft whose load ran out of time: one editor beat
+/// ([`canvas_proto::consts::DRAFT_HEARTBEAT`]). A beat inside the pause answers the stored
+/// error; the first beat after it builds again.
+const LOAD_TIMEOUT_PAUSE: Duration = canvas_proto::consts::DRAFT_HEARTBEAT;
+
 /// The build that last failed and the draft it was for. A beat that carries a failed draft's
 /// source again answers that build's error (422) instead of loading a file that cannot load
 /// every five seconds; the note is dropped when a draft lands.
+///
+/// A failure that is only a load timeout is the exception (#921, A-086): it says the machine
+/// was busy, not that the file cannot load, so the source is built again on a later beat, up
+/// to [`LOAD_TIMEOUT_BUILDS`] builds in all and no oftener than [`LOAD_TIMEOUT_PAUSE`]. A
+/// script or syntax error fails the same way every time and stands from the first build.
 struct FailedBuild {
     /// The HTML source the build was given, exactly as the beat gave it.
     source: Arc<str>,
     message: String,
+    /// True when the build ran out of load time rather than failing in the file itself.
+    timed_out: bool,
+    /// How many times this source has been built to reach this failure. Only a load timeout's
+    /// count matters: it is the budget [`LOAD_TIMEOUT_BUILDS`] is spent from.
+    builds: u32,
+    /// When, on the draft clock, this source may be built again. A beat before it answers the
+    /// stored error.
+    retry_at: Duration,
 }
 
 /// What a build in flight is building.
@@ -430,19 +453,48 @@ impl Draft {
         })
     }
 
-    /// The error the last build of `html` failed with, while nothing has landed since.
+    /// The error the last build of `html` failed with, while nothing has landed since. A load
+    /// timeout whose pause has passed and whose builds are not spent is due another build, so
+    /// it answers `None` here and the beat builds instead of replaying the error (#921, A-086).
     fn last_failure(&self, html: &str) -> Option<String> {
+        let now = self.now();
         self.lock_failure()
             .as_ref()
             .filter(|failed| &*failed.source == html)
+            .filter(|failed| {
+                !(failed.timed_out
+                    && failed.builds < LOAD_TIMEOUT_BUILDS
+                    && now >= failed.retry_at)
+            })
             .map(|failed| failed.message.clone())
     }
 
-    /// The build of `html` failed: a later beat of the same source answers this, not a reload.
+    /// The build of `html` failed: a later beat of the same source answers this, not a reload —
+    /// unless the failure was only the load running out of time, which is due another build
+    /// after [`LOAD_TIMEOUT_PAUSE`], up to [`LOAD_TIMEOUT_BUILDS`] builds in all (#921, A-086).
+    /// Whether the load timed out is read from the runtime's `timeout: ` prefix, the same
+    /// verdict the tile path's text builder gives ([`crate::thumbnail::build_error_depends_on_load`]);
+    /// the draft builder reports text, so there is no typed verdict to carry.
     fn record_failure(&self, html: &str, message: &str) {
-        *self.lock_failure() = Some(FailedBuild {
+        let timed_out = crate::thumbnail::build_error_depends_on_load(message);
+        let mut guard = self.lock_failure();
+        let builds = match guard.as_ref() {
+            Some(previous) if previous.timed_out && &*previous.source == html => {
+                previous.builds.saturating_add(1)
+            }
+            _ => 1,
+        };
+        let retry_at = if timed_out {
+            self.now() + LOAD_TIMEOUT_PAUSE
+        } else {
+            Duration::ZERO
+        };
+        *guard = Some(FailedBuild {
             source: Arc::from(html),
             message: message.to_string(),
+            timed_out,
+            builds,
+            retry_at,
         });
     }
 

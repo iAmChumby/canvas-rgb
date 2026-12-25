@@ -94,7 +94,13 @@ export function loadThumb(id: string, opts: { first?: boolean } = {}): Promise<T
   }
   if (!hit) {
     hit = queued(id, () => api.effectThumbnail(id), opts.first === true)
-      .then(parseThumbnail)
+      .then((buf) => {
+        // A body that arrived garbled parses to null; that miss is forgotten like a failed
+        // request, so the next tile that mounts asks again (#921, A-112).
+        const thumb = parseThumbnail(buf);
+        if (!thumb) cache.delete(id);
+        return thumb;
+      })
       .catch(() => {
         cache.delete(id);
         return null;
