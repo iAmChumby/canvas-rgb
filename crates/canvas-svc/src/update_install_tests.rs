@@ -243,6 +243,8 @@ pub(crate) struct ProbeState {
     pub asked: AtomicU32,
     /// pids the service ended (only when pid and creation time both matched).
     pub terminated: Mutex<Vec<u32>>,
+    /// pids that will not end.
+    pub stubborn: Mutex<Vec<u32>>,
 }
 
 struct FakeProbe(Arc<ProbeState>);
@@ -262,13 +264,21 @@ impl ProcessProbe for FakeProbe {
         }
     }
 
-    fn terminate(&mut self, pid: u32, created: u64) -> bool {
+    fn terminate(&mut self, roots: &[ProcessId]) -> Vec<ProcessId> {
         let mut procs = self.0.procs.lock().unwrap();
-        if procs.get(&pid).is_some_and(|(real, _)| *real == created) {
+        let mut left = Vec::new();
+        for &(pid, created) in roots {
+            if !procs.get(&pid).is_some_and(|(real, _)| *real == created) {
+                continue;
+            }
+            if self.0.stubborn.lock().unwrap().contains(&pid) {
+                left.push((pid, created));
+                continue;
+            }
             procs.remove(&pid);
             self.0.terminated.lock().unwrap().push(pid);
         }
-        true
+        left
     }
 }
 
@@ -393,6 +403,7 @@ impl Rig {
             started_unix: started_unix_ms / 1000,
             started_unix_ms,
             tmp_dir: String::new(),
+            survivors: Vec::new(),
         };
         self.installer.write_marker(&updates, &pending).unwrap();
         pending
@@ -926,7 +937,7 @@ fn a_wait_limit_shorter_than_a_second_is_not_rounded_down_to_nothing() {
     });
     r.leave_pending_at_ms(5000, 99, FIXED_NOW_MS);
     r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
-    assert_eq!(r.installer.resume_pending(), None);
+    assert_eq!(r.installer.resume_pending(), Some(Finish::Done));
     assert!(
         r.probe.terminated.lock().unwrap().contains(&5000),
         "the setup that outlived its wait limit was ended"
@@ -1409,11 +1420,46 @@ fn a_stranded_setup_is_ended_by_the_new_service_on_start() {
     let r = rig("0.1.1");
     let old = r.leave_pending(5000, 99, now() - 100);
     r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
-    assert_eq!(r.installer.resume_once(), None);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
     assert_eq!(*r.probe.terminated.lock().unwrap(), vec![5000]);
     assert!(!r.marker_exists());
     assert!(!Path::new(&old.staged).exists());
-    assert!(r.commands().is_empty(), "nothing finishes for a setup that never completed");
+    let tray = format!("\"{}\\canvas-rgb.exe\" --after-update", r.app.display());
+    assert_eq!(r.commands(), [tray], "the tray comes back; setup never completed, so no user script runs");
+}
+
+#[test]
+fn a_setup_that_cannot_be_ended_refuses_the_new_install() {
+    let r = rig("0.1.0");
+    r.leave_pending(7000, 1, now() - 100);
+    r.probe.procs.lock().unwrap().insert(7000, (1, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(7000);
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::CONFLICT);
+    assert_eq!(r.launches(), 0, "two setups never run at once");
+    assert!(r.marker_exists());
+
+    // The loader ends by itself; what could not be ended is in the marker and still blocks.
+    let marker: PendingUpdate = serde_json::from_slice(&std::fs::read(r.installer.marker_path()).unwrap()).unwrap();
+    assert_eq!(marker.survivors, [(7000, 1)]);
+    r.probe.procs.lock().unwrap().remove(&7000);
+    r.probe.procs.lock().unwrap().insert(7001, (2, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(7001);
+    let kept = PendingUpdate { survivors: vec![(7001, 2)], ..marker };
+    r.installer.write_marker(&r.updates(), &kept).unwrap();
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::CONFLICT);
+    r.probe.procs.lock().unwrap().remove(&7001);
+    assert!(matches!(r.install(PAYLOAD, SIG_011), PipeResponse::UpdateStarted { .. }), "gone: the next install runs");
+}
+
+#[test]
+fn a_setup_the_new_service_cannot_end_keeps_its_marker() {
+    let r = rig("0.1.1");
+    r.leave_pending(5000, 99, now() - 100);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(5000);
+    assert_eq!(r.installer.resume_once(), None);
+    assert!(r.marker_exists());
+    assert!(r.commands().is_empty());
 }
 
 #[test]
@@ -1645,4 +1691,60 @@ fn the_real_installed_folder_passes_the_install_folder_check() {
 fn the_real_folders_above_program_files_pass_the_parent_walk() {
     let app = PathBuf::from(r"C:\Program Files\canvas-rgb");
     crate::secure::check_install_parents(&crate::secure::WinFs, &app).expect("C:\\ and C:\\Program Files must pass the parent walk");
+}
+
+/// A stand-in setup, started as the service starts setup: a parent that starts a child which
+/// sleeps, as Inno's loader starts the process that does the work. Ending a hung setup must end
+/// the child too (#950).
+#[test]
+fn ending_a_hung_setup_ends_what_it_started() {
+    use crate::update_install::win::{creation_time, StdSetupLauncher, WinProbe};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("child.pid");
+    let script = dir.path().join("parent.ps1");
+    std::fs::write(
+        &script,
+        "$c = Start-Process ping.exe -ArgumentList '-n','60','127.0.0.1' -NoNewWindow -PassThru -RedirectStandardOutput ($args[0] + '.out')\n\
+         Set-Content -LiteralPath $args[0] -Value $c.Id\n$c.WaitForExit()\n",
+    )
+    .unwrap();
+    let powershell = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    let args = format!("-NoProfile -ExecutionPolicy Bypass -File \"{}\" \"{}\"", script.display(), pid_file.display());
+    let mut process = StdSetupLauncher.launch(powershell, &args, dir.path(), dir.path()).unwrap();
+    process.resume().unwrap();
+    let mut child = 0u32;
+    let end = Instant::now() + Duration::from_secs(60);
+    while child == 0 {
+        assert!(Instant::now() < end, "the stand-in never started its child");
+        std::thread::sleep(Duration::from_millis(50));
+        child = std::fs::read_to_string(&pid_file).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    }
+    // SAFETY: a query-only open of the stand-in's own child, closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, child) };
+    assert!(!handle.is_null(), "the child is running");
+    let created = creation_time(handle).unwrap();
+    // SAFETY: opened above, closed once.
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+
+    // A process of the same account that setup did not start.
+    let mut bystander = std::process::Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut probe = WinProbe;
+    assert!(probe.terminate(&[(process.id(), process.created() + 1)]).is_empty());
+    assert!(probe.alive(child, created), "a wrong creation time is another process: nothing of it is ended");
+    let left = probe.terminate(&[(process.id(), process.created())]);
+    let survived = probe.alive(child, created);
+    let spared = bystander.try_wait().unwrap().is_none();
+    bystander.kill().unwrap();
+    bystander.wait().unwrap();
+    if survived {
+        probe.terminate(&[(child, created)]);
+    }
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!survived, "the child outlived its ended parent");
+    assert!(spared, "a process setup did not start is left alone");
 }
