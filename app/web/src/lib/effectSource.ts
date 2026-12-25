@@ -12,6 +12,9 @@
 // `formatScriptErrorMessage` resolve that index against the document's inline script blocks
 // (skipping HTML comments and `<script src=...>` tags, matching `parse.rs`).
 
+import { ApiFailure, messageOf } from "@/lib/errors";
+import type { EffectError } from "@/proto/EffectError";
+
 export interface ScriptBlock {
   body: string;
   /** 0-based line index of the opening `<script ...>` tag's closing `>`. */
@@ -77,9 +80,6 @@ export function sourceLineOf(source: string, scriptLine: number, blockIndex = 0)
   const script = blocks[blockIndex] ?? blocks[0];
   return script ? script.lineStart + scriptLine : scriptLine;
 }
-
-import { ApiFailure, messageOf } from "@/lib/errors";
-import type { EffectError } from "@/proto/EffectError";
 
 /**
  * Rewrites `eval_script:<line>(:<col>)?` in a runtime error message to the file line
