@@ -38,11 +38,12 @@ import { closeAfter } from "@/lib/windowClose";
 import { notify } from "@/components/Notify";
 import { removeLocal, removeSession, storeLocal, storeSession } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
-import { sourceLineOf } from "@/lib/effectSource";
+import { issueWithFileLine, mapScriptError, scriptIndexOf, scriptLoadErrorOf, sourceLineOf } from "@/lib/effectSource";
 import { refreshAll, useServiceReturn, useSnap } from "@/lib/store";
 import styles from "./EffectEditor.module.css";
 import { thumbFromBase64, type Thumb } from "@/lib/thumbs";
 import type { DraftStatus } from "@/proto/DraftStatus";
+import type { EffectError } from "@/proto/EffectError";
 import type { EffectPreviewResponse } from "@/proto/EffectPreviewResponse";
 import type { Preset } from "@/proto/Preset";
 import type { PropKind } from "@/proto/PropKind";
@@ -192,6 +193,8 @@ export function EffectEditor({
   /** The person stopped the preview loop: it keeps one frame and runs no timer. */
   const [previewPaused, setPreviewPaused] = useState(false);
   const [previewError, setPreviewError] = useState<Failure | null>(null);
+  // A 422 load/syntax error from the preview route carries its script line/column (#927).
+  const [loadError, setLoadError] = useState<EffectError | null>(null);
 
   const [draft, setDraft] = useState<DraftStatus | null>(null);
   const [draftState, setDraftState] = useState<DraftState>("off");
@@ -405,6 +408,7 @@ export function EffectEditor({
     const seq = ++requestSeq.current;
     setPreviewState("rendering");
     setPreviewError(null);
+    setLoadError(null);
     const sent = sourceRef.current;
     try {
       const answer = await api.previewEffect(
@@ -416,6 +420,7 @@ export function EffectEditor({
       );
       if (!mounted.current || seq !== requestSeq.current) return;
       setPreview(answer);
+      setLoadError(null);
       if (answer.errors.length === 0) {
         const thumb = thumbFromBase64(answer.thumbnail);
         if (thumb) setLastGood({ thumb, hash: answer.source_hash, source: sent });
@@ -427,7 +432,7 @@ export function EffectEditor({
         // same error on every beat never moves the view the typing is in.
         const first = answer.errors.find((error) => error.line !== undefined);
         if (first?.line !== undefined) {
-          const line = sourceLineOf(sent, first.line);
+          const line = sourceLineOf(sent, first.line, scriptIndexOf(first.message));
           if (line !== revealedLine.current) {
             revealedLine.current = line;
             setReveal((before) => ({ line, nonce: (before?.nonce ?? 0) + 1 }));
@@ -448,6 +453,16 @@ export function EffectEditor({
             () => void previewRef.current(true),
             Math.min(e.retryAfterMs ?? 1_000, MAX_PREVIEW_RETRY_MS),
           );
+        }
+        return;
+      }
+      const load = scriptLoadErrorOf(sent, e);
+      if (load) {
+        setPreviewState("error");
+        setLoadError(load.issue);
+        if (load.fileLine !== revealedLine.current) {
+          revealedLine.current = load.fileLine;
+          setReveal((before) => ({ line: load.fileLine, nonce: (before?.nonce ?? 0) + 1 }));
         }
         return;
       }
@@ -495,7 +510,10 @@ export function EffectEditor({
   );
   // A failure that is not about the current source leaves the old loop on screen. Its
   // source_hash is what says which draft it is (D2.4), so it is shown with the stale label.
-  const errors = preview?.errors ?? [];
+  const errors = useMemo(
+    () => (loadError ? [loadError] : (preview?.errors ?? [])),
+    [loadError, preview],
+  );
   const warnings = preview?.warnings ?? [];
   const stale = previewState === "error" && lastGood !== null && lastGood.source !== source;
   const thumb = stale ? lastGood?.thumb ?? null : responseThumb ?? lastGood?.thumb ?? null;
@@ -527,13 +545,8 @@ export function EffectEditor({
   }, [liveNote]);
 
   const codeErrors = useMemo(
-    () =>
-      (preview?.errors ?? []).map((issue) => ({
-        message: issue.message,
-        line: issue.line === undefined ? undefined : sourceLineOf(source, issue.line),
-        column: issue.column,
-      })),
-    [preview, source],
+    () => errors.map((issue) => mapScriptError(source, issue)),
+    [errors, source],
   );
   // ---- draft on the lights (D2.5) ----------------------------------------------------
 
@@ -1127,7 +1140,11 @@ export function EffectEditor({
                 <span className="fig eff-error-line">
                   {codeErrors[i]?.line !== undefined ? `line ${codeErrors[i]?.line}` : "error"}
                 </span>
-                <ErrorState compact className="eff-error-text" error={issue} />
+                <ErrorState
+                  compact
+                  className="eff-error-text"
+                  error={issueWithFileLine(source, issue)}
+                />
               </button>
             </li>
           ))}

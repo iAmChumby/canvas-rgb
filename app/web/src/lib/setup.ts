@@ -73,6 +73,25 @@ function named(value: string, otherwise: string): string {
   return fitsTwoLines(value) ? value : otherwise;
 }
 
+/** Names the SignalRGB pieces reported by a conflict, e.g. `SignalRgb.exe and SignalRgb.Service`. */
+export function signalRgbNames(process: boolean, service: boolean): string {
+  return [process ? "SignalRgb.exe" : null, service ? "SignalRgb.Service" : null]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/**
+ * The steps that match which SignalRGB pieces are running: the app has a tray icon, its Windows
+ * service does not, so a service-only conflict must never be told to use the tray (#927).
+ */
+export function signalRgbStep(process: boolean, service: boolean): string {
+  return service
+    ? process
+      ? "Quit SignalRGB from its tray icon, and stop SignalRgb.Service in Windows Services."
+      : "SignalRGB's background service is still running. Stop SignalRgb.Service in Windows Services, or turn it off in SignalRGB's settings."
+    : "Quit SignalRGB from its tray icon.";
+}
+
 function lights(status: Status | null): Read {
   if (!status) return NOT_READ;
   if ((status.conflicts?.length ?? 0) > 0) {
