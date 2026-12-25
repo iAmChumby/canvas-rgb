@@ -1791,7 +1791,7 @@ fn a_failed_setup_user_step_rewrites_the_result_file_before_the_tray_starts() {
     assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
     let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
     assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
-    assert!(message.contains("Run this setup again"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
 }
 
 #[test]
@@ -1807,6 +1807,7 @@ fn a_timed_out_setup_user_step_rewrites_the_result_file() {
     assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
     let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
     assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
 }
 
 #[test]
@@ -1821,6 +1822,7 @@ fn a_setup_user_step_that_cannot_start_rewrites_the_result_file() {
     assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
     let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
     assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
 }
 
 #[test]

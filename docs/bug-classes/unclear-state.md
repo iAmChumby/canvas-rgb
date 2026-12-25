@@ -56,6 +56,7 @@ never rewritten when a later step failed after an ok report already stood.
   service update was logged by the service while setup's earlier `ok:true` stood, so the tray said
   "Updated"; and a `--after-update` start waited up to 30 minutes for a report from a setup that
   was already over. The class fix is to settle from the report file on every `--after-update`
-  start (ok recorded, not-ok shown, each once), to have the service rewrite that same file when
-  its step fails (every tray version reads it the same way), and to wait only while setup is not
+  start (ok recorded for the running version, not-ok shown for the running version or a newer
+  one, each report file once and only once its setup has ended), to have the service rewrite that
+  same file when its step fails (every tray version reads it the same way), and to wait only while setup is not
   known to be over.

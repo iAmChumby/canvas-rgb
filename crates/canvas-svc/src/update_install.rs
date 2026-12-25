@@ -1076,7 +1076,7 @@ impl UpdateInstaller {
                         "setup-user.ps1 exited with a non-zero code; the tray still starts"
                     );
                     user_step_failure = Some(format!(
-                        "Setup could not set up canvas-rgb for your account (code {code}). The background part is installed. Run this setup again to finish."
+                        "Setup could not set up canvas-rgb for your account (code {code}). The background part is installed. Download canvas-rgb and run its setup to finish."
                     ));
                 }
                 Ok(None) => {
@@ -1086,7 +1086,7 @@ impl UpdateInstaller {
                         "setup-user.ps1 did not finish within the wait limit; the tray still starts"
                     );
                     user_step_failure = Some(format!(
-                        "Setup could not set up canvas-rgb for your account (it did not finish within {} seconds). The background part is installed. Run this setup again to finish.",
+                        "Setup could not set up canvas-rgb for your account (it did not finish within {} seconds). The background part is installed. Download canvas-rgb and run its setup to finish.",
                         self.cfg.user_step_limit.as_secs()
                     ));
                 }
@@ -1097,7 +1097,7 @@ impl UpdateInstaller {
                 Err(e) => {
                     tracing::error!(version = %pending.version, error = %e, "setup-user.ps1 could not be run as the console user");
                     user_step_failure = Some(format!(
-                        "Setup could not set up canvas-rgb for your account (it could not be started: {e}). The background part is installed. Run this setup again to finish."
+                        "Setup could not set up canvas-rgb for your account (it could not be started: {e}). The background part is installed. Download canvas-rgb and run its setup to finish."
                     ));
                 }
             }

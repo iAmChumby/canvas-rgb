@@ -136,6 +136,28 @@ fn read_fresh_result(path: &Path, since: SystemTime) -> Option<InstallResult> {
     read_result(path)
 }
 
+/// When setup last wrote the result file, in milliseconds since the Unix epoch.
+fn result_modified_ms(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+}
+
+/// The result file with the moment setup wrote it: together they name one report, so the same
+/// file shown once is not news again, and a later attempt at the same version (a new file) is.
+fn read_marked_result(path: &Path) -> Option<(InstallResult, u64)> {
+    Some((read_result(path)?, result_modified_ms(path)?))
+}
+
+/// True when a report version is this tray's own or newer. A failure for a newer version is news
+/// even though this tray still runs the old one: setup can fail before copying anything, leaving
+/// the old tray to be started with the report. A failure for an older version is a stale file
+/// from an update this tray has long passed.
+fn failed_report_applies(version: &str, current: &Version) -> bool {
+    match version.parse::<Version>() {
+        Ok(v) => (v.major, v.minor, v.patch) >= (current.major, current.minor, current.patch),
+        Err(_) => version == current.to_string(),
+    }
+}
+
 fn since_of(ms: Option<u64>) -> Option<SystemTime> {
     ms.map(|ms| UNIX_EPOCH + Duration::from_millis(ms))
 }
@@ -462,6 +484,10 @@ impl Controller {
         let within_bound = self.within_follow_bound(since_ms);
         // Looked at after the report was read: an ok one written before setup ended stays ok.
         let running_setup = !result.as_ref().is_some_and(|r| r.ok) && self.setup_running();
+        // The mark a settled failure leaves behind names the report file itself (see
+        // `read_marked_result`), shared with `settle_unrecorded_update`.
+        let marked_ms = result_modified_ms(&self.settings.result_path).unwrap_or(0);
+        let reported_version = result.as_ref().or(unanswered.as_ref()).map(|r| r.version.clone());
         self.change(|i| {
             // A service-driven install may still be running: setup has not written its report yet and
             // this tray was started beside it. That is waiting, not "ended without finishing".
@@ -495,7 +521,10 @@ impl Controller {
                     i.phase = UpdatePhase::Idle;
                 }
                 Settled::Failed(message) => {
-                    i.stored.last_failed_settled = Some(pending.version.clone());
+                    i.stored.last_failed_settled = Some(state::FailedReport {
+                        version: reported_version.clone().unwrap_or_else(|| pending.version.clone()),
+                        modified_ms: marked_ms,
+                    });
                     log::append(&format!("update: {} did not install: {message}", pending.version));
                     i.install_failed_for = Some(pending.version.clone());
                     // The editor's failed-install banner and the tooltip name this version; the
@@ -525,7 +554,18 @@ impl Controller {
             let inner = self.lock();
             (inner.stored.pending.as_ref().map(|p| p.version.clone()), inner.stored.pending_since_ms)
         };
-        let Some(pending) = pending else { return false };
+        let Some(pending) = pending else {
+            // No pending update of this tray's own: an unrecorded failure may be waiting on a
+            // setup still running beside this tray. Look again while it runs; once it ends,
+            // settle the report.
+            return match self.unrecorded_failure_waiting() {
+                Some(_) => true,
+                None => {
+                    self.settle_unrecorded_update();
+                    false
+                }
+            };
+        };
         let fresh = match since_of(since_ms) {
             Some(t) => read_fresh_result(&self.settings.result_path, t),
             None => None,
@@ -559,10 +599,39 @@ impl Controller {
         }
     }
 
-    /// True when a start is waiting on a service-driven install ([`follow_service_install`]).
+    /// True when a start is waiting on a service-driven install ([`follow_service_install`]), or
+    /// on an unrecorded failure whose setup is still running beside this tray.
     pub fn is_following(&self) -> bool {
+        let pending_installing = {
+            let inner = self.lock();
+            inner.stored.pending.is_some() && inner.phase == UpdatePhase::Installing
+        };
+        pending_installing || self.unrecorded_failure_waiting().is_some()
+    }
+
+    /// A not-ok report from an update started elsewhere that this tray has not shown yet,
+    /// because the setup that wrote it is still running: setup writes "did not finish" before it
+    /// copies, so the report says nothing until setup ends (#950). Settled by
+    /// [`follow_service_install`] once setup lets go of its lock, within the same bound as any
+    /// other wait.
+    fn unrecorded_failure_waiting(&self) -> Option<(InstallResult, u64)> {
+        let (report, modified_ms) = read_marked_result(&self.settings.result_path)?;
+        if report.ok || !failed_report_applies(&report.version, &self.current) {
+            return None;
+        }
         let inner = self.lock();
-        inner.stored.pending.is_some() && inner.phase == UpdatePhase::Installing
+        if inner.stored.last_failed_settled.as_ref().is_some_and(|m| m.version == report.version && m.modified_ms == modified_ms) {
+            return None;
+        }
+        if inner.stored.pending.as_ref().is_some_and(|p| p.version == report.version) {
+            return None;
+        }
+        drop(inner);
+        if self.setup_running() && self.within_follow_bound(Some(modified_ms)) {
+            Some((report, modified_ms))
+        } else {
+            None
+        }
     }
 
     /// Looks for the report every few seconds on a blocking thread until [`follow_service_install`]
@@ -578,18 +647,31 @@ impl Controller {
 
     /// A start by the installer (`--after-update`) with no `pending`: the update was not started by
     /// this tray (the CLI, an agent or the service did it), so nothing was recorded. The installer's
-    /// report for the running version is settled either way: ok is recorded as `updated_to` the way a
-    /// tray-started update is, and not ok is shown as the failure it was, with its message (A-160).
-    /// A report already settled this way is not news again on a later start.
+    /// report is settled either way: an ok one for the running version is recorded as `updated_to`
+    /// the way a tray-started update is, and a not ok one is shown as the failure it was, with its
+    /// message, for the running version or a newer one (setup can fail before copying anything,
+    /// leaving this old tray running) (A-160). A report already settled this way is not news again
+    /// on a later start, and a failure is not settled while its setup still runs (#950).
     pub fn settle_unrecorded_update(&self) {
-        let Some(report) = read_result(&self.settings.result_path) else { return };
+        let Some((report, modified_ms)) = read_marked_result(&self.settings.result_path) else { return };
         let running = self.current.to_string();
-        if report.version != running {
+        let applies = if report.ok {
+            report.version == running
+        } else {
+            failed_report_applies(&report.version, &self.current)
+        };
+        if !applies {
             return;
         }
+        // While setup still runs, a not-ok report is its "did not finish" placeholder, not an
+        // answer: the follow loop settles it when setup ends (see `unrecorded_failure_waiting`).
+        if !report.ok && self.setup_running() && self.within_follow_bound(Some(modified_ms)) {
+            return;
+        }
+        let mark = state::FailedReport { version: report.version.clone(), modified_ms };
         self.change(|i| {
             // A pending update for this very version settles in `reconcile_pending`, with its notes.
-            if i.stored.pending.as_ref().is_some_and(|p| p.version == running) {
+            if i.stored.pending.as_ref().is_some_and(|p| p.version == report.version) {
                 return;
             }
             // Any other pending update is a stale one (an earlier attempt that ended unknown): this
@@ -605,7 +687,7 @@ impl Controller {
                 i.stored.last_settled = Some(running.clone());
                 i.stored.updated_to = Some(UpdateInfo { version: running, notes: String::new(), pub_date: None });
             } else {
-                if i.stored.last_failed_settled.as_deref() == Some(running.as_str()) {
+                if i.stored.last_failed_settled.as_ref() == Some(&mark) {
                     return;
                 }
                 let message = if report.message.is_empty() {
@@ -614,9 +696,9 @@ impl Controller {
                     report.message.clone()
                 };
                 log::append(&format!("update: an update started elsewhere did not install: {message}"));
-                i.stored.last_failed_settled = Some(running.clone());
-                i.install_failed_for = Some(running.clone());
-                i.available = Some(UpdateInfo { version: running, notes: String::new(), pub_date: None });
+                i.stored.last_failed_settled = Some(mark);
+                i.install_failed_for = Some(report.version.clone());
+                i.available = Some(UpdateInfo { version: report.version.clone(), notes: String::new(), pub_date: None });
                 i.phase = UpdatePhase::InstallFailed { message };
             }
         });

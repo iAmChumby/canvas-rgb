@@ -544,7 +544,7 @@ fn state_file_round_trips() {
         pending_since_ms: Some(1_790_000_000_000),
         updated_to: Some(info("0.1.0")),
         last_settled: Some("0.1.0".into()),
-        last_failed_settled: Some("0.0.9".into()),
+        last_failed_settled: Some(state::FailedReport { version: "0.0.9".into(), modified_ms: 1_790_000_000_000 }),
     };
     state::save(&path, &state::Loaded::new(stored.clone())).unwrap();
     assert_eq!(state::load(&path).value, stored);
@@ -1208,6 +1208,82 @@ fn a_failed_unrecorded_report_for_another_version_is_ignored() {
     ctl.settle_unrecorded_update();
     assert_eq!(ctl.state().phase, UpdatePhase::Idle);
     assert_eq!(ctl.failed_version(), None);
+}
+
+#[test]
+fn a_failed_unrecorded_report_for_a_newer_version_is_shown() {
+    // A-160: setup fails before it copies anything (downloading a component in
+    // PrepareToInstall), so this tray is still the OLD version while the report names the newer
+    // one that did not install. The failure is shown either way; an ok report for a newer
+    // version still proves nothing here.
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.1","ok":false,"code":10,"message":"Setup could not download a component."}"#,
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.settle_unrecorded_update();
+    let s = ctl.state();
+    assert_eq!(s.phase, UpdatePhase::InstallFailed { message: "Setup could not download a component.".into() });
+    assert_eq!(s.available.as_ref().map(|u| u.version.as_str()), Some("0.1.1"));
+    assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
+    assert_eq!(s.updated_to, None);
+}
+
+#[test]
+fn a_failed_unrecorded_report_is_shown_again_when_the_same_version_fails_again_later() {
+    // The mark is the report file itself (its version and when setup wrote it), not the version
+    // alone: the same file is not news twice, but a second failed attempt at the same version
+    // writes a new report and is shown again.
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    let result_path = h.dir.path().join("update-result.json");
+    let write_report = |message: &str, later: std::time::Duration| {
+        std::fs::write(&result_path, format!(r#"{{"version":"0.1.1","ok":false,"message":"{message}"}}"#)).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&result_path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + later)
+            .unwrap();
+    };
+    write_report("first failure", std::time::Duration::ZERO);
+    let ctl = after_update_controller(&h, "0.1.1");
+    ctl.settle_unrecorded_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "first failure".into() });
+    // The same stale file on a later start: not news again.
+    let again = after_update_controller(&h, "0.1.1");
+    again.settle_unrecorded_update();
+    assert_eq!(again.state().phase, UpdatePhase::Idle, "the same report file is not shown twice");
+    // The same version fails again later: setup writes a new report, and it is shown again.
+    write_report("second failure", std::time::Duration::from_secs(120));
+    let third = after_update_controller(&h, "0.1.1");
+    third.settle_unrecorded_update();
+    assert_eq!(third.state().phase, UpdatePhase::InstallFailed { message: "second failure".into() });
+}
+
+#[test]
+fn an_unrecorded_failure_is_not_shown_while_setup_still_runs() {
+    // Setup writes "did not finish" before it copies, and the service's resume can start this
+    // tray beside a repair that is still running (#950). While setup holds its lock the report
+    // is not an answer yet: the follow loop looks again and shows the failure once setup ends.
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.1","ok":false,"message":"setup did not finish"}"#,
+    )
+    .unwrap();
+    let lock = std::fs::File::create(h.dir.path().join("update-running.lock")).unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.settle_unrecorded_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle, "not settled while setup runs");
+    assert_eq!(ctl.failed_version(), None);
+    assert!(ctl.is_following(), "the follow loop takes over");
+    assert!(ctl.follow_service_install(), "and looks again while setup runs");
+    drop(lock);
+    assert!(!ctl.follow_service_install(), "setup ended: settle now");
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "setup did not finish".into() });
+    assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
 }
 
 #[test]
