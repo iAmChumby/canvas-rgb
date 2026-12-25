@@ -179,6 +179,25 @@ describe("the scene strip's order", () => {
     expect(onReorder).not.toHaveBeenCalled();
   });
 
+  it("Escape during a lifted drag swallows the release's click, and the next click works (#931 A-230)", () => {
+    const { keys, onReorder, onSet } = setup();
+    // Press the non-playing Evening key and drag a little, still over it.
+    fireEvent.pointerDown(keys[1]!, { pointerType: "mouse", clientX: 120, clientY: 20, button: 0 });
+    fireEvent.pointerMove(window, { pointerType: "mouse", clientX: 150, clientY: 20, buttons: 1 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { pointerType: "mouse", clientX: 150, clientY: 20 });
+    // The click the browser sends at the end of that press must not switch scenes.
+    fireEvent.click(keys[1]!);
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(onSet).not.toHaveBeenCalled();
+    // The next ordinary click (which starts with a pointerdown) chooses the scene.
+    fireEvent.pointerDown(keys[1]!, { pointerType: "mouse", clientX: 150, clientY: 20, button: 0 });
+    fireEvent.pointerUp(window, { pointerType: "mouse", clientX: 150, clientY: 20 });
+    fireEvent.click(keys[1]!);
+    expect(onSet).toHaveBeenCalledTimes(1);
+    expect(onSet).toHaveBeenCalledWith("b");
+  });
+
   it("Ctrl+Arrow moves the key one place, and the page is told where it is", () => {
     const { keys, onReorder } = setup();
     fireEvent.keyDown(keys[1]!, { key: "ArrowLeft", ctrlKey: true });

@@ -43,36 +43,6 @@ pub struct Host {
     pub now_ms: f64,
     /// The seeded random source.
     pub rng: Rng,
-    /// The gradients the script created, indexed by the id the JS object carries.
-    pub gradients: Vec<GradientSpec>,
-}
-
-/// A gradient's geometry and stops.
-#[derive(Clone)]
-pub enum GradientSpec {
-    Linear(LinearGradientSpec, SharedStops),
-    Radial(RadialGradientSpec, SharedStops),
-}
-
-impl GradientSpec {
-    /// The gradient's stops, cloned out of the shared cell.
-    pub fn stops(&self) -> Vec<(f32, CssColor)> {
-        match self {
-            GradientSpec::Linear(_, stops) | GradientSpec::Radial(_, stops) => {
-                stops.lock().map(|s| s.clone()).unwrap_or_default()
-            }
-        }
-    }
-
-    /// Adds a color stop.
-    pub fn push_stop(&self, offset: f32, color: CssColor) {
-        let stops = match self {
-            GradientSpec::Linear(_, stops) | GradientSpec::Radial(_, stops) => stops,
-        };
-        if let Ok(mut stops) = stops.lock() {
-            stops.push((offset, color));
-        }
-    }
 }
 
 impl Host {
@@ -81,9 +51,76 @@ impl Host {
             raster,
             now_ms: 0.0,
             rng: Rng::new(0x1234_5678),
-            gradients: Vec::new(),
         }
     }
+}
+
+/// A gradient's parsed geometry and stops (#941). The data lives in a QuickJS class
+/// instance held by the gradient object the script sees, so the painter reads one
+/// Rust value per fill instead of re-reading the geometry and every stop out of
+/// JavaScript objects, and a gradient the script drops is collected with its
+/// instance — nothing on the Rust side retains it. The stops sit behind a mutex
+/// because `addColorStop` can arrive at any time, before or after fills.
+struct GradientData {
+    geometry: GradientGeometry,
+    stops: Shared<Vec<(f32, CssColor)>>,
+}
+
+enum GradientGeometry {
+    Linear { x0: f32, y0: f32, x1: f32, y1: f32 },
+    Radial { x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32 },
+}
+
+impl GradientData {
+    fn new(geometry: GradientGeometry) -> Self {
+        Self { geometry, stops: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())) }
+    }
+
+    fn fill_style(&self) -> FillStyle {
+        let stops = self.stops.lock().map(|stops| stops.clone()).unwrap_or_default();
+        match self.geometry {
+            GradientGeometry::Linear { x0, y0, x1, y1 } => {
+                FillStyle::Linear(LinearGradientSpec { x0, y0, x1, y1, stops })
+            }
+            GradientGeometry::Radial { x0, y0, r0, x1, y1, r1 } => {
+                FillStyle::Radial(RadialGradientSpec { x0, y0, r0, x1, y1, r1, stops })
+            }
+        }
+    }
+
+    fn push_stop(&self, offset: f32, color: CssColor) {
+        if let Ok(mut stops) = self.stops.lock() {
+            stops.push((offset, color));
+        }
+    }
+}
+
+// The data holds no JavaScript values, so there is nothing to trace; ignoring a
+// trace can only leak a cycle, and the data cannot form one.
+impl<'js> rquickjs::class::Trace<'js> for GradientData {
+    fn trace<'a>(&self, _tracer: rquickjs::class::Tracer<'a, 'js>) {}
+}
+
+unsafe impl<'js> rquickjs::JsLifetime<'js> for GradientData {
+    type Changed<'to> = GradientData;
+}
+
+impl<'js> rquickjs::class::JsClass<'js> for GradientData {
+    const NAME: &'static str = "__GradientData";
+
+    type Mutable = rquickjs::class::Readable;
+
+    fn constructor(
+        _ctx: &Ctx<'js>,
+    ) -> rquickjs::Result<Option<rquickjs::Constructor<'js>>> {
+        Ok(None)
+    }
+}
+
+/// The parsed gradient held under `__gradientData` on a gradient object, if the
+/// value stored there is one (#941).
+fn gradient_data<'js>(value: &Value<'js>) -> Option<rquickjs::Class<'js, GradientData>> {
+    rquickjs::Class::<GradientData>::from_value(value).ok()
 }
 
 /// A small, fast, seedable PRNG. The reference harness uses mulberry32; matching it
@@ -107,10 +144,6 @@ impl Rng {
         ((t ^ (t >> 14)) as f64) / 4_294_967_296.0
     }
 }
-
-/// The gradient's stops. They live on the Rust side, in the host's gradient registry;
-/// the JS object only carries the gradient's id, so the painter can find them again.
-pub type SharedStops = std::sync::Arc<std::sync::Mutex<Vec<(f32, CssColor)>>>;
 
 /// The global the queued animation-frame callbacks are stored in, oldest first.
 /// Each entry is `[id, callback]` (#940).
@@ -198,32 +231,34 @@ pub fn setup<'js>(
     // The canvas element and its 2D context are built once, here, so the closures
     // never have to create an object.
     //
-    // `addColorStop` is one function shared by every gradient: it finds the stops of
-    // the gradient it is called on through the host's registry. It is exposed to the
-    // script through a small JavaScript wrapper, so no JavaScript function object has
-    // to be cloned (cloning one leaks a context reference in rquickjs).
-    let gradient_host = host.clone();
-    let add_color_stop = Function::new(ctx.clone(), move |id: u32, offset: f64, color: String| {
+    // `addColorStop` is one function shared by every gradient: it appends the stop to
+    // the parsed data the gradient object holds, so a dropped gradient is collected
+    // by QuickJS with everything it owns (#941). It is exposed to the script through a
+    // small JavaScript wrapper, so no JavaScript function object has to be cloned
+    // (cloning one leaks a context reference in rquickjs).
+    let add_color_stop = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, object: Object<'js>, offset: f64, color: String| -> rquickjs::Result<()> {
         // A colour that does not parse, or a non-finite offset, adds no stop (#940):
         // the gradient a browser builds keeps its other stops untouched.
         let Some(css) = crate::color::parse(&color) else {
-            return Ok::<(), rquickjs::Error>(());
+            return Ok(());
         };
         if !offset.is_finite() {
-            return Ok::<(), rquickjs::Error>(());
+            return Ok(());
         }
-        if let Ok(state) = gradient_host.lock() {
-            if let Some(spec) = state.gradients.get(id as usize) {
-                spec.push_stop(offset as f32, css);
+        if let Ok(value) = object.get::<_, Value<'js>>("__gradientData") {
+            if let Some(data) = gradient_data(&value) {
+                if let Ok(data) = data.try_borrow() {
+                    data.push_stop(offset as f32, css);
+                }
             }
         }
-        Ok::<(), rquickjs::Error>(())
+        Ok(())
     })?;
     globals.set("__addColorStop", add_color_stop)?;
     // The gradient factory is a JavaScript function, defined once. The Rust side calls it
     // through the global, so no function object is cloned into a closure.
     ctx.eval::<(), _>(
-        "function __makeGradient() { return { addColorStop: function (offset, color) { __addColorStop(this.__gradient, offset, color); } }; }",
+        "function __makeGradient() { return { addColorStop: function (offset, color) { __addColorStop(this, offset, color); } }; }",
     )?;
     // Whether a style value may be assigned to fillStyle/strokeStyle: a colour string
     // the parser accepts, or one of this runtime's gradient objects (#940).
@@ -232,10 +267,13 @@ pub fn setup<'js>(
             let text = text.to_string().unwrap_or_default();
             return crate::color::parse(&text).is_some();
         }
-        value
-            .as_object()
-            .and_then(|object| object.get::<_, u32>("__gradient").ok())
-            .is_some()
+        value.as_object().is_some_and(|object| {
+            object
+                .get::<_, Value<'js>>("__gradientData")
+                .ok()
+                .and_then(|data| gradient_data(&data))
+                .is_some()
+        })
     })?;
     globals.set("__validStyle", valid_style)?;
     let context_2d = make_context_2d(ctx.clone(), host.clone())?;
@@ -368,17 +406,17 @@ pub fn setup<'js>(
 /// Reads the fill style off the context object. It is either a color string or a
 /// gradient object; anything else keeps the previous style, as a browser does.
 fn fill_style_of(obj: &Object<'_>, state: &Host) -> FillStyle {
-    style_of(obj, "fillStyle", state, state.raster.fill_style())
+    style_of(obj, "fillStyle", state.raster.fill_style())
 }
 
 /// Reads the stroke style off the context object.
 fn stroke_style_of(obj: &Object<'_>, state: &Host) -> FillStyle {
-    style_of(obj, "strokeStyle", state, state.raster.stroke_style())
+    style_of(obj, "strokeStyle", state.raster.stroke_style())
 }
 
 /// Reads a style property, which may be a color string or a gradient object. A value
 /// that does not parse keeps `previous`, as a browser keeps the old style (#940).
-fn style_of(obj: &Object<'_>, name: &str, state: &Host, previous: FillStyle) -> FillStyle {
+fn style_of(obj: &Object<'_>, name: &str, previous: FillStyle) -> FillStyle {
     match obj.get::<_, Value<'_>>(name) {
         Ok(value) => {
             if let Some(text) = value.as_string() {
@@ -386,7 +424,7 @@ fn style_of(obj: &Object<'_>, name: &str, state: &Host, previous: FillStyle) -> 
                 return crate::color::parse(&text).map(FillStyle::Solid).unwrap_or(previous);
             }
             if let Some(object) = value.as_object() {
-                if let Some(style) = gradient_style(object, state) {
+                if let Some(style) = gradient_style(object) {
                     return style;
                 }
             }
@@ -429,29 +467,13 @@ fn sync_state(obj: &Object<'_>, raster: &mut RasterContext) {
     }
 }
 
-/// Reads a gradient object back into a fill style, using the host's gradient registry.
-fn gradient_style(obj: &Object<'_>, state: &Host) -> Option<FillStyle> {
-    let id = obj.get::<_, u32>("__gradient").ok()? as usize;
-    let spec = state.gradients.get(id)?;
-    let stops = spec.stops();
-    Some(match spec {
-        GradientSpec::Linear(linear, _) => FillStyle::Linear(LinearGradientSpec {
-            x0: linear.x0,
-            y0: linear.y0,
-            x1: linear.x1,
-            y1: linear.y1,
-            stops,
-        }),
-        GradientSpec::Radial(radial, _) => FillStyle::Radial(RadialGradientSpec {
-            x0: radial.x0,
-            y0: radial.y0,
-            r0: radial.r0,
-            x1: radial.x1,
-            y1: radial.y1,
-            r1: radial.r1,
-            stops,
-        }),
-    })
+/// Reads a gradient object back into a fill style: one read of the parsed data it
+/// holds, then the stops are cloned out of it (#941).
+fn gradient_style(obj: &Object<'_>) -> Option<FillStyle> {
+    let stored = obj.get::<_, Value<'_>>("__gradientData").ok()?;
+    let data = gradient_data(&stored)?;
+    let data = data.try_borrow().ok()?;
+    Some(data.fill_style())
 }
 
 /// Registers the 2D context's methods. Each one reads the object's style properties and
@@ -743,69 +765,40 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 
     // --- gradients ------------------------------------------------------
     //
-    // A gradient is a JS object carrying an id; the geometry lives in the host's
-    // gradient registry and the stops in a shared cell, and the painter reads them
-    // when the gradient is used as a fill or stroke style.
+    // A gradient is a JS object holding its parsed data in a class instance; the
+    // painter reads that data back when the gradient is used as a fill or stroke
+    // style. Keeping it on the object means a dropped gradient is collected with
+    // it (#941), and the painter never re-reads JavaScript properties per fill.
 
-    let state = host.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x0: f64, y0: f64, x1: f64, y1: f64| -> rquickjs::Result<Object<'js>> {
         // The gradient object is built in JavaScript, so no context is captured.
-        let make: Function<'js> = this.0.ctx().globals().get("__makeGradient")?;
+        let ctx = this.0.ctx().clone();
+        let make: Function<'js> = ctx.globals().get("__makeGradient")?;
         let gradient: Object<'js> = make.call(())?;
-        let id = {
-            let mut state = state.lock().map_err(|_| {
-                rquickjs::Error::new_from_js_message(
-                    "canvas-html",
-                    "canvas-html",
-                    "the host lock was poisoned",
-                )
-            })?;
-            let id = state.gradients.len() as u32;
-            state.gradients.push(GradientSpec::Linear(
-                LinearGradientSpec {
-                    x0: x0 as f32,
-                    y0: y0 as f32,
-                    x1: x1 as f32,
-                    y1: y1 as f32,
-                    stops: Vec::new(),
-                },
-                std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-            ));
-            id
-        };
-        gradient.set("__gradient", id)?;
+        let data = GradientData::new(GradientGeometry::Linear {
+            x0: x0 as f32,
+            y0: y0 as f32,
+            x1: x1 as f32,
+            y1: y1 as f32,
+        });
+        gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
     method!("createLinearGradient", f);
 
-    let state = host.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64| -> rquickjs::Result<Object<'js>> {
-        let make: Function<'js> = this.0.ctx().globals().get("__makeGradient")?;
+        let ctx = this.0.ctx().clone();
+        let make: Function<'js> = ctx.globals().get("__makeGradient")?;
         let gradient: Object<'js> = make.call(())?;
-        let id = {
-            let mut state = state.lock().map_err(|_| {
-                rquickjs::Error::new_from_js_message(
-                    "canvas-html",
-                    "canvas-html",
-                    "the host lock was poisoned",
-                )
-            })?;
-            let id = state.gradients.len() as u32;
-            state.gradients.push(GradientSpec::Radial(
-                RadialGradientSpec {
-                    x0: x0 as f32,
-                    y0: y0 as f32,
-                    r0: r0 as f32,
-                    x1: x1 as f32,
-                    y1: y1 as f32,
-                    r1: r1 as f32,
-                    stops: Vec::new(),
-                },
-                std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-            ));
-            id
-        };
-        gradient.set("__gradient", id)?;
+        let data = GradientData::new(GradientGeometry::Radial {
+            x0: x0 as f32,
+            y0: y0 as f32,
+            r0: r0 as f32,
+            x1: x1 as f32,
+            y1: y1 as f32,
+            r1: r1 as f32,
+        });
+        gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
     method!("createRadialGradient", f);
@@ -1056,6 +1049,45 @@ mod tests {
                     panic!("the script runs: {e:?} {message:?}");
                 }
             });
+        drop(runtime);
+    }
+
+    /// A gradient the script keeps must still paint after thousands of dropped ones,
+    /// and the dropped ones must not be retained (#941): their geometry and stops live
+    /// in class instances the gradient objects hold, so they are collected with the
+    /// objects and the heap stays bounded however many were made.
+    #[test]
+    fn a_kept_gradient_still_paints_after_thousands_of_dropped_ones() {
+        let runtime = JsRuntime::new(64, 64).expect("a runtime");
+        runtime.context.with(|ctx| {
+            setup(ctx.clone(), runtime.host.clone(), "c", 64, 64, 1)
+                .expect("setup");
+            ctx.eval::<(), _>(
+                "var c = document.getElementById('c'); var ctx = c.getContext('2d'); \
+                 var kept = ctx.createLinearGradient(0, 0, 8, 0); \
+                 kept.addColorStop(0, '#ff0000'); kept.addColorStop(1, '#0000ff'); \
+                 for (var i = 0; i < 20000; i++) { \
+                   var g = (i % 2 === 0) ? ctx.createLinearGradient(0, 0, 8, 8) : ctx.createRadialGradient(4, 4, 1, 4, 4, 4); \
+                   g.addColorStop(0, '#ff0000'); g.addColorStop(1, '#0000ff'); \
+                   ctx.fillStyle = g; ctx.fillRect(0, 0, 8, 8); \
+                 } \
+                 ctx.fillStyle = kept; ctx.fillRect(0, 0, 8, 8);",
+            )
+            .expect("the script runs");
+        });
+        let usage = runtime.runtime.memory_usage();
+        assert!(
+            usage.malloc_size < 8 * 1024 * 1024,
+            "the JS heap holds dropped gradients: {} bytes",
+            usage.malloc_size
+        );
+        let host = runtime.host.lock().expect("the host");
+        let pixels = host.raster.pixels();
+        assert!(
+            pixels.len() >= 4 && pixels[0] > 200 && pixels[2] < 60,
+            "the kept gradient did not paint its red end: {pixels:.8?}"
+        );
+        drop(host);
         drop(runtime);
     }
 }

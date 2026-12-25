@@ -45,6 +45,9 @@ pub(crate) struct TreeFs {
     pub writable: Arc<Mutex<Vec<PathBuf>>>,
     /// Paths where a non-admin holds WRITE_DAC, WRITE_OWNER or FILE_DELETE_CHILD.
     pub controlled: Arc<Mutex<Vec<PathBuf>>>,
+    /// The next this-many owner questions about the path fail, as a file going away under the
+    /// check does (#950).
+    pub flaky: Arc<Mutex<Option<(PathBuf, u32)>>>,
 }
 
 impl FsAcl for TreeFs {
@@ -61,6 +64,12 @@ impl FsAcl for TreeFs {
         std::fs::read_dir(p)?.map(|e| e.map(|e| e.path())).collect()
     }
     fn owner_trusted(&self, p: &Path) -> io::Result<bool> {
+        if let Some((path, left)) = self.flaky.lock().unwrap().as_mut() {
+            if path == p && *left > 0 {
+                *left -= 1;
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+        }
         Ok(!self.untrusted.lock().unwrap().iter().any(|u| u == p))
     }
     fn file_id(&self, _p: &Path) -> io::Result<FileId> {
@@ -234,6 +243,8 @@ pub(crate) struct ProbeState {
     pub asked: AtomicU32,
     /// pids the service ended (only when pid and creation time both matched).
     pub terminated: Mutex<Vec<u32>>,
+    /// pids that will not end.
+    pub stubborn: Mutex<Vec<u32>>,
 }
 
 struct FakeProbe(Arc<ProbeState>);
@@ -253,13 +264,21 @@ impl ProcessProbe for FakeProbe {
         }
     }
 
-    fn terminate(&mut self, pid: u32, created: u64) -> bool {
+    fn terminate(&mut self, roots: &[ProcessId]) -> Vec<ProcessId> {
         let mut procs = self.0.procs.lock().unwrap();
-        if procs.get(&pid).is_some_and(|(real, _)| *real == created) {
+        let mut left = Vec::new();
+        for &(pid, created) in roots {
+            if !procs.get(&pid).is_some_and(|(real, _)| *real == created) {
+                continue;
+            }
+            if self.0.stubborn.lock().unwrap().contains(&pid) {
+                left.push((pid, created));
+                continue;
+            }
             procs.remove(&pid);
             self.0.terminated.lock().unwrap().push(pid);
         }
-        true
+        left
     }
 }
 
@@ -274,6 +293,7 @@ pub(crate) struct Rig {
     pub untrusted: Arc<Mutex<Vec<PathBuf>>>,
     pub writable: Arc<Mutex<Vec<PathBuf>>>,
     pub controlled: Arc<Mutex<Vec<PathBuf>>>,
+    pub flaky: Arc<Mutex<Option<(PathBuf, u32)>>>,
 }
 
 impl Drop for Rig {
@@ -323,14 +343,15 @@ pub(crate) fn rig_with(
     let setup = Arc::new(SetupState::default());
     let user = Arc::new(UserState::default());
     let probe = Arc::new(ProbeState::default());
+    let flaky = Arc::new(Mutex::new(None));
     let installer = UpdateInstaller::new(
         cfg,
-        Box::new(TreeFs { untrusted: Arc::clone(&untrusted), writable: Arc::clone(&writable), controlled: Arc::clone(&controlled) }),
+        Box::new(TreeFs { untrusted: Arc::clone(&untrusted), writable: Arc::clone(&writable), controlled: Arc::clone(&controlled), flaky: Arc::clone(&flaky) }),
         Box::new(FakeSetup(Arc::clone(&setup))),
         Box::new(FakeUser(Arc::clone(&user), FakeProcesses::new())),
         Box::new(FakeProbe(Arc::clone(&probe))),
     );
-    Rig { dir, home, app, installer: Arc::new(wrap(installer)), setup, user, probe, untrusted, writable, controlled }
+    Rig { dir, home, app, installer: Arc::new(wrap(installer)), setup, user, probe, untrusted, writable, controlled, flaky }
 }
 
 impl Rig {
@@ -382,6 +403,7 @@ impl Rig {
             started_unix: started_unix_ms / 1000,
             started_unix_ms,
             tmp_dir: String::new(),
+            survivors: Vec::new(),
         };
         self.installer.write_marker(&updates, &pending).unwrap();
         pending
@@ -888,20 +910,34 @@ fn rig_with_clock(
     )
 }
 
+/// A setup that hangs after it started the new service: waited for up to the limit, then ended, and
+/// the tray comes back (#950).
 #[test]
-fn the_wait_for_setup_is_bounded() {
+fn the_wait_for_setup_is_bounded_and_then_ends_it() {
     // The clock is the test's: the marker was written a moment ago, so the setup is inside its
-    // wait limit. The wait itself is bounded by the real clock, and the update stays pending.
+    // wait limit. The wait itself is bounded by the real clock.
     let clock = Arc::new(AtomicU64::new(FIXED_NOW_MS));
     let r = rig_with_clock("0.1.1", &clock, |c| {
         c.setup_wait_limit = Duration::from_millis(40);
     });
     r.leave_pending_at_ms(5000, 99, FIXED_NOW_MS);
     r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    assert_eq!(r.installer.resume_pending(), Some(Finish::Done));
+    assert_eq!(*r.probe.terminated.lock().unwrap(), vec![5000]);
+    assert_eq!(r.commands().len(), 1, "the tray");
+    assert!(!r.marker_exists());
+    assert!(!r.installer.is_busy());
+
+    // One that will not end leaves the update pending.
+    let r = rig_with_clock("0.1.1", &clock, |c| {
+        c.setup_wait_limit = Duration::from_millis(40);
+    });
+    r.leave_pending_at_ms(5000, 99, FIXED_NOW_MS);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(5000);
     assert_eq!(r.installer.resume_pending(), None);
     assert!(r.commands().is_empty(), "does not finish under a setup that is still running");
     assert!(r.marker_exists(), "the update stays pending for the next start");
-    assert!(!r.installer.is_busy());
 }
 
 #[test]
@@ -915,7 +951,7 @@ fn a_wait_limit_shorter_than_a_second_is_not_rounded_down_to_nothing() {
     });
     r.leave_pending_at_ms(5000, 99, FIXED_NOW_MS);
     r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
-    assert_eq!(r.installer.resume_pending(), None);
+    assert_eq!(r.installer.resume_pending(), Some(Finish::Done));
     assert!(
         r.probe.terminated.lock().unwrap().contains(&5000),
         "the setup that outlived its wait limit was ended"
@@ -974,6 +1010,53 @@ fn a_stale_marker_on_start_is_dropped_without_running_anything() {
     assert!(r.commands().is_empty());
     assert!(!r.marker_exists());
     assert!(!Path::new(&old.staged).exists());
+}
+
+#[test]
+fn resume_tries_a_failed_folder_check_again_while_a_marker_is_there() {
+    let r = rig("0.1.0");
+    let pending = r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    *r.flaky.lock().unwrap() = Some((PathBuf::from(&pending.staged), 2));
+    assert_eq!(r.installer.resume_pending(), Some(Finish::Done));
+    assert!(!r.marker_exists(), "the update was finished");
+}
+
+#[test]
+fn a_folder_that_stays_refused_is_given_up_after_a_few_tries() {
+    let r = rig("0.1.0");
+    let pending = r.leave_pending(0, 0, now());
+    *r.flaky.lock().unwrap() = Some((PathBuf::from(&pending.staged), 1000));
+    let installer = Arc::clone(&r.installer);
+    assert_eq!(with_deadline(move || installer.resume_pending()), None);
+    let tries = 1000 - r.flaky.lock().unwrap().as_ref().unwrap().1;
+    assert_eq!(tries, 1 + crate::update_install::FOLDER_CHECK_RETRIES);
+    assert!(r.marker_exists(), "nothing was thrown away");
+    assert!(r.commands().is_empty(), "nothing was started");
+}
+
+#[test]
+fn a_refused_folder_with_no_marker_is_not_tried_again() {
+    let r = rig("0.1.0");
+    let updates = r.installer.secure_updates_dir(true).unwrap().unwrap();
+    let left = updates.join("left.tmp");
+    std::fs::write(&left, b"x").unwrap();
+    *r.flaky.lock().unwrap() = Some((left, 1000));
+    assert_eq!(r.installer.resume_pending(), None);
+    assert_eq!(1000 - r.flaky.lock().unwrap().as_ref().unwrap().1, 1);
+}
+
+/// Windows trims a trailing dot from an ordinary path, so asking about such a name says "not
+/// found" while it is still there. It must refuse, not pass as vanished.
+#[test]
+fn an_entry_whose_name_cannot_be_asked_about_is_refused() {
+    let r = rig("0.1.0");
+    let updates = r.installer.secure_updates_dir(true).unwrap().unwrap();
+    let odd = PathBuf::from(format!(r"\\?\{}\odd.", updates.display()));
+    std::fs::write(&odd, b"x").unwrap();
+    let refused = r.installer.secure_updates_dir(false);
+    std::fs::remove_file(&odd).unwrap();
+    assert!(refused.is_err(), "{refused:?}");
 }
 
 #[test]
@@ -1351,11 +1434,129 @@ fn a_stranded_setup_is_ended_by_the_new_service_on_start() {
     let r = rig("0.1.1");
     let old = r.leave_pending(5000, 99, now() - 100);
     r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
-    assert_eq!(r.installer.resume_once(), None);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
     assert_eq!(*r.probe.terminated.lock().unwrap(), vec![5000]);
     assert!(!r.marker_exists());
     assert!(!Path::new(&old.staged).exists());
-    assert!(r.commands().is_empty(), "nothing finishes for a setup that never completed");
+    let tray = format!("\"{}\\canvas-rgb.exe\" --after-update", r.app.display());
+    assert_eq!(r.commands(), [tray], "the tray comes back; setup never completed, so no user script runs");
+}
+
+#[test]
+fn a_day_old_marker_whose_setup_still_runs_is_not_just_dropped() {
+    let r = rig("0.1.1");
+    r.leave_pending(5000, 99, now() - 25 * 60 * 60);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(*r.probe.terminated.lock().unwrap(), vec![5000], "ended, not forgotten");
+    assert_eq!(r.commands().len(), 1);
+
+    let r = rig("0.1.1");
+    r.leave_pending(5000, 99, now() - 25 * 60 * 60);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(5000);
+    assert_eq!(r.installer.resume_once(), None);
+    assert!(r.marker_exists());
+}
+
+/// The marker as the released version writes it: no `survivors` field.
+#[test]
+fn a_marker_without_survivors_still_loads_and_is_finished() {
+    let r = rig("0.1.1");
+    let pending = r.leave_pending(0, 0, now());
+    let mut json = serde_json::to_value(&pending).unwrap();
+    assert!(json.as_object_mut().unwrap().remove("survivors").is_none(), "an empty list is not written either");
+    std::fs::write(r.installer.marker_path(), serde_json::to_vec(&json).unwrap()).unwrap();
+    r.write_result(true, "0.1.1");
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert!(!r.marker_exists());
+}
+
+/// A process of the test's own that sleeps, with its creation time.
+fn sleeper() -> (std::process::Child, u64) {
+    use std::os::windows::io::AsRawHandle;
+    let child = std::process::Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let created = crate::update_install::win::creation_time(child.as_raw_handle()).unwrap();
+    (child, created)
+}
+
+#[test]
+fn a_process_list_that_cannot_be_had_reports_the_setup_as_still_running() {
+    use crate::update_install::win::end_tree;
+    let (mut child, created) = sleeper();
+    let left = end_tree(&[(child.id(), created)], &|| Err(io::Error::from(io::ErrorKind::Other)));
+    std::thread::sleep(Duration::from_millis(100));
+    let running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert_eq!(left, [(child.id(), created)], "not \"gone\": what it started is unknown");
+    assert!(running, "nothing is ended without the list: the next try can still find the tree");
+}
+
+#[test]
+fn an_empty_or_cut_short_process_list_is_no_list() {
+    use crate::update_install::win::whole_list;
+    const NO_MORE_FILES: i32 = 18;
+    let some = vec![(4, 0), (8, 4)];
+    assert_eq!(whole_list(some.clone(), Some(NO_MORE_FILES)).unwrap(), some);
+    // Every PC runs processes: none listed means the walk never began.
+    assert!(whole_list(Vec::new(), Some(NO_MORE_FILES)).is_err());
+    assert!(whole_list(some.clone(), Some(5)).is_err(), "stopped part way");
+    assert!(whole_list(some, None).is_err());
+}
+
+#[test]
+fn a_survivor_with_no_creation_time_is_running_to_both_questions() {
+    use crate::update_install::win::WinProbe;
+    let (mut child, _) = sleeper();
+    let mut probe = WinProbe;
+    let alive = probe.alive(child.id(), 0);
+    let left = probe.terminate(&[(child.id(), 0)]);
+    std::thread::sleep(Duration::from_millis(100));
+    let running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(alive);
+    assert_eq!(left, [(child.id(), 0)]);
+    assert!(running, "never ended: it cannot be told from another process with that PID");
+}
+
+#[test]
+fn a_setup_that_cannot_be_ended_refuses_the_new_install() {
+    let r = rig("0.1.0");
+    r.leave_pending(7000, 1, now() - 100);
+    r.probe.procs.lock().unwrap().insert(7000, (1, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(7000);
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::CONFLICT);
+    assert_eq!(r.launches(), 0, "two setups never run at once");
+    assert!(r.marker_exists());
+
+    // The loader ends by itself; what could not be ended is in the marker and still blocks.
+    let marker: PendingUpdate = serde_json::from_slice(&std::fs::read(r.installer.marker_path()).unwrap()).unwrap();
+    assert_eq!(marker.survivors, [(7000, 1)]);
+    r.probe.procs.lock().unwrap().remove(&7000);
+    r.probe.procs.lock().unwrap().insert(7001, (2, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(7001);
+    let kept = PendingUpdate { survivors: vec![(7001, 2)], ..marker };
+    r.installer.write_marker(&r.updates(), &kept).unwrap();
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::CONFLICT);
+    r.probe.procs.lock().unwrap().remove(&7001);
+    assert!(matches!(r.install(PAYLOAD, SIG_011), PipeResponse::UpdateStarted { .. }), "gone: the next install runs");
+}
+
+#[test]
+fn a_setup_the_new_service_cannot_end_keeps_its_marker() {
+    let r = rig("0.1.1");
+    r.leave_pending(5000, 99, now() - 100);
+    r.probe.procs.lock().unwrap().insert(5000, (99, u32::MAX));
+    r.probe.stubborn.lock().unwrap().push(5000);
+    assert_eq!(r.installer.resume_once(), None);
+    assert!(r.marker_exists());
+    assert!(r.commands().is_empty());
 }
 
 #[test]
@@ -1587,4 +1788,76 @@ fn the_real_installed_folder_passes_the_install_folder_check() {
 fn the_real_folders_above_program_files_pass_the_parent_walk() {
     let app = PathBuf::from(r"C:\Program Files\canvas-rgb");
     crate::secure::check_install_parents(&crate::secure::WinFs, &app).expect("C:\\ and C:\\Program Files must pass the parent walk");
+}
+
+/// A stand-in setup, started as the service starts setup: a parent that starts a child which
+/// sleeps, as Inno's loader starts the process that does the work. Ending a hung setup must end
+/// the child too (#950).
+#[test]
+fn ending_a_hung_setup_ends_what_it_started() {
+    use crate::update_install::win::{creation_time, StdSetupLauncher, WinProbe};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("child.pid");
+    let script = dir.path().join("parent.ps1");
+    std::fs::write(
+        &script,
+        "$c = Start-Process ping.exe -ArgumentList '-n','60','127.0.0.1' -NoNewWindow -PassThru -RedirectStandardOutput ($args[0] + '.out')\n\
+         Set-Content -LiteralPath $args[0] -Value $c.Id\n$c.WaitForExit()\n",
+    )
+    .unwrap();
+    let powershell = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    let args = format!("-NoProfile -ExecutionPolicy Bypass -File \"{}\" \"{}\"", script.display(), pid_file.display());
+    let mut process = StdSetupLauncher.launch(powershell, &args, dir.path(), dir.path()).unwrap();
+    process.resume().unwrap();
+    let mut child = 0u32;
+    let end = Instant::now() + Duration::from_secs(60);
+    while child == 0 {
+        assert!(Instant::now() < end, "the stand-in never started its child");
+        std::thread::sleep(Duration::from_millis(50));
+        child = std::fs::read_to_string(&pid_file).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    }
+    // SAFETY: a query-only open of the stand-in's own child, closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, child) };
+    assert!(!handle.is_null(), "the child is running");
+    let created = creation_time(handle).unwrap();
+    // SAFETY: opened above, closed once.
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+
+    // A process of the same account that setup did not start.
+    let mut bystander = std::process::Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut probe = WinProbe;
+    assert!(probe.terminate(&[(process.id(), process.created() + 1)]).is_empty());
+    assert!(probe.alive(child, created), "a wrong creation time is another process: nothing of it is ended");
+    let left = probe.terminate(&[(process.id(), process.created())]);
+    let survived = probe.alive(child, created);
+    let spared = bystander.try_wait().unwrap().is_none();
+    bystander.kill().unwrap();
+    bystander.wait().unwrap();
+    if survived {
+        probe.terminate(&[(child, created)]);
+    }
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!survived, "the child outlived its ended parent");
+    assert!(spared, "a process setup did not start is left alone");
+}
+
+/// A child that could not be opened once is noted by number alone (#950). Once it is opened, or gone
+/// from the list, the note goes: the number may name anything later.
+#[cfg(windows)]
+#[test]
+fn a_survivor_noted_by_number_alone_is_dropped_once_settled() {
+    use crate::update_install::win::drop_settled;
+    let noted = vec![(10, 0), (11, 0), (12, 0), (13, 7)];
+    let mut unseen = noted.clone();
+    // 10 was opened in a later pass, 11 has ended, 12 is still there and still unopened.
+    drop_settled(&mut unseen, &[10], Some(&[(10, 1), (12, 1)]));
+    assert_eq!(unseen, vec![(12, 0), (13, 7)]);
+    let mut unseen = noted.clone();
+    drop_settled(&mut unseen, &[10], None);
+    assert_eq!(unseen, vec![(11, 0), (12, 0), (13, 7)], "no list, nothing is known to be gone");
 }

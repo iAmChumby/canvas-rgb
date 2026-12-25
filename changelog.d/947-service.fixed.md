@@ -1,0 +1,1 @@
+- The lights stay black when the lighting server restarts after the app was given up on, and a wake without a power event still colors devices that appear late. (#947)
