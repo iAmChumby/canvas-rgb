@@ -511,6 +511,7 @@ export function StackBuilder({
                 draftError={lights.draftError}
                 feedProblem={preview.feedProblem}
                 previewTaken={preview.previewTaken}
+                previewApplied={preview.previewApplied}
                 onRetakePreview={preview.retakePreview}
                 onDismissPreviewTaken={preview.dismissPreviewTaken}
                 onRetryPreview={preview.retryPreview}

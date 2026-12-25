@@ -8,7 +8,7 @@ Area: Fans.
 
 **GET /api/v1/fans**
 
-Reports the fan headers, the temperatures and the active profile.
+Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -48,12 +48,14 @@ No field list is published for this body.
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
 | `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 
 ## Route index
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -67,6 +69,6 @@ No field list is published for this body.
 
 **GET**
 
-Reports the fan headers, the temperatures and the active profile.
+Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings.
 
 This route takes no request body.

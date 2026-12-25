@@ -14,7 +14,7 @@ use canvas_adapters::openrgb::{OpenRgbAdapter, RescanTiming};
 use canvas_daemon::api;
 use canvas_daemon::openrgb_supervisor::{RESCAN_BUDGET, UNPLUG_QUIET};
 use canvas_daemon::state::App;
-use canvas_proto::api::{DevicesResponse, LinkState};
+use canvas_proto::api::{DevicesResponse, LinkState, Status};
 use canvas_proto::device::{DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
 use canvas_proto::{DeviceId, Rgb8};
 use common::FakeEngine;
@@ -172,6 +172,29 @@ async fn ids(rig: &Rig, path: &str) -> Vec<String> {
     list.devices.into_iter().map(|d| d.id.0).collect()
 }
 
+async fn devices_now(rig: &Rig) -> Vec<DeviceInfo> {
+    let (status, body) = get(rig, "/api/v1/devices").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    serde_json::from_slice::<DevicesResponse>(&body).expect("a device list").devices
+}
+
+async fn status_of(rig: &Rig) -> Status {
+    let (status, body) = get(rig, "/api/v1/status").await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    serde_json::from_slice(&body).expect("a status")
+}
+
+/// Starts a fake server on `port`, retrying briefly while a just-closed listener lets the port go.
+async fn server_on_port(port: u16, sticks: Vec<DeviceInfo>) -> FakeOpenRgbServer {
+    for _ in 0..100 {
+        match FakeOpenRgbServer::start_on_port(sticks.clone(), port).await {
+            Ok(server) => return server,
+            Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    }
+    panic!("the fake server never bound port {port}");
+}
+
 fn sink_ids(rig: &Rig) -> Vec<String> {
     rig.engine.sinks.lock().unwrap().keys().map(|id| id.0.clone()).collect()
 }
@@ -277,6 +300,26 @@ async fn a_rescan_with_openrgb_down_says_so_and_keeps_the_held_list() {
 
     let (status, body) = get(&rig, "/api/v1/devices?rescan=1").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).expect("JSON error body");
+    let message = answer["message"].as_str().unwrap_or_default();
+    assert!(
+        !message.contains("os error") && !message.contains("io:") && !message.contains("10061"),
+        "rescan message leaked a raw error: {message}"
+    );
+    assert!(
+        message.to_ascii_lowercase().contains("openrgb")
+            && message.to_ascii_lowercase().contains("not running"),
+        "rescan message should say OpenRGB is not running: {message}"
+    );
+    assert_eq!(
+        answer.get("hint").and_then(|v| v.as_str()),
+        Some("Start OpenRGB, then try again."),
+        "rescan hint should tell the person to start OpenRGB: {answer}"
+    );
+    assert!(
+        answer.get("details").and_then(|v| v.as_str()).is_some_and(|d| !d.is_empty()),
+        "raw error should remain in details: {answer}"
+    );
     assert_eq!(ids(&rig, "/api/v1/devices").await, ["openrgb:one"], "the held list is untouched");
     assert_ne!(*rig.app.openrgb.read().await, LinkState::Connected);
 }
@@ -839,6 +882,11 @@ async fn until_devices(rig: &Rig, count: usize) {
     }
 }
 
+/// Lets paused-clock I/O and supervisor ticks finish before the next check.
+async fn settle(ms: u64) {
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
 /// #290 review 3 (B2): a detection can run for a minute. The old 45 s and 30 s distrust guesses ran
 /// out and the 5 s refresh applied the empty list. No list OpenRGB has while it is changing is
 /// applied at any point, however long it takes, and the final list is applied once it has settled.
@@ -993,5 +1041,208 @@ async fn a_rescan_with_a_slow_first_controller_answers_with_the_whole_new_list()
 
     assert_eq!(ids(&rig, "/api/v1/devices?rescan=1").await, ["openrgb:one", "openrgb:two"]);
     assert_eq!(rig.app.devices.read().await.len(), 2, "the answer was not applied");
+    assert_eq!(sink_ids(&rig), ["openrgb:one", "openrgb:two"]);
+}
+
+// ---------------------------------------------------------------- #919 A-215, A-184
+
+#[tokio::test]
+async fn stopping_openrgb_marks_devices_not_connected_and_restarting_marks_them_connected_again() {
+    let port = dead_port();
+    let server = FakeOpenRgbServer::start_on_port(vec![stick("one"), stick("two")], port)
+        .await
+        .expect("fake server");
+    let rig = rig("alive-link", port, Duration::from_secs(5)).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    wait_for_sink(&rig, "openrgb:two").await;
+    let before = devices_now(&rig).await;
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().all(|d| d.connected));
+    let status = status_of(&rig).await;
+    assert_eq!(status.openrgb, LinkState::Connected);
+    assert_eq!((status.devices_connected, status.devices_total), (2, 2));
+
+    drop(server);
+    wait_for_link(&rig, LinkState::Down).await;
+    let listed = devices_now(&rig).await;
+    assert_eq!(
+        listed.iter().map(|d| d.id.0.as_str()).collect::<Vec<_>>(),
+        ["openrgb:one", "openrgb:two"],
+        "the devices stay in the list while OpenRGB is gone"
+    );
+    assert!(
+        listed.iter().all(|d| !d.connected),
+        "devices are not connected while OpenRGB is down: {listed:?}"
+    );
+    let status = status_of(&rig).await;
+    assert_eq!(status.openrgb, LinkState::Down);
+    assert_eq!(
+        (status.devices_connected, status.devices_total),
+        (0, 2),
+        "the status count drops while OpenRGB is down"
+    );
+    // Retries enter Connecting and fail back to Down; a device must stay not connected through
+    // both, never flashing back to connected.
+    for _ in 0..2 {
+        wait_for_link(&rig, LinkState::Connecting).await;
+        let listed = devices_now(&rig).await;
+        assert!(
+            listed.iter().all(|d| !d.connected),
+            "a device flashed connected while the link was Connecting: {listed:?}"
+        );
+        wait_for_link(&rig, LinkState::Down).await;
+        let listed = devices_now(&rig).await;
+        assert!(
+            listed.iter().all(|d| !d.connected),
+            "a device flashed connected on a failed retry: {listed:?}"
+        );
+    }
+    wait_for_link(&rig, LinkState::Down).await;
+
+    let _server = server_on_port(port, vec![stick("one"), stick("two")]).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    let listed = devices_now(&rig).await;
+    assert_eq!(listed.len(), 2);
+    assert!(
+        listed.iter().all(|d| d.connected),
+        "devices are connected again when OpenRGB returns: {listed:?}"
+    );
+    assert_eq!(status_of(&rig).await.devices_connected, 2);
+}
+
+#[tokio::test]
+async fn a_normal_reconnect_keeps_devices_connected_without_a_flash() {
+    let server = FakeOpenRgbServer::start(vec![stick("one"), stick("two")]).await.expect("fake server");
+    let rig = rig("normal-reconnect", server.port(), Duration::from_secs(5)).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    wait_for_sink(&rig, "openrgb:two").await;
+
+    server.hold_replies(true);
+    server.restart().await;
+    server
+        .wait_until("the reconnect waits for OpenRGB's reply", || server.held_replies() > 0)
+        .await;
+    wait_for_link(&rig, LinkState::Connecting).await;
+    let listed = devices_now(&rig).await;
+    assert!(
+        listed.iter().all(|d| d.connected),
+        "a normal reconnect keeps the devices connected: {listed:?}"
+    );
+    let status = status_of(&rig).await;
+    assert_eq!(status.openrgb, LinkState::Connecting);
+    assert_eq!(
+        status.devices_connected, 2,
+        "the count does not flash to disconnected during a normal reconnect: {status:?}"
+    );
+
+    server.hold_replies(false);
+    server.release_replies();
+    wait_for_link(&rig, LinkState::Connected).await;
+    let listed = devices_now(&rig).await;
+    assert!(listed.iter().all(|d| d.connected));
+    assert_eq!(status_of(&rig).await.devices_connected, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unplugged_device_is_removed_after_the_quiet_period_while_the_connection_keeps_dropping() {
+    let server = FakeOpenRgbServer::start(vec![stick("one"), stick("two"), stick("three")])
+        .await
+        .expect("fake server");
+    let rig = rig_timed("flapping-unplug", server.port(), RESCAN_BUDGET, RescanTiming::default()).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    wait_for_sink(&rig, "openrgb:three").await;
+    server.unplug_device(2);
+    server.list_changed();
+
+    let mut restarts = 0;
+    let mut samples = Vec::new();
+    for _ in 0..12 {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let count = rig.app.devices.read().await.len();
+        let sinks = sink_ids(&rig).len();
+        samples.push((count, sinks));
+        if count == 2 {
+            break;
+        }
+        server.restart().await;
+        restarts += 1;
+    }
+    assert_eq!(
+        samples.last(),
+        Some(&(2, 2)),
+        "the unplugged device was never removed while reconnecting: {samples:?}"
+    );
+    assert!(restarts >= 5, "the connection did not flap while the device waited: {restarts}");
+    assert!(
+        samples[..samples.len() - 1].iter().all(|&count| count == (3, 3)),
+        "a part list or partial state appeared: {samples:?}"
+    );
+    assert_eq!(sink_ids(&rig), ["openrgb:one", "openrgb:two"]);
+}
+
+/// A long outage must not use up the unplug quiet wait: after OpenRGB is gone for 40 s and
+/// returns with a partial list, the missing devices stay until the quiet period runs on the
+/// new, live connection.
+#[tokio::test(start_paused = true)]
+async fn a_gap_without_openrgb_does_not_count_toward_the_unplug_quiet_period() {
+    let server = FakeOpenRgbServer::start(vec![stick("one"), stick("two"), stick("three")])
+        .await
+        .expect("fake server");
+    let port = server.port();
+    let rig = rig_timed("gone-unplug", port, RESCAN_BUDGET, RescanTiming::default()).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    wait_for_sink(&rig, "openrgb:three").await;
+
+    let reads = server.list_reads_probe();
+    let before = reads();
+    server.unplug_device(2);
+    server.list_changed();
+    until("the daemon read the partial list on the live connection", || reads() > before).await;
+    settle(100).await;
+    assert_eq!(rig.app.devices.read().await.len(), 3, "the first partial list was not kept");
+
+    drop(server);
+    rig.app.adapter.lock().await.disconnect().await.expect("the fake link disconnects");
+    settle(40_000).await;
+    assert_ne!(
+        *rig.app.openrgb.read().await,
+        LinkState::Connected,
+        "the link stayed connected while OpenRGB was gone"
+    );
+    assert_eq!(rig.app.devices.read().await.len(), 3, "the held devices went while OpenRGB was gone");
+
+    let _server = server_on_port(port, vec![stick("one"), stick("two")]).await;
+    // Let the supervisor's reconnect backoff reach the next attempt, then wait for its I/O.
+    settle(6_000).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    assert_eq!(
+        rig.app.devices.read().await.len(),
+        3,
+        "the first partial list after the 40 s outage was applied at once"
+    );
+
+    let mut samples = Vec::new();
+    for second in 1..=40 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let count = rig.app.devices.read().await.len();
+        samples.push((second, count));
+        if count == 2 {
+            break;
+        }
+    }
+    let removed_at = samples.iter().find(|&&(_, count)| count == 2).map(|&(second, _)| second);
+    assert!(
+        removed_at.is_some(),
+        "the unplugged device never left after OpenRGB returned: {samples:?}"
+    );
+    let removed_at = removed_at.expect("checked");
+    assert!(
+        removed_at >= 29,
+        "the 40 s without a connection counted toward the quiet period; removed after {removed_at} s: {samples:?}"
+    );
+    assert!(
+        samples.iter().take_while(|&&(_, count)| count == 3).count() >= 29,
+        "the missing device left before 30 s on the live connection: {samples:?}"
+    );
     assert_eq!(sink_ids(&rig), ["openrgb:one", "openrgb:two"]);
 }

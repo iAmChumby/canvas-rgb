@@ -162,11 +162,12 @@ fn light(
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
 fn lights_file(lights: Vec<Light>) -> LightsFile {
-    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights }
+    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights , extra: Default::default() }
 }
 
 async fn get_lights(router: axum::Router) -> (StatusCode, serde_json::Value) {
@@ -1403,11 +1404,11 @@ async fn the_cli_devices_and_lights_commands_speak_the_routers_answers() {
     };
     assert_eq!(text, "fake:mb: red 0.5 green 1 blue 0.25\n", "{text}");
     let calls = api.calls.lock().unwrap().clone();
-    assert_eq!(calls.len(), 2);
-    assert_eq!(calls[1].0, "PUT");
-    assert_eq!(calls[1].1, "/api/v1/devices/fake%3Amb/white-balance");
+    // One list call, then the set's known-device reads and its write (#913).
+    let write = calls.iter().find(|(method, _, _)| method == "PUT").expect("one write");
+    assert_eq!(write.1, "/api/v1/devices/fake%3Amb/white-balance");
     let sent: serde_json::Value =
-        serde_json::from_str(calls[1].2.as_deref().expect("a body")).expect("the body is JSON");
+        serde_json::from_str(write.2.as_deref().expect("a body")).expect("the body is JSON");
     assert_eq!(sent, serde_json::json!({"red": 0.5, "green": 1.0, "blue": 0.25}));
 
     // The router's own answer to a light patch, printed by `lights edit`.

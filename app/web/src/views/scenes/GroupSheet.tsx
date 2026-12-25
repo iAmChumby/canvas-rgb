@@ -194,7 +194,9 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
   // - the lights are paused: the engine sends nothing at all.
   const paused = useSnap((st) => st.status?.power === "paused");
   // - why the group is dark, from the daemon.
-  const failed = use.states.find((s) => s.id === groupId)?.failed ?? null;
+  const groupState = use.states.find((s) => s.id === groupId);
+  const failed = groupState?.failed ?? null;
+  const stillDrawing = groupState?.still_drawing === true;
   // - the devices of the group that are not connected.
   const away = members.filter((l) => !l.connected).length;
 
@@ -266,6 +268,14 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
     },
     [undo, use],
   );
+
+  // The group is gone (its last device was taken out, it was deleted elsewhere, or another
+  // scene became active): the sheet closes for good (#930 A-231). Rendering nothing while the
+  // page still held the sheet open left its focus trap registered over a hidden sheet, and the
+  // sheet popped back when an undo or a switch brought the group again.
+  useEffect(() => {
+    if (!group) onClose();
+  }, [group, onClose]);
 
   if (!group) return null;
 
@@ -428,6 +438,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
               group={group}
               effectName={effectName}
               failed={failed}
+              stillDrawing={stillDrawing}
               pattern={pattern}
               saved={saved}
               paused={paused}

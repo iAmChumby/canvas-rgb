@@ -20,6 +20,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $dry = [bool]$WhatIfPreference
 . (Join-Path $PSScriptRoot 'lib.ps1')
+try { $InstallDir = Trim-InstallDir $InstallDir } catch { Write-Host $_.Exception.Message; exit 1 }
 $c = Get-CanvasConst
 $programData = Join-Path $env:ProgramData $c.AppName
 $appData = Join-Path $env:APPDATA $c.AppName

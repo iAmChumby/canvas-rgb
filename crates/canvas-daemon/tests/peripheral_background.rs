@@ -32,7 +32,7 @@ async fn an_idle_pass_reads_the_controller_and_never_the_mouse() {
     let mouse = id_of(&hub, PeripheralKind::Mouse).await;
     let controller = id_of(&hub, PeripheralKind::GameController).await;
     for id in [&mouse, &controller] {
-        hub.apply(id, PeripheralAccess { reads: true, writes: true }).await.expect("the fake opens");
+        hub.apply(id, PeripheralAccess { reads: true, writes: true , extra: Default::default() }).await.expect("the fake opens");
     }
 
     let read = hub.refresh_idle(&[mouse.clone(), controller.clone()]).await;
@@ -47,7 +47,7 @@ async fn an_idle_pass_reads_the_controller_and_never_the_mouse() {
 async fn read_again_still_reads_the_mouse() {
     let hub = PeripheralHub::with_idle(fake_peripherals(), away());
     let mouse = id_of(&hub, PeripheralKind::Mouse).await;
-    hub.apply(&mouse, PeripheralAccess { reads: true, writes: false }).await.expect("the fake opens");
+    hub.apply(&mouse, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.expect("the fake opens");
 
     hub.read_fresh(&mouse).await.expect("the person's Read again reads the mouse");
 

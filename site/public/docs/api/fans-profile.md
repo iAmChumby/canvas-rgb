@@ -8,7 +8,7 @@ Area: Fans.
 
 **GET /api/v1/fans/profile**
 
-Returns the name of the active fan profile.
+Returns the name of the active fan profile. When the fan service is down answers 503.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -79,6 +79,7 @@ No field list is published for this body.
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -92,7 +93,7 @@ No field list is published for this body.
 
 **GET**
 
-Returns the name of the active fan profile.
+Returns the name of the active fan profile. When the fan service is down answers 503.
 
 This route takes no request body.
 

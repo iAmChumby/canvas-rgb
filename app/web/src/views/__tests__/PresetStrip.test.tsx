@@ -243,6 +243,7 @@ describe("PresetStrip", () => {
     fireEvent.change(field, { target: { value: "Gale" } });
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Gale is already"));
+    expect(screen.getByRole("alert").textContent).not.toContain("Close the other editor");
     expect(screen.getByLabelText("Preset name")).toBeTruthy();
   });
 

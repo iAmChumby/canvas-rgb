@@ -1,6 +1,5 @@
 use canvas_adapters::fake::FakeOpenRgbServer;
 use canvas_adapters::openrgb::OpenRgbAdapter;
-use canvas_adapters::zones::ZoneStore;
 use canvas_proto::{AdapterError, DeviceAdapter, DeviceId, DeviceInfo, DeviceKind, Rgb8, ZoneInfo, ZoneKind};
 use std::time::Duration;
 
@@ -50,10 +49,6 @@ async fn connected(server: &FakeOpenRgbServer) -> OpenRgbAdapter {
     let mut adapter = OpenRgbAdapter::new("127.0.0.1", server.port());
     adapter.connect().await.expect("connect to fake server");
     adapter
-}
-
-fn temp_zones_path(name: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("canvas-rgb-adapters-{}-{name}.json", std::process::id()))
 }
 
 #[tokio::test]
@@ -124,34 +119,6 @@ async fn resize_is_clamped_to_the_zone_range_and_fixed_zones_refuse() {
     assert!(matches!(fixed_zone, AdapterError::Zone { zone: 3, .. }));
     let unknown = adapter.set_zone_size(&DeviceId("openrgb:nope".into()), 0, 5).await.expect_err("unknown device");
     assert!(matches!(unknown, AdapterError::UnknownDevice(_)));
-}
-
-#[tokio::test]
-async fn saved_zone_sizes_are_reapplied_after_restart() {
-    let server = FakeOpenRgbServer::start(test_pc_devices()).await.expect("fake server");
-    let mut adapter = connected(&server).await;
-    let path = temp_zones_path("reapply");
-    let mut store = ZoneStore::load(&path).expect("load missing file as empty");
-    let mb = DeviceId("openrgb:mb".into());
-
-    adapter.set_zone_size(&mb, 0, 24).await.expect("resize");
-    store.set(&mb, 0, 24);
-    store.save().expect("save zones.json");
-
-    server.restart().await;
-    wait_until_dropped(&adapter).await;
-    adapter.connect().await.expect("reconnect");
-    let devices = adapter.discover().await.expect("discover after restart");
-    assert_eq!(devices[0].zones[0].led_count, 0, "OpenRGB forgot the resize");
-
-    let reloaded = ZoneStore::load(&path).expect("reload zones.json");
-    let results = reloaded.apply(&mut adapter, &devices).await;
-    assert_eq!(results.len(), 1);
-    assert!(results.iter().all(|(_, _, result)| result.is_ok()));
-
-    let devices = adapter.discover().await.expect("rediscover");
-    assert_eq!(devices[0].zones[0].led_count, 24, "saved size re-applied on connect");
-    let _ = std::fs::remove_file(&path);
 }
 
 /// After `restart()` the socket is gone; waits (up to 2s) for the adapter to notice.
@@ -261,27 +228,6 @@ async fn capabilities_match_the_brief() {
     assert!(caps.resizable_zones && caps.identify);
     assert!(!caps.hardware_brightness && !caps.needs_elevation);
     assert_eq!(adapter.name(), "openrgb");
-}
-
-#[tokio::test]
-async fn zone_store_round_trips_and_rejects_newer_schema() {
-    let path = temp_zones_path("roundtrip");
-    let mut store = ZoneStore::load(&path).expect("missing file loads empty");
-    assert_eq!(store.get(&DeviceId("openrgb:mb".into()), 0), None);
-    store.set(&DeviceId("openrgb:mb".into()), 0, 24);
-    store.set(&DeviceId("openrgb:mb".into()), 2, 12);
-    store.save().expect("save");
-    assert!(!path.with_file_name(format!("{}.tmp", path.file_name().unwrap().to_string_lossy())).exists(),
-        "temp file is renamed away");
-
-    let loaded = ZoneStore::load(&path).expect("load");
-    assert_eq!(loaded.get(&DeviceId("openrgb:mb".into()), 0), Some(24));
-    assert_eq!(loaded.get(&DeviceId("openrgb:mb".into()), 2), Some(12));
-    assert_eq!(loaded.file.schema_version, canvas_proto::config::ZONES_SCHEMA);
-
-    std::fs::write(&path, br#"{"schema_version": 99, "sizes": {}}"#).expect("write future file");
-    assert!(ZoneStore::load(&path).is_err(), "future schema refused");
-    let _ = std::fs::remove_file(&path);
 }
 
 // ---- #5: a sleep resets the ENE DRAM sticks to their built-in mode

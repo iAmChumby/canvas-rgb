@@ -13,7 +13,7 @@ import { api } from "@/lib/endpoints";
 import { deviceRows } from "@/lib/deviceRows";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
-import { links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
+import { groupIsDark, links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
 import { patchSnap, refreshAfterOutput, refreshStatus, useSnap } from "@/lib/store";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetName";
@@ -158,26 +158,31 @@ export function StatusStrip({
   // every width, so the row never claims "All connected" over a dark group.
   const faults = useMemo<SceneFaults>(
     () => ({
-      dark: (scenesAnswer?.group_states ?? []).filter((g) => g.failed !== null).length,
+      dark: (scenesAnswer?.group_states ?? []).filter(groupIsDark).length,
       unread: scenesAnswer === null && scenesError !== null,
     }),
     [scenesAnswer, scenesError],
   );
   const list = problems(status, statusFault, faults);
-  const tone: Tone = list[0]?.tone ?? "ok";
   // #580 R2, R14, C1, C2: the mark counts every note, dismissed or not, and says so when the
-  // counted notes are all hidden. The count does not swallow the first problem: the popover shows
-  // the whole list whenever the mark shows a count.
+  // counted notes are all hidden. The popover shows the whole list whenever the mark shows a count.
+  // Notes that are all dismissed never hide something else that is wrong (#920 A-057): the first
+  // entry that is not dismissed then gives the words, and it always gives the tone.
   const faultEntries = list.filter((p) => p.fault);
   const warnings = faultEntries.length;
-  const allDismissed = warnings > 0 && faultEntries.every((p) => p.dismissed);
-  const countText = `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`;
+  const live = list.find((p) => !p.dismissed);
+  const tone: Tone = (live ?? list[0])?.tone ?? "ok";
+  const everyNoteDismissed = faultEntries.every((p) => p.dismissed);
+  const allDismissed = warnings > 0 && !live;
+  const showCount = warnings > 0 && !(everyNoteDismissed && live);
+  const markText = showCount
+    ? `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`
+    : (live?.text ?? ALL_GOOD);
   // The words are always the full sentence; the container rules drop them when the strip is too
   // narrow, and the button's own label still carries them (#586 R4).
-  const markText = warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD);
   // The accessible name is always the full sentence, including ", dismissed" (fix pass 2): the
   // phone's visible number is short, but the button must still say what the count means.
-  const fullText = warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD);
+  const fullText = markText;
   // The swatch's own name, for the widths where the effect's name is dropped from the row.
   // Before the daemon has answered there is nothing to name: the row says why, never a bare dash.
   // The daemon that is up with its engine not answering (#241) is not offline: its engine is.
@@ -353,7 +358,7 @@ export function StatusStrip({
           onClick={() => onDetailsOpen(!detailsOpen)}
         >
           <Crossfade swapKey={`${tone}:${fullText}`}>
-            <span className="strip-mark-icon" data-count={warnings > 0 ? String(warnings) : undefined} aria-hidden="true">
+            <span className="strip-mark-icon" data-count={showCount ? String(warnings) : undefined} aria-hidden="true">
               {markIcon(tone)}
             </span>
             <span className="strip-mark-text" data-muted={allDismissed ? "true" : undefined}>{markText}</span>

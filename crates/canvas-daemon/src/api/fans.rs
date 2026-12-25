@@ -6,7 +6,8 @@
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use canvas_proto::api::{FanProfileName, PutFanHot};
+use crate::api::ObjectJson;
+use canvas_proto::api::{FanProfileName, PutFanHot, PutGpuFansWithoutBoard};
 use canvas_proto::config::FansFile;
 use canvas_proto::fans::{
     hot_limit_status, validate_hot_limits, validate_mode, validate_profile, FanMode, FanProfile, FansStatus,
@@ -38,8 +39,12 @@ async fn configured_floor(app: &Arc<App>) -> u8 {
 
 /// `GET /api/v1/fans`.
 ///
-/// 503 `service_unavailable` when the service is down.
+/// 503 `service_unavailable` when the service is down (even when a status is kept for writes) or
+/// when none has been read yet.
 pub async fn get_fans(State(app): State<Arc<App>>) -> ApiResult<Json<FansStatus>> {
+    if app.service_down_ms.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        return Err(ApiFailure::service_unavailable("the fan service is not reachable"));
+    }
     let status = app
         .fans
         .read()
@@ -58,8 +63,18 @@ pub async fn get_fans(State(app): State<Arc<App>>) -> ApiResult<Json<FansStatus>
 pub async fn patch_header(
     State(app): State<Arc<App>>,
     Path(header): Path<String>,
-    Json(mode): Json<FanMode>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // `FanMode` is also the shape saved in a fan profile, so it stays lenient for
+    // files; the route refuses an unknown field by name, by mode (#913 A-256).
+    let allowed: &[&str] = match body.get("mode").and_then(|mode| mode.as_str()) {
+        Some("fixed") => &["mode", "percent"],
+        Some("curve") => &["mode", "source", "points"],
+        _ => &["mode"],
+    };
+    crate::api::strict_object_keys(&body, "fan header mode", allowed)?;
+    let mode: FanMode = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the fan header mode does not parse: {e}")))?;
     let floor = configured_floor(&app).await;
     validate_mode(&header, &mode, floor)
         .map_err(|e| ApiFailure::validation(e.to_string()))?;
@@ -122,6 +137,7 @@ pub async fn put_header_availability(
     }
     // The body is strict: exactly `available`, a bool or null. A missing field, an
     // unknown field, or any other shape is a 422 before anything reaches the service.
+    crate::api::strict_object_keys(&body, "fan header availability", &["available"])?;
     let available = match body {
         serde_json::Value::Object(ref map) if map.len() == 1 => match map.get("available") {
             Some(serde_json::Value::Bool(v)) => Some(*v),
@@ -178,8 +194,36 @@ pub async fn put_header_availability(
     }
 }
 
+/// `PUT /api/v1/fans/gpu-without-board` (issue #925).
+///
+/// The advanced setting that lets the graphics fans be controlled with no motherboard fan chip.
+/// The service saves it and decides what it allows. Answers the fan status read after it.
+pub async fn put_gpu_without_board(
+    State(app): State<Arc<App>>,
+    Json(body): Json<serde_json::Value>,
+) -> ApiResult<Json<FansStatus>> {
+    // A value first, as the other fans owner-word route does: the body is strict, and an
+    // unknown field is refused by name (#913 A-256).
+    crate::api::strict_object_keys(&body, "gpu fans without board", &["enabled"])?;
+    let body: PutGpuFansWithoutBoard = serde_json::from_value(body)
+        .map_err(|_| ApiFailure::validation("the body must be {\"enabled\": true or false}".to_string()))?;
+    let request = canvas_proto::pipe::PipeRequest::SetGpuFansWithoutBoard { enabled: body.enabled };
+    let _guard = app.fans_last.write().await;
+    let written = expect_ok(send_under_fans_lock(&app, &request).await?);
+    // Also after a refusal: turning it off can be saved while a fan has not confirmed yet.
+    let status = refresh_fan_status(&app, |_| {}).await;
+    written?;
+    tracing::info!(enabled = body.enabled, "graphics fan control without a motherboard fan chip changed");
+    status.map(Json).ok_or_else(|| ApiFailure::service_unavailable("the fan service is not reachable"))
+}
+
 /// `GET /api/v1/fans/profile`.
+///
+/// 503 `service_unavailable` when the service is down or no status has been read yet.
 pub async fn get_profile(State(app): State<Arc<App>>) -> ApiResult<Json<FanProfileName>> {
+    if app.service_down_ms.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        return Err(ApiFailure::service_unavailable("the fan service is not reachable"));
+    }
     let status = app
         .fans
         .read()
@@ -195,8 +239,15 @@ pub async fn get_profile(State(app): State<Arc<App>>) -> ApiResult<Json<FanProfi
 /// Switches to another profile. This is what `agentmode on` and `off` use.
 pub async fn patch_profile(
     State(app): State<Arc<App>>,
-    Json(request): Json<FanProfileName>,
+    ObjectJson(request): ObjectJson<FanProfileName>,
 ) -> ApiResult<Json<FanProfileName>> {
+    // The switch runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("switching the fan profile", switch_the_profile(app, request)).await
+}
+
+/// The switch itself, on its own task: the lock, the send, the copy and the status refresh.
+async fn switch_the_profile(app: Arc<App>, request: FanProfileName) -> ApiResult<Json<FanProfileName>> {
     // Issue #295 review: the profile lives in the service's config, and this is the lock the
     // whole-config pushes hold across their read-modify-push. Held from before the send, so a
     // push that started first cannot put the old profile back over this one. Bounded (#225).
@@ -214,7 +265,7 @@ pub async fn patch_profile(
     // down still shows the right profile.
     if let Some(fans) = guard.as_mut() {
         fans.active_profile = request.name.clone();
-        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
+        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, fans, fans_last_blocked).await);
     }
     refresh_fan_status(&app, |status| status.active_profile = request.name.clone()).await;
     drop(guard);
@@ -245,21 +296,63 @@ pub async fn delete_profile(
     State(app): State<Arc<App>>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // The delete runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("deleting the fan profile", delete_the_profile(app, name.clone())).await?;
+    tracing::info!(profile = %name, "the fan profile was deleted");
+    Ok(Json(serde_json::json!({ "ok": true, "name": name })))
+}
+
+/// The delete itself, on its own task: the lock, the send (and its read-back), the copy and
+/// the status refresh.
+async fn delete_the_profile(app: Arc<App>, name: String) -> ApiResult<()> {
     // The fans lock is held from before the send (#295 review): a whole-config push that read its
     // base before this delete would otherwise put the deleted profile back. Bounded (#225).
     {
         let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
         let mut guard = app.fans_last.write().await;
-        let response = send_under_fans_lock(
+        // Whether the daemon's copy holds the profile before the delete is sent (#926 review,
+        // F5): a timed-out delete reads back as "gone" for a profile that was never there just
+        // as it does for one quietly deleted, so only a profile that was there may be recovered
+        // from the read-back. Without it the failure stands, and the service's own answer (a
+        // 404 for an unknown name) or the 503 is what the caller gets.
+        let was_there = guard
+            .as_ref()
+            .is_some_and(|fans| fans.profiles.iter().any(|p| p.name == name));
+        let sent = send_under_fans_lock(
             &app,
             &canvas_proto::pipe::PipeRequest::DeleteProfile { name: name.clone() },
         )
-        .await?;
-        expect_ok(response)?;
+        .await;
+        let mut recovered: Option<canvas_proto::config::FansFile> = None;
+        match sent {
+            Ok(response) => expect_ok(response)?,
+            Err(failure) => {
+                // Issue #926 (A-178): no answer may mean the delete landed anyway (the written
+                // frame is still processed after this side gave up waiting). Read back what the
+                // service holds, as the later whole-config push in `put_profile` does: gone is
+                // deleted, still there keeps the failure — but only for a profile that was there
+                // before the delete was sent (`was_there`, F5).
+                match base_fans_config(&app).await {
+                    Ok(held) if was_there && !held.profiles.iter().any(|p| p.name == name) => {
+                        tracing::warn!(
+                            error = %failure.message,
+                            profile = %name,
+                            "the fan profile was deleted before its answer timed out; the service no longer holds it"
+                        );
+                        recovered = Some(held);
+                    }
+                    _ => return Err(failure),
+                }
+            }
+        }
         // Keep the daemon's copy of the fans file in step, as `put_profile` does.
-        if let Some(fans) = guard.as_mut() {
+        if let Some(held) = recovered {
+            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, &held, fans_last_blocked).await);
+            *guard = Some(held);
+        } else if let Some(fans) = guard.as_mut() {
             fans.profiles.retain(|p| p.name != name);
-            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
+            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, fans, fans_last_blocked).await);
         }
         refresh_fan_status(&app, |status| {
             status.profiles.retain(|p| p != &name);
@@ -268,8 +361,7 @@ pub async fn delete_profile(
         .await;
     }
 
-    tracing::info!(profile = %name, "the fan profile was deleted");
-    Ok(Json(serde_json::json!({ "ok": true, "name": name })))
+    Ok(())
 }
 
 /// Maps a service error code to the API's status: `conflict` 409, `not_found` 404,
@@ -372,6 +464,13 @@ pub(crate) async fn sync_boot_color(app: &Arc<App>) {
 
 /// Puts `want` in the service's config, when it holds another boot colour.
 async fn push_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Result<(), ApiFailure> {
+    // On its own task (F7): a caller that goes away while the copy is written drops only the
+    // wait, and the write and the memory update still finish together.
+    let app = app.clone();
+    crate::unit::on_its_own("pushing the boot color", async move { push_the_boot_color(&app, want).await }).await
+}
+
+async fn push_the_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Result<(), ApiFailure> {
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
     let mut next = base_fans_config(app).await?;
@@ -387,7 +486,7 @@ async fn push_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Re
     expect_ok(response)?;
     crate::logging::warn_if_err(
         "could not save the daemon's copy of the fans file",
-        crate::storage::save_fans_last(&home, &next, fans_last_blocked),
+        write_fans_copy(&home, &next, fans_last_blocked).await,
     );
     *guard = Some(next);
     tracing::info!(boot_color = ?want, "the boot color reached the fan service");
@@ -407,6 +506,13 @@ pub(crate) fn spawn_boot_color_sync(app: &Arc<App>) {
 /// calls this before its snapshot, which carries that file: header modes never reach the copy on
 /// their own, so without this the snapshot could not bring back the fans the import replaces.
 pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> {
+    // On its own task (F7): a caller that goes away while the copy is written drops only the
+    // wait, and the write and the memory update still finish together.
+    let app = app.clone();
+    crate::unit::on_its_own("backing up the fan settings in use", async move { keep_the_service_fans(&app).await }).await
+}
+
+async fn keep_the_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> {
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
     let held = base_fans_config(app).await?;
@@ -417,7 +523,9 @@ pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> 
     Ok(())
 }
 
-/// Writes `fans.last.toml` on the blocking pool: the write syncs to disk (#241).
+/// Writes `fans.last.toml` on the blocking pool: the write syncs to disk (#241). Every save of
+/// the daemon's copy in this module goes through here, so no handler parks a runtime worker on
+/// the disk while it waits (#943).
 async fn write_fans_copy(home: &std::path::Path, fans: &FansFile, blocked: bool) -> std::io::Result<()> {
     let (home, fans) = (home.to_path_buf(), fans.clone());
     tokio::task::spawn_blocking(move || crate::storage::save_fans_last(&home, &fans, blocked))
@@ -434,6 +542,13 @@ async fn write_fans_copy(home: &std::path::Path, fans: &FansFile, blocked: bool)
 ///
 /// The daemon's copy ends as what the service holds, whichever way this goes.
 pub(crate) async fn restore_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFailure> {
+    // On its own task (F7): a client that goes away while a copy is written drops only the
+    // wait, and each write and its memory update still finish together.
+    let (app, bundle) = (app.clone(), bundle.clone());
+    crate::unit::on_its_own("restoring the fans", async move { restore_the_fans(&app, &bundle).await }).await
+}
+
+async fn restore_the_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFailure> {
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
     let base = match base_fans_config(app).await {
@@ -569,6 +684,16 @@ pub(crate) fn expect_ok(response: canvas_proto::pipe::PipeResponse) -> Result<()
 
 }
 
+/// Whether the profile the service holds is the one that was sent (issue #926, A-178): same
+/// name, same `rev` (the save raises it to the sent profile's `rev`), and every sent header
+/// entry still there with the same mode. Entries the service kept for headers the chip does
+/// not report now (#910) may sit beside them; they do not stop it counting as the sent save.
+fn profile_matches(held: &canvas_proto::fans::FanProfile, sent: &canvas_proto::fans::FanProfile) -> bool {
+    held.name == sent.name
+        && held.rev == sent.rev
+        && sent.headers.iter().all(|(header, mode)| held.headers.get(header) == Some(mode))
+}
+
 /// `PUT /api/v1/fans/profiles/{name}`.
 ///
 /// Creates or replaces a profile. The profile is validated first. `?expected_rev=N` names the
@@ -578,7 +703,24 @@ pub async fn put_profile(
     State(app): State<Arc<App>>,
     Path(name): Path<String>,
     Query(query): Query<WriteQuery>,
-    Json(profile): Json<FanProfile>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<FanProfile>, WriteFailure> {
+    // `FanProfile` is also the shape saved for a profile, so it stays lenient for
+    // files; the route refuses an unknown top-level field by name (#913 A-256).
+    crate::api::strict_object_keys(&body, "fan profile", &["name", "rev", "headers"])?;
+    let profile: FanProfile = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the fan profile does not parse: {e}")))?;
+    // The save runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("saving the fan profile", put_the_profile(app, name, query, profile)).await
+}
+
+/// The save itself, on its own task: the lock, the sends, the copy and the status refresh.
+async fn put_the_profile(
+    app: Arc<App>,
+    name: String,
+    query: WriteQuery,
+    profile: FanProfile,
 ) -> Result<Json<FanProfile>, WriteFailure> {
     if profile.name != name {
         return Err(ApiFailure::validation(format!(
@@ -624,13 +766,34 @@ pub async fn put_profile(
     let put_response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutProfile {
         profile: profile.clone(),
     })
-    .await?;
-    expect_ok(put_response)?;
+    .await;
+    // Issue #926 (A-178): no answer may mean the save landed anyway (the written frame is still
+    // processed after this side gave up waiting, raising the saved `rev`). Read back what the
+    // service holds, as the later whole-config push below already does: the saved profile
+    // there counts as saved, and the flow continues from that config instead of the read-back
+    // under it. An answer the service did give (`expect_ok` failing) is believed and returned.
+    let mut recovered: Option<canvas_proto::config::FansFile> = None;
+    match put_response {
+        Ok(response) => expect_ok(response)?,
+        Err(failure) => match base_fans_config(&app).await {
+            Ok(held) if held.profiles.iter().any(|p| profile_matches(p, &profile)) => {
+                tracing::warn!(
+                    error = %failure.message,
+                    profile = %profile.name,
+                    "the fan profile was saved before its answer timed out; the service holds it"
+                );
+                recovered = Some(held);
+            }
+            _ => return Err(failure.into()),
+        },
+    }
 
     // Issue #910: the service keeps the stored entries of headers the chip does not report now.
     // Read its config back after `PutProfile` so the daemon's copy, the whole-config push and the
     // answer carry the profile the service actually saved, not the narrower body.
-    let mut next = match base_fans_config(&app).await {
+    let mut next = match recovered {
+        Some(held) => held,
+        None => match base_fans_config(&app).await {
         Ok(held) => held,
         Err(failure) => {
             // `PutProfile` already saved the profile. Telling the editor nothing was saved would
@@ -648,6 +811,7 @@ pub async fn put_profile(
             tracing::info!(profile = %profile.name, "the fan profile was saved");
             return Ok(Json(profile));
         }
+        },
     };
     let profile = match next.profiles.iter().find(|p| p.name == profile.name).cloned() {
         Some(saved) => saved,
@@ -677,7 +841,7 @@ pub async fn put_profile(
             _ => return Err(failure.into()),
         }
     }
-    crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
+    crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, &next, fans_last_blocked).await);
     *guard = Some(next);
     refresh_fan_status(&app, |status| {
         if !status.profiles.contains(&profile.name) {
@@ -697,10 +861,40 @@ pub async fn put_profile(
 /// against the rated maxima in the last status the service reported, so a value past
 /// the ceiling gap is refused with 422 before anything reaches the service. The
 /// service validates again on receipt.
+///
+/// The body is exactly the object the editor and the command line send: all three
+/// kinds named, `null` for automatic (#913 A-084). `HotLimits` itself stays lenient
+/// (it is the shape saved in the fans file, where a missing kind is automatic), so
+/// this route refuses by name anything else — an empty object, a partial object, a
+/// misspelled key — instead of reading it as all-automatic and clearing the limits.
+/// The all-null object is the way back to automatic, and keeps working.
 pub async fn put_fan_hot(
     State(app): State<Arc<App>>,
-    Json(limits): Json<PutFanHot>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<FansStatus>> {
+    crate::api::strict_object_keys(&body, "fan hot limits", &["cpu_c", "gpu_c", "board_c"])?;
+    let limits: PutFanHot = {
+        let serde_json::Value::Object(map) = &body else {
+            return Err(ApiFailure::validation("the fan hot limits body must be a JSON object"));
+        };
+        for kind in ["cpu_c", "gpu_c", "board_c"] {
+            if !map.contains_key(kind) {
+                return Err(ApiFailure::validation(format!(
+                    "the fan hot limits body must name all three limits (`cpu_c`, `gpu_c`, `board_c`); `{kind}` is missing"
+                )));
+            }
+        }
+        serde_json::from_value(body)
+            .map_err(|e| ApiFailure::validation(format!("the fan hot limits do not parse: {e}")))?
+    };
+    // The save runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("saving the fan hot limits", put_the_hot_limits(app, limits)).await
+}
+
+/// The save itself, on its own task: the validation, the lock, the send, the copy and the
+/// status refresh.
+async fn put_the_hot_limits(app: Arc<App>, limits: PutFanHot) -> ApiResult<Json<FansStatus>> {
     let status = app.fans.read().await.clone();
     let rated_of = |s: &FansStatus, kind: HotKind| {
         s.hot.iter().find(|h| h.kind == kind).and_then(|h| h.rated_max_c)
@@ -727,7 +921,7 @@ pub async fn put_fan_hot(
         next.hot_limits = limits;
         let response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await?;
         expect_ok(response)?;
-        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
+        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, &next, fans_last_blocked).await);
         *guard = Some(next.clone());
         refresh_fan_status(&app, |status| status.hot = hot_rows(&limits, rated_cpu, rated_gpu)).await
     };

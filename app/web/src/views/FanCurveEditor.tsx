@@ -120,9 +120,14 @@ export function FanCurveEditor({
     let hi = TEMP_MAX;
     points.forEach((p, j) => {
       if (j === i || !me) return;
-      if (p.temp_c <= me.temp_c) lo = Math.max(lo, p.temp_c + 1);
-      else hi = Math.min(hi, p.temp_c - 1);
+      if (p.temp_c < me.temp_c) lo = Math.max(lo, p.temp_c + 1);
+      else if (p.temp_c > me.temp_c) hi = Math.min(hi, p.temp_c - 1);
     });
+    // A point on the same temperature is neither neighbour, so a duplicate can be typed, keyed
+    // or dragged away; still, no edit moves a point past a strict neighbour. When the strict
+    // neighbours already squeeze lo past hi, collapse to the point's own temperature so it
+    // stays put (A-149, as written, even outside the scale).
+    if (lo > hi && me) return { lo: me.temp_c, hi: me.temp_c };
     return { lo, hi };
   };
 
@@ -245,8 +250,11 @@ export function FanCurveEditor({
     let next: Partial<CurvePoint> | null = null;
     if (e.key === "ArrowUp") next = { percent: clamp(p.percent + big, floor, 100) };
     if (e.key === "ArrowDown") next = { percent: clamp(p.percent - big, floor, 100) };
-    if (e.key === "ArrowRight") next = { temp_c: clamp(p.temp_c + big, TEMP_MIN, TEMP_MAX) };
-    if (e.key === "ArrowLeft") next = { temp_c: clamp(p.temp_c - big, TEMP_MIN, TEMP_MAX) };
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      // The arrow keys stop next to the neighbouring point, as a drag does (A-149).
+      const { lo, hi } = boundsFor(i);
+      next = { temp_c: clamp(p.temp_c + (e.key === "ArrowRight" ? big : -big), lo, hi) };
+    }
     if (!next) return;
     e.preventDefault();
     update(i, next, true);
@@ -262,9 +270,10 @@ export function FanCurveEditor({
   const commitHot = async (v: number) => {
     const c = clamp(Math.round(v), HOT_MIN, hotMax);
     setHotDrag(c);
-    // A failed PUT (a 422) clears the drag so the line snaps back to the status.
-    const ok = (await onHotCommit?.(c)) ?? true;
-    if (!ok) setHotDrag(null);
+    // Whatever the PUT answers, the drag ends here so the line follows the status from now
+    // on (a failed PUT snaps back to the status in force).
+    await onHotCommit?.(c);
+    setHotDrag((v) => (v === c ? null : v));
   };
 
   const onHotDown = (e: PointerEvent<SVGRectElement>) => {

@@ -5,6 +5,10 @@ import type { SequenceShape } from "./SequenceShape";
 
 /**
  * One group of a scene being made with [`SceneCreate::groups`]: a [`Group`] without its id.
+ * Deliberately not strict about unknown fields: the command line also reads this shape from a
+ * local `groups.json` file, and one copied from a `GET /scenes` answer carries the group's
+ * `id`, which has always been ignored there. The scene-create route itself still refuses an
+ * unknown top-level field (#913 review).
  */
 export type NewGroup = { name: string, members: Array<string>, plays: Plays, 
 /**

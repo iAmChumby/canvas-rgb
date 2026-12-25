@@ -3,6 +3,7 @@
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{
     ActivateEffect, DeleteEffectQuery, DeleteEffectResponse, DraftEnded, EffectDetail, EffectSummary,
     EffectsResponse, FailedEffect, ImportEffect, ImportEffectResponse, PresetCreate, PresetReplace,
@@ -101,8 +102,13 @@ fn failed_effects(user: &UserEffects, scrubber: &crate::scrub::Scrubber) -> Vec<
 /// (0.16.0): the picker's fit marks and the library's dot tile read that, and the page offers
 /// one list rather than a second library.
 pub async fn list_effects(State(app): State<Arc<App>>) -> Json<EffectsResponse> {
-    let store = app.store.read().await;
-    let favorites = store.effects.favorites.clone();
+    let (favorites, scene) = {
+        let store = app.store.read().await;
+        (
+            store.effects.favorites.clone(),
+            crate::scenes::active_scene(&store.scenes).clone(),
+        )
+    };
     let patterns = app.patterns.all();
     let effects: Vec<EffectSummary> = schemas(&app.user_effects, &app.stacks, &app.patterns)
         .into_iter()
@@ -124,10 +130,12 @@ pub async fn list_effects(State(app): State<Arc<App>>) -> Json<EffectsResponse> 
         .collect();
     // The first effect the active scene plays, in the scene's order: what the library marks as
     // running. Every group plays its own, so this is a summary and not one engine effect.
-    let scene = crate::scenes::active_scene(&store.scenes);
-    let active = crate::scenes::running_effect(scene).map(|(id, _)| id);
+    let active = crate::scenes::running_effect(&scene).map(|(id, _)| id);
     let failed = failed_effects(&app.user_effects, &app.scrubber.lock().unwrap_or_else(|e| e.into_inner()));
-    Json(EffectsResponse { effects, active, failed })
+    let built = app.scene.failures();
+    let running = app.engine_group_states().await;
+    let failed_effects = crate::scenes::failed_effects(&scene, &built, running.as_deref());
+    Json(EffectsResponse { effects, active, failed, failed_effects: Some(failed_effects) })
 }
 
 /// `GET /api/v1/effects/{id}`.
@@ -147,8 +155,13 @@ pub async fn get_effect(
 /// The values in force for an effect: the saved ones, with the schema defaults filled in for
 /// anything the owner never set.
 fn current_props(store: &crate::storage::Store, schema: &PropertySchema) -> Props {
-    let mut props = store.effects.saved.get(&schema.id).cloned().unwrap_or_default();
-    // Fill in the schema defaults for anything the user never set.
+    printed_props(&store.effects.saved.get(&schema.id).cloned().unwrap_or_default(), schema)
+}
+
+/// The map `GET /effects/{id}` prints (`current_props`): the saved values, with the schema
+/// defaults filled in for anything the owner never set.
+fn printed_props(saved: &Props, schema: &PropertySchema) -> Props {
+    let mut props = saved.clone();
     for (key, def) in schema.defaults() {
         props.entry(key).or_insert(def);
     }
@@ -162,8 +175,19 @@ fn current_props(store: &crate::storage::Store, schema: &PropertySchema) -> Prop
 pub async fn activate(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<ActivateEffect>,
+    ObjectJson(request): ObjectJson<ActivateEffect>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let (effect_id, applied_props) =
+        crate::unit::on_its_own("activating the effect", activate_the_effect(app, id, request)).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "id": effect_id, "props": applied_props })))
+}
+
+/// The activation itself, on its own task: its save and apply finish after the request leaves.
+async fn activate_the_effect(
+    app: Arc<App>,
+    id: String,
+    request: ActivateEffect,
+) -> ApiResult<(String, Props)> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
 
@@ -296,7 +320,7 @@ pub async fn activate(
             crate::transient::arm(&app, &schema.id);
         }
         tracing::info!(effect = %schema.id, "the effect was activated");
-        Ok::<Json<serde_json::Value>, ApiFailure>(Json(serde_json::json!({ "ok": true, "id": schema.id, "props": props })))
+        Ok::<(String, Props), ApiFailure>((schema.id.clone(), props))
     }
     .await;
     if answer.is_err() {
@@ -306,18 +330,8 @@ pub async fn activate(
     answer
 }
 
-/// `PATCH /api/v1/effects/{id}/defaults`.
-///
-/// An effect's starting values (`EffectsFile.saved`): what the next group to play it starts from.
-/// A group that already plays the effect keeps its own values; no scene changes.
-pub async fn patch_defaults(
-    State(app): State<Arc<App>>,
-    Path(id): Path<String>,
-    Json(props): Json<Props>,
-) -> ApiResult<Json<serde_json::Value>> {
-    check_preset_caps(&props)?;
-    let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
-        .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
+/// Refuses patterns and stacks: their settings and presets live elsewhere.
+fn check_settings_target(schema: &PropertySchema) -> Result<(), ApiFailure> {
     if schema.id.starts_with(canvas_proto::pattern::PATTERN_ID_PREFIX) {
         return Err(ApiFailure::validation(format!(
             "{} is a pattern; a pattern has no settings, so it has no starting values",
@@ -330,6 +344,22 @@ pub async fn patch_defaults(
             schema.id
         )));
     }
+    Ok(())
+}
+
+/// `PATCH /api/v1/effects/{id}/defaults`.
+///
+/// An effect's starting values (`EffectsFile.saved`): what the next group to play it starts from.
+/// A group that already plays the effect keeps its own values; no scene changes.
+pub async fn patch_defaults(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    ObjectJson(props): ObjectJson<Props>,
+) -> ApiResult<Json<serde_json::Value>> {
+    check_preset_caps(&props)?;
+    let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
+        .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
+    check_settings_target(&schema)?;
     let fitted = fit_props_to_schema(&schema, props, "the starting values");
     let id = schema.id.clone();
     let merged = crate::store_io::store_save(
@@ -354,7 +384,7 @@ pub async fn patch_defaults(
 pub async fn put_favorite(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<SetFavorite>,
+    ObjectJson(request): ObjectJson<SetFavorite>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -382,21 +412,39 @@ pub async fn put_favorite(
 
 /// `PUT /api/v1/effects/{id}`.
 ///
-/// Replaces the effect's saved props and presets. Used by the editor's preset editor.
+/// Replaces the effect's saved props and presets (`effects edit`). The same checks the preset and
+/// defaults routes make run here before anything is written: caps, name cleaning, clash, count and
+/// schema fitting. Entries already saved by an older version keep their standing, so the document
+/// `effects show --json` returns can always be saved back.
 pub async fn put_effect(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(detail): Json<EffectDetail>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // `EffectDetail` is the GET answer type as well as this PUT's body, so the route
+    // refuses an unknown top-level field by name itself (#913 A-256).
+    crate::api::strict_object_keys(
+        &body,
+        "effect",
+        &["schema", "favorite", "user_presets", "props"],
+    )?;
+    let detail: EffectDetail = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the effect does not parse: {e}")))?;
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
-    let id = schema.id.clone();
-    let props = detail.props.clone();
-    let presets = detail.user_presets.clone();
+    check_settings_target(&schema)?;
+    let request_props = detail.props;
+    let presets = detail.user_presets;
     let favorite = detail.favorite;
+    let id = schema.id.clone();
+    let checked_schema = schema.clone();
     crate::store_io::store_save(
         &app,
-        |store| {
+        move |store| {
+            let stored_saved = store.effects.saved.get(&id).cloned().unwrap_or_default();
+            let props = fit_whole_props(&checked_schema, &stored_saved, request_props)?;
+            let stored = store.effects.presets.get(&id).cloned().unwrap_or_default();
+            let presets = check_effect_presets(&checked_schema, &stored, presets)?;
             store.effects.saved.insert(id.clone(), props);
             store.effects.presets.insert(id.clone(), presets);
             store.effects.favorites.retain(|f| f != &id);
@@ -540,6 +588,28 @@ pub fn fit_props_to_schema(schema: &PropertySchema, props: Props, what: &str) ->
     fitted
 }
 
+/// The starting values a whole-document edit saves. An entry the same as the one `GET`
+/// prints now (the saved value, or the schema default filling in) passes as it is, caps
+/// and all: the printed map can hold more entries or bytes than the caps allow when the
+/// schema itself is wider, and a saved key the schema no longer knows stays saved while
+/// the request leaves it unchanged. Entries that differ take the defaults route's caps
+/// and fitting, counted on their own.
+fn fit_whole_props(schema: &PropertySchema, saved: &Props, request: Props) -> Result<Props, ApiFailure> {
+    let printed = printed_props(saved, schema);
+    let mut kept = Props::new();
+    let mut changed = Props::new();
+    for (key, value) in request {
+        if printed.get(&key) == Some(&value) {
+            kept.insert(key, value);
+        } else {
+            changed.insert(key, value);
+        }
+    }
+    check_preset_caps(&changed)?;
+    kept.extend(fit_props_to_schema(schema, changed, "the starting values"));
+    Ok(kept)
+}
+
 /// Whether a preset is the one `name` asks for, ignoring ASCII case: the one comparison every
 /// preset route makes. Create refuses a second case-variant of a name and activate matches
 /// ignoring case, so lookup, clash, rename and delete match the same way (#946).
@@ -563,6 +633,89 @@ fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<us
         || user.iter().enumerate().any(|(i, p)| preset_named(p, name) && except != Some(i))
 }
 
+/// Applies the preset save rules to a whole preset list, without locking a person out of a file
+/// whose saved presets already break a rule (case variants, over the cap, a long name). An entry
+/// the same as one already saved passes as it is; a name or values new to the file get the same
+/// cleaning, caps, fitting, clash and count checks as `create_preset`.
+fn check_effect_presets(
+    schema: &PropertySchema,
+    stored: &[Preset],
+    request: Vec<Preset>,
+) -> Result<Vec<Preset>, ApiFailure> {
+    let mut remaining = stored.to_vec();
+    let mut out = Vec::with_capacity(request.len());
+    let mut touched = Vec::with_capacity(request.len());
+
+    for mut preset in request {
+        // Echoed whole from a GET: a field the saved preset of this name holds in
+        // `extra` takes the saved value, and any other unknown field is refused by
+        // name. A preset with no saved namesake holds no kept fields.
+        let saved_extra = stored
+            .iter()
+            .find(|p| p.name == preset.name)
+            .map(|p| p.extra.clone())
+            .unwrap_or_default();
+        crate::api::reconcile_saved_extra(&mut preset.extra, &saved_extra, "preset")?;
+        if let Some(pos) = remaining.iter().position(|p| p == &preset) {
+            remaining.remove(pos);
+            out.push(preset);
+            touched.push(false);
+            continue;
+        }
+        // A name the file already holds keeps its standing: editing the values of an old entry
+        // does not make its name break a rule it was saved before. Values are checked unless
+        // they are the values saved under that same name.
+        let name = if stored.iter().any(|p| p.name == preset.name) {
+            preset.name.clone()
+        } else {
+            clean_preset_name(&preset.name)?
+        };
+        let props = if stored
+            .iter()
+            .any(|p| p.name == preset.name && p.props == preset.props)
+        {
+            preset.props.clone()
+        } else {
+            check_preset_caps(&preset.props)?;
+            fit_props_to_schema(schema, preset.props, &name)
+        };
+        let mut extra = preset.extra;
+        if let Some(old) = stored.iter().find(|p| p.name == name) {
+            for (key, value) in &old.extra {
+                extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        out.push(Preset { name, props, extra });
+        touched.push(true);
+    }
+
+    // The per-effect count applies when this request grows the list; a saved list already over
+    // the cap can still be edited without growing.
+    if out.len() > PRESETS_PER_EFFECT_MAX && out.len() > stored.len() {
+        return Err(ApiFailure::validation(format!(
+            "an effect has at most {PRESETS_PER_EFFECT_MAX} presets"
+        )));
+    }
+
+    // Only what this request adds or changes takes the clash check: a name it holds more often than
+    // the file does may match no built-in preset and no other entry. Deleting and editing entries of
+    // an old file's clashing group adds no name, so it passes. Backwards, so a refusal names the later
+    // of two entries, as creating them one by one would.
+    let times = |list: &[Preset], name: &str| list.iter().filter(|p| p.name == name).count();
+    for (preset, touched) in out.iter().zip(&touched).rev() {
+        let name = &preset.name;
+        if *touched
+            && times(&out, name) > times(stored, name)
+            && (schema.presets.iter().any(|p| preset_named(p, name))
+                || out.iter().filter(|p| preset_named(p, name)).count() > 1)
+        {
+            return Err(ApiFailure::conflict(format!("{name} is already a preset of this effect")));
+        }
+    }
+
+    Ok(out)
+}
+
 /// Puts an effect's preset list back after a failed save, so the answer to the client and the
 /// memory agree: nothing half-saved.
 fn restore_presets(store: &mut crate::storage::Store, id: &str, before: Option<Vec<Preset>>) {
@@ -583,7 +736,7 @@ fn restore_presets(store: &mut crate::storage::Store, id: &str, before: Option<V
 pub async fn create_preset(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<PresetCreate>,
+    ObjectJson(request): ObjectJson<PresetCreate>,
 ) -> ApiResult<Json<PresetsResponse>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -613,7 +766,7 @@ pub async fn create_preset(
                     "an effect has at most {PRESETS_PER_EFFECT_MAX} presets"
                 )));
             }
-            list.push(Preset { name: name.clone(), props });
+            list.push(Preset { name: name.clone(), props, extra: Default::default() });
             store.effects.presets.insert(id.clone(), list.clone());
             Ok((list, (before, id.clone())))
         },
@@ -634,7 +787,7 @@ pub async fn create_preset(
 pub async fn replace_preset(
     State(app): State<Arc<App>>,
     Path((id, name)): Path<(String, String)>,
-    Json(request): Json<PresetReplace>,
+    ObjectJson(request): ObjectJson<PresetReplace>,
 ) -> ApiResult<Json<PresetsResponse>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -965,9 +1118,21 @@ pub async fn import_effect(
     // The body is read as bytes, so an oversized body is answered with the API's own
     // error shape and not with axum's plain text.
     let bytes = crate::api::limited_body(body, IMPORT_BODY_LIMIT)?;
-    let request: ImportEffect = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: ImportEffect = serde_json::from_value(value)
+        .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
+    crate::unit::on_its_own("importing the effect", import_the_effect(app, request)).await
+}
 
+/// The import itself, on its own task: the write and the follow-up stay after the request leaves.
+async fn import_the_effect(
+    app: Arc<App>,
+    request: ImportEffect,
+) -> ApiResult<Json<ImportEffectResponse>> {
     // The file name's safety is checked below, once it is known whether the name is new:
     // a new name gets the new-name length rule, an existing one only the safety rules.
     // Neither check joins the request to a path before it passes.
@@ -1175,6 +1340,15 @@ pub async fn delete_effect(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Query(query): Query<DeleteEffectQuery>,
+) -> ApiResult<Json<DeleteEffectResponse>> {
+    crate::unit::on_its_own("deleting the effect", delete_the_effect(app, id, query)).await
+}
+
+/// The delete itself, on its own task: the file work, the store and the apply finish together.
+async fn delete_the_effect(
+    app: Arc<App>,
+    id: String,
+    query: DeleteEffectQuery,
 ) -> ApiResult<Json<DeleteEffectResponse>> {
     // A stack is not a file: it lives in `stacks.json` and has its own route (D95.4.2).
     if let Some(name) = id.strip_prefix(canvas_proto::stack::STACK_ID_PREFIX) {

@@ -1,0 +1,2 @@
+- When the service refuses an update install before anything is sent, canvas-rgb now says so and offers the install prompt instead of saying the update may have started. (#926)
+- When the background service fails to start, Windows now tries it again instead of leaving it stopped. (#926)

@@ -8,6 +8,7 @@
 
 use axum::extract::{Path, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{DisplayStatus, SetDisplayValue};
 use canvas_proto::device::DeviceId;
 use canvas_proto::display::{DisplayConfig, DisplayInfo, DisplaySource};
@@ -57,7 +58,7 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
             .unwrap_or_else(|| not_found_info(config));
         // A blank is reported as `shown: None`, not as a value with no number.
         let shown = runtime.shown.get(&config.device).filter(|v| v.value.is_some()).copied();
-        list.push(DisplayStatus { info, config: config.clone(), shown });
+        list.push(DisplayStatus { info, config: config.clone(), shown, saved: Some(true) });
     }
     // The displays that are here but have no saved config: listed with a default config, so the
     // editor can save one. They are never opened or written (the task drives a display only
@@ -67,6 +68,7 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
             info: DisplayInfo { connected: false, blocked_by: None, ..info.clone() },
             config: default_config(info.id.clone()),
             shown: None,
+            saved: Some(false),
         });
     }
     Json(list)
@@ -79,29 +81,70 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
 pub async fn put_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(config): Json<DisplayConfig>,
+    Json(mut body): Json<serde_json::Value>,
 ) -> ApiResult<Json<DisplayConfig>> {
+    // `DisplayConfig` is also the shape saved in `displays.json`, so it stays lenient
+    // for files; the route refuses an unknown field by name (#913 A-256). A field the
+    // saved config holds in `extra` may be echoed back whole: stripped
+    // here, merged back in `put_the_display`.
+    let saved_extra = {
+        let store = app.store.read().await;
+        store
+            .displays
+            .displays
+            .iter()
+            .find(|config| config.device.0 == id)
+            .map(|config| config.extra.clone())
+            .unwrap_or_default()
+    };
+    crate::api::strict_object_keys_saved(
+        &mut body,
+        "display",
+        &["device", "source", "unit", "decimals", "blink_above"],
+        &saved_extra,
+    )?;
+    let config: DisplayConfig = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the display config does not parse: {e}")))?;
     validate(&id, &config).map_err(ApiFailure::validation)?;
+    crate::unit::on_its_own("saving the display config", put_the_display(app, id, config)).await
+}
+
+/// The save and its wake, on its own task: the wake happens after the request leaves.
+async fn put_the_display(
+    app: Arc<App>,
+    id: String,
+    config: DisplayConfig,
+) -> ApiResult<Json<DisplayConfig>> {
     let persisted = config.clone();
     // The config is published to memory only after the file is written: a failed save changes
     // nothing (`GET` and the display task see what they saw before the PUT).
-    let changed = crate::store_io::store_publish(
+    // The answer is the config as stored (#913), kept fields included, not the stripped body.
+    let (changed, stored) = crate::store_io::store_publish(
         &app,
         |store| {
-            let changed = match store.displays.displays.iter_mut().find(|c| c.device == persisted.device) {
-                Some(existing) if *existing == persisted => false,
+            let outcome = match store.displays.displays.iter_mut().find(|c| c.device == persisted.device) {
                 Some(existing) => {
-                    *existing = persisted.clone();
-                    true
+                    // The replacement keeps the saved config's fields this build does not
+                    // know (#913); the body's own values win where both name one.
+                    let mut next = persisted.clone();
+                    for (key, value) in &existing.extra {
+                        next.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                    if *existing == next {
+                        (false, existing.clone())
+                    } else {
+                        *existing = next;
+                        (true, existing.clone())
+                    }
                 }
                 None => {
                     store.displays.displays.push(persisted.clone());
-                    true
+                    (true, persisted.clone())
                 }
             };
-            Ok(changed)
+            Ok(outcome)
         },
-        |store, changed| {
+        |store, (changed, _)| {
             if *changed {
                 store.save_displays().map_err(|e| {
                     ApiFailure::internal(
@@ -123,7 +166,7 @@ pub async fn put_display(
         app.displays.changed();
     }
     tracing::info!(device = %id, source = ?config.source, "the display config was saved");
-    Ok(Json(config))
+    Ok(Json(stored))
 }
 
 /// `DELETE /api/v1/displays/{id}`. Removes the saved config, stops writing and closes the device so
@@ -132,6 +175,13 @@ pub async fn delete_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let device_id = id.clone();
+    crate::unit::on_its_own("removing the display config", delete_the_display(app, id)).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "device_id": device_id })))
+}
+
+/// The delete and the close, on their own task: the device closes after the request leaves.
+async fn delete_the_display(app: Arc<App>, id: String) -> ApiResult<()> {
     let device = DeviceId(id.clone());
     let key = device.clone();
     let label = id.clone();
@@ -183,7 +233,7 @@ pub async fn delete_display(
     }
     drop(adapter);
     tracing::info!(device = %id, "the display config was removed");
-    Ok(Json(serde_json::json!({ "ok": true, "device_id": id })))
+    Ok(())
 }
 
 /// `PUT /api/v1/displays/{id}/value`. The number a display with `DisplaySource::Api` shows.
@@ -195,7 +245,7 @@ pub async fn delete_display(
 pub async fn put_display_value(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(body): Json<SetDisplayValue>,
+    ObjectJson(body): ObjectJson<SetDisplayValue>,
 ) -> ApiResult<Json<SetDisplayValue>> {
     if body.value.is_some_and(|v| !v.is_finite()) {
         return Err(ApiFailure::validation("the value must be a finite number"));

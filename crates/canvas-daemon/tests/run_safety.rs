@@ -93,6 +93,7 @@ impl Service {
                 .collect(),
             chip_problem: None,
             chip_checked: true,
+            gpu_fans_without_board: false,
         }
     }
 }
@@ -152,6 +153,7 @@ fn light(id: &str, zone_index: u32, first: u32) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -180,6 +182,7 @@ impl Rig {
             chains: Vec::new(),
             schema_version: LIGHTS_SCHEMA,
             lights: vec![light(LIGHT_A, 0, 0), light(LIGHT_B, 0, 8)],
+            extra: Default::default(),
         };
         std::fs::write(home.join(LIGHTS_FILE), serde_json::to_vec(&lights).unwrap()).expect("the lights file");
         let scenes = json!({

@@ -127,16 +127,28 @@ pub async fn put_stack(
     // The body is read as bytes, so a body that is not a stack is answered with the API's own
     // error shape and its reason (an unknown blend mode, say), not axum's plain text.
     let bytes = crate::api::limited_body(body, effects::IMPORT_BODY_LIMIT)?;
-    let mut stack: Stack = serde_json::from_slice(&bytes)
+    // `Stack` is also the shape saved in `stacks.json`, so it stays lenient for files;
+    // the route refuses an unknown top-level field by name (#913 A-256). Fields inside
+    // a layer stay lenient: they are the saved document's, kept for a newer build.
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
-
     // The id is the path: `stack:<name>`, or the bare name the builder uses. A save never
-    // renames, so a body that names a different stack is refused.
+    // renames, so a body that names a different stack is refused. A field the saved stack
+    // holds in `extra` may be echoed back whole: stripped here, merged back
+    // by `Stacks::put_checked`.
     let canonical = if id.starts_with(STACK_ID_PREFIX) {
         id.clone()
     } else {
         format!("{STACK_ID_PREFIX}{id}")
     };
+    let saved_extra = app
+        .stacks
+        .get(&canonical)
+        .map(|saved| saved.extra)
+        .unwrap_or_default();
+    crate::api::strict_object_keys_saved(&mut value, "stack", &["id", "rev", "layers"], &saved_extra)?;
+    let mut stack: Stack = serde_json::from_value(value)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
     if stack.id != canonical {
         return Err(ApiFailure::validation(format!(
             "the stack's id in the body ({}) does not match the path ({canonical})",
@@ -156,6 +168,20 @@ pub async fn put_stack(
             crate::stacks::StackRefusal::Invalid(message) => ApiFailure::validation(message),
         },
     )?;
+    crate::unit::on_its_own(
+        "saving the stack",
+        put_the_stack(app, stack, known, query.expected_rev),
+    )
+    .await
+}
+
+/// The save and the live update, on their own task: the update finishes after the request leaves.
+async fn put_the_stack(
+    app: Arc<App>,
+    stack: Stack,
+    known: KnownEffects,
+    expected_rev: Option<u64>,
+) -> Result<Json<Stack>, WriteFailure> {
     // The scene must not start more HTML runtimes than a scene may: a save is refused only when
     // it puts a scene that plays this stack over the limit (crate::scenes::check_stack_html_limit).
     // The scene lock is held from the check to the end of the save, as every scene write holds
@@ -166,7 +192,6 @@ pub async fn put_stack(
         .map_err(ApiFailure::validation)?;
     // The file is written on a blocking thread: the write syncs to disk (#241).
     let stacks = Arc::clone(&app.stacks);
-    let expected_rev = query.expected_rev;
     let saved = tokio::task::spawn_blocking(move || stacks.put_checked(stack, &known, expected_rev))
         .await
         .map_err(|e| ApiFailure::internal(format!("the stack save did not finish: {e}")))?

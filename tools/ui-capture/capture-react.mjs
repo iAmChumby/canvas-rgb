@@ -37,9 +37,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Playwright comes from tools/poison-compare/js (no new npm dependency).
-const require = createRequire(new URL("../poison-compare/js/package.json", import.meta.url));
-const { chromium } = require("playwright");
+// Playwright is loaded inside main() from tools/poison-compare/js (no new npm dependency),
+// so tools/tests can import the selection and coverage helpers without a browser install.
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "../..");
@@ -48,11 +47,8 @@ const CAPTURE_PORT = Number(process.env.UI_CAPTURE_PORT ?? process.env.CANVAS_RG
 const OUT_DIR = path.resolve(root, process.env.UI_CAPTURE_OUT ?? ".build/ui-capture");
 const WEB_OUT = path.resolve(root, "app/web/out");
 const DAEMON_BASE = process.env.UI_CAPTURE_API_BASE ?? "http://127.0.0.1:19430";
-if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(DAEMON_BASE)) {
-  throw new Error(`UI_CAPTURE_API_BASE must be http://127.0.0.1:<port> (the token is sent there), not ${DAEMON_BASE}`);
-}
 
-const ALL_VIEWS = [
+export const ALL_VIEWS = [
   { name: "scenes", path: "/" },
   { name: "effects", path: "/effects/" },
   { name: "devices", path: "/devices/" },
@@ -66,7 +62,7 @@ const ALL_VIEWS = [
   { name: "credits", path: "/credits/" },
 ];
 
-const ALL_VIEWPORTS = [
+export const ALL_VIEWPORTS = [
   { w: 1920, h: 1040 },
   { w: 1440, h: 900 },
   { w: 1280, h: 860 },
@@ -78,14 +74,58 @@ const ALL_VIEWPORTS = [
 // a JSON array of { name, path } (#578), or comma-separated names from ALL_VIEWS (#577),
 // e.g. UI_CAPTURE_VIEWS=scenes,help.
 // UI_CAPTURE_VIEWPORTS does the same for sizes: a JSON array of { w, h }, or "1440x900,900x600".
-function pick(raw, all, key) {
-  if (!raw) return all;
-  if (raw.trim().startsWith("[")) return JSON.parse(raw);
-  const wanted = raw.split(",").map((s) => s.trim()).filter(Boolean);
+// An empty list or any unknown name throws immediately, naming what was not found and what exists.
+export function pick(raw, all, key, envName = "selection") {
+  if (raw === undefined || raw === null) return all;
+  const available = all.map(key);
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error(`${envName} is empty; expected one or more of: ${available.join(", ")}`);
+  }
+  if (trimmed.startsWith("[")) {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      throw new Error(`${envName} is an empty list; expected one or more of: ${available.join(", ")}`);
+    }
+    return parsed;
+  }
+  const wanted = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
+  if (wanted.length === 0) {
+    throw new Error(`${envName} is empty; expected one or more of: ${available.join(", ")}`);
+  }
+  const unmatched = wanted.filter((w) => !available.includes(w));
+  if (unmatched.length > 0) {
+    throw new Error(`${envName} names unknown value(s): ${unmatched.join(", ")} (available: ${available.join(", ")})`);
+  }
   return all.filter((item) => wanted.includes(key(item)));
 }
-const VIEWS = pick(process.env.UI_CAPTURE_VIEWS, ALL_VIEWS, (v) => v.name);
-const VIEWPORTS = pick(process.env.UI_CAPTURE_VIEWPORTS, ALL_VIEWPORTS, (v) => `${v.w}x${v.h}`);
+
+export function shotFileName(view, viewport, theme, scrollTo, clickSelector) {
+  return `${view.name}${scrollTo ? "-scrolled" : ""}${clickSelector ? "-open" : ""}-react-${viewport.w}x${viewport.h}-${theme}.png`;
+}
+
+export function expectedShots(views, viewports, themes, scrollTo, clickSelector) {
+  const out = [];
+  for (const viewport of viewports) {
+    for (const theme of themes) {
+      for (const view of views) {
+        out.push({
+          view: view.name,
+          viewport,
+          theme,
+          file: shotFileName(view, viewport, theme, scrollTo, clickSelector),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export function findMissingShots(expected, capturedFiles) {
+  const seen = capturedFiles instanceof Set ? capturedFiles : new Set(capturedFiles);
+  return expected.filter((s) => !seen.has(s.file)).map((s) => s.file);
+}
+
 const FAULTS = process.env.UI_CAPTURE_FAULTS ? JSON.parse(process.env.UI_CAPTURE_FAULTS) : null;
 const UPDATE_STATE = process.env.UI_CAPTURE_UPDATE_STATE ? JSON.parse(process.env.UI_CAPTURE_UPDATE_STATE) : null;
 
@@ -104,7 +144,7 @@ function injectedFaults() {
         : "The PawnIO driver, which canvas-rgb needs to reach the fan chip, is missing or did not load.",
       fix: chipNotFound
         ? "GPU fans can still be set from canvas-rgb."
-        : "Install PawnIO, then restart canvas-rgb.",
+        : "Install PawnIO, then restart the PC.",
       ignore_if: chipNotFound
         ? "Your motherboard has no NCT6687D chip; GPU fans are still controlled."
         : "Your motherboard sets the fans and you do not need canvas-rgb to.",
@@ -153,7 +193,7 @@ async function injectFaults(page) {
 }
 
 
-const THEMES = ["dark", "light"];
+export const THEMES = ["dark", "light"];
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -532,12 +572,19 @@ async function shootPage(page, base, view, viewport, theme, daemonBase, token) {
   // Let the view settle (fonts, thumbnails, one preview frame).
   await page.waitForTimeout(400);
   // UI_CAPTURE_SCROLL_TO scrolls to a selector before the shot, for a section
-  // that sits below the fold (#578).
+  // that sits below the fold (#578). A selector that matches nothing fails the
+  // run instead of saving an unscrolled screenshot.
   const scrollTo = process.env.UI_CAPTURE_SCROLL_TO;
   if (scrollTo) {
-    await page.evaluate((selector) => {
-      document.querySelector(selector)?.scrollIntoView({ block: "start" });
+    const found = await page.evaluate((selector) => {
+      const el = document.querySelector(selector);
+      if (!el) return false;
+      el.scrollIntoView({ block: "start" });
+      return true;
     }, scrollTo);
+    if (!found) {
+      throw new Error(`UI_CAPTURE_SCROLL_TO matched no element for selector "${scrollTo}" on ${view.name} (${view.path})`);
+    }
     await page.waitForTimeout(200);
   }
   // UI_CAPTURE_CLICK activates one selector before the shot (an opened
@@ -546,10 +593,18 @@ async function shootPage(page, base, view, viewport, theme, daemonBase, token) {
   // section captured with UI_CAPTURE_SCROLL_TO back out of view.
   const clickSelector = process.env.UI_CAPTURE_CLICK;
   if (clickSelector) {
-    await page.$eval(clickSelector, (el) => el.click());
+    const found = await page.evaluate((selector) => {
+      const el = document.querySelector(selector);
+      if (!el) return false;
+      el.click();
+      return true;
+    }, clickSelector);
+    if (!found) {
+      throw new Error(`UI_CAPTURE_CLICK matched no element for selector "${clickSelector}" on ${view.name} (${view.path})`);
+    }
     await page.waitForTimeout(200);
   }
-  const fileName = `${view.name}${scrollTo ? "-scrolled" : ""}${clickSelector ? "-open" : ""}-react-${viewport.w}x${viewport.h}-${theme}.png`;
+  const fileName = shotFileName(view, viewport, theme, scrollTo, clickSelector);
   const filePath = path.join(OUT_DIR, fileName);
   await page.screenshot({ path: filePath });
   page.off("pageerror", onPageError);
@@ -572,9 +627,20 @@ async function shootPage(page, base, view, viewport, theme, daemonBase, token) {
 }
 
 async function main() {
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(DAEMON_BASE)) {
+    throw new Error(`UI_CAPTURE_API_BASE must be http://127.0.0.1:<port> (the token is sent there), not ${DAEMON_BASE}`);
+  }
+  const VIEWS = pick(process.env.UI_CAPTURE_VIEWS, ALL_VIEWS, (v) => v.name, "UI_CAPTURE_VIEWS");
+  const VIEWPORTS = pick(process.env.UI_CAPTURE_VIEWPORTS, ALL_VIEWPORTS, (v) => `${v.w}x${v.h}`, "UI_CAPTURE_VIEWPORTS");
+  const expected = expectedShots(VIEWS, VIEWPORTS, THEMES, process.env.UI_CAPTURE_SCROLL_TO, process.env.UI_CAPTURE_CLICK);
+  if (expected.length === 0) {
+    throw new Error("no screenshots requested (0 views x viewports x themes)");
+  }
   if (!fs.existsSync(WEB_OUT)) {
     throw new Error(`web export not found at ${WEB_OUT}; run npm --prefix app/web run build first`);
   }
+  const require = createRequire(new URL("../poison-compare/js/package.json", import.meta.url));
+  const { chromium } = require("playwright");
   const token = readToken();
   await prewarmThumbnails(DAEMON_BASE, token);
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -603,6 +669,10 @@ async function main() {
     await browser.close();
     await new Promise((r) => server.close(r));
   }
+  const capturedFiles = new Set(
+    shots.filter((s) => fs.existsSync(path.join(OUT_DIR, s.file))).map((s) => s.file),
+  );
+  const missingShots = findMissingShots(expected, capturedFiles);
   const unexplainedConsole = (s) =>
     faultsOn ? 0 : s.consoleErrors.filter(
       (m) => !(s.slowThumbnails.length > 0 && /status of 503 \(Service Unavailable\)/.test(m)),
@@ -626,7 +696,9 @@ async function main() {
     views: VIEWS.map((v) => v.name),
     viewports: VIEWPORTS,
     themes: THEMES,
+    expectedCount: expected.length,
     shotCount: shots.length,
+    missingShots,
     failedShots: failed.length,
     pageErrors: shots.reduce((n, s) => n + s.pageErrors.length, 0),
     consoleErrors: shots.reduce((n, s) => n + s.consoleErrors.length, 0),
@@ -639,10 +711,20 @@ async function main() {
   };
   fs.writeFileSync(path.join(OUT_DIR, "report.json"), JSON.stringify(report, null, 2));
   console.log(
-    `ui-capture: ${shots.length} shots, pageErrors=${report.pageErrors} consoleErrors=${report.consoleErrors} apiFailures=${report.apiFailures} slowThumbnails=${report.slowThumbnails} requestFailures=${report.requestFailures} notLoaded=${report.notLoaded} unexplainedConsoleErrors=${report.unexplainedConsoleErrors} failedShots=${failed.length}`,
+    `ui-capture: ${shots.length} of ${expected.length} shots, missing=${missingShots.length} pageErrors=${report.pageErrors} consoleErrors=${report.consoleErrors} apiFailures=${report.apiFailures} slowThumbnails=${report.slowThumbnails} requestFailures=${report.requestFailures} notLoaded=${report.notLoaded} unexplainedConsoleErrors=${report.unexplainedConsoleErrors} failedShots=${failed.length}`,
   );
   console.log(`ui-capture: report ${path.join(OUT_DIR, "report.json")}`);
+  if (missingShots.length > 0) {
+    console.error(`ui-capture: missing ${missingShots.length} of ${expected.length} requested shot(s): ${missingShots.join(", ")}`);
+    process.exitCode = 1;
+  }
   if (failed.length > 0) process.exitCode = 1;
 }
 
-await main();
+// Only run the CLI when invoked as a script; tools/tests imports helpers without a browser.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(2);
+  });
+}

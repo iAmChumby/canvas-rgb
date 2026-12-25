@@ -243,15 +243,25 @@ daemon passes the request to the service on its pipe. The service stages its own
 SYSTEM, so no permission prompt appears and the tray comes back as the user. While setup runs it holds
 `update-running.lock` beside `update-result.json`; until it lets go, a report that is not ok is not settled. When the daemon or the service
 is down (503 or no connection), the tray starts setup itself and setup raises its own permission prompt, as
-before. The tray falls back only when the request certainly never reached the service (no connection, a 503 from the
-daemon for an absent service pipe, an untrusted listener, no token). A refusal (422 invalid file, signature or
-version; 409 an install already runs; 403/500 for any other refusal, such as a staging folder that fails closed)
+before. The tray falls back only when nothing was sent (no connection, a 503 from the
+daemon because the service pipe is absent or the service refused the greeting, an untrusted listener, no
+token). A refusal of the request itself (422 invalid file, signature or version; 409 an install already runs;
+403/500 for any other refusal, such as a staging folder that fails closed)
 ends the update with the service's message and starts nothing. A request that went out without a clear answer (a
 timeout, a reset, a 502 from the daemon, a reply lost because setup stopped the daemon) leaves `pending` set and
 shows "canvas-rgb may be installing the update; it restarts on its own": the tray never starts a second setup.
+After setup ends, the service runs `setup-user.ps1` as the console user; if that step exits non-zero, does
+not finish in time or cannot be started, the service rewrites `update-result.json` to not-ok with its
+own failure message before it starts the tray, so the tray reports the failure instead of "Updated".
+Every tray version reads that file the same way. A `--after-update` start settles a pending update without
+waiting for a report: every launcher that passes the argument does so only once setup has written its last
+report or has ended, so a missing report then means setup ended without finishing.
 When the tray starts with `--after-update` and nothing is pending (the update came from the command line), an ok
 `update-result.json` for the running version is recorded as "Updated to X" unless that version was already
-recorded. The same path is a command:
+recorded, and a not-ok one for the running version or a newer one is shown as the failed install it was,
+with its message, unless that very report file was already shown (a later failed attempt at the same
+version writes a new file and is shown again). A not-ok report is not settled while setup still runs:
+the tray follows it and settles it when setup ends. The same path is a command:
 `canvas-rgb update --file <installer> --sig <installer.sig>` prints the version the service started and exits
 non-zero on any refusal.
 
@@ -283,6 +293,20 @@ A pre-release is accepted only from the experimental feed; the stable feed refus
 go through everything above: the same signature key, the same download hosts, the same redirect refusal, the same
 two signature checks and the same install through the service. Turning the switch off withdraws any experimental
 offer at once and never downgrades: a dev build stays until a stable release newer than it comes out.
+
+On the experimental channel both feeds are read and their answers combine in `fetch_manifest`: an offer from
+either feed wins (the newer one, stable on a tie). With no offer, a failure on either feed is the check's
+failure (the stable feed's reason when both fail), and a failed check does not count as a check. Only two
+feeds that both answered with nothing newer read as up to date. A 404 from the experimental feed is an empty
+feed, because no experimental release may exist yet; a 404 from the stable feed is a failure, because its
+release may still be attaching. An offer found before the tray restarts is looked for again
+once soon after the restart, on the channel chosen now. That look leaves a failed install's message alone,
+keeps Later for the same version, and when it fails it neither forgets the offer nor counts as the day's
+check. People who are up to date are checked on the daily schedule alone, and a failed daily check counts for
+the day. Turning the switch during a check ends the check
+on the channel chosen now: the feeds are read again. Turning it during a download cancels the download and
+drops the offer, and the check that follows the switch reads the new channel. An install that has reached
+verifying or beyond is never disturbed.
 
 Who may publish: experimental builds are signed with the release key and install as SYSTEM with no prompt on every
 PC that turned the switch on, so the trust boundary of test builds applies to every publish. A build is published

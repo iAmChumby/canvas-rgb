@@ -94,11 +94,12 @@ const DESCRIPTIONS = {
   "CHAIN_SETUP_COMMIT:POST": "Applies the chosen zone sizes to a header and saves them.",
   "CHAIN_SETUP_EMPTY:POST": "Records that nothing is plugged into the header.",
   "CHAIN_SETUP_LIGHT:POST": "Shows the colored runs used to measure a header.",
-  "FANS:GET": "Reports the fan headers, the temperatures and the active profile.",
+  "FANS:GET": "Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings.",
   "FAN_HEADER:PATCH": "Changes the mode and settings of one fan header. A percent below the configured floor answers 422: the floor is 20 percent, or 30 for the CPU and GPU headers, and a higher value can be configured. `fixed` needs `percent`, `source` needs its fields, and `curve` needs 2 to 8 `points` sorted by temperature.",
   "FAN_HEADER_AVAILABILITY:PUT": "Chooses whether the fan service shows one fan header; null leaves the choice to the board's own table.",
-  "FAN_HOT:PUT": "Sets the temperatures at which fans are driven at full duty.",
-  "FAN_PROFILE:GET": "Returns the name of the active fan profile.",
+  "FAN_GPU_WITHOUT_BOARD:PUT": "Turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. It is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic.",
+  "FAN_HOT:PUT": "Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.",
+  "FAN_PROFILE:GET": "Returns the name of the active fan profile. When the fan service is down answers 503.",
   "FAN_PROFILE:PATCH": "Changes the active fan profile.",
   "FAN_PROFILES:GET": "Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.",
   "FAN_PROFILES:PUT": "Creates or replaces a named fan profile. A name in the body that differs from the path, or a value below the configured fan floor, answers 422.",
@@ -186,6 +187,7 @@ const TITLES = {
   "/api/v1/fans": "Fans",
   "/api/v1/fans/headers/{h}": "Fan header",
   "/api/v1/fans/headers/{h}/availability": "Fan header availability",
+  "/api/v1/fans/gpu-without-board": "Graphics fans alone",
   "/api/v1/fans/hot": "Fan hot temperatures",
   "/api/v1/fans/profile": "Fan profile",
   "/api/v1/fans/profiles/{name}": "Fan profiles",
@@ -349,6 +351,7 @@ const HAND_SHAPES = {
       { name: "hot", type: "array of JSON objects", meaning: "The hot line in force for each source kind." },
       { name: "chip_problem", type: "string or null", meaning: "Why the fan chip could not be reached, when it could not." },
       { name: "chip_checked", type: "boolean", meaning: "True once the fan service tried to open the chip. An older service leaves it false." },
+      { name: "gpu_fans_without_board", type: "boolean", meaning: "True when the graphics fans are set to be controlled with no motherboard fan chip." },
     ],
   },
   "FAN_PROFILES:DELETE:response": {
@@ -407,6 +410,15 @@ const RESPONSE_OVERRIDES = {
 const REQUEST_TYPE_OVERRIDES = {
   "SETTINGS:PUT": "Settings",
   "FAN_HEADER_AVAILABILITY:PUT": "PutFanHeaderAvailability",
+  "FAN_GPU_WITHOUT_BOARD:PUT": "PutGpuFansWithoutBoard",
+  // The fan-hot handler validates the limits inside a block, so its type is named here.
+  "FAN_HOT:PUT": "HotLimits",
+};
+
+// Fields a route requires even though their type's fields are all optional in Rust: the route
+// refuses a body that leaves one out. PUT /fans/hot refuses anything but all three limits named.
+const REQUEST_REQUIRED_FIELDS = {
+  "FAN_HOT:PUT": ["cpu_c", "gpu_c", "board_c"],
 };
 
 // One handler lives with the scenes but its route belongs with the lights.
@@ -525,6 +537,7 @@ const EXAMPLE_BODIES = {
   "EFFECT_PREVIEW:POST": { html: SAMPLE_EFFECT_HTML, props: {} },
   "FAN_HEADER:PATCH": { mode: "bios" },
   "FAN_HEADER_AVAILABILITY:PUT": { available: false },
+  "FAN_GPU_WITHOUT_BOARD:PUT": { enabled: true },
   "FAN_HOT:PUT": { cpu_c: 75.0, gpu_c: null, board_c: null },
   "FAN_PROFILE:PATCH": { name: "Default" },
   "FAN_PROFILES:PUT": { name: "Default", headers: {} },
@@ -744,6 +757,7 @@ const FIELD_MEANINGS = {
   "DisplaySource.value": "The number to show for a fixed source.",
   "DisplayStatus.config": "How the display is set.",
   "DisplayStatus.info": "The display itself.",
+  "DisplayStatus.saved": "True when a config is stored for this display; left out by an older daemon.",
   "DisplayStatus.shown": "The value shown on the display, when one has been written.",
   "DisplayValue.blink": "True when the display blinks above its threshold.",
   "DisplayValue.decimals": "How many digits follow the decimal point.",
@@ -798,6 +812,9 @@ const FIELD_MEANINGS = {
   "EffectsResponse.active": "The id of the active effect, or null when none is active.",
   "EffectsResponse.effects": "The effects in the library.",
   "EffectsResponse.failed": "User effect files in the effects folder that did not load, with the reason why.",
+  "EffectsResponse.failed_effects": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails.",
+  "EffectFailure.effect": "The id of the effect that keeps failing.",
+  "EffectFailure.reason": "Why the effect keeps failing, in the runtime's own words.",
   "EmptiedGroup.group_id": "The id of the group that was removed.",
   "EmptiedGroup.name": "The name of the group, as it was in the scene.",
   "EmptiedGroup.scene_id": "The id of the scene that held the group.",
@@ -846,6 +863,7 @@ const FIELD_MEANINGS = {
   "FansStatus.chip": "The name of the fan chip, once the fan service has detected it.",
   "FansStatus.chip_problem": "Why the fan chip could not be reached, when it could not.",
   "FansStatus.chip_checked": "True once the fan service tried to open the chip. An older service leaves it false.",
+  "FansStatus.gpu_fans_without_board": "True when the graphics fans are set to be controlled with no motherboard fan chip.",
   "Fault.affected": "What does not work.",
   "Fault.cause": "Why it does not work, when the cause is known.",
   "Fault.device": "The device the note names, when it names one.",
@@ -889,7 +907,8 @@ const FIELD_MEANINGS = {
   "GroupMoved.taken": "The lights taken out of the target's other groups.",
   "GroupQuery.group": "The id of a group in the active scene.",
   "GroupQuery.token": "The API token, in the URL because a browser cannot set a handshake header.",
-  "GroupState.failed": "The text of the error in the effect, or why it could not be built; the group stays dark while it is set.",
+  "GroupState.failed": "The text of an error in the effect, why it could not be built, or why its script keeps failing. A group whose effect could not be built or panicked is dark; one whose script keeps failing still draws.",
+  "GroupState.still_drawing": "True while the group draws its effect, including while `failed` reports that its script keeps failing; false when the group is dark because its effect could not be built or panicked. Absent from older daemons.",
   "GroupState.fits": "How a pattern lands on each light of the group. It is empty for a canvas effect.",
   "GroupState.id": "The id of the group.",
   "GroupTaken.group_id": "The group in the target scene the lights were taken from.",
@@ -1080,6 +1099,7 @@ const FIELD_MEANINGS = {
   "PropertySchema.properties": "The properties the effect exposes.",
   "PropertySchema.thumbnail": "How the library tile is rendered. Leave it out to take the renderer's own.",
   "PutFanHeaderAvailability.available": "False hides the header, true shows it anyway, null leaves the board's own table in charge.",
+  "PutGpuFansWithoutBoard.enabled": "True controls the graphics fans with no motherboard fan chip.",
   "ReadProgress.done": "The reports read so far while the stage is reading; 0 in the other stages.",
   "ReadProgress.stage": "The stage of the read.",
   "ReadProgress.total": "The reports the read will make; 0 when the adapter does not know a count.",
@@ -1186,6 +1206,8 @@ const FIELD_MEANINGS = {
   "StacksResponse.stacks": "The saved stacks.",
   "Status.active_effects": "The ids of the effects the active scene's groups play, in group order, without repeats.",
   "Status.active_scene": "The active scene, when one is set.",
+  "Status.preview_effect": "The id of the effect whose picture the main preview feed shows, or null when none plays or every playing group is failing. Absent from an older daemon.",
+  "Status.failed_effects": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails.",
   "Status.brightness": "The brightness of the output, from 0 to 100.",
   "Status.conflicts": "The conflicts that need attention: SignalRGB is running and will fight canvas-rgb for the devices. The list is empty when SignalRGB is not running.",
   "Status.devices_connected": "How many devices are connected.",
@@ -1240,6 +1262,7 @@ const FIELD_MEANINGS = {
   "ZonesFile.sizes": "The LED count of each zone, by device id and then by zone index.",
   "array of DisplayStatus.config": "How the display is set.",
   "array of DisplayStatus.info": "What the display is.",
+  "array of DisplayStatus.saved": "True when a config is stored for this display; left out by an older daemon.",
   "array of DisplayStatus.shown": "The value shown on the display, when one has been written.",
   "WriteQuery.expected_rev": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
 };
@@ -1668,13 +1691,18 @@ function parseHandlers(structFields, aliases) {
         else break;
       }
 
-      // Request body: a Json<T> extractor, or a raw body parsed in the handler.
+      // Request body: a Json<T> extractor, or a raw body parsed in the handler. A handler that
+      // reads a plain value and validates it into a named type names that type here (#913):
+      // `let request: T = serde_json::from_value(...)`, from bytes or from a Json<Value>.
       let request = "";
       const jm = /Json\s*<\s*([^>]+)\s*>/.exec(args);
-      if (jm) request = typeName(jm[1]);
+      if (jm && typeName(jm[1]) !== "serde_json::Value") request = typeName(jm[1]);
       else {
-        const bm = /serde_json::from_slice\s*::<\s*([^>]+)\s*>/.exec(body)
-          || /(?:let\s+(?:mut\s+)?\w+\s*:\s*)([A-Za-z0-9_:]+)\s*=\s*serde_json::from_slice/.exec(body);
+        let bm = null;
+        for (const m of body.matchAll(/(?:let\s+(?:mut\s+)?\w+\s*:\s*)([A-Za-z0-9_:]+)\s*=\s*serde_json::from_(?:slice|value)/g)) {
+          if (typeName(m[1]) !== "serde_json::Value") { bm = m; break; }
+        }
+        if (!bm) bm = /serde_json::from_(?:slice|value)\s*::<\s*([^>]+)\s*>/.exec(body);
         if (bm) request = typeName(bm[1]);
         else if (/axum::body::Bytes/.test(args)) request = "Bytes";
         else request = "none";
@@ -2581,9 +2609,10 @@ function generateInternal() {
         // A request may leave out a field with a serde default, an `Option` field, or any field
         // of a struct that carries `#[serde(default)]`. An answer carries the fields it sends.
         const optionalFields = requestOptional.get(type) || requestOptional.get(/^array of ([A-Z]\w*)$/.exec(type)?.[1] || "") || new Set();
+        const requiredHere = direction === "request" ? new Set(REQUEST_REQUIRED_FIELDS[`${entry.route}:${method}`] || []) : new Set();
         const fields = (shape.fields || []).map((field) => {
           const out = { name: field.name, type: field.type, meaning: field.meaning };
-          const optional = field.optional || (direction === "request" && optionalFields.has(field.name));
+          const optional = !requiredHere.has(field.name) && (field.optional || (direction === "request" && optionalFields.has(field.name)));
           if (optional) out.optional = true;
           return out;
         });

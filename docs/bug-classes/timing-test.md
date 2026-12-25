@@ -215,7 +215,7 @@ line. Three mechanisms, and one bug the timing only exposed.
   fresh port when the daemon ends before its API answers. Safe as they stand, and why: the tests that need a
   port to stay *closed* (`app/src-tauri/src/api.rs`, `app/src-tauri/src/update/tests.rs`) only have to keep
   one free for a connect, and nothing is asked to bind it later; the ones that keep their listener bound for
-  the whole check (`crates/canvas-daemon/src/cli/`, both `peer.rs` copies, `tests/exit_lines.rs`,
+  the whole check (`crates/canvas-daemon/src/cli/`, `crates/canvas-client/src/peer.rs`, `tests/exit_lines.rs`,
   `tests/quit.rs`'s `free_port` for OpenRGB) hold the socket while they read it.
 - [#242](https://github.com/iAmChumby/canvas-rgb/issues/242): one full `cargo test -p canvas-rgb-tray`
   run failed four update tests and hung on the service-report test. Four shapes, all in the tray's
@@ -406,3 +406,5 @@ line. Three mechanisms, and one bug the timing only exposed.
   unmounted, and the unmount can run a waiting guard effect that queues a `history.back()` for the next
   test. **Class fix:** `cleanupHistory()` in `app/web/src/test/historyGuard.ts` makes the entry plain on
   both sides of the unmount; a test that renders an editor with a leave guard cleans up with it.
+
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): a page request made while the editor was still loading was emitted before the page's listener existed, so the event was dropped; a delayed emit could also land in a recreated window. Fixed in `app/src-tauri/src/editor.rs`: per-window load state queues the latest requested page until `PageLoadEvent::Finished` plus the listener delay, assigns each window an id so stale timers do nothing, and clears the queue on destroy. Tests in `editor.rs` (`a_page_asked_for_while_the_window_loads_arrives_once_it_listens`, `a_page_asked_for_during_the_listener_delay_is_queued_and_last_wins`, `a_page_queued_for_a_closed_window_never_reaches_the_next_one`); the first failed on the old immediate emit with `left: Emit { id: 1, page: "updates" } / right: None`, and all pass after. **The rule:** an event that needs the page's listener waits for it and carries the window it belongs to.

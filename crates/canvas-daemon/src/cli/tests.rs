@@ -57,6 +57,10 @@ fn numbers_are_range_checked() {
     assert!(parse_prop_value(&kind, "50").is_ok());
     assert!(parse_prop_value(&kind, "500").is_err());
     assert!(parse_prop_value(&kind, "abc").is_err());
+    for bad in ["NaN", "inf", "-inf"] {
+        let err = parse_prop_value(&kind, bad).unwrap_err();
+        assert!(err.contains("is not a number"), "number {bad}: {err}");
+    }
 }
 
 #[test]
@@ -79,6 +83,10 @@ fn hues_are_range_checked() {
     let kind = PropKind::Hue { default: 0.0 };
     assert!(parse_prop_value(&kind, "180").is_ok());
     assert!(parse_prop_value(&kind, "400").is_err());
+    for bad in ["NaN", "inf", "-inf"] {
+        let err = parse_prop_value(&kind, bad).unwrap_err();
+        assert!(err.contains("is not a number"), "hue {bad}: {err}");
+    }
 }
 
 #[test]
@@ -90,6 +98,10 @@ fn angles_are_parsed() {
     );
     assert!(parse_prop_value(&kind, "400").is_err());
     assert!(parse_prop_value(&kind, "abc").is_err());
+    for bad in ["NaN", "inf", "-inf"] {
+        let err = parse_prop_value(&kind, bad).unwrap_err();
+        assert!(err.contains("is not a number"), "angle {bad}: {err}");
+    }
 }
 
 #[test]
@@ -98,6 +110,20 @@ fn activate_props_are_pairs() {
     let props = parse_activate_props(&args).unwrap();
     assert_eq!(props.get("color").map(String::as_str), Some("#ff0000"));
     assert_eq!(props.get("speed").map(String::as_str), Some("20"));
+}
+
+#[test]
+fn a_repeated_activate_property_is_refused() {
+    let args = vec![
+        "--speed".to_string(),
+        "10".to_string(),
+        "--color".to_string(),
+        "red".to_string(),
+        "--speed".to_string(),
+        "90".to_string(),
+    ];
+    let error = parse_activate_props(&args).unwrap_err();
+    assert_eq!(error, "--speed is given twice; give each property once");
 }
 
 #[test]
@@ -974,7 +1000,7 @@ fn a_scenes_list_with_groups() -> serde_json::Value {
 }
 
 fn scene(id: &str, rev: u64) -> canvas_proto::scene::Scene {
-    canvas_proto::scene::Scene { id: id.into(), name: id.into(), rev, groups: Vec::new() }
+    canvas_proto::scene::Scene { id: id.into(), name: id.into(), rev, groups: Vec::new() , extra: Default::default() }
 }
 
 /// What the daemon answers to a move that takes 2 devices from Everything and empties it.
@@ -1498,6 +1524,10 @@ struct RunApi {
     write_error: Option<Box<dyn Fn() -> CliError>>,
     asked: std::sync::Mutex<Vec<(String, String, Option<String>)>>,
     status_reads: std::sync::atomic::AtomicUsize,
+    /// A second scenes list, answered from the second read on (#917): a scene changed
+    /// between the command's first read and the one just before it acts.
+    second_list: Option<serde_json::Value>,
+    scenes_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl RunApi {
@@ -1510,6 +1540,8 @@ impl RunApi {
             write_error: None,
             asked: std::sync::Mutex::new(Vec::new()),
             status_reads: std::sync::atomic::AtomicUsize::new(0),
+            second_list: None,
+            scenes_reads: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -1524,6 +1556,12 @@ impl RunApi {
     /// The daemon's answer to `GET STATUS`.
     fn with_status(mut self, status: serde_json::Value) -> Self {
         self.status = status;
+        self
+    }
+
+    /// From the second scenes read on, answer `list` instead of the first one.
+    fn then_answering(mut self, list: serde_json::Value) -> Self {
+        self.second_list = Some(list);
         self
     }
 
@@ -1569,6 +1607,12 @@ impl Api for RunApi {
             .unwrap()
             .push((method.to_string(), path.to_string(), body.map(str::to_string)));
         if method == "GET" && path == canvas_proto::api::routes::SCENES {
+            let reads = self.scenes_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if reads >= 2 {
+                if let Some(second) = &self.second_list {
+                    return Ok(second.clone());
+                }
+            }
             return Ok(self.list.clone());
         }
         if method != "GET" {
@@ -2222,7 +2266,7 @@ fn a_scene_that_changed_since_the_run_made_it_needs_force() {
     let api = RunApi::answering(run_scenes(), serde_json::Value::Null);
     let args = DeleteArgs { scene: "movie".into(), run: "agent-1".into(), force: true, dry_run: false };
     assert_eq!(text_of(scenes_delete(&api, &args, false).unwrap()), "deleted movie\n");
-    let (method, path, body) = api.write();
+    let (method, path, body) = api.asked().into_iter().last().expect("the delete was sent");
     assert_eq!((method.as_str(), path.as_str()), ("DELETE", "/api/v1/scenes/movie"));
     assert!(body.is_none(), "a delete sends no body");
     let copy = std::fs::read_to_string(home.path().join("agent-runs/agent-1/movie.rev7.json"))
@@ -2232,6 +2276,45 @@ fn a_scene_that_changed_since_the_run_made_it_needs_force() {
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(record_at(&home)).unwrap()).unwrap();
     assert_eq!(record["scenes"], serde_json::json!([]), "the scene is not the run's any more: {record}");
+}
+
+/// #917: the person edits the scene between the delete's first read and the delete itself.
+/// The re-read just before deleting refuses (nothing is sent, no copy is taken), and
+/// `--force` still deletes, copying the scene as it now is.
+#[test]
+fn a_scene_edited_between_the_read_and_the_delete_is_not_deleted() {
+    let home = TempHome::new("delete-edited");
+    let record = a_record(serde_json::json!([{ "id": "movie", "name": "Movie", "rev": 7 }]), "gaming");
+    home.write("agent-runs/agent-1.json", &record);
+    let mut edited = run_scenes();
+    edited["scenes"][1]["rev"] = serde_json::json!(8);
+    edited["scenes"][1]["groups"][0]["brightness"] = serde_json::json!(40);
+    let api = RunApi::answering(run_scenes(), serde_json::Value::Null).then_answering(edited.clone());
+    let args = DeleteArgs { scene: "movie".into(), run: "agent-1".into(), force: false, dry_run: false };
+    let error = scenes_delete(&api, &args, false).expect_err("the intervening edit refuses the delete");
+    assert!(
+        error.to_string().contains("changed"),
+        "the refusal names the change: {error}"
+    );
+    assert!(
+        api.asked().iter().all(|(method, _, _)| method == "GET"),
+        "no DELETE was sent: {:?}",
+        api.asked()
+    );
+    assert!(
+        !home.path().join("agent-runs/agent-1/movie.rev7.json").exists(),
+        "no copy of the stale read was taken"
+    );
+    assert_eq!(std::fs::read_to_string(record_at(&home)).unwrap(), record);
+
+    let api = RunApi::answering(run_scenes(), serde_json::Value::Null).then_answering(edited);
+    let forced = DeleteArgs { force: true, ..args };
+    assert_eq!(text_of(scenes_delete(&api, &forced, false).unwrap()), "deleted movie\n");
+    let copy = std::fs::read_to_string(home.path().join("agent-runs/agent-1/movie.rev8.json"))
+        .expect("the copy is the scene as it now is");
+    let copy: serde_json::Value = serde_json::from_str(&copy).unwrap();
+    assert_eq!(copy["rev"], 8, "the edited scene was the one deleted: {copy}");
+    assert_eq!(copy["groups"][0]["brightness"], serde_json::json!(40));
 }
 
 #[test]
@@ -2275,6 +2358,60 @@ fn a_scene_copy_that_cannot_be_written_sends_nothing() {
     assert_eq!(error.exit_code(), 1);
     assert_eq!(api.asked().len(), 1, "only the read: the daemon was never called: {:?}", api.asked());
     assert_eq!(std::fs::read_to_string(record_at(&home)).unwrap(), record);
+}
+
+/// #946 (A-211): the daemon slugs "Café lights" to `café-lights`, an id no run id allows.
+/// A run could neither edit nor delete such a scene, because its safety copy was refused.
+/// The copy now gets a hashed ASCII name and the edit goes through.
+#[test]
+fn a_run_edits_a_scene_whose_id_has_letters_outside_ascii() {
+    let home = TempHome::new("scene-cafe-copy");
+    let record = a_record(
+        serde_json::json!([{ "id": "café-lights", "name": "Café lights", "rev": 7 }]),
+        "gaming",
+    );
+    home.write("agent-runs/agent-1.json", &record);
+    let list = serde_json::json!({
+        "active": "gaming",
+        "scenes": [
+            { "id": "gaming", "name": "Gaming", "rev": 4, "groups": [
+                { "id": "desk", "name": "Desk", "members": ["fake:a#z0"], "plays": { "type": "off" } } ] },
+            { "id": "café-lights", "name": "Café lights", "rev": 7, "groups": [
+                { "id": "lamp", "name": "Lamp", "members": ["fake:b#z0"], "plays": { "type": "off" } } ] },
+        ],
+        "group_states": []
+    });
+    let api = RunApi::answering(
+        list,
+        serde_json::json!({
+            "id": "café-lights", "name": "Café lights", "rev": 8,
+            "groups": [
+                { "id": "lamp", "name": "Lamp", "members": ["fake:b#z0"], "plays": { "type": "off" } }
+            ]
+        }),
+    );
+    let groups = home.write(
+        "groups.json",
+        r#"[{"name":"Lamp","members":["fake:b#z0"],"plays":{"type":"off"}}]"#,
+    );
+    let args = EditArgs { scene: "Café lights".into(), from: groups, run: "agent-1".into(), dry_run: false };
+    assert_eq!(text_of(scenes_edit(&api, &args, false).unwrap()), "saved café-lights: 1 group\n");
+
+    let (method, path, _) = api.write();
+    assert_eq!((method.as_str(), path.as_str()), ("PUT", "/api/v1/scenes/caf%C3%A9-lights"));
+
+    // The copy is written first, under a name that works, holding the whole scene.
+    let run_folder = home.path().join("agent-runs/agent-1");
+    let copies: Vec<_> = std::fs::read_dir(&run_folder)
+        .expect("the run folder exists")
+        .map(|entry| entry.expect("a copy").path())
+        .collect();
+    assert_eq!(copies.len(), 1, "one copy: {copies:?}");
+    let file = copies[0].file_name().unwrap().to_string_lossy().into_owned();
+    assert!(file.is_ascii(), "the copy's name works: {file}");
+    assert!(file.ends_with(".rev7.json"), "the copy keeps the rev: {file}");
+    let copy = std::fs::read_to_string(&copies[0]).unwrap();
+    assert!(copy.contains("Café lights"), "the copy is the whole scene: {copy}");
 }
 
 #[test]

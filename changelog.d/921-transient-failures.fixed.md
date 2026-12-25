@@ -1,0 +1,1 @@
+- A draft that timed out loading once is tried again on a later beat instead of staying broken, a garbled effect picture is asked for again on the next view, and one failed read no longer brands an effect as missing for the rest of the editing session. (#921)

@@ -209,6 +209,31 @@ describe("the hot line handle", () => {
     await waitFor(() => expect(line.getAttribute("aria-valuenow")).toBe("74"));
   });
 
+  it("follows an outside change after a saved drag (A-020)", async () => {
+    const props = {
+      header: "CPU",
+      points: [{ temp_c: 30, percent: 30 }, { temp_c: 70, percent: 70 }],
+      floor: 20,
+      currentTemp: null,
+      currentDuty: null,
+      onChange: vi.fn(),
+      onCommit: vi.fn(),
+      onHotCommit: vi.fn(async () => true),
+    };
+    const { rerender } = render(
+      <FanCurveEditor {...props} hot={{ kind: "cpu", limit_c: 74, user_set: false, auto_c: 74, rated_max_c: 89, ceiling_c: 84, max_settable_c: 82 }} />,
+    );
+    const line = await screen.findByRole("slider", { name: "Don't exceed temperature line" });
+    fireEvent.keyDown(line, { key: "ArrowRight" });
+    await waitFor(() => expect(line.getAttribute("aria-valuenow")).toBe("75"));
+    // The save has returned and the status now says 60 (reset elsewhere): the line follows.
+    rerender(
+      <FanCurveEditor {...props} hot={{ kind: "cpu", limit_c: 60, user_set: false, auto_c: 60, rated_max_c: 89, ceiling_c: 84, max_settable_c: 82 }} />,
+    );
+    await waitFor(() => expect(line.getAttribute("aria-valuenow")).toBe("60"));
+    expect(line.getAttribute("aria-valuetext")).toBe("Don't exceed 60 °C · automatic");
+  });
+
   it("puts the limit figure clear of the curve's end point (A-045)", async () => {
     render(
       <FanCurveEditor

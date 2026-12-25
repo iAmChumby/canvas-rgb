@@ -73,6 +73,25 @@ function named(value: string, otherwise: string): string {
   return fitsTwoLines(value) ? value : otherwise;
 }
 
+/** Names the SignalRGB pieces reported by a conflict, e.g. `SignalRgb.exe and SignalRgb.Service`. */
+export function signalRgbNames(process: boolean, service: boolean): string {
+  return [process ? "SignalRgb.exe" : null, service ? "SignalRgb.Service" : null]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/**
+ * The steps that match which SignalRGB pieces are running: the app has a tray icon, its Windows
+ * service does not, so a service-only conflict must never be told to use the tray (#927).
+ */
+export function signalRgbStep(process: boolean, service: boolean): string {
+  return service
+    ? process
+      ? "Quit SignalRGB from its tray icon, and stop SignalRgb.Service in Windows Services."
+      : "SignalRGB's background service is still running. Stop SignalRgb.Service in Windows Services, or turn it off in SignalRGB's settings."
+    : "Quit SignalRGB from its tray icon.";
+}
+
 function lights(status: Status | null): Read {
   if (!status) return NOT_READ;
   if ((status.conflicts?.length ?? 0) > 0) {
@@ -141,10 +160,13 @@ function fanRead(status: Status | null, fans: FansStatus | null, fansError: stri
   if (fansError || !fans) return { state: "unknown", value: "The fans are not read" };
   // An older service sends no field: a missing answer never reads as healthy.
   if (!fans.chip_checked) return { state: "unknown", value: "The fan chip is not checked" };
-  if (fans.chip_problem === "pawn_io_unavailable") {
-    return { state: "absent", value: "Not on this PC: PawnIO is unavailable" };
+  if (fans.chip_problem) {
+    const why = fans.chip_problem === "pawn_io_unavailable" ? "PawnIO is unavailable" : "no supported fan chip";
+    // Issue #925: graphics fans can work without the motherboard chip.
+    if (!fans.headers.some((h) => h.id.startsWith("gpu_fan"))) return { state: "absent", value: `Not on this PC: ${why}` };
+    if (fans.gpu_fans_without_board) return { state: "done", value: "Graphics fans only (advanced setting)" };
+    return { state: "absent", value: `Graphics fans stay automatic: ${why}. See Fans, Advanced` };
   }
-  if (fans.chip_problem) return { state: "absent", value: "Not on this PC: no supported fan chip" };
   if (!fans.chip) return { state: "todo", value: "No fan chip yet" };
   const answering = fans.headers.filter((h) => h.available && h.rpm !== null).length;
   if (answering === 0) return { state: "todo", value: "No header reports a speed" };

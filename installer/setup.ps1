@@ -22,6 +22,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $dry = [bool]$WhatIfPreference
 . (Join-Path $PSScriptRoot 'lib.ps1')
+try { $InstallDir = Trim-InstallDir $InstallDir } catch { Write-Host $_.Exception.Message; exit 1 }
+if ([System.IO.Path]::GetFullPath("$InstallDir\") -match '^[A-Za-z]:\\$') {
+    Write-Host "-InstallDir '$InstallDir\' is a whole drive. Choose a folder, such as $env:ProgramFiles\canvas-rgb. Nothing was changed."
+    exit 1
+}
 $c = Get-CanvasConst
 $repo = Split-Path -Parent $PSScriptRoot
 $programData = Join-Path $env:ProgramData $c.AppName
@@ -109,7 +114,7 @@ Write-Host "OpenRGB SHA-256 verified: $(Get-FileSha256Hex -Path $zip)"
 $log = Join-Path $stage 'setup-elevated.log'
 Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
 $child = Join-Path $PSScriptRoot 'setup-elevated.ps1'
-$childArgs = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -RepoRoot "{1}" -InstallDir "{2}" -OpenRgbZip "{3}" -DisableSignalRgb {4} -LogFile "{5}"' -f $child, $repo, $InstallDir, $zip, $SignalRgb, $log
+$childArgs = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -RepoRoot "{1}" -InstallDir "{2}" -OpenRgbZip "{3}" -DisableSignalRgb {4} -LogFile "{5}"' -f $child, (Trim-InstallDir $repo), $InstallDir, $zip, $SignalRgb, $log
 if ($PawnIoInstaller) { $childArgs += (' -PawnIoInstaller "{0}"' -f $PawnIoInstaller) }
 Write-Host 'Requesting elevation (the one UAC prompt)...'
 # token: a new elevated administrator token (UAC). The machine-wide half only; the per-user half runs as the person.

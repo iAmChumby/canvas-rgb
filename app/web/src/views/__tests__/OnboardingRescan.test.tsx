@@ -65,7 +65,7 @@ describe("the onboarding's Rescan", () => {
     expect(row).toBeTruthy();
     // The service's own words once, then the next step written for this failure.
     expect(row.textContent?.match(/OpenRGB did not answer in time/g)).toHaveLength(1);
-    expect(row.textContent).toMatch(/Restart canvas-rgb from the tray, then press Rescan/);
+    expect(row.textContent).toMatch(/Quit canvas-rgb from its tray icon, open it again, then press Rescan/);
     expect(screen.queryByText("Still no lights.")).toBeNull();
     expect(getSnap().devices).toEqual([]);
     expect(getSnap().devicesTotal).toBe(0);
@@ -111,5 +111,37 @@ describe("the onboarding's Rescan", () => {
     // below the ladder does not repeat an error that another request left.
     expect(screen.queryByText(/Rescan failed/)).toBeNull();
     expect(screen.queryByText(/the newer read failed/)).toBeNull();
+  });
+
+  it("reports its own failure when a plain read answered 200 first (A-075)", async () => {
+    // The rescan is still on its way while a plain read of the list answers and lands.
+    let failRescan: (e: unknown) => void = () => {};
+    vi.spyOn(api, "rescanDevices").mockReturnValue(
+      new Promise((_resolve, reject) => {
+        failRescan = reject;
+      }),
+    );
+    vi.spyOn(api, "devices").mockResolvedValue({ devices: [] });
+    noLightsYet();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    });
+    await act(async () => {
+      await refreshDevices();
+    });
+    expect(getSnap().devicesError).toBeNull();
+    expect(getSnap().devices).toEqual([]);
+
+    // The rescan's own 503 lands now: the press must say so even though the poll answered first.
+    await act(async () => {
+      failRescan(new ApiFailure(503, "service_unavailable", "OpenRGB did not answer in time"));
+    });
+
+    const line = await screen.findByText(/Rescan failed: OpenRGB did not answer in time/);
+    expect(line).toBeTruthy();
+    // The newer poll's snapshot stands: empty list, and no error left on it by the older rescan.
+    expect(getSnap().devices).toEqual([]);
+    expect(getSnap().devicesError).toBeNull();
   });
 });

@@ -81,6 +81,7 @@ fn run_on_both(engine: &Arc<dyn Engine>, effect: Box<dyn canvas_proto::Effect>, 
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         })
         .collect();
     let members: Vec<String> = lights.iter().map(|l| l.id.clone()).collect();

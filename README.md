@@ -44,7 +44,7 @@ Knife lays color on in slabs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/public/shots/layout-dark.webp">
-  <img alt="The canvas-rgb editor: the Scenes page, with a group's lights running an effect." src="site/public/shots/layout-light.webp">
+  <img alt="The canvas-rgb editor: the Scenes page, with four groups of lights, each playing its own effect." src="site/public/shots/layout-light.webp">
 </picture>
 
 ## Fans
@@ -52,7 +52,8 @@ Knife lays color on in slabs.
 Curves, fixed speeds or BIOS control on each header, saved as named profiles. If the service shuts
 down, panics or loses a temperature sensor for too long, BIOS gets every fan back. No fan is ever
 driven below its floor. Fan control runs on the NCT6687D chip through the
-[PawnIO](https://github.com/namazso/PawnIO) driver.
+[PawnIO](https://github.com/namazso/PawnIO) driver. Without that driver or chip, an advanced setting
+(off by default) controls the graphics card's fans alone.
 
 ## Mouse and controller
 

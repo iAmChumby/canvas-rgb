@@ -286,11 +286,13 @@ async fn user_names_with_device_like_text_survive_get_save_get() {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     };
     app.store.write().await.lights = canvas_proto::scene::LightsFile {
         chains: Vec::new(),
         schema_version: canvas_proto::scene::LIGHTS_SCHEMA,
         lights: vec![light],
+        extra: Default::default(),
     };
     let auth = format!("Bearer {TOKEN}");
     let scene_name = "use cpu:fan on openrgb:ABC";
@@ -537,5 +539,85 @@ async fn a_binary_4xx_body_is_byte_identical() {
     assert_eq!(
         raw_bytes(response).await,
         vec![0xff, 0xfe, 0x00, b'a', 0x80, 0x00]
+    );
+}
+
+#[tokio::test]
+async fn wrong_config_import_file_says_it_is_not_a_backup() {
+    let real_but_unreadable = r#"{"schema_version":1,"exported_at":"2026-12-01T00:00:00Z","settings":7}"#;
+    for (file, message) in [
+        (r#"{"not":"a backup"}"#, "This file is not a canvas-rgb backup."),
+        (r#"{"schema_version":1,"lights":[]}"#, "This file is not a canvas-rgb backup."),
+        ("not json", "This file is not a canvas-rgb backup."),
+        (
+            real_but_unreadable,
+            "This canvas-rgb backup is damaged, or a newer version of canvas-rgb wrote it.",
+        ),
+    ] {
+        let (router, _app, _home) = build();
+        let request = Request::builder()
+            .method("POST")
+            .uri(routes::CONFIG_IMPORT)
+            .header("host", "127.0.0.1:9430")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .header("content-type", "application/json")
+            .body(Body::from(file))
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{file}");
+        let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
+        assert_eq!(parsed["error"], "validation", "{file}");
+        assert_eq!(parsed["message"], message, "{file}");
+        assert!(parsed["details"].as_str().is_some_and(|d| !d.is_empty()), "{file}: {parsed}");
+    }
+}
+
+#[tokio::test]
+async fn conflict_and_service_unavailable_have_no_wrong_generic_hint() {
+    let (router, app, _home) = build();
+
+    // 1. Conflict: deleting the last scene has no "close the other editor" step.
+    let scenes = app.store.read().await.scenes.scenes.clone();
+    assert_eq!(scenes.len(), 1);
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("{}/{}", routes::SCENES, scenes[0].id))
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
+    assert_eq!(parsed["error"], "conflict");
+    assert!(parsed.get("hint").is_none(), "conflict must not carry a generic hint: {parsed}");
+
+    // 2. Service unavailable: a third preview at once has no "fan service is not answering" step.
+    let _p1 = app.preview_slots.clone().try_acquire_owned().unwrap();
+    let _p2 = app.preview_slots.clone().try_acquire_owned().unwrap();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(routes::EFFECT_PREVIEW)
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"html":"<canvas></canvas>","props":{}}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
+    assert_eq!(parsed["error"], "service_unavailable");
+    assert!(
+        parsed.get("hint").is_none(),
+        "service_unavailable must not carry a fan-service hint: {parsed}"
     );
 }

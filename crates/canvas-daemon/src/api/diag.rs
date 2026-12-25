@@ -2,6 +2,7 @@
 
 use axum::extract::State;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{DiagBundle, ReadbackDevice, ReadbackResponse};
 use canvas_proto::fans::TempSource;
 use serde::Deserialize;
@@ -216,6 +217,7 @@ async fn read_the_colours(app: &Arc<App>) -> Vec<ReadbackDevice> {
 
 /// The body of `POST /api/v1/diag/fail-sensor`.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FailSensorRequest {
     /// `cpu`, `gpu` or `board:<name>`.
     pub source: String,
@@ -241,7 +243,7 @@ pub fn parse_source(source: &str) -> Option<TempSource> {
 /// Tells the service to treat a temperature source as failed (the safety test).
 pub async fn fail_sensor(
     State(app): State<Arc<App>>,
-    Json(request): Json<FailSensorRequest>,
+    ObjectJson(request): ObjectJson<FailSensorRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let source = parse_source(&request.source)
         .ok_or_else(|| ApiFailure::validation(format!("unknown sensor source {}", request.source)))?;

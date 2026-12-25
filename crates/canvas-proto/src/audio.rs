@@ -129,6 +129,7 @@ pub struct AudioTestLease {
 /// `PUT /api/v1/audio/test` body.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct AudioTestRequest {
     /// Listen to a picked input. Outputs are tested without it; an input needs it.
     #[serde(default)]

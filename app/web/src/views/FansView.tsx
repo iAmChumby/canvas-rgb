@@ -46,6 +46,7 @@ import type { TempSource } from "@/proto/TempSource";
 import type { TempReading } from "@/proto/TempReading";
 import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
+import { Toggle } from "@/components/Toggle";
 import { StaleNotice } from "@/components/StaleNotice";
 import sheetS from "@/views/FansView.module.css";
 import { useRovingList } from "@/lib/useRovingList";
@@ -316,7 +317,7 @@ export function FansView() {
         context={
           fans ? (
             <>
-              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
+              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
             </>
           ) : undefined
         }
@@ -327,7 +328,7 @@ export function FansView() {
           body. CSS shows one copy: the strip decides from its own content box. */}
       {fans && (
         <p className="bar-context-mirror fig">
-          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
+          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
         </p>
       )}
       {chipFault && !chipFault.dismissed && (
@@ -416,7 +417,7 @@ export function FansView() {
                   variant={selectMode ? "primary" : "default"}
                   icon={<ListChecks size={14} />}
                   aria-pressed={selectMode}
-                  disabled={bulkBusy}
+                  disabled={bulkBusy || headers.length === 0}
                   className="fan-select-key"
                   onClick={() => {
                     if (selectMode) clearTicks();
@@ -428,7 +429,8 @@ export function FansView() {
               ) : undefined
             }
           >
-          {(!narrow || selectMode) && (
+          <GraphicsWithoutBoard fans={fans} />
+          {headers.length > 0 && (!narrow || selectMode) && (
             <FanBulkBar
               fans={fans}
               checked={checked}
@@ -438,7 +440,9 @@ export function FansView() {
               write={writeFanMode}
             />
           )}
-          {narrow ? (
+          {headers.length === 0 ? (
+            <p className="mute">No fan headers are reported, so there is nothing to set here.</p>
+          ) : narrow ? (
             <div className="fan-cards">
               {headers.map((h) => (
                 <FanCard
@@ -517,6 +521,51 @@ export function FansView() {
       </div>
       )}
       </LoadFrame>
+    </div>
+  );
+}
+
+/** Whether the graphics card's fans are the only ones read: no motherboard fan chip. */
+function graphicsFansOnly(fans: FansStatus): boolean {
+  return fans.headers.length > 0 && fans.headers.every((h) => h.id.startsWith("gpu_fan"));
+}
+
+/**
+ * The advanced setting of #925, shown only when the graphics card's fans are the only ones read:
+ * no motherboard fan chip. The service decides what it allows.
+ */
+function GraphicsWithoutBoard({ fans }: { fans: FansStatus }) {
+  const [sending, setSending] = useState(false);
+  const [err, setErr] = useState<Failure | null>(null);
+  if (!graphicsFansOnly(fans)) return null;
+  const send = async (enabled: boolean) => {
+    setSending(true);
+    setErr(null);
+    try {
+      await api.putGpuFansWithoutBoard({ enabled });
+    } catch (e) {
+      setErr(caught(e));
+    }
+    // Read also after a failure: off can be saved while a fan has not confirmed yet.
+    await refreshFans();
+    setSending(false);
+  };
+  return (
+    <div className="stack" style={{ gap: 6, marginBottom: 12 }} data-slot="fan-gpu-without-board">
+      <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <span>Advanced: graphics fans without a motherboard chip</span>
+        <Toggle
+          label="Control graphics fans without a motherboard fan chip"
+          checked={fans.gpu_fans_without_board}
+          disabled={sending}
+          onChange={(next) => void send(next)}
+        />
+      </span>
+      <p className="mute">
+        Lets canvas-rgb set your graphics card&apos;s fan speeds with no motherboard fan chip; the card still slows
+        itself down or shuts off if it overheats.
+      </p>
+      {err && <ErrorState compact error={err} next="Press the switch again to retry." />}
     </div>
   );
 }
@@ -989,9 +1038,10 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
       </Popover>
     </PageActions>
     {/* The Save key's refusal stands where the key is, under the strip, and stays until the next
-        save clears it; the popover's copy keeps the refusal's own words. */}
+        save clears it. The card carries the caught error (`err`), so the reason is visible here
+        and not only in the popover's copy (#927, A-147). */}
     {saveErr && (
-      <ErrorState compact message={saveErr} />
+      <ErrorState className="fan-save-error" message={saveErr} error={err ?? undefined} />
     )}
     </>
   );
@@ -1364,6 +1414,53 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     commitCurve(pts, changed >= 0 ? `Undo the move of point ${changed + 1}` : "Undo the last curve change");
   };
 
+  /** The temperatures point `i` may take without passing a neighbour (A-149): the chart's
+   * bounds, applied to the typed field too, so a typed value stops next to the neighbouring
+   * point. A point on the same temperature is neither neighbour, so a duplicate already on
+   * screen can be typed away; when the strict neighbours squeeze the range empty, the point
+   * collapses to its own temperature and the field stays usable. */
+  const tempBoundsFor = (i: number): { lo: number; hi: number } => {
+    const me = points[i];
+    let lo = 20;
+    let hi = 100;
+    points.forEach((p, j) => {
+      if (j === i || !me) return;
+      if (p.temp_c < me.temp_c) lo = Math.max(lo, p.temp_c + 1);
+      else if (p.temp_c > me.temp_c) hi = Math.min(hi, p.temp_c - 1);
+    });
+    if (lo > hi && me) {
+      return { lo: me.temp_c, hi: me.temp_c };
+    }
+    return { lo, hi };
+  };
+
+  /** A temperature no point sits on, for Add point (A-149): ten past the last point when there
+   * is room, else the middle of a gap between points, else ten before the first. Null when no
+   * integer temperature is free. */
+  const freeTemp: number | null = (() => {
+    const temps = points.map((p) => p.temp_c).sort((a, b) => a - b);
+    const last = temps[temps.length - 1];
+    if (last === undefined) return 50;
+    if (last < 100) {
+      const t = Math.min(100, Math.round(last + 10));
+      if (t > last) return t;
+    }
+    for (let j = 0; j + 1 < temps.length; j++) {
+      const a = temps[j]!;
+      const b = temps[j + 1]!;
+      if (b - a >= 2) {
+        const t = a + Math.floor((b - a) / 2);
+        if (t > a && t < b) return t;
+      }
+    }
+    const first = temps[0]!;
+    if (first > 20) {
+      const t = Math.max(20, Math.round(first - 10));
+      if (t < first) return t;
+    }
+    return null;
+  })();
+
   /** Puts the previous point list back through the same commit path (#737). */
   const undoCurve = () => {
     const last = curveUndo[curveUndo.length - 1];
@@ -1377,16 +1474,18 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   const currentDuty = dutyFor(points, currentTemp);
 
   // Issue #130: the hot line for this curve's source kind. A Fixed header has no curve
-  // source: its reference temperature is the CPU reading, as the service treats it.
+  // source: the service watches it against the CPU, or against the graphics card when the card's
+  // fans are the only ones, with no motherboard chip (#925).
   const [hotErr, setHotErr] = useState<Failure | null>(null);
   // Which control sent the hot limit: the figure (`set`) or Reset (`reset`). That one is busy;
   // the other waits shut.
   const [hotSent, setHotSent] = useState<"set" | "reset" | null>(null);
-  const hotKind: HotKind = chosen === "curve" ? source.type : "cpu";
+  const fixedSource: "cpu" | "gpu" = graphicsFansOnly(fans) ? "gpu" : "cpu";
+  const hotKind: HotKind = chosen === "curve" ? source.type : fixedSource;
   const hotRow = (fans.hot ?? []).find((h) => h.kind === hotKind) ?? null;
   // The short name the daemon's own reason uses for this source, so the floor sentence and the
   // status say the same thing: "CPU", "GPU", or a board sensor's own name.
-  const hotSource: TempSource = chosen === "curve" ? source : { type: "cpu" };
+  const hotSource: TempSource = chosen === "curve" ? source : { type: fixedSource };
   const hotSourceName = hotSource.type === "board" ? hotSource.name : hotSource.type.toUpperCase();
 
   /** Sends the whole set of hot limits with one kind changed (`null` = automatic).
@@ -1441,7 +1540,9 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     isStopped(header) && chosen !== "bios"
       ? chosen === "fixed"
         ? `Fixed asks for ${Math.round(percent)}%; this header is at ${header.pwm_percent ?? 0}%.`
-        : `The curve asks for ${Math.round(currentDuty ?? base)}%; this header is at ${header.pwm_percent ?? 0}%.`
+        : currentDuty === null
+          ? `The curve has no temperature reading; this header is at ${header.pwm_percent ?? 0}%.`
+          : `The curve asks for ${Math.round(currentDuty)}%; this header is at ${header.pwm_percent ?? 0}%.`
       : null;
   const quiet =
     stoppedAsk ??
@@ -1464,7 +1565,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     </div>
   );
 
-  // The compact "don't exceed" control, shared by Fixed (the CPU kind, as the
+  // The compact "don't exceed" control, shared by Fixed (the CPU or GPU kind, as the
   // service treats it) and Curve. It sits in the floor note, under the sentence it
   // sets, never in a Field of its own, so it adds the least height to the panel.
   // The words, the figure and its state stay together on one line (they wrap as one group);
@@ -1669,7 +1770,9 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     value={p.temp_c}
                     unit="°C"
                     onCommit={(v) => {
-                      const next = points.map((q, j) => (j === i ? { ...q, temp_c: v } : q));
+                      const { lo, hi } = tempBoundsFor(i);
+                      const clamped = Math.min(hi, Math.max(lo, v));
+                      const next = points.map((q, j) => (j === i ? { ...q, temp_c: clamped } : q));
                       commitCurve([...next].sort((a, b) => a.temp_c - b.temp_c), `Undo the move of point ${i + 1}`);
                     }}
                   />
@@ -1697,11 +1800,15 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                 <Button
                   size="sm"
                   icon={<Plus size={14} />}
-                  disabled={points.length >= MAX_POINTS}
+                  disabled={points.length >= MAX_POINTS || freeTemp === null}
+                  title={
+                    freeTemp === null && points.length < MAX_POINTS
+                      ? "No free temperature between the points. Move a point to make room."
+                      : undefined
+                  }
                   onClick={() => {
-                    const last = points[points.length - 1];
-                    const t = last ? Math.min(100, last.temp_c + 10) : 50;
-                    commitCurve([...points, { temp_c: t, percent: Math.max(base, 100) }].sort((a, b) => a.temp_c - b.temp_c), "Undo add point");
+                    if (freeTemp === null) return;
+                    commitCurve([...points, { temp_c: freeTemp, percent: Math.max(base, 100) }].sort((a, b) => a.temp_c - b.temp_c), "Undo add point");
                   }}
                 >
                   Add point

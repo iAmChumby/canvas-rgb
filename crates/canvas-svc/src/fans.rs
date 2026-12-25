@@ -19,9 +19,10 @@ use crate::temps::TempReader;
 use canvas_proto::api::SafeStartMode;
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
 use canvas_proto::fans::{
-    floor_for, hot_limit_status, rated_cpu_max_c, runtime_floor_at, validate_hot_limits, validate_mode,
-    validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode, FanProfile, FanValidationError, FansStatus,
-    HotKind, HotLimitStatus, HotLimits, TempReading, TempSource, HOT_LIMIT_MIN_C, SENSOR_LOSS_TIMEOUT_MS,
+    curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, repaired_fan_mode, runtime_floor_at,
+    validate_hot_limits, validate_mode, validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode,
+    FanProfile, FanValidationError, FansStatus, HotKind, HotLimitStatus, HotLimits, TempReading, TempSource,
+    HOT_LIMIT_MIN_C, SENSOR_LOSS_TIMEOUT_MS,
 };
 use canvas_proto::Rgb8;
 use std::collections::{BTreeMap, BTreeSet};
@@ -378,19 +379,19 @@ fn note_latch(latched: &mut bool, below_since: &mut Option<Instant>, temp_c: Opt
     }
 }
 
-/// The hot-limit kind a mode reads: Fixed reads the CPU reference (as `drive` treats it), a
-/// curve reads its source's kind, BIOS none.
-fn mode_hot_kind(mode: &FanMode) -> Option<HotKind> {
+/// The hot-limit kind a mode reads: Fixed reads `fixed` (the kind of
+/// [`FanController::fixed_source`]), a curve reads its source's kind, BIOS none.
+fn mode_hot_kind(mode: &FanMode, fixed: HotKind) -> Option<HotKind> {
     match mode {
         FanMode::Bios => None,
-        FanMode::Fixed { .. } => Some(HotKind::Cpu),
+        FanMode::Fixed { .. } => Some(fixed),
         FanMode::Curve { source, .. } => Some(source.hot_kind()),
     }
 }
 
 /// The hot-limit kind a mode reads, for latch preservation across an edit.
-fn same_hot_kind(a: &FanMode, b: &FanMode) -> bool {
-    mode_hot_kind(a) == mode_hot_kind(b)
+fn same_hot_kind(a: &FanMode, b: &FanMode, fixed: HotKind) -> bool {
+    mode_hot_kind(a, fixed) == mode_hot_kind(b, fixed)
 }
 
 #[derive(Default)]
@@ -474,6 +475,26 @@ pub fn unconfirmed_reason(map: &str) -> String {
     format!("channel map {map} not yet confirmed against LibreHardwareMonitor; fans stay on BIOS")
 }
 
+/// Issue #925: the reason the graphics fans report while there is no motherboard fan chip and
+/// the advanced setting is off.
+pub fn no_board_chip_reason(problem: Option<ChipProblem>) -> String {
+    let cause = match problem {
+        Some(ChipProblem::PawnIoUnavailable) => "The fan driver (PawnIO) is missing or did not load",
+        Some(ChipProblem::ChipNotFound) => "No supported fan chip was found on this board",
+        None => "No motherboard fan chip is available",
+    };
+    format!("{cause}, so graphics fans stay on automatic. An advanced setting can control them without it.")
+}
+
+/// Whether register writes are allowed: a motherboard chip needs its map confirmed, and with
+/// no motherboard chip only the advanced setting counts (#925).
+fn writes_for(chip: Option<&dyn FanChip>, confirmed_map: Option<&str>, gpu_fans_without_board: bool) -> bool {
+    chip.is_some_and(|chip| match chip.map_name() {
+        crate::gpu_fans::NVML_ONLY_MAP => gpu_fans_without_board,
+        map => confirmed_map == Some(map),
+    })
+}
+
 pub struct FanController {
     home: PathBuf,
     chip: Option<Box<dyn FanChip>>,
@@ -489,9 +510,12 @@ pub struct FanController {
     last_good: BTreeMap<TempSource, Instant>,
     temp_cache: BTreeMap<TempSource, f32>,
     bios_state: BiosState,
-    /// True only when `chip.toml` confirms the map that is detected now. Until then no
-    /// register is written by this controller (reads still work).
+    /// True only when `chip.toml` confirms the map that is detected now, or, with no
+    /// motherboard chip, when the advanced setting is on. Until then no register is written
+    /// by this controller (reads still work).
     writes_allowed: bool,
+    /// Issue #925: the advanced setting, as saved in `chip.toml`.
+    gpu_fans_without_board: bool,
     /// Set by the service once the state file passes the owner check.
     state_trusted: bool,
     sleep: SleepState,
@@ -543,9 +567,7 @@ impl FanController {
         confirmed_map: Option<String>,
     ) -> Self {
         let headers = chip.as_ref().map_or(0, |c| c.channels().len());
-        let writes_allowed = chip
-            .as_ref()
-            .is_some_and(|c| confirmed_map.as_deref() == Some(c.map_name()));
+        let writes_allowed = writes_for(chip.as_deref(), confirmed_map.as_deref(), false);
         if let Some(c) = chip.as_ref().filter(|_| !writes_allowed) {
             tracing::warn!(map = c.map_name(), "channel map not confirmed; no register writes will be made");
         }
@@ -563,6 +585,7 @@ impl FanController {
             temp_cache: BTreeMap::new(),
             bios_state: BiosState::default(),
             writes_allowed,
+            gpu_fans_without_board: false,
             state_trusted: false,
             sleep: SleepState::default(),
             board_product: None,
@@ -580,6 +603,65 @@ impl FanController {
             fans_write_refused: None,
             chip_write_refused: None,
         }
+    }
+
+    /// Loads the advanced setting saved in `chip.toml` (issue #925). Call it before
+    /// [`FanController::startup`].
+    pub fn set_saved_gpu_fans_without_board(&mut self, enabled: bool) {
+        self.gpu_fans_without_board = enabled;
+        if self.no_board_chip() {
+            self.writes_allowed = enabled;
+            tracing::info!(enabled, "no motherboard fan chip: graphics fan control without it");
+        }
+    }
+
+    /// Whether the open chip is the graphics card alone.
+    fn no_board_chip(&self) -> bool {
+        self.chip.as_ref().is_some_and(|c| c.map_name() == crate::gpu_fans::NVML_ONLY_MAP)
+    }
+
+    /// Issue #925: turns control of the graphics fans with no motherboard chip on or off. The
+    /// setting is saved first, so a failed save changes nothing. On applies the active profile;
+    /// off hands every driven header back to automatic and reports one that did not confirm
+    /// (it stays marked and is retried). With a motherboard chip only the saved value changes.
+    pub fn set_gpu_fans_without_board(&mut self, enabled: bool, now: Instant) -> Result<(), FanError> {
+        // No chip open at all also covers a machine home that could not be secured: nothing is
+        // read or written there.
+        if self.chip.is_none() {
+            return Err(FanError::Unavailable(
+                self.chip_error.clone().unwrap_or_else(|| "no fan chip is attached".into()),
+            ));
+        }
+        let path = paths::chip_path(&self.home);
+        if let Some(why) = &self.chip_write_refused {
+            return Err(FanError::Store(StoreError::Refused { path, why: why.clone() }));
+        }
+        let mut state = store::load_chip_state(&path)?;
+        state.gpu_fans_without_board = enabled;
+        store::save_chip_state(&path, &state)?;
+        self.gpu_fans_without_board = enabled;
+        tracing::info!(enabled, "graphics fan control without a motherboard fan chip saved");
+        if !self.no_board_chip() {
+            return Ok(());
+        }
+        let was = std::mem::replace(&mut self.writes_allowed, enabled);
+        if enabled {
+            // Asking again for what is already on must not clear a safety hand-back.
+            if !was {
+                self.apply_profile(now);
+            }
+            return Ok(());
+        }
+        self.sleep.reapply.clear();
+        for ch in 0..self.slots.len() {
+            self.release(ch, "graphics fan control without a motherboard chip turned off", now);
+        }
+        if !self.stuck.is_empty() {
+            return Err(FanError::Unavailable(
+                "the setting is off, but a graphics fan did not confirm automatic control; retrying".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Records the chip open's answer (#580 R13). Called by the service once it has tried the
@@ -665,6 +747,43 @@ impl FanController {
                 HotKind::Cpu => self.config.hot_limits.cpu_c = corrected,
                 HotKind::Gpu => self.config.hot_limits.gpu_c = corrected,
                 HotKind::Board => self.config.hot_limits.board_c = corrected,
+            }
+        }
+    }
+
+    /// Issue #912: repairs curve temperatures loaded from `fans.toml`, in memory, as
+    /// [`correct_hot_limits`](Self::correct_hot_limits) corrects the hot limits. The file must
+    /// still load and the fans must still be driven, so a curve a save would refuse is repaired
+    /// by [`repaired_fan_mode`] toward the FASTER fan, never slower and never to BIOS, and each
+    /// repaired header logs one WARN naming it.
+    ///
+    /// Before the first repaired config can be saved over `fans.toml`, the file as written is
+    /// copied aside beside it ([`store::set_aside`], one fixed name per distinct bytes) and the
+    /// WARN names the copy; a later save of any header then cannot be the only thing keeping
+    /// the owner's bytes. If the copy cannot be written the curve is still repaired and driven,
+    /// and the WARN says the copy could not be made.
+    pub fn correct_curve_temps(&mut self) {
+        let fans_path = paths::fans_path(&self.home);
+        let mut aside: Option<Result<PathBuf, String>> = None;
+        for profile in &mut self.config.profiles {
+            for (header, mode) in &mut profile.headers {
+                let Some(repaired_mode) = repaired_fan_mode(mode) else { continue };
+                let FanMode::Curve { points, .. } = mode else { continue };
+                let bad: Vec<String> = points.iter().filter(|p| !curve_temp_ok(p.temp_c)).map(|p| p.temp_c.to_string()).collect();
+                if aside.is_none() {
+                    aside = Some(store::set_aside(&fans_path).map_err(|e| e.to_string()));
+                }
+                let keeping = match aside.as_ref().expect("the copy was just attempted") {
+                    Ok(copy) => format!("the file as written was copied aside to {}", copy.display()),
+                    Err(e) => format!("the file as written could not be copied aside ({e}); it is repaired anyway"),
+                };
+                tracing::warn!(
+                    profile = %profile.name,
+                    header = %header,
+                    bad = %bad.join(", "),
+                    "fans.toml has a curve temperature outside -40 to 150 °C or not a number; the curve is repaired toward a faster fan ({keeping})"
+                );
+                *mode = repaired_mode;
             }
         }
     }
@@ -1257,10 +1376,6 @@ impl FanController {
         if slot.manual_since.is_none() && !self.stuck.contains(&ch) {
             return;
         }
-        // Issue #255: the closed loop ends with the header. The boost is dropped with it.
-        slot.curve.hot_boost = 0.0;
-        slot.curve.boost_last_at = None;
-        slot.mode = None;
         slot.handback_reason = None;
         slot.startup_deferred = false;
         let id = self.chip.as_ref().and_then(|c| c.channels().get(ch)).map_or("", |s| s.id);
@@ -1272,6 +1387,11 @@ impl FanController {
             Ok(()) => {
                 self.stuck.remove(&ch);
                 if let Some(slot) = self.slots.get_mut(ch) {
+                    // Issue #255: the closed loop ends with the header. The boost is dropped
+                    // with it.
+                    slot.curve.hot_boost = 0.0;
+                    slot.curve.boost_last_at = None;
+                    slot.mode = None;
                     slot.manual_since = None;
                     slot.stuck_retries = 0;
                     slot.stuck_retry_at = None;
@@ -1402,14 +1522,22 @@ impl FanController {
     }
 
     /// The machine is going to sleep (`PBT_APMSUSPEND`): stop writing. The headers under control
-    /// now are re-applied after the resume. Nothing is handed back on purpose; the chip keeps the
-    /// last duty, and firmware takes over whatever it takes over.
+    /// now are re-applied after the resume. Beside a motherboard chip nothing is handed back on
+    /// purpose; the chip keeps the last duty, and firmware takes over whatever it takes over.
+    /// Graphics fans with no motherboard chip are handed back (issue #925).
     pub fn on_suspend(&mut self) {
         self.sleep.suspended = true;
         self.sleep.held_ticks = 0;
         self.sleep.grace_until = None;
         let held = self.controlled();
         tracing::info!(headers = ?held, "suspend: fan writes paused");
+        // Issue #925: with no motherboard chip the graphics fans go back to automatic for the
+        // sleep, so no fixed duty is left on a card nothing is watching. The resume takes them again.
+        if self.no_board_chip() {
+            for &ch in &held {
+                self.release(ch, "suspend", Instant::now());
+            }
+        }
         self.sleep.reapply.extend(held);
     }
 
@@ -1579,20 +1707,44 @@ impl FanController {
         if !self.hold && !self.stuck.is_empty() {
             self.retry_stuck(now);
         }
-        if !self.writes_allowed {
+        // Issue #925: graphics fans with no motherboard chip that were switched off but did not
+        // confirm automatic are still manual, so their mode and hot limits keep running while
+        // the retries go on. A confirmed hand-back clears `manual_since`, so none is taken again.
+        if !self.writes_allowed && !self.no_board_chip() {
             return;
         }
         for ch in 0..self.slots.len() {
             let slot = &self.slots[ch];
             if slot.manual_since.is_some() && !slot.handed_back {
                 self.drive(ch, now);
+                // Why it is still manual stays on screen, unless the drive has more to say.
+                let slot = &mut self.slots[ch];
+                if !self.writes_allowed && slot.override_reason.is_none() {
+                    slot.override_reason = Some("could not return to BIOS yet; trying again".into());
+                }
             }
+        }
+    }
+
+    /// The temperature a Fixed duty is watched against: the CPU's, or (issue #925) the card's own
+    /// when there is no motherboard chip, since the only fans then are the card's.
+    fn fixed_source(&self) -> TempSource {
+        if self.no_board_chip() {
+            TempSource::Gpu
+        } else {
+            TempSource::Cpu
         }
     }
 
     /// Computes this header's target, clamps it, writes it and reads it back.
     fn drive(&mut self, ch: usize, now: Instant) {
-        let mode = self.desired(ch);
+        // A fan driven only until it is confirmed back on automatic (issue #925) keeps the mode it
+        // had: a mode or profile picked meanwhile is for later, and a colder source or a lower
+        // duty would take away the heat protection this fan still needs.
+        let mode = match &self.slots[ch].mode {
+            Some(kept) if !self.writes_allowed => kept.clone(),
+            _ => self.desired(ch),
+        };
         let Some(spec) = self.chip.as_ref().and_then(|c| c.channels().get(ch).copied()) else { return };
         // Issue #128: never drive a header the board does not route.
         if !self.header_available(spec.id) {
@@ -1603,8 +1755,9 @@ impl FanController {
         // history to another.
         // Issue #923: the safety latches (hot floor and ceiling) survive edits of the same
         // hot-limit kind (including Fixed <-> CPU curve) and reset only on a kind change.
+        let fixed_source = self.fixed_source();
         if self.slots[ch].mode.as_ref() != Some(&mode) {
-            let same_kind = self.slots[ch].mode.as_ref().is_some_and(|prev| same_hot_kind(prev, &mode));
+            let same_kind = self.slots[ch].mode.as_ref().is_some_and(|prev| same_hot_kind(prev, &mode, fixed_source.hot_kind()));
             let curve = &mut self.slots[ch].curve;
             curve.hot_boost = 0.0;
             curve.boost_last_at = None;
@@ -1616,14 +1769,15 @@ impl FanController {
             }
             self.slots[ch].mode = Some(mode.clone());
         }
+        let fixed_name = hot_name(&source_label(&fixed_source)).to_string();
         let (target, reference, kind) = match &mode {
             FanMode::Bios => return,
             FanMode::Fixed { percent } => {
-                let reference = self.temp_cache.get(&TempSource::Cpu).copied();
+                let reference = self.temp_cache.get(&fixed_source).copied();
                 // A Fixed header has no curve source: its reference temperature is the CPU
                 // reading (see the report on #130), so it takes the CPU hot limit and the CPU
                 // ceiling.
-                (*percent, reference, HotKind::Cpu)
+                (*percent, reference, fixed_source.hot_kind())
             }
             FanMode::Curve { source, points } => {
                 if let Some(temp) = self.temp_cache.get(source).copied() {
@@ -1686,11 +1840,21 @@ impl FanController {
         let ceiling_latched = self.slots[ch].curve.ceiling_latched;
         // Issue #255 review: a Fixed header needs no sensor, so a lost reading is not a
         // handback by itself. Its kept boost lives through the short gap, and after the
-        // sensor-loss timeout it is dropped so the plain Fixed duty returns.
+        // sensor-loss timeout it is dropped so the plain Fixed duty returns. Issue #925: with no
+        // motherboard chip that reading is all that protects the card, so the header goes back
+        // to automatic then, hot or not.
         if matches!(mode, FanMode::Fixed { .. }) && reference.is_none() {
             let since = self.slots[ch].manual_since.unwrap_or(now);
-            let last = self.last_good.get(&TempSource::Cpu).copied().unwrap_or(since);
+            let last = self.last_good.get(&fixed_source).copied().unwrap_or(since);
             if now.saturating_duration_since(last) >= Duration::from_millis(SENSOR_LOSS_TIMEOUT_MS) {
+                if self.no_board_chip() {
+                    self.hand_back(
+                        ch,
+                        format!("{fixed_name} unavailable for over {} ms", SENSOR_LOSS_TIMEOUT_MS),
+                        now,
+                    );
+                    return;
+                }
                 self.slots[ch].curve.hot_boost = 0.0;
             }
         }
@@ -1704,11 +1868,11 @@ impl FanController {
         // Curve path above does for a missing source.
         if reference.is_none() && (latched || ceiling_latched) {
             let since = self.slots[ch].manual_since.unwrap_or(now);
-            let last = self.last_good.get(&TempSource::Cpu).copied().unwrap_or(since);
+            let last = self.last_good.get(&fixed_source).copied().unwrap_or(since);
             if now.saturating_duration_since(last) >= Duration::from_millis(SENSOR_LOSS_TIMEOUT_MS) {
                 self.hand_back(
                     ch,
-                    format!("CPU unavailable for over {} ms", SENSOR_LOSS_TIMEOUT_MS),
+                    format!("{fixed_name} unavailable for over {} ms", SENSOR_LOSS_TIMEOUT_MS),
                     now,
                 );
             }
@@ -1737,7 +1901,7 @@ impl FanController {
             percent = 100;
             let name = match &mode {
                 FanMode::Curve { source, .. } => source_label(source),
-                _ => "CPU".to_string(),
+                _ => fixed_name.clone(),
             };
             reason = Some(format!("at the safety ceiling: {} reached {ceiling_text} °C", ceiling_name(&name)));
         } else if boost >= 1.0 {
@@ -1745,7 +1909,7 @@ impl FanController {
             // never the live temperature, so the editor's stable sentence rule holds.
             let name = match &mode {
                 FanMode::Curve { source, .. } => source_label(source),
-                _ => "CPU".to_string(),
+                _ => fixed_name.clone(),
             };
             reason = Some(format!("holding {} under {limit_text} °C", hot_name(&name)));
         } else if floor > base && base_duty == floor {
@@ -1753,7 +1917,7 @@ impl FanController {
             // point. Say what the latch is waiting for, not a temperature claim that is false.
             let name = match &mode {
                 FanMode::Curve { source, .. } => source_label(source),
-                _ => "CPU".to_string(),
+                _ => fixed_name.clone(),
             };
             reason = Some(format!(
                 "hot floor {floor}% until {} has stayed under {limit_text} °C",
@@ -2040,7 +2204,7 @@ impl FanController {
     fn reset_boost_for_changed_limits(&mut self, before: &HotLimits, after: &HotLimits) {
         for ch in 0..self.slots.len() {
             let mode = self.desired(ch);
-            let Some(kind) = mode_hot_kind(&mode) else { continue };
+            let Some(kind) = mode_hot_kind(&mode, self.fixed_source().hot_kind()) else { continue };
             let rated = self.rated_for(kind);
             let old = hot_limit_status(kind, before, rated).limit_c;
             let new = hot_limit_status(kind, after, rated).limit_c;
@@ -2073,7 +2237,10 @@ impl FanController {
             None => Vec::new(),
         };
         let mut out = Vec::with_capacity(headers.len());
-        let unconfirmed = self.chip.as_ref().map(|c| unconfirmed_reason(c.map_name()));
+        let unconfirmed = self.chip.as_ref().map(|c| match c.map_name() {
+            crate::gpu_fans::NVML_ONLY_MAP => no_board_chip_reason(self.chip_problem),
+            map => unconfirmed_reason(map),
+        });
         for (ch, spec) in headers.iter().enumerate() {
             let mode = self.desired(ch);
             let slot = &self.slots[ch];
@@ -2089,7 +2256,7 @@ impl FanController {
                 && (!available || !self.writes_allowed || slot.manual_since.is_none() || matches!(mode, FanMode::Bios));
             let override_reason = if !available {
                 None
-            } else if self.writes_allowed {
+            } else if self.writes_allowed || self.stuck.contains(&ch) {
                 slot.override_reason.clone()
             } else {
                 unconfirmed.clone()
@@ -2131,6 +2298,7 @@ impl FanController {
             profile_revs: self.config.profiles.iter().map(|p| (p.name.clone(), p.rev)).collect(),
             floor_percent: self.config.floor_percent,
             hot: self.hot_statuses(),
+            gpu_fans_without_board: self.gpu_fans_without_board,
         }
     }
 }

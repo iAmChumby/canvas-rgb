@@ -327,10 +327,18 @@ function Get-ServiceCreateArgs {
              'DisplayName=', $c.ServiceDisplayName)
 }
 
-# Restart after 5 s on the first, second and later failures; failure count resets after a day.
+# Restart after 5 s on the first two failures and after a minute on later ones, so a service that
+# keeps failing to start does not loop every few seconds; the failure count resets after a day (#926).
 function Get-ServiceRecoveryArgs {
     return @('failure', $script:CanvasConst.ServiceName, 'reset=', '86400',
-             'actions=', 'restart/5000/restart/5000/restart/5000')
+             'actions=', 'restart/5000/restart/5000/restart/60000')
+}
+
+# Run the recovery actions also when the service stops with a non-zero exit code (A-155):
+# a failed start reports Stopped with exit 1, and without the flag the SCM ignores the
+# configured actions for a clean-looking stop.
+function Get-ServiceFailureFlagArgs {
+    return @('failureflag', $script:CanvasConst.ServiceName, '1')
 }
 
 function Get-ShimContent {
@@ -469,7 +477,7 @@ function Get-SetupPlan {
     } else {
         $L.Add('  9. PawnIO: no -PawnIoInstaller given: skipped with a clear message (fans stay unavailable until PawnIO is installed)')
     }
-    $L.Add("  10. sc.exe create $($c.ServiceName) start= auto; sc.exe failure reset= 86400 actions= restart/5000/restart/5000/restart/5000; start the service")
+    $L.Add("  10. sc.exe create $($c.ServiceName) start= auto; sc.exe failure reset= 86400 actions= restart/5000/restart/5000/restart/60000; sc.exe failureflag $($c.ServiceName) 1; start the service")
     if ($E.SignalRgb -eq 'Y') {
         $L.Add("  11. set $sn StartType Disabled; record the previous StartType in $($E.ProgramDataDir)\$($c.RestoreFile)")
     } else {
@@ -515,6 +523,20 @@ function Get-SetupTrayDecision {
 
 # ---------------------------------------------------------------- uninstall safety
 
+# A trailing backslash inside a quoted command line escapes the closing quote under Windows
+# argv rules and swallows the next switch, so the folder is quoted without one. One shared
+# trim, used wherever $InstallDir is handed on: setup.ps1, uninstall.ps1 and the command below.
+# Typed as "D:\canvas-rgb\" to setup.cmd the folder arrives here with that quote at its end, and
+# with a switch after it the switch is inside the folder too: that one is refused.
+function Trim-InstallDir {
+    param([string]$Path)
+    $trimmed = $Path.TrimEnd('\', '"')
+    if ($trimmed.Contains('"')) {
+        throw "STOP: -InstallDir '$trimmed' has a quote inside. Type the folder without a backslash at its end, such as `"$env:ProgramFiles\canvas-rgb`". Nothing was changed."
+    }
+    return $trimmed
+}
+
 # Uninstall deletes with -Recurse -Force, elevated, on a path the caller can choose. Like
 # Assert-MachineHomeSafe on the setup side, this stops with a message and deletes nothing.
 # A folder that exists must be an absolute, non-root, non-junction folder that holds a canvas-rgb
@@ -525,7 +547,7 @@ function Assert-InstallDirSafe {
     if ($Path -notmatch '^[A-Za-z]:\\') {
         throw "STOP: -InstallDir '$Path' is not an absolute drive path. Uninstall never guesses which folder to delete."
     }
-    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $full = Trim-InstallDir ([System.IO.Path]::GetFullPath($Path))
     if ($full -match '^[A-Za-z]:$') {
         throw "STOP: -InstallDir '$Path' is a drive root. Uninstall never deletes a whole drive."
     }
@@ -604,6 +626,7 @@ function Get-RestoreBiosDecision {
 # custom -InstallDir uninstalls the right one.
 function Get-UninstallCommand {
     param([string]$InstallDir, [string]$UninstallerDir)
+    $InstallDir = Trim-InstallDir $InstallDir
     return 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $UninstallerDir 'uninstall.ps1') + '" -InstallDir "' + $InstallDir + '"'
 }
 

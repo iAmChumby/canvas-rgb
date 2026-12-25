@@ -46,6 +46,7 @@ const NO_STORE_WRITE: &[(&str, &str)] = &[
     ("EFFECTS_IMPORT", "post"),
     // The fan service saves these: `fans_tests.rs` in canvas-svc fails its writes.
     ("FAN_HOT", "put"),
+    ("FAN_GPU_WITHOUT_BOARD", "put"),
     ("FAN_HEADER", "patch"),
     ("FAN_HEADER_AVAILABILITY", "put"),
     ("FAN_PROFILE", "patch"),
@@ -96,6 +97,7 @@ fn light(id: &str, device: &str) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -120,12 +122,14 @@ async fn rig(number: usize) -> Rig {
         schema_version: canvas_proto::scene::LIGHTS_SCHEMA,
         lights: vec![light("one", "fake:a"), light("two", UNDRIVEN)],
         chains: Vec::new(),
+        extra: Default::default(),
     };
-    let scene = |id: &str, groups: Vec<Group>| Scene { id: id.into(), name: id.into(), rev: 1, groups };
+    let scene = |id: &str, groups: Vec<Group>| Scene { id: id.into(), name: id.into(), rev: 1, groups , extra: Default::default() };
     let scenes = ScenesFile {
         schema_version: canvas_proto::scene::SCENES_SCHEMA,
         active: "main".into(),
         scenes: vec![scene("main", vec![group("g1", "one")]), scene("other", vec![group("g2", "two")])],
+        extra: Default::default(),
     };
     canvas_daemon::storage::write_json(&home.join(canvas_proto::scene::LIGHTS_FILE), &lights).expect("lights.json");
     canvas_daemon::storage::write_json(&home.join(canvas_proto::scene::SCENES_FILE), &scenes).expect("scenes.json");

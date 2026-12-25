@@ -4,6 +4,7 @@
 
 use axum::extract::{Path, RawQuery, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{DevicesResponse, IdentifyRequest, PatchZone, WhiteBalances};
 use canvas_proto::color::WhiteBalance;
 use canvas_proto::device::DeviceId;
@@ -47,8 +48,12 @@ pub async fn list_devices(
     let found = match tokio::time::timeout(wait, answer).await {
         Ok(Ok(Ok(found))) => found,
         Ok(Ok(Err(e))) => {
-            tracing::warn!(error = %e, "the device rescan failed");
-            return Err(ApiFailure::service_unavailable(e));
+            let (message, hint) = crate::api::scrub_errors::rescan_error(&e);
+            let mut failure = ApiFailure::service_unavailable(message).logged(e);
+            if let Some(hint) = hint {
+                failure = failure.with_hint(hint);
+            }
+            return Err(failure);
         }
         // The supervisor is gone, or never took the request: say so.
         Ok(Err(_)) | Err(_) => {
@@ -73,7 +78,7 @@ pub async fn list_devices(
 pub async fn patch_zone(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(patch): Json<PatchZone>,
+    ObjectJson(patch): ObjectJson<PatchZone>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = DeviceId(id.clone());
     let device = app
@@ -173,11 +178,13 @@ async fn resize_the_zone(
     // published to memory only after the write (#473).
     let mut sizes = app.zones.read().await.clone();
     sizes.entry(id.clone()).or_default().insert(zone, led_count);
+    let zones_extra = app.store.read().await.zones.extra.clone();
     let written = tokio::task::spawn_blocking(move || {
         let file = home.join(canvas_proto::config::ZONES_FILE);
         let snapshot = canvas_proto::config::ZonesFile {
             schema_version: canvas_proto::config::ZONES_SCHEMA,
             sizes,
+            extra: zones_extra,
         };
         crate::storage::write_json(&file, &snapshot).map(|()| snapshot)
     })
@@ -237,7 +244,7 @@ async fn resize_the_zone(
 pub async fn identify(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<IdentifyRequest>,
+    ObjectJson(request): ObjectJson<IdentifyRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     crate::transient::touch(&app);
     tracing::info!(
@@ -330,8 +337,13 @@ pub async fn get_white_balance(State(app): State<Arc<App>>) -> Json<WhiteBalance
 pub async fn put_white_balance(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(balance): Json<WhiteBalance>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<WhiteBalances>> {
+    // `WhiteBalance` is also the shape saved in `config.toml`, so it stays lenient for
+    // files; the route refuses an unknown field by name (#913 A-256).
+    crate::api::strict_object_keys(&body, "white balance", &["red", "green", "blue"])?;
+    let balance: WhiteBalance = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the white balance does not parse: {e}")))?;
     if !balance.is_valid() {
         return Err(ApiFailure::validation(
             "every white-balance gain must be a number from 0 to 1",

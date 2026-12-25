@@ -2890,6 +2890,174 @@ fn issue225_valid_hot_limits_are_left_alone_and_nothing_is_logged() {
     assert!(!log.contains("hot limit"), "no line for a valid file: {log}");
 }
 
+// ---- Issue #912: curve temperatures from a hand-edited file are repaired at load ----
+
+#[test]
+fn issue912_a_saved_curve_temperature_outside_the_range_is_repaired_towards_faster() {
+    let t0 = Instant::now();
+    let curve = |pts: &[(f32, u8)]| {
+        FanMode::Curve {
+            source: TempSource::Cpu,
+            points: pts.iter().map(|&(t, p)| point(t, p)).collect(),
+        }
+    };
+    let speed_of = |mode: &FanMode, temp: f32| match mode {
+        FanMode::Fixed { percent } => *percent,
+        FanMode::Curve { points, .. } => curve_percent(points, temp),
+        FanMode::Bios => panic!("a repaired curve must never fall back to BIOS"),
+    };
+    // Every curve below with a temperature outside -40..=150 or not a number, from the two
+    // #912 reviews (B1-B4, F1, F1b, F1c) plus the cases the first repair covered. The rule:
+    // at every whole temperature the repaired mode runs at least as fast as the curve as
+    // written (`curve_percent` on the original points) ran.
+    let triggered: Vec<Vec<(f32, u8)>> = vec![
+        vec![(30.0, 30), (70.0, 40), (f32::NAN, 100)],
+        vec![(30.0, 30), (f32::NAN, 100), (80.0, 50)],
+        vec![(30.0, 30), (f32::NAN, 100)],
+        vec![(-100.0, 30), (-50.0, 100)],
+        vec![(-200.0, 30), (80.0, 100)],
+        vec![(-50.0, 30), (200.0, 80)],
+        vec![(70.0, 100), (30.0, 30), (200.0, 100)],
+        vec![(60.0, 100), (200.0, 30)],
+        vec![(-50.0, 30), (70.0, 100)],
+        vec![(300.0, 100), (70.0, 30), (200.0, 50)],
+        vec![(f32::NAN, 100), (70.0, 100)],
+        vec![(200.0, 100)],
+        vec![(f32::NAN, 30), (50.0, 45), (70.0, 70)],
+        vec![(f32::NAN, 30), (70.0, 70)],
+        vec![(f32::NAN, 30), (f32::NAN, 80)],
+        vec![(30.0, 30), (f32::INFINITY, 100)],
+        vec![(f32::NEG_INFINITY, 30), (70.0, 100)],
+        vec![(-50.0, 30), (-40.0, 50), (70.0, 100)],
+        vec![(-100.0, 20), (-50.0, 90), (0.0, 50)],
+    ];
+    for pts in &triggered {
+        let dir = tempfile::tempdir().unwrap();
+        let mut headers = BTreeMap::new();
+        headers.insert("cpu_fan".to_string(), curve(pts));
+        let file = FansFile {
+            profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+            ..Default::default()
+        };
+        let chip = FakeChip::new(MSI_ALT1_MAP);
+        let cpu = FakeTemp::new(40.0);
+        let mut fans = controller(&dir, &chip, &cpu, file, t0);
+        let (_, log) = crate::test_logs::captured(|| fans.correct_curve_temps());
+        let got = fans.config().profiles[0].headers.get("cpu_fan").cloned().expect("the header stays");
+        assert!(log.contains("WARN") && log.contains("cpu_fan"), "a WARN names the header: {log}");
+        let original: Vec<CurvePoint> = pts.iter().map(|&(t, p)| point(t, p)).collect();
+        for whole in -45..=155 {
+            let temp = whole as f32;
+            let was = curve_percent(&original, temp);
+            let now = speed_of(&got, temp);
+            assert!(now >= was, "points {pts:?} at {whole} C: was {was}%, repaired runs {now}%");
+        }
+    }
+    // A curve with no temperature outside the range is left as it is, duplicates included.
+    for pts in [
+        vec![(30.0, 30), (70.0, 100)],
+        vec![(50.0, 30), (50.0, 90), (70.0, 100)],
+        vec![(70.0, 100), (30.0, 30)],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut headers = BTreeMap::new();
+        headers.insert("cpu_fan".to_string(), curve(&pts));
+        let file = FansFile {
+            profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+            ..Default::default()
+        };
+        let chip = FakeChip::new(MSI_ALT1_MAP);
+        let cpu = FakeTemp::new(40.0);
+        let mut fans = controller(&dir, &chip, &cpu, file, t0);
+        let (_, log) = crate::test_logs::captured(|| fans.correct_curve_temps());
+        let got = fans.config().profiles[0].headers.get("cpu_fan").cloned();
+        assert_eq!(got, Some(curve(&pts)), "points {pts:?} are left alone");
+        assert!(!log.contains("cpu_fan"), "no line for a curve in range: {log}");
+    }
+    // Any NaN temperature puts the header at full speed, never BIOS.
+    for pts in [vec![(30.0, 30), (f32::NAN, 100)], vec![(f32::NAN, 100), (70.0, 100)]] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut headers = BTreeMap::new();
+        headers.insert("cpu_fan".to_string(), curve(&pts));
+        let file = FansFile {
+            profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+            ..Default::default()
+        };
+        let chip = FakeChip::new(MSI_ALT1_MAP);
+        let cpu = FakeTemp::new(40.0);
+        let mut fans = controller(&dir, &chip, &cpu, file, t0);
+        fans.correct_curve_temps();
+        assert_eq!(
+            fans.config().profiles[0].headers.get("cpu_fan"),
+            Some(&FanMode::Fixed { percent: 100 }),
+            "points {pts:?}"
+        );
+    }
+}
+
+/// A curve whose points all end up on one bound keeps its sensor: with the graphics card at its
+/// ceiling and a cool processor the header still goes to full speed.
+#[test]
+fn issue912_a_curve_repaired_to_one_speed_keeps_its_sensor_and_its_protection() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let points = vec![point(200.0, 30), point(300.0, 40)];
+    let mut headers = BTreeMap::new();
+    headers.insert("sys_fan1".to_string(), FanMode::Curve { source: TempSource::Gpu, points });
+    let file = FansFile {
+        profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+        ..Default::default()
+    };
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let (cpu, gpu) = (FakeTemp::new(40.0), FakeTemp::new(100.0));
+    let nct = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    let temps: BTreeMap<TempSource, Box<dyn TempReader>> = BTreeMap::from([
+        (TempSource::Cpu, Box::new(cpu) as Box<dyn TempReader>),
+        (TempSource::Gpu, Box::new(gpu) as Box<dyn TempReader>),
+    ]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(nct)), None, temps, file, confirmed());
+    fans.set_gpu_rated_max_c(Some(95.0));
+    fans.correct_curve_temps();
+    fans.startup(t0);
+    for s in 1..=5u64 {
+        fans.tick_at(t0 + Duration::from_secs(s), wall(s));
+    }
+    assert_eq!(header(&fans.status(), "sys_fan1").pwm_percent, Some(100), "{:?}", fans.status());
+}
+
+#[test]
+fn issue912_the_file_as_written_is_copied_aside_before_a_repaired_config_is_saved() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let mut headers = BTreeMap::new();
+    headers.insert(
+        "cpu_fan".to_string(),
+        FanMode::Curve {
+            source: TempSource::Cpu,
+            points: vec![point(-50.0, 30), point(200.0, 80)],
+        },
+    );
+    let file = FansFile {
+        profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+        ..Default::default()
+    };
+    let path = paths::fans_path(dir.path());
+    store::save_fans(&path, &file).unwrap();
+    let written = std::fs::read(&path).unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let cpu = FakeTemp::new(40.0);
+    let mut fans = controller(&dir, &chip, &cpu, file, t0);
+    let (_, log) = crate::test_logs::captured(|| fans.correct_curve_temps());
+    // A later change to another header saves the repaired config over fans.toml; the copy keeps
+    // the file exactly as its owner wrote it.
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    let aside = dir.path().join("fans.toml.corrupt");
+    assert!(log.contains("fans.toml.corrupt"), "the WARN names the copy: {log}");
+    assert_eq!(std::fs::read(&aside).unwrap(), written, "the copy is the file as written");
+    let now = std::fs::read(&path).unwrap();
+    assert_ne!(now, written, "the saved file holds the repaired config");
+}
+
 // ---- safe start's fan hold (#577 section 4) ----
 
 /// How many duty-register writes the chip has taken so far. A held header writes none more.
@@ -3115,8 +3283,9 @@ fn issue910_with_only_graphics_fans_a_save_keeps_the_board_curves() {
         None,
         BTreeMap::new(),
         config,
-        Some(crate::gpu_fans::NVML_ONLY_MAP.to_string()),
+        None,
     );
+    fans.set_saved_gpu_fans_without_board(true);
     fans.startup(t0);
     let status = fans.status();
     assert_eq!(status.headers.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["gpu_fan1"]);

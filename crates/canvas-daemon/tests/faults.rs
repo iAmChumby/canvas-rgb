@@ -136,10 +136,12 @@ async fn a_clear_needs_an_observed_healthy_state_and_writes_only_when_the_key_is
     let config_path = home.path.join("config.toml");
     let fan_key = key(FaultKind::FanChip, None, "pawn_io_unavailable");
     let openrgb_key = key(FaultKind::OpenRgbDown, None, "down");
-    // An unknown field survives a load and is dropped by a save, so it says whether a write
-    // happened without leaning on the clock.
+    // The spaced-out first line is written in a form no save produces, so it says whether a
+    // write happened without leaning on the clock (an unknown field no longer does: a save
+    // keeps the fields a later version wrote, #913).
+    let untouched = "schema_version    =    1";
     let seed = format!(
-        "schema_version = 1\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\ndismissed_faults = [\"{fan_key}\", \"{openrgb_key}\"]\nwrite_marker = \"keep-me\"\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n"
+        "{untouched}\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\ndismissed_faults = [\"{fan_key}\", \"{openrgb_key}\"]\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n"
     );
     std::fs::write(&config_path, seed).expect("the test config is written");
     let mut store = app.store.write().await;
@@ -152,19 +154,19 @@ async fn a_clear_needs_an_observed_healthy_state_and_writes_only_when_the_key_is
     clear_openrgb_if_healthy(&app, LinkState::Connecting).await;
     clear_openrgb_if_healthy(&app, LinkState::Down).await;
     let text = std::fs::read_to_string(&config_path).unwrap();
-    assert!(text.contains("write_marker"), "no healthy observation wrote nothing");
+    assert!(text.contains(untouched), "no healthy observation wrote nothing");
     assert!(text.contains(&fan_key) && text.contains(&openrgb_key));
 
     clear_fan_if_healthy(&app, &bad_fans(ChipProblem::ChipNotFound)).await;
     let text = std::fs::read_to_string(&config_path).unwrap();
-    assert!(text.contains("write_marker"), "a still-bad chip wrote nothing");
+    assert!(text.contains(untouched), "a still-bad chip wrote nothing");
 
     // The cause change's old key waits for a healthy chip, not merely for absence.
     let healthy = canvas_daemon::fakes::fake_fans_status();
     clear_fan_if_healthy(&app, &healthy).await;
     clear_openrgb_if_healthy(&app, LinkState::Connected).await;
     let text = std::fs::read_to_string(&config_path).unwrap();
-    assert!(!text.contains("write_marker"), "a clear saved the config");
+    assert!(!text.contains(untouched), "a clear saved the config");
     assert!(!text.contains(&fan_key) && !text.contains(&openrgb_key));
 
     // A second clear with nothing present is a no-op and writes no file again.
@@ -473,13 +475,15 @@ async fn a_dropped_stack_entry_and_save_raise_no_set_aside_note() {
             visible: true,
             mask: None,
         }],
+        extra: Default::default(),
     };
     let bad = Stack {
         rev: 1,
         id: "not-a-stack-id".into(),
         layers: Vec::new(),
+        extra: Default::default(),
     };
-    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: vec![good, bad] };
+    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: vec![good, bad] , extra: Default::default() };
     std::fs::write(home.path.join(STACKS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
 
     let schemas: Vec<_> = canvas_effects::registry().into_iter().map(|f| f().schema()).collect();

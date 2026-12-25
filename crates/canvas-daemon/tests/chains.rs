@@ -25,8 +25,8 @@ use canvas_daemon::scenes::Held;
 use canvas_daemon::state::App;
 use canvas_daemon::storage::{snapshot, Store};
 use canvas_proto::api::{
-    routes, ChainSetupState, ChainsResponse, LightView, SetupCommit, SetupCommitted, SetupEmpty,
-    SetupPart, SetupStarted,
+    routes, ChainSetupState, ChainsResponse, LightsResponse, LightView, SetupCommit,
+    SetupCommitted, SetupEmpty, SetupPart, SetupStarted,
 };
 use canvas_proto::config::{ZonesFile, ZONES_FILE};
 use canvas_proto::device::{DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
@@ -148,6 +148,7 @@ fn whole_zone(device: &str, zone: u32) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -157,6 +158,7 @@ fn rig_lights() -> LightsFile {
         schema_version: LIGHTS_SCHEMA,
         lights: vec![whole_zone(BOARD, 0), whole_zone(BOARD, 1), whole_zone(RAM, 0)],
         chains: Vec::new(),
+        extra: Default::default(),
     }
 }
 
@@ -167,6 +169,7 @@ fn four_lights() -> LightsFile {
         schema_version: LIGHTS_SCHEMA,
         lights: (0..4).map(|zone| whole_zone(BOARD, zone)).collect(),
         chains: Vec::new(),
+        extra: Default::default(),
     }
 }
 
@@ -190,7 +193,9 @@ fn rig_scenes(lights: &[Light]) -> ScenesFile {
                 brightness: 100,
                 sequence: None,
             }],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
@@ -242,6 +247,7 @@ async fn rig(name: &str, server: FakeOpenRgbServer, saved: bool) -> Rig {
                 BOARD.to_string(),
                 std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
             )]),
+            extra: Default::default(),
         };
         store.save_zones().expect("zones.json");
     }
@@ -261,6 +267,7 @@ async fn rig_four(name: &str) -> Rig {
             BOARD.to_string(),
             (0..4).map(|zone| (zone, 8)).collect(),
         )]),
+        extra: Default::default(),
     };
     store.save_zones().expect("zones.json");
     let server = FakeOpenRgbServer::start(vec![board_four(), ram()]).await.expect("fake server");
@@ -302,6 +309,17 @@ async fn build_rig(home: PathBuf, store: Store, server: FakeOpenRgbServer) -> Ri
     let supervisor =
         tokio::spawn(canvas_daemon::device_sync::supervise_app(app.clone(), stop_rx));
     Rig { router: api::router(app.clone()), app, engine, server, reply_timeout, home, stop, supervisor }
+}
+
+/// Waits until the start-up replay is over. Its flag flips before it runs, so the step lock it
+/// holds is waited for as well: records a test writes earlier would be replayed by it.
+async fn start_up_replay_done(rig: &Rig) {
+    let replayed = &rig.app.leftovers_replayed;
+    assert!(
+        wait_until(Duration::from_secs(30), || replayed.load(std::sync::atomic::Ordering::SeqCst)).await,
+        "the start-up replay never ran"
+    );
+    drop(rig.app.chain_setup.lock().await);
 }
 
 /// Waits for `check` to become true, or the deadline passes. Returns whether it became true.
@@ -492,6 +510,137 @@ async fn list_marks_a_first_run_sized_header_as_not_set_up() {
         answer.chains.iter().all(|chain| chain.device_id.0 != RAM),
         "a zone that cannot be resized is not a chain"
     );
+}
+
+/// #953 (A-182): a rig whose first header is longer than the engine's 4096-LED cap (5000 LEDs)
+/// and whose second header is short (4 LEDs) while its stored light still names LED 5 as first.
+async fn rig_extreme_zones(name: &str) -> Rig {
+    let home = temp_home(name);
+    let mut store = Store::at(&home);
+    store.config.first_run_done = true;
+    let mut lights = rig_lights();
+    lights.lights[1].first_led = Some(5);
+    store.lights = lights;
+    store.scenes = rig_scenes(&store.lights.lights);
+    let mut board = board(4);
+    board.zones[0] = header(0, "JARGB1", 5000);
+    board.zones[0].max_leds = 5000;
+    board.zones[1] = header(1, "JARGB2", 4);
+    board.zones[1].max_leds = 8;
+    let server = FakeOpenRgbServer::start(vec![board, ram()]).await.expect("fake server");
+    let rig = build_rig(home, store, server).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    rig
+}
+
+async fn lights_list(rig: &Rig) -> LightsResponse {
+    let (status, body) = send(rig, "GET", routes::LIGHTS, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_value(body).expect("a lights answer")
+}
+
+/// The one part of a header in the chains list, with the light it shows.
+fn one_part(chains: &ChainsResponse, zone: u32) -> &LightView {
+    let chain = chains.chains.iter().find(|chain| chain.zone_index == zone).expect("a chain view");
+    assert_eq!(chain.parts.len(), 1, "one whole-zone part on zone {zone}");
+    &chain.parts[0]
+}
+
+/// #953 (A-182): a stored first LED past its zone's length is dropped in both the lights list
+/// and the chains list, and the setup's light and empty paths still work on that light.
+#[tokio::test]
+async fn chains_list_shows_the_same_first_led_as_the_lights_list_on_a_shrunk_zone() {
+    let rig = rig_extreme_zones("list-first-led").await;
+    let listed = lights_list(&rig).await;
+    let listed_chains = chains(&rig).await;
+    let from_lights = listed
+        .lights
+        .iter()
+        .find(|view| view.light.id == "openrgb:mb#z1")
+        .expect("the zone 1 light in the lights list");
+    let part = one_part(&listed_chains, 1);
+    assert_eq!(part.light.id, "openrgb:mb#z1");
+    assert_eq!(part.led_count, 4, "the zone's current LED count");
+    assert_eq!(part.light.first_led, None, "a first LED past the zone's end is dropped");
+    assert_eq!(
+        part.light.first_led, from_lights.light.first_led,
+        "both lists show the same first LED"
+    );
+    assert_eq!(part.led_count, from_lights.led_count, "both lists count the same LEDs");
+    assert_eq!(part.label, from_lights.label, "both lists name the light the same");
+    assert_eq!(part.connected, from_lights.connected, "both lists agree on connected");
+
+    // The setup's light and empty paths work on the shrank zone's light; empty removes it.
+    let short = started(&rig, 1).await;
+    let shown = serde_json::json!({
+        "session": &short.session,
+        "runs": [{ "start": 0, "count": 2, "color": "#ff0000" }],
+    })
+    .to_string();
+    let (status, answer) = send(&rig, "POST", &light_path(1), Some(&shown)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let empty = SetupEmpty { session: short.session.clone() };
+    let (status, answer) = send(
+        &rig,
+        "POST",
+        &empty_path(1),
+        Some(&serde_json::to_string(&empty).expect("an empty body")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["ok"], serde_json::json!(true));
+    assert_eq!(answer["leds"], serde_json::json!(4), "the header goes back to its earlier length");
+    let after_empty = chains(&rig).await;
+    let empty_zone = after_empty.chains.iter().find(|chain| chain.zone_index == 1).expect("zone 1");
+    assert_eq!(empty_zone.state, ChainSetupState::Empty);
+    assert!(empty_zone.parts.is_empty(), "the empty header has no parts");
+}
+
+/// #953 (A-182): a zone past the engine's 4096-LED cap counts the capped LEDs in both the
+/// lights list and the chains list, and the commit answer uses the same capped view.
+#[tokio::test]
+async fn chains_list_shows_the_same_capped_count_as_the_lights_list_on_a_huge_zone() {
+    let rig = rig_extreme_zones("list-capped-count").await;
+    let listed = lights_list(&rig).await;
+    let listed_chains = chains(&rig).await;
+    let from_lights = listed
+        .lights
+        .iter()
+        .find(|view| view.light.id == "openrgb:mb#z0")
+        .expect("the zone 0 light in the lights list");
+    let part = one_part(&listed_chains, 0);
+    assert_eq!(part.light.id, "openrgb:mb#z0");
+    assert_eq!(part.led_count, 4096, "the engine caps a light at 4096 LEDs");
+    assert_eq!(part.led_count, from_lights.led_count, "both lists count the same LEDs");
+    assert_eq!(part.light.first_led, from_lights.light.first_led, "both lists show the same first LED");
+    assert_eq!(part.label, from_lights.label, "both lists name the light the same");
+    assert_eq!(part.connected, from_lights.connected, "both lists agree on connected");
+
+    // The commit answer on the huge zone uses the same capped view as the lists.
+    let huge = started(&rig, 0).await;
+    let (status, answer) = light(&rig, 0, &huge.session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let one = SetupPart {
+        name: "Long strip".into(),
+        kind: ChainPartKind::Strip,
+        leds: 5000,
+        copies: None,
+    };
+    let answer = committed(&rig, 0, &huge.session, &[one]).await;
+    assert_eq!(answer.final_leds, 5000);
+    assert_eq!(answer.lights.len(), 1);
+    assert_eq!(answer.lights[0].led_count, 4096, "the commit answer counts the capped LEDs");
+    let after_lights = lights_list(&rig).await;
+    let after_chains = chains(&rig).await;
+    let made = one_part(&after_chains, 0);
+    assert_eq!(made.led_count, 4096, "the chains list counts the capped LEDs");
+    let in_lights = after_lights
+        .lights
+        .iter()
+        .find(|view| view.light.id == made.light.id)
+        .expect("the committed part is in the lights list");
+    assert_eq!(made.led_count, in_lights.led_count, "both lists agree after the commit");
+    assert_eq!(made.light.first_led, in_lights.light.first_led, "both lists agree on the first LED");
 }
 
 /// #470: walk every path the UI offers on a four-header board. The used header is answered with
@@ -1780,6 +1929,7 @@ async fn start_up_rolls_back_a_leftover_intent() {
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let plan = plan_commit(&before_lights, &before_scenes, &device, 0, &seven_parts(), 300)
         .expect("the plan fits");
@@ -1808,6 +1958,7 @@ async fn start_up_rolls_back_a_leftover_intent() {
                 BOARD.to_string(),
                 std::collections::BTreeMap::from([(0, final_leds), (1, SECOND_EARLIER)]),
             )]),
+            extra: Default::default(),
         };
         std::fs::write(home.join(ZONES_FILE), serde_json::to_vec_pretty(&after_zones).unwrap())
             .unwrap();
@@ -1886,6 +2037,7 @@ async fn a_recovery_that_already_put_the_files_back_only_retries_the_resize() {
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let plan = plan_commit(&old_lights, &old_scenes, &device, 0, &seven_parts(), 300)
         .expect("the plan fits");
@@ -1958,6 +2110,7 @@ async fn a_leftover_intent_with_a_missing_snapshot_folder_keeps_the_live_files_a
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
     let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();
@@ -2091,6 +2244,7 @@ async fn a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_work
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let plan = plan_commit(&old_lights, &old_scenes, &device, 0, &seven_parts(), 300)
         .expect("the plan fits");
@@ -2101,17 +2255,11 @@ async fn a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_work
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, final_leds), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let rig = rig("reload-fails", fake(final_leds).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
 
     // The commit: a snapshot of the earlier files, then the commit's files on disk and in memory.
     let old_lights_bytes = serde_json::to_vec_pretty(&old_lights).unwrap();
@@ -2256,14 +2404,7 @@ async fn a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recover
     let device = DeviceId(BOARD.into());
     let rig = rig("mark-fails", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let old_lights = rig_lights();
     let old_scenes = rig_scenes(&old_lights.lights);
     let old_zones = ZonesFile {
@@ -2272,6 +2413,7 @@ async fn a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recover
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let old_lights_bytes = serde_json::to_vec_pretty(&old_lights).unwrap();
     let old_scenes_bytes = serde_json::to_vec_pretty(&old_scenes).unwrap();
@@ -2372,6 +2514,7 @@ async fn a_leftover_intent_with_an_empty_snapshot_folder_keeps_the_live_files_an
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
     let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();
@@ -2447,6 +2590,7 @@ async fn a_leftover_intent_with_a_damaged_skip_record_keeps_the_live_files_and_l
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
     let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();
@@ -2923,14 +3067,7 @@ async fn a_zone_patch_on_a_header_being_set_up_is_a_409() {
 async fn a_start_puts_an_earlier_header_back_first() {
     let rig = rig("start-pending-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     // A restore of header 1 failed and left its record.
     let pending = RestoreRecord { device_id: DeviceId(BOARD.into()), zone_index: 1, leds: SECOND_EARLIER };
     canvas_daemon::chain_records::write_restore(&rig.home, &pending).expect("the restore record");
@@ -2982,14 +3119,7 @@ async fn a_start_puts_an_earlier_header_back_first() {
 async fn a_start_over_a_too_big_chain_record_names_the_file_and_what_helps() {
     let rig = rig("too-big-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let path = rig.home.join(CHAIN_INTENT_FILE);
     let file = std::fs::File::create(&path).expect("the record is created");
     file.set_len(canvas_daemon::paths::MAX_CONFIG_BYTES + 1)
@@ -3017,14 +3147,7 @@ async fn a_start_over_a_held_chain_record_names_the_file_and_what_helps() {
     use std::os::windows::fs::OpenOptionsExt;
     let rig = rig("held-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let path = rig.home.join(CHAIN_RESTORE_FILE);
     let record = RestoreRecord {
         device_id: DeviceId(BOARD.into()),
@@ -3058,14 +3181,7 @@ async fn a_start_over_a_held_chain_record_names_the_file_and_what_helps() {
 async fn a_start_over_a_permission_denied_chain_record_says_how_to_allow_it() {
     let rig = rig("permission-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let path = rig.home.join(CHAIN_INTENT_FILE);
     // A folder where the record should be makes opening it fail with access denied.
     std::fs::create_dir(&path).expect("a folder takes the record's place");

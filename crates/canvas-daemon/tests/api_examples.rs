@@ -152,6 +152,7 @@ async fn build() -> (axum::Router, Arc<App>, TempHome, tokio::sync::mpsc::Unboun
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     });
     store.lights = lights;
     store.scenes = scenes;
@@ -224,7 +225,7 @@ async fn build() -> (axum::Router, Arc<App>, TempHome, tokio::sync::mpsc::Unboun
     let peripheral = common::fake_peripheral_id();
     app.store.write().await.peripherals.set(
         &peripheral,
-        canvas_proto::peripheral::PeripheralAccess { reads: true, writes: true },
+        canvas_proto::peripheral::PeripheralAccess { reads: true, writes: true , extra: Default::default() },
     );
     let app = Arc::new(app);
     // The `?rescan` flag asks the supervisor to read the device list again. The fakes have no
@@ -594,8 +595,13 @@ async fn every_published_example_reaches_its_handler() {
             if template == "/api/v1/config/import" {
                 app.store.write().await.peripherals.set(
                     &common::fake_peripheral_id(),
-                    canvas_proto::peripheral::PeripheralAccess { reads: true, writes: true },
+                    canvas_proto::peripheral::PeripheralAccess { reads: true, writes: true , extra: Default::default() },
                 );
+            }
+            // No main task ends this process: after the quit example the app is up again, so the
+            // examples after it are not answered as by a daemon that is stopping.
+            if template == "/api/v1/quit" {
+                app.shutting_down.store(0, std::sync::atomic::Ordering::SeqCst);
             }
             if status.is_success() {
                 continue;

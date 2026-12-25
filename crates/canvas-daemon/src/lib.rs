@@ -27,7 +27,9 @@ pub mod openrgb_supervisor;
 pub mod paths;
 pub mod pattern_effect;
 pub mod patterns;
-pub mod peer;
+/// The owner check every client runs before it sends the API token: one implementation, shared
+/// with the tray through `canvas-client`.
+pub use canvas_client::peer;
 pub mod peripherals;
 pub mod pipe_client;
 pub mod power;
@@ -46,6 +48,7 @@ pub mod thumbnail;
 pub mod tile_store;
 pub mod transient;
 pub mod token;
+pub mod unit;
 pub mod user_effects;
 pub mod writer;
 

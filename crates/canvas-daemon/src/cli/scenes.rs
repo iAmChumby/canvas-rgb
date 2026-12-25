@@ -653,7 +653,7 @@ pub fn scenes_edit(api: &dyn Api, args: &EditArgs, json: bool) -> Result<Output,
         dry_run: args.dry_run,
     })
     .map_err(|e| CliError::Other(e.to_string()))?;
-    let path = canvas_proto::api::routes::SCENE.replace("{id}", &id);
+    let path = canvas_proto::api::routes::SCENE.replace("{id}", &path_segment(&id));
     let answer = match api.call("PUT", &path, Some(&body)) {
         Ok(answer) => answer,
         Err(e) => {
@@ -727,7 +727,8 @@ pub fn scenes_rename(api: &dyn Api, args: &RenameArgs, json: bool) -> Result<Out
 /// Three refusals, all before anything is sent: a scene the run did not make, the active scene
 /// (the daemon would not refuse it: it switches the lights to another scene instead), and a
 /// scene that changed since the run made it unless `--force` says otherwise. `--force` skips
-/// only the last one. The scene is copied into the run's folder, and the delete is saved to the
+/// only the last one. The scene is read again just before acting, so an edit since the first
+/// read refuses too (#917). The scene is copied into the run's folder, and the delete is saved to the
 /// record as pending, before the delete is sent.
 ///
 /// A scene the record does not list is never deleted, even when the record holds a pending
@@ -761,6 +762,29 @@ pub fn scenes_delete(api: &dyn Api, args: &DeleteArgs, json: bool) -> Result<Out
             args.run, made.rev
         )));
     }
+    // Just before acting, read the scene again (#917): an edit made since the first read, or
+    // the scene made active in between, refuses the delete instead of being silently lost
+    // with it. `--force` skips the change check, never the active one, as above. From here
+    // the copy that is saved is this second read.
+    let was_fingerprint = fingerprint_of(&found);
+    let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
+    let found = resolve_scene(&list, &args.scene, json)?;
+    if list.get("active").and_then(|v| v.as_str()) == Some(id.as_str()) {
+        return Err(CliError::Other(format!(
+            "{name} is the active scene. Switch first: canvas-rgb scenes set \"{}\"",
+            record.prior_active
+        )));
+    }
+    let now_rev = found.get("rev").and_then(|v| v.as_u64()).unwrap_or_default();
+    let changed_since_read = str_of(&found, "id") != id
+        || now_rev != now
+        || fingerprint_of(&found) != was_fingerprint;
+    if changed_since_read && !args.force {
+        return Err(CliError::Other(format!(
+            "{}. Use --force to delete it anyway.",
+            changed_sentence(&name, &args.run, "nothing deleted")
+        )));
+    }
     if !args.dry_run {
         // The copy goes first: the scene is still there if the delete fails.
         crate::agent_run::save_scene_copy(&args.run, &found)?;
@@ -768,7 +792,7 @@ pub fn scenes_delete(api: &dyn Api, args: &DeleteArgs, json: bool) -> Result<Out
         record
             .save()
             .map_err(|e| CliError::Other(format!("{e}; nothing was sent")))?;
-        let path = canvas_proto::api::routes::SCENE.replace("{id}", &id);
+        let path = canvas_proto::api::routes::SCENE.replace("{id}", &path_segment(&id));
         if let Err(e) = api.call("DELETE", &path, None) {
             settle_pending(&mut record, "delete", &id, &e);
             return Err(e);

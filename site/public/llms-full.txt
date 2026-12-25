@@ -132,7 +132,7 @@ The daemon's own failures use one JSON shape:
 
 `error` is one of `unauthorized`, `forbidden_origin`, `bad_host`, `not_found`, `validation`, `service_unavailable`, `request_timeout`, `daemon_busy`, `conflict`, `stale`, `gone` or `internal`. A `stale` answer is HTTP 409: the write named an `expected_rev` that is no longer the saved one, or the document was removed, and the body carries the saved document in `current` (`null` when it was removed). A `gone` answer is HTTP 410 and means an audio test lease is unknown or expired. `line` and `column` appear only when a script runtime gave a position. `hint` is the next step, and `details`, when present, is the raw error behind `message` (an operating-system error, a path) for a problem report; the user name in it is replaced. A `service_unavailable` or `daemon_busy` answer can carry `Retry-After` in seconds. Every request runs under a time bound (#636): a handler that has not answered within it is given up on and the answer is 503 `request_timeout`; when the daemon is already serving its limit of requests at once, the next is answered at once with 503 `daemon_busy`, so a client is never queued without bound — the status health route is outside that cap and always answers, though it keeps the time bound. The request head has its own bound, 10 seconds: a client that connects and does not finish its request head in that time, or sends nothing at all, has its connection closed, and an idle connection is closed at the same bound, so the next request opens a new one. The slow jobs by design (the diagnostics bundle, the config import, an effect import, the effect thumbnails and the update install) keep the time their work needs and are exempt from the bound. The `error` field gives the reason; the HTTP code gives the class.
 
-Some failures never reach that code. A route that parses its body as a JSON object answers 415 when `Content-Type: application/json` is missing or wrong, 400 when the JSON is malformed, and 422 when it does not fit the request shape. Those answers are plain text with no `error` field. An oversized body on such a route gets a plain-text 413.
+Some failures never reach that code. A route that parses its body as a JSON object answers 415 when `Content-Type: application/json` is missing or wrong, and 400 when the JSON is malformed; those two answers are plain text with no `error` field, as is a plain-text 413 for an oversized body on such a route. When the JSON does fit but not the request shape — a field the route does not know, a value of the wrong type, a body that is not an object — the answer is 422 in the JSON shape above, with `error` set to `validation` and the reason in `message`.
 
 A route that reads its body as bytes uses the daemon's JSON error shape for both failures. A body it cannot parse gets 422 with `error` set to `validation` and the reason in `message`. An oversized body gets 413 in the same shape, with the byte limit named in the message. An unknown path gets 404 and a known path with the wrong method gets 405; both come from the HTTP layer. Check the HTTP status and the body before assuming the JSON shape.
 
@@ -217,6 +217,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
 | GET | `/api/v1/fans` | none | FansStatus |
+| PUT | `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH | `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT | `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT | `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -682,6 +683,8 @@ No field list is published for this body.
 | `preview_subscribers` | `number` | How many preview clients are attached. |
 | `active_scene` | `SceneRef or null` | The active scene, when one is set. Optional. |
 | `active_effects` | `array of string` | The ids of the effects the active scene's groups play, in group order, without repeats. |
+| `preview_effect` | `string or null` | The id of the effect whose picture the main preview feed shows, or null when none plays or every playing group is failing. Absent from an older daemon. Optional. |
+| `failed_effects` | `array of EffectFailure or null` | The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails. Optional. |
 | `openrgb` | `LinkState` | The state of the OpenRGB connection. |
 | `service` | `LinkState` | The state of the link to the fan and update service. |
 | `service_down_ms` | `number or null` | How long the link to the fan and update service has been down, in milliseconds, when it is down. |
@@ -1467,6 +1470,7 @@ No field list is published for this body.
 | `effects` | `array of EffectSummary` | The effects in the library. |
 | `active` | `string or null` | The id of the active effect, or null when none is active. |
 | `failed` | `array of FailedEffect` | User effect files in the effects folder that did not load, with the reason why. |
+| `failed_effects` | `array of EffectFailure or null` | The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails. Optional. |
 
 ## Route index
 
@@ -3405,7 +3409,7 @@ Area: Fans.
 
 **GET /api/v1/fans**
 
-Reports the fan headers, the temperatures and the active profile.
+Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -3445,12 +3449,14 @@ No field list is published for this body.
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
 | `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 
 ## Route index
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -3464,9 +3470,96 @@ No field list is published for this body.
 
 **GET**
 
-Reports the fan headers, the temperatures and the active profile.
+Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings.
 
 This route takes no request body.
+
+## Graphics fans alone
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/fans-gpu-without-board.md
+
+# Graphics fans alone
+
+Method and path: PUT /api/v1/fans/gpu-without-board.
+
+Area: Fans.
+
+## Request
+
+**PUT /api/v1/fans/gpu-without-board**
+
+Turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. It is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"enabled":true}' "http://127.0.0.1:9430/api/v1/fans/gpu-without-board"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/fans/gpu-without-board", {
+  method: "PUT",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({"enabled":true}),
+});
+const data = await response.json();
+```
+
+## Types
+
+**PUT**
+
+**Request body**: `PutGpuFansWithoutBoard`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `enabled` | `boolean` | True controls the graphics fans with no motherboard fan chip. |
+
+**Answer body**: `FansStatus`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `chip` | `string or null` | The name of the fan chip, once the fan service has detected it. |
+| `hardware_watchdog` | `boolean or null` | Whether the chip has a hardware fan watchdog reachable via PawnIO; null while that is still being settled. |
+| `headers` | `array of FanHeaderStatus` | One entry per fan header, with its mode and state. |
+| `temps` | `array of TempReading` | The temperature readings the fan service reports. |
+| `active_profile` | `string` | The fan profile in force. |
+| `profiles` | `array of string` | The names of the profiles the fan service knows. |
+| `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
+| `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
+| `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
+| PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
+| PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
+| PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
+| GET `/api/v1/fans/profile` | none | FanProfileName |
+| PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
+| PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
+| DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+
+## Example
+
+**PUT**
+
+Turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. It is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic.
+
+```json
+{
+  "enabled": true
+}
+```
 
 ## Fan header
 
@@ -3535,6 +3628,7 @@ The fields the daemon sends: the header whose mode changed and the mode that was
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -3616,6 +3710,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `hot` | `array of JSON objects` | The hot line in force for each source kind. |
 | `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -3626,6 +3721,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -3661,7 +3757,7 @@ Area: Fans.
 
 **PUT /api/v1/fans/hot**
 
-Sets the temperatures at which fans are driven at full duty.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -3688,9 +3784,9 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `cpu_c` | `number or null` | The CPU temperature for the hot limit, in degrees Celsius. Optional. |
-| `gpu_c` | `number or null` | The GPU temperature for the hot limit, in degrees Celsius. Optional. |
-| `board_c` | `number or null` | The board temperature for the hot limit, in degrees Celsius. Optional. |
+| `cpu_c` | `number or null` | The CPU temperature for the hot limit, in degrees Celsius. |
+| `gpu_c` | `number or null` | The GPU temperature for the hot limit, in degrees Celsius. |
+| `board_c` | `number or null` | The board temperature for the hot limit, in degrees Celsius. |
 
 **Answer body**: `FansStatus`.
 
@@ -3707,12 +3803,14 @@ const data = await response.json();
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
 | `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 
 ## Route index
 
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -3726,7 +3824,7 @@ const data = await response.json();
 
 **PUT**
 
-Sets the temperatures at which fans are driven at full duty.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
 
 ```json
 {
@@ -3750,7 +3848,7 @@ Area: Fans.
 
 **GET /api/v1/fans/profile**
 
-Returns the name of the active fan profile.
+Returns the name of the active fan profile. When the fan service is down answers 503.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -3821,6 +3919,7 @@ No field list is published for this body.
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -3834,7 +3933,7 @@ No field list is published for this body.
 
 **GET**
 
-Returns the name of the active fan profile.
+Returns the name of the active fan profile. When the fan service is down answers 503.
 
 This route takes no request body.
 
@@ -3981,6 +4080,7 @@ The fields the daemon sends: the profile that was deleted.
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
@@ -5722,6 +5822,7 @@ A list of DisplayStatus objects, with the fields below.
 | `info` | `DisplayInfo` | The display itself. |
 | `config` | `DisplayConfig` | How the display is set. |
 | `shown` | `DisplayValue or null` | The value shown on the display, when one has been written. |
+| `saved` | `boolean` | True when a config is stored for this display; left out by an older daemon. Optional. |
 
 ## Route index
 
@@ -7560,6 +7661,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]`](/docs/cli/fans-profile-save)
 - [`canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`](/docs/cli/fans-profile-delete)
 - [`canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`](/docs/cli/fans-hot)
+- [`canvas-rgb fans gpu-without-board <on|off>`](/docs/cli/fans-gpu-without-board)
 - [`canvas-rgb fans availability <header> <shown|hidden|auto>`](/docs/cli/fans-availability)
 
 ### displays
@@ -7830,7 +7932,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-white-balance-se
 canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>
 ```
 
-Sets one device's white-balance gains, each a number from 0 to 1. The device need not be connected. Neutral gains (1, 1, 1) store no entry.
+Sets one device's white-balance gains, each a number from 0 to 1. The id must be one `devices list` knows, one with a saved light, or one that already carries a white balance (a device that is away counts); any other id is refused and nothing is changed. While the daemon is still starting and the device list is empty, the write goes through. Neutral gains (1, 1, 1) store no entry.
 
 ## Flags
 
@@ -10181,6 +10283,41 @@ Sets the temperatures not to exceed, in degrees C; `auto` returns one to its aut
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |
 
+## Drive graphics fans alone
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-gpu-without-board.md
+
+# Drive graphics fans alone
+
+## Syntax
+
+```sh
+canvas-rgb fans gpu-without-board <on|off>
+```
+
+An advanced setting, off by default, for a PC whose graphics card answers but whose motherboard fan chip does not (the PawnIO driver is missing, or the board has no supported chip). `on` lets curves, fixed speeds and profiles drive the graphics fans as they would beside the chip; a fixed speed is watched against the graphics card's own temperature, and goes back to automatic if that reading is lost. `off` hands the graphics fans back to automatic at once. It never unlocks motherboard headers and changes nothing when the chip is there.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
 ## Set header availability
 
 Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-availability.md
@@ -10263,7 +10400,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/displays-set.md
 canvas-rgb displays set <id> [--source <s>] [--unit <u>] [--decimals <n>] [--blink-above <v|off>]
 ```
 
-Saves what a numeric display shows. On a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. A `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking.
+Saves what a numeric display shows. The id must be one `displays list` knows (found now, or with a saved config); any other id is refused and nothing is changed, except that the display list can be empty right after a start, and then a `--source` goes through with a default config. On a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. A `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking.
 
 ## Flags
 

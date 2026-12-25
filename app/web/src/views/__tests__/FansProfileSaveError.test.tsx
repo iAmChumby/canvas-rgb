@@ -90,10 +90,13 @@ describe("a fan profile that fails to save (#721)", () => {
     expect(await screen.findByText(REFUSAL)).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "The fan profiles" })).toBeNull();
 
+    // A-147: the visible line says why, with the popover still shut.
+    expect(await screen.findByText("the fan service is busy")).toBeTruthy();
+
     // The popover still keeps the refusal in its own words.
     fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
     const menu = await screen.findByRole("dialog", { name: "The fan profiles" });
-    expect(await screen.findByText("the fan service is busy")).toBeTruthy();
+    expect(screen.getAllByText("the fan service is busy").length).toBeGreaterThan(0);
     expect(menu.textContent).toContain("the fan service is busy");
 
     // The next save that lands clears the line.

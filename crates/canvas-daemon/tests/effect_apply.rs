@@ -81,6 +81,7 @@ fn one_light() -> (Vec<Light>, Vec<DeviceInfo>, EngineGroup) {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     };
     let device = DeviceInfo {
         id: device_id,

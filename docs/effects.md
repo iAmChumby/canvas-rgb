@@ -219,7 +219,17 @@ past the limit is stopped:
 
 - at load, the effect is refused with a script error that says "out of memory";
 - in a frame, the frame stops where it is, what the canvas already holds stays on the
-  lights, and the effect is reported as failed.
+  lights, and when frames keep failing the effect is reported as failed.
+
+A script error in a frame is logged and the last good frame stays on the lights. One failed
+frame, or a frame dropped for running past its deadline, does not mark the effect failed.
+When frames keep failing in a row for about a second, the effect is reported as failed with
+the script's error: its group still draws and its effect is still called, so the last frame
+stays on the lights and in the live preview, while the scenes and status answers name the
+effect and why and the editor shows Failed with the reason instead of Running. A group is
+dark only when its effect could not be built or panicked. As soon as a frame finishes again,
+the effect is running again. A script that an error ended for good, with no frame or timer left to
+run, is reported as failed after the same second.
 
 A single string has its own cap of 1 GB: a script that builds a longer one is stopped
 with "string too long" before the memory limit is reached.
@@ -421,7 +431,7 @@ it atomically. A file of the same name is only overwritten with `--replace`:
 canvas-rgb effects import sample-effect.html --replace
 ```
 
-A file name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
+A file name may hold English letters (A-Z, a-z), digits (0-9), spaces, `-`, `_` and `.`, and it must end in
 `.html`. A name you import or create may be at most 219 characters: the file system
 allows 255 units in one name, and an import writes through a temporary name longer than
 the file's, so a longer new name is refused before anything is written. A file already in

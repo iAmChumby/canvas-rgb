@@ -386,8 +386,9 @@ or acts as if a step worked without checking that it did.
   restarts never use up the names), the defaults are then used, and writes proceed - in the
   tray (`state_file::set_aside`) and in the service (`store::set_aside`), so crash-loop
   protection comes back after a bad `safe-start.json`. If the copy cannot be made, the writes
-  are refused for the run instead. The onboarding counter holds no user data: a garbled value
-  is replaced by the count as before, and an unreadable one is logged and not written. Tests:
+  are refused for the run instead. The onboarding counter holds no user data and keeps its
+  bytes: a garbled value stops the automatic open instead of resetting the count, and an
+  unreadable one is logged and not written (#926). Tests:
   `an_unreadable_prefs_file_is_left_alone_by_a_save_638`,
   `an_unreadable_state_file_is_left_alone_by_a_save_638`,
   `an_unreadable_counter_is_not_written_over_638`,
@@ -408,7 +409,8 @@ or acts as if a step worked without checking that it did.
   `every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210`
   (`editor.rs`), over all three files with damaged, non-text, byte-order-mark and locked
   contents, each followed by a save; red on the old `read_to_string`, green after. The setup
-  window's open counter (`onboard.rs`) had the same read and never counted again; fixed the same way. **The rule:**
+  window's open counter (`onboard.rs`) reads bytes too: a damaged value keeps its bytes, stops
+  the automatic open and is not counted; a leading byte-order mark reads fine. **The rule:**
   reading a text file means reading its bytes and decoding them yourself, so bad text is the
   damaged case and only a real read failure is the unreadable case.
 - [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`
@@ -752,3 +754,35 @@ or acts as if a step worked without checking that it did.
   The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
   no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
   reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): with experimental builds on, a feed
+  that could not be read (a 500, or a 404 from the stable feed while its release was still
+  attaching) beside a feed answering "nothing newer" was read as "Up to date" and stamped as a
+  finished check. Fixed: in `fetch_manifest` any offer wins, and with no offer any failure is the
+  check's failure (the stable feed's reason first); the one empty feed is the experimental feed's
+  404, read in `fetch_feed`. Test: `every_pair_of_feed_answers_decides_the_check` over the fake
+  server, all sixteen pairings. **The rule:** "could not look" is never "nothing there".
+- [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): the OpenRGB server the daemon started
+  was started once and trusted from then on. If it exited, the supervisor retried connecting to a
+  dead port for ever, and the restart budget that was meant to bound a relaunch had no caller.
+  Fixed: a watchdog (`watch_own_openrgb` in `crates/canvas-daemon/src/main.rs`) asks the child it
+  owns whether it still runs and, when it has exited, starts it again within that budget
+  (`ChildRestart` in `crates/canvas-daemon/src/openrgb_supervisor.rs`), by the same rule as at
+  first start (`restart_decision`): never while the service looks after OpenRGB, while another
+  server answers on the port, while quitting or in safe start. Each of those only delays the
+  restart, and so does a spent budget or a program that cannot be started: giving up for good on
+  a state that passes would leave the lights off until the app restarts.
+  **The rule:** a child the daemon owns is checked, not trusted.
+- [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): a failure that may pass was stored
+  like a permanent one, the editor-side twin of the read error taken for a missing file. A draft
+  whose load timed out once replayed its error for the rest of the session; a garbled thumbnail
+  body parsed to a fulfilled null that stayed in the session cache; and any failed effect read
+  set the schema to null ("missing") forever. Fixed: a load timeout is rebuilt on a later beat,
+  a few times at most with a pause between, while a script error still stands
+  (`crates/canvas-daemon/src/draft.rs`); a malformed thumbnail is forgotten like a failed request
+  (`app/web/src/lib/thumbs.ts`); and only a 404 marks an effect missing, through one helper
+  (`isEffectMissing` in `app/web/src/lib/errors.ts`, used by `useStackLoad`, `useStackEdits` and
+  `useMaskDrop`), so the next load, choice or service return asks again — with no loop inside one
+  load. Tests: `a_draft_that_timed_out_loading_is_built_again_on_a_later_beat` and
+  `a_draft_that_always_times_out_stops_being_rebuilt` (`crates/canvas-daemon/tests/stacks.rs`),
+  `thumbsRetry.test.ts`, `effectMissingRetry.test.tsx`. **The rule:** a failure that may pass is
+  never stored as a permanent one; only the answer that cannot change is kept.

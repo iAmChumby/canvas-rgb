@@ -104,6 +104,7 @@ describe("a refresh that fails after the content is on screen", () => {
         chip: "NCT6687D-R @ 0xA20",
         chip_checked: true,
         chip_problem: null,
+        gpu_fans_without_board: false,
         hardware_watchdog: null,
         headers: [
           {

@@ -23,7 +23,6 @@ test = true
 [dependencies]
 canvas-proto.workspace = true
 canvas-adapters.workspace = true
-async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -54,3 +53,5 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 tempfile = "3"
+# The ticker test drives time itself (`start_paused`): a long gap is tested without sleeping.
+tokio = { workspace = true, features = ["test-util"] }

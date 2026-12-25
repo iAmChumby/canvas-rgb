@@ -145,6 +145,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::PERIPHERAL_READ, get(peripherals::get_peripheral_read))
         .route(routes::FANS, get(fans::get_fans))
         .route(routes::FAN_HOT, put(fans::put_fan_hot))
+        .route(routes::FAN_GPU_WITHOUT_BOARD, put(fans::put_gpu_without_board))
         .route(routes::FAN_HEADER, patch(fans::patch_header))
         .route(routes::FAN_HEADER_AVAILABILITY, put(fans::put_header_availability))
         .route(routes::FAN_PROFILE, get(fans::get_profile).patch(fans::patch_profile))
@@ -198,6 +199,125 @@ pub fn router(app: Arc<App>) -> Router {
     .with_state(app)
 }
 
+/// A JSON request body that must be an object (#913 A-084/A-256), in place of
+/// `Json<T>` on the body routes: `Json<Value>`'s own rejections (a missing content
+/// type, broken JSON) pass through unchanged, a non-object body is refused with
+/// 422, and the value is then read as `T`, answering 422 with serde's own reason
+/// (which names an unknown field) when it does not fit. One rule for every body
+/// route, with no route list to keep.
+pub struct ObjectJson<T>(pub T);
+
+impl<T, S> axum::extract::FromRequest<S> for ObjectJson<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = axum::response::Response;
+
+    async fn from_request(
+        req: axum::extract::Request,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        use axum::response::IntoResponse as _;
+        let axum::Json(value) =
+            <axum::Json<serde_json::Value> as axum::extract::FromRequest<S>>::from_request(
+                req, state,
+            )
+            .await
+            .map_err(|rejection| rejection.into_response())?;
+        if !value.is_object() {
+            return Err(ApiFailure::validation("the body must be a JSON object").into_response());
+        }
+        serde_json::from_value(value)
+            .map(ObjectJson)
+            .map_err(|e| {
+                ApiFailure::validation(format!("the request body does not parse: {e}")).into_response()
+            })
+    }
+}
+
+/// Refuses a body that is not an object, or names its first field outside `allowed`
+/// (#913 A-256). For the routes whose body type is also a saved file type: the type
+/// itself stays lenient for files, and the route carries the strictness.
+pub fn strict_object_keys(
+    body: &serde_json::Value,
+    what: &str,
+    allowed: &[&str],
+) -> ApiResult<()> {
+    let serde_json::Value::Object(map) = body else {
+        return Err(ApiFailure::validation(format!(
+            "the {what} body must be a JSON object"
+        )));
+    };
+    for key in map.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(ApiFailure::validation(format!(
+                "unknown field `{key}` in the {what} body"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// [`strict_object_keys`] for a body that may echo a saved entry whole (#913):
+/// a field outside `allowed` is accepted only when the saved entry holds that key in its
+/// `extra` — a field a later version wrote and this build kept. Such a key is removed from
+/// the body here, so the body's value is never trusted as new data; the save's own merge
+/// puts the saved value back. Any other unknown field is refused by name, as before.
+pub fn strict_object_keys_saved(
+    body: &mut serde_json::Value,
+    what: &str,
+    allowed: &[&str],
+    saved: &serde_json::Map<String, serde_json::Value>,
+) -> ApiResult<()> {
+    let serde_json::Value::Object(map) = body else {
+        return Err(ApiFailure::validation(format!(
+            "the {what} body must be a JSON object"
+        )));
+    };
+    let mut echoed: Vec<String> = Vec::new();
+    for key in map.keys() {
+        if allowed.contains(&key.as_str()) {
+            continue;
+        }
+        if saved.contains_key(key) {
+            echoed.push(key.clone());
+        } else {
+            return Err(ApiFailure::validation(format!(
+                "unknown field `{key}` in the {what} body"
+            )));
+        }
+    }
+    for key in echoed {
+        map.remove(&key);
+    }
+    Ok(())
+}
+
+/// The same rule for a nested saved type already parsed out of a body (a scene inside a
+/// scenes write, a preset inside an effect write): a key in `extra` the saved entry does
+/// not hold is refused by name, and a key it does hold takes the saved value, whatever the
+/// body said. Keys the saved entry holds but the body left out are the save's merge to add.
+pub fn reconcile_saved_extra(
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+    saved: &serde_json::Map<String, serde_json::Value>,
+    what: &str,
+) -> ApiResult<()> {
+    for key in extra.keys() {
+        if !saved.contains_key(key) {
+            return Err(ApiFailure::validation(format!(
+                "unknown field `{key}` in the {what} body"
+            )));
+        }
+    }
+    for (key, value) in extra.iter_mut() {
+        if saved.contains_key(key) {
+            *value = saved[key].clone();
+        }
+    }
+    Ok(())
+}
+
 /// An API error with its HTTP status.
 #[derive(Debug)]
 pub struct ApiFailure {
@@ -210,13 +330,21 @@ pub struct ApiFailure {
     pub line: Option<u32>,
     /// The column, when the runtime gave one.
     pub column: Option<u32>,
+    /// A specific next step that overrides [`scrub_errors::hint_for`] when one fits (#927).
+    pub hint: Option<&'static str>,
     /// The raw error behind the message, set by [`ApiFailure::logged`] only.
     pub details: Option<String>,
 }
 
 impl ApiFailure {
     pub fn new(status: axum::http::StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Self { status, code, message: message.into(), retry_after: None, line: None, column: None, details: None }
+        Self { status, code, message: message.into(), retry_after: None, line: None, column: None, hint: None, details: None }
+    }
+
+    /// Sets the next step shown with this error, overriding any code-level default.
+    pub fn with_hint(mut self, hint: &'static str) -> Self {
+        self.hint = Some(hint);
+        self
     }
 
     /// Adds `Retry-After: <seconds>` to the answer.
@@ -311,8 +439,8 @@ impl axum::response::IntoResponse for ApiFailure {
             message: self.message,
             line: self.line,
             column: self.column,
-            // #576: the next step, in plain words. The response layer scrubs it with the message.
-            hint: Some(scrub_errors::hint_for(self.code).to_string()),
+            // #576/#927: the next step, in plain words. The response layer scrubs it with the message.
+            hint: self.hint.or_else(|| scrub_errors::hint_for(self.code)).map(str::to_string),
             details: self.details,
         };
         let mut response = (self.status, axum::Json(body)).into_response();

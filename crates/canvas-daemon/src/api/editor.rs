@@ -120,7 +120,12 @@ pub async fn preview_effect(
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<EffectPreviewResponse>> {
     let bytes = crate::api::limited_body(body, crate::api::effects::IMPORT_BODY_LIMIT)?;
-    let request: EffectPreviewRequest = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: EffectPreviewRequest = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
     if request.html.len() > canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES {
         return Err(ApiFailure::validation(format!(
@@ -225,15 +230,31 @@ pub async fn get_draft(State(app): State<Arc<App>>) -> Json<DraftStatus> {
 /// lights off the last good draft. Exactly one of `html`, `stack` and `pattern` is set: #2's
 /// editor sends the HTML, the stack builder sends the stack with its epoch and sequence
 /// (D95.4.5), and the pattern editor sends the pattern with the same epoch and sequence
-/// (0.16.0). A PUT whose build would be the third at once answers 503 with `Retry-After`, like
+/// (0.16.0). An HTML draft may send the same epoch and sequence (#917): both or neither, so an
+/// older editor keeps working. A PUT whose build would be the third at once answers 503 with `Retry-After`, like
 /// the preview routes: the heartbeat beats survive a missed answer and try again.
 pub async fn put_draft(
     State(app): State<Arc<App>>,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<DraftStatus>> {
     let bytes = crate::api::limited_body(body, crate::api::effects::IMPORT_BODY_LIMIT)?;
-    let request: DraftRequest = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a draft request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let mut request: DraftRequest = serde_json::from_value(value)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a draft request: {e}")))?;
+    // A stack echoed whole from a GET: a field the saved stack holds in `extra` takes
+    // the saved value, any other unknown field is refused by name.
+    if let Some(stack) = &mut request.stack {
+        let saved_extra = app
+            .stacks
+            .get(&stack.id)
+            .map(|saved| saved.extra)
+            .unwrap_or_default();
+        crate::api::reconcile_saved_extra(&mut stack.extra, &saved_extra, "stack")?;
+    }
     let set = usize::from(!request.html.is_empty())
         + usize::from(request.stack.is_some())
         + usize::from(request.pattern.is_some());
@@ -281,7 +302,25 @@ pub async fn put_draft(
                 canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES
             )));
         }
-        crate::draft::put(&app, &request.html, &request.props).await
+        // An HTML draft may carry the page's epoch and sequence, as a stack draft does
+        // (#917): both or neither, so an older editor that sends neither keeps working while
+        // no epoch owns the slot, and a newer one is ordered against every other window.
+        match (&request.epoch, request.seq) {
+            (Some(epoch), Some(seq)) => {
+                if !crate::epoch::valid_epoch(epoch) {
+                    return Err(ApiFailure::validation(format!(
+                        "the epoch {epoch:?} is not 16 hexadecimal characters, as a page makes it"
+                    )));
+                }
+                crate::draft::put(&app, &request.html, &request.props, Some(epoch), Some(seq)).await
+            }
+            (None, None) => crate::draft::put(&app, &request.html, &request.props, None, None).await,
+            _ => {
+                return Err(ApiFailure::validation(
+                    "an HTML draft's epoch and seq must be sent together",
+                ))
+            }
+        }
     }
     .map_err(|error| match error {
         crate::draft::PutError::Build(message) => {

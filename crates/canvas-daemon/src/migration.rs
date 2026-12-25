@@ -134,6 +134,7 @@ mod tests {
             saved: [(effect_id.to_string(), stored_props())].into_iter().collect(),
             presets: Default::default(),
             favorites: vec![effect_id.to_string()],
+            extra: Default::default(),
         }
     }
 

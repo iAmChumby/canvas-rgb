@@ -118,7 +118,7 @@ impl SchemaBuilder {
                 .entry(def.key.clone())
                 .or_insert_with(|| def.kind.default_value());
         }
-        self.presets.push(Preset { name: name.to_string(), props: values });
+        self.presets.push(Preset { name: name.to_string(), props: values, extra: Default::default() });
         self
     }
 
@@ -132,7 +132,7 @@ impl SchemaBuilder {
                 .entry(def.key.clone())
                 .or_insert_with(|| def.kind.default_value());
         }
-        self.presets.push(Preset { name: name.to_string(), props: values });
+        self.presets.push(Preset { name: name.to_string(), props: values, extra: Default::default() });
         self
     }
 

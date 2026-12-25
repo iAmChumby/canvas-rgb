@@ -211,6 +211,10 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     // Issue #225: a hand-edited hot limit outside the settable range is corrected in memory
     // (below the minimum: the minimum; above the maximum: automatic). fans.toml is left as written.
     fans.correct_hot_limits();
+    // Issue #912: a hand-edited curve temperature outside -40 to 150 °C (or not a number) is
+    // repaired the same way, in memory and towards the faster fan, before any save can happen;
+    // the file as written is copied aside first (see `correct_curve_temps`).
+    fans.correct_curve_temps();
     // Issue #128: read the board name once, and load the per-header overrides from chip.toml.
     fans.set_board_product(crate::board::RealBoardProbe.base_board_product());
     if boot.secured() {
@@ -218,6 +222,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         if trusted_file(boot, &chip_path) {
             if let Ok(state) = store::load_chip_state(&chip_path) {
                 fans.set_header_overrides(state.header_overrides);
+                fans.set_saved_gpu_fans_without_board(state.gpu_fans_without_board);
             }
         }
     }
@@ -278,6 +283,17 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     core
 }
 
+/// The service's 1 Hz ticker. Missed ticks are delayed, never burst: `Instant`
+/// counts suspended time on Windows (`QueryPerformanceCounter` includes sleep),
+/// so after a long sleep the default burst would run every missed 1 s tick back
+/// to back through the fan, heartbeat and supervisor logic in one pass. `Delay`
+/// runs the one late tick and schedules the next a second after it.
+pub fn main_ticker() -> tokio::time::Interval {
+    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticker
+}
+
 /// Step 3: claims the pipe, then runs until `stop` completes, then restores BIOS. `power`
 /// carries the SCM's suspend and resume notifications.
 pub async fn run(
@@ -324,7 +340,7 @@ pub async fn run_core(
     });
     let updates = core.lock().await.updates.clone();
     start_update_resume(updates);
-    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    let mut ticker = main_ticker();
     tokio::pin!(stop);
     loop {
         tokio::select! {
@@ -392,6 +408,7 @@ pub fn confirmed_state(existing: Option<ChipState>, name: &str) -> ChipState {
     let mut state = ChipState::confirmed(name);
     if let Some(old) = existing {
         state.header_overrides = old.header_overrides;
+        state.gpu_fans_without_board = old.gpu_fans_without_board;
     }
     state
 }
@@ -408,6 +425,12 @@ pub fn check_confirmation_with_nct_error(
     requested: &str,
     nct_error: Option<&str>,
 ) -> Result<(), String> {
+    // Issue #925: with no motherboard chip only the advanced setting allows writes.
+    if requested == crate::gpu_fans::NVML_ONLY_MAP {
+        return Err(format!(
+            "{requested} cannot be confirmed: with no motherboard fan chip the graphics fans are controlled only by the advanced setting (canvas-rgb fans gpu-without-board on); nothing saved"
+        ));
+    }
     if detected == requested {
         Ok(())
     } else if detected == crate::gpu_fans::NVML_ONLY_MAP {

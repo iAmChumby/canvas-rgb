@@ -29,16 +29,24 @@ fn service_main(_arguments: Vec<OsString>) {
     }
 }
 
-fn status(state: ServiceState, accept: ServiceControlAccept) -> ServiceStatus {
+fn status(state: ServiceState, accept: ServiceControlAccept, exit_code: u32) -> ServiceStatus {
     ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
         controls_accepted: accept,
-        exit_code: ServiceExitCode::Win32(0),
+        exit_code: ServiceExitCode::Win32(exit_code),
         checkpoint: 0,
         wait_hint: Duration::default(),
         process_id: None,
     }
+}
+
+/// The exit code a stopped service reports: 0 for a clean stop (Stop, Shutdown, or an
+/// update's planned stop), 1 for any failure (A-155). With the installer's failure flag
+/// set, the SCM runs the configured recovery actions for a non-zero stopped exit and
+/// ignores them for a clean one.
+fn stopped_exit_code(failed: bool) -> u32 {
+    if failed { 1 } else { 0 }
 }
 
 /// Days since 1970-01-01 as (year, month, day) in the proleptic Gregorian calendar (Howard
@@ -127,16 +135,26 @@ fn run_service() -> Result<(), Box<dyn std::error::Error>> {
         | ServiceControlAccept::PRESHUTDOWN
         | ServiceControlAccept::POWER_EVENT
         | ServiceControlAccept::SESSION_CHANGE;
-    handle.set_service_status(status(ServiceState::Running, accept))?;
+    handle.set_service_status(status(ServiceState::Running, accept, 0))?;
 
-    let boot = app::take_boot().ok_or("the machine home was not secured before the SCM dispatch")?;
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    let result = runtime.block_on(app::run_scm(boot, async move {
-        let _ = stop_rx.recv().await;
-    }, power_rx));
+    // Every failure from here on - securing the machine home, building the runtime, or the
+    // service core itself - still reports Stopped, with a real exit code (A-155): a failed
+    // start must not look like the clean stop a shutdown or an update makes.
+    let result: Result<(), Box<dyn std::error::Error>> = (|| {
+        let boot = app::take_boot().ok_or("the machine home was not secured before the SCM dispatch")?;
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let stopped = runtime.block_on(app::run_scm(boot, async move {
+            let _ = stop_rx.recv().await;
+        }, power_rx));
+        stopped.map_err(Into::into)
+    })();
 
-    handle.set_service_status(status(ServiceState::Stopped, ServiceControlAccept::empty()))?;
-    result.map_err(Into::into)
+    handle.set_service_status(status(
+        ServiceState::Stopped,
+        ServiceControlAccept::empty(),
+        stopped_exit_code(result.is_err()),
+    ))?;
+    result
 }
 
 #[cfg(test)]
@@ -165,5 +183,19 @@ mod tests {
             .map_or(0, |d| d.as_secs() / 86_400) as i64;
         let (y, m, d) = civil_from_days(today);
         assert!(time.starts_with(&format!("{y:04}-{m:02}-{d:02}")), "{time}");
+    }
+
+    /// A failed start reports Stopped with a non-zero exit code; a clean stop reports 0
+    /// (A-155).
+    #[test]
+    fn a_failed_start_reports_a_nonzero_exit_and_a_clean_stop_reports_zero() {
+        assert_eq!(stopped_exit_code(true), 1);
+        assert_eq!(stopped_exit_code(false), 0);
+        let failed = status(ServiceState::Stopped, ServiceControlAccept::empty(), stopped_exit_code(true));
+        assert!(matches!(failed.exit_code, ServiceExitCode::Win32(1)), "{failed:?}");
+        let clean = status(ServiceState::Stopped, ServiceControlAccept::empty(), stopped_exit_code(false));
+        assert!(matches!(clean.exit_code, ServiceExitCode::Win32(0)), "{clean:?}");
+        let running = status(ServiceState::Running, ServiceControlAccept::STOP, 0);
+        assert!(matches!(running.exit_code, ServiceExitCode::Win32(0)), "{running:?}");
     }
 }

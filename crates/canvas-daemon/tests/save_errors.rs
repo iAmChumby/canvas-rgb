@@ -96,7 +96,7 @@ async fn a_fan_save_with_the_service_down_answers_without_the_os_error() {
         ("PATCH", "/api/v1/fans/profile", r#"{"name":"Quiet"}"#),
         ("PUT", "/api/v1/fans/profiles/Quiet", r#"{"name":"Quiet","headers":{}}"#),
         ("DELETE", "/api/v1/fans/profiles/Quiet", ""),
-        ("PUT", "/api/v1/fans/hot", r#"{"cpu":null,"gpu":null,"board":null}"#),
+        ("PUT", "/api/v1/fans/hot", r#"{"cpu_c":null,"gpu_c":null,"board_c":null}"#),
     ];
     for (method, path, body) in saves {
         let (status, message) = send(&router, method, path, body).await;
@@ -192,6 +192,16 @@ const NOT_A_WRITE: &[&str] = &[
     "task ended",
     "task stopped",
     "the body is not",
+    "the request body does not parse",
+    "the audio source does not parse",
+    "the audio test body does not parse",
+    "the white balance does not parse",
+    "the display config does not parse",
+    "the fan header mode does not parse",
+    "the fan profile does not parse",
+    "the fan hot limits do not parse",
+    "the peripheral access does not parse",
+    "the scenes write does not parse",
     "the settings do not parse",
     "the effect does not parse",
     "the effect does not load",
@@ -206,6 +216,8 @@ const NOT_A_WRITE: &[&str] = &[
     "_ => ApiFailure::internal(e.to_string())",
     "the light was not removed: {e}",
     "{}: {error}",
+    // The service's own reason for refusing the greeting, written for a person (#926).
+    "nothing was sent ({message})",
 ];
 
 #[test]

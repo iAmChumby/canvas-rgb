@@ -202,18 +202,21 @@ pub struct PeripheralsFile {
     /// The access per device id. A device that is not in here has both off.
     #[serde(default)]
     pub peripherals: BTreeMap<String, PeripheralAccess>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for PeripheralsFile {
     fn default() -> Self {
-        Self { schema_version: PERIPHERALS_SCHEMA, peripherals: BTreeMap::new() }
+        Self { schema_version: PERIPHERALS_SCHEMA, peripherals: BTreeMap::new(), extra: Default::default() }
     }
 }
 
 impl PeripheralsFile {
     /// What the daemon may do with this device. An id that was never saved has both off.
     pub fn access(&self, id: &DeviceId) -> PeripheralAccess {
-        self.peripherals.get(&id.0).copied().unwrap_or_default()
+        self.peripherals.get(&id.0).cloned().unwrap_or_default()
     }
 
     /// Saves the access for one device. Both off is what a device that is not saved already is
@@ -222,8 +225,13 @@ impl PeripheralsFile {
     /// every reader takes a missing id as both off, and a both-off apply at start reaches no
     /// device. A person who turns a device back off therefore leaves no trace in the file, and a
     /// script cannot grow the file with entries that do nothing.
-    pub fn set(&mut self, id: &DeviceId, access: PeripheralAccess) {
+    pub fn set(&mut self, id: &DeviceId, mut access: PeripheralAccess) {
         if access.reads || access.writes {
+            if let Some(old) = self.peripherals.get(&id.0) {
+                for (key, value) in &old.extra {
+                    access.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
             self.peripherals.insert(id.0.clone(), access);
         } else {
             self.peripherals.remove(&id.0);
@@ -1256,6 +1264,27 @@ impl PeripheralHub {
         let mut adapters = self.adapters.lock().await;
         let (index, _) = owner_of(&mut adapters, device).await?;
         let adapter = adapters[index].as_mut();
+        // The gate follows the saved access, whether or not the device answers: a device that
+        // could not be opened now is opened by a later read or write. Writes need reads, so an
+        // access that says otherwise keeps the writes off.
+        adapter.set_config_writes(access.writes && access.reads);
+        // A read may have opened the device since, so closing one always counts as a change.
+        let closing = !access.reads && adapter.is_connected();
+        let moved = match (access.reads, adapter.is_connected()) {
+            (true, false) => adapter.connect().await,
+            (false, true) => adapter.disconnect().await,
+            _ => Ok(()),
+        };
+        if let Err(error) = moved {
+            // The device did not open or close: the kept readings stay, and the change still
+            // counts as one when it is made again (#915).
+            self.reads_applied
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(device.clone())
+                .or_insert(access.reads);
+            return Err(error);
+        }
         // Only a change of `reads` makes the kept values stale: the device is opened or closed.
         // A repeat of the same access, or a change of `writes` alone, keeps them. The first
         // apply after a start is not a change: it is what opens the device the values in the
@@ -1265,19 +1294,9 @@ impl PeripheralHub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(device.clone(), access.reads);
-        if previous.is_some_and(|reads| reads != access.reads) {
+        if closing || previous.is_some_and(|reads| reads != access.reads) {
             self.forget_read(device).await;
             self.clear_backoff(device);
-        }
-        // The gate follows the access, whatever the access is. Writes need reads, so an
-        // access that says otherwise keeps the writes off.
-        adapter.set_config_writes(access.writes && access.reads);
-        if access.reads {
-            if !adapter.is_connected() {
-                adapter.connect().await?;
-            }
-        } else if adapter.is_connected() {
-            adapter.disconnect().await?;
         }
         Ok(())
     }
@@ -1496,11 +1515,11 @@ pub async fn apply_saved(app: &App) {
             .peripherals
             .peripherals
             .iter()
-            .map(|(id, access)| (DeviceId(id.clone()), *access))
+            .map(|(id, access)| (DeviceId(id.clone()), access.clone()))
             .collect()
     };
     for (device, access) in saved {
-        match app.peripherals.apply(&device, access).await {
+        match app.peripherals.apply(&device, access.clone()).await {
             Ok(()) => tracing::info!(device = %device, reads = access.reads, writes = access.writes, "the saved peripheral access was applied"),
             Err(error) => tracing::warn!(device = %device, error = %error, "the saved peripheral access could not be applied"),
         }
@@ -1666,7 +1685,7 @@ mod tests {
     async fn a_list_during_a_device_read_answers_at_once_with_the_last_battery_566() {
         let id = DeviceId("held:battery".into());
         let hub = PeripheralHub::new(vec![Box::new(HeldPeripheral::new(id.clone()))]);
-        hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+        hub.apply(&id, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.unwrap();
         let found = hub.discover().await;
         assert_eq!(hub.with_batteries(found.clone()).await[0].battery, Some(77));
 
@@ -1686,7 +1705,7 @@ mod tests {
         let id = DeviceId("held:dpi".into());
         let fake = HeldPeripheral::new(id.clone()).with_dpi_stage(Some(4));
         let hub = PeripheralHub::new(vec![Box::new(fake)]);
-        hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+        hub.apply(&id, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.unwrap();
         let mut props = Props::new();
         props.insert(
             "dpi-active-stage".into(),
@@ -1716,7 +1735,7 @@ mod tests {
         let id = DeviceId("held:charging".into());
         let fake = HeldPeripheral::new(id.clone()).with_battery(Some((None, true)));
         let hub = PeripheralHub::new(vec![Box::new(fake)]);
-        hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+        hub.apply(&id, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.unwrap();
         let found = hub.discover().await;
         let out = hub.with_batteries(found.clone()).await;
         assert_eq!(out[0].battery, None, "no trusted level is shown as a number");
@@ -1908,8 +1927,8 @@ mod tests {
     fn the_access_is_saved_per_device_id() {
         let mut file = PeripheralsFile::default();
         let device = DeviceId("fake:one".into());
-        file.set(&device, PeripheralAccess { reads: true, writes: true });
-        assert_eq!(file.access(&device), PeripheralAccess { reads: true, writes: true });
+        file.set(&device, PeripheralAccess { reads: true, writes: true , extra: Default::default() });
+        assert_eq!(file.access(&device), PeripheralAccess { reads: true, writes: true , extra: Default::default() });
         // Another device is untouched.
         assert_eq!(file.access(&DeviceId("fake:two".into())), PeripheralAccess::default());
     }
@@ -1920,9 +1939,9 @@ mod tests {
     fn a_both_off_access_removes_the_entry_instead_of_storing_it() {
         let mut file = PeripheralsFile::default();
         let device = DeviceId("fake:one".into());
-        file.set(&device, PeripheralAccess { reads: true, writes: false });
+        file.set(&device, PeripheralAccess { reads: true, writes: false , extra: Default::default() });
         assert!(file.peripherals.contains_key(&device.0));
-        file.set(&device, PeripheralAccess { reads: false, writes: false });
+        file.set(&device, PeripheralAccess { reads: false, writes: false , extra: Default::default() });
         assert!(!file.peripherals.contains_key(&device.0), "a both-off set leaves no entry");
         assert_eq!(file.access(&device), PeripheralAccess::default());
     }
@@ -1932,7 +1951,7 @@ mod tests {
         let mut file = PeripheralsFile::default();
         file.set(
             &DeviceId("fake:one".into()),
-            PeripheralAccess { reads: true, writes: false },
+            PeripheralAccess { reads: true, writes: false , extra: Default::default() },
         );
         let text = serde_json::to_string(&file).expect("serializes");
         let back: PeripheralsFile = serde_json::from_str(&text).expect("parses");

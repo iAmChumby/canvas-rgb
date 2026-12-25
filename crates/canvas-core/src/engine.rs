@@ -352,6 +352,7 @@ impl CoreEngine {
             timing,
             pending_props: None,
             failed,
+            runtime_failure: None,
         }
     }
 
@@ -689,7 +690,12 @@ impl Engine for CoreEngine {
                 scene
                     .groups
                     .iter()
-                    .map(|g| GroupState { fits: Vec::new(), id: g.id.clone(), failed: g.failed.clone() })
+                    .map(|g| GroupState {
+                        fits: Vec::new(),
+                        id: g.id.clone(),
+                        failed: g.failed.clone().or_else(|| g.runtime_failure.clone()),
+                        still_drawing: g.failed.is_none() && g.effect.is_some(),
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -944,11 +950,11 @@ fn render_scene_frame(
             Some(GroupTap { index, serial: tap.serial })
         });
         // The main preview's group (#837): the first in scene order that plays something (an
-        // effect or a stack, not an Off group, and not one whose effect has failed). Found
-        // here, before the effects leave their slots, exactly as the group preview's place is.
+        // effect or a stack, not an Off group, and not one whose effect could not be built or
+        // panicked). A script that keeps failing is still drawing, so its picture stays its own.
+        // Found here, before the effects leave their slots, exactly as the group preview's place is.
         let preview = state.preview.as_ref().and_then(|selection| {
-            let index =
-                scene.groups.iter().position(|g| g.effect.is_some() && g.failed.is_none())?;
+            let index = scene.groups.iter().position(|g| g.effect.is_some() && g.failed.is_none())?;
             Some(GroupTap { index, serial: selection.serial })
         });
         let input = scene.take_input(&state.devices, generation, works);

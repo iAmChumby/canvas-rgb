@@ -136,6 +136,28 @@ fn read_fresh_result(path: &Path, since: SystemTime) -> Option<InstallResult> {
     read_result(path)
 }
 
+/// When setup last wrote the result file, in milliseconds since the Unix epoch.
+fn result_modified_ms(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+}
+
+/// The result file with the moment setup wrote it: together they name one report, so the same
+/// file shown once is not news again, and a later attempt at the same version (a new file) is.
+fn read_marked_result(path: &Path) -> Option<(InstallResult, u64)> {
+    Some((read_result(path)?, result_modified_ms(path)?))
+}
+
+/// True when a report version is this tray's own or newer. A failure for a newer version is news
+/// even though this tray still runs the old one: setup can fail before copying anything, leaving
+/// the old tray to be started with the report. A failure for an older version is a stale file
+/// from an update this tray has long passed.
+fn failed_report_applies(version: &str, current: &Version) -> bool {
+    match version.parse::<Version>() {
+        Ok(v) => (v.major, v.minor, v.patch) >= (current.major, current.minor, current.patch),
+        Err(_) => version == current.to_string(),
+    }
+}
+
 fn since_of(ms: Option<u64>) -> Option<SystemTime> {
     ms.map(|ms| UNIX_EPOCH + Duration::from_millis(ms))
 }
@@ -231,6 +253,10 @@ struct Inner {
     /// Set by Later and Skip, cleared when a check begins: one pressed while Update now checks
     /// calls off the install that would follow (#902).
     put_off: bool,
+    /// A check has finished in this run of the tray. The offer remembered from before the run is
+    /// rediscovered once, at the first automatic check; this keeps that rediscovery (and a feed
+    /// that is down) from being retried on every poll of the same run (A-004).
+    checked_this_run: bool,
 }
 
 pub struct Controller {
@@ -269,6 +295,7 @@ impl Controller {
                 install_gen: 0,
                 cancel_requested: false,
                 put_off: false,
+                checked_this_run: false,
             }),
             launcher,
             service: Arc::new(|_: &Path, _: &str| ServiceAnswer::Unavailable),
@@ -342,20 +369,33 @@ impl Controller {
     pub fn set_channel(&self, channel: UpdateChannel) -> TrayPrefs {
         let prefs = TrayPrefs { channel, ..self.lock().prefs.value.clone() };
         self.write_prefs(&prefs, "the channel");
+        let mut task = None;
         self.change(|i| {
             let changed = i.prefs.channel != prefs.channel;
             i.prefs.value = prefs.clone();
             // An offer found on the other channel is stale: it is withdrawn at once, so a dev build
-            // offered before the switch can never be installed after it. A download or an install
-            // already running is left alone; the check that follows the switch brings the new offer.
+            // offered before the switch can never be installed after it. A download already running
+            // is cancelled the way Cancel download cancels it, and the offer dropped with it; the
+            // check that follows the switch then reads the new channel. A check in flight settles
+            // its own flip in `run_check`, and an install at Verifying or beyond is left alone.
             if changed && !in_flight(&i.phase) {
                 i.available = None;
                 i.update = None;
                 if i.phase == UpdatePhase::Available {
                     i.phase = UpdatePhase::Idle;
                 }
+            } else if changed && matches!(i.phase, UpdatePhase::Downloading { .. }) {
+                i.install_gen += 1;
+                i.cancel_requested = true;
+                task = i.install_task.take().map(|(_, task)| task);
+                i.available = None;
+                i.update = None;
+                i.phase = UpdatePhase::Idle;
             }
         });
+        if let Some(task) = task {
+            task.abort();
+        }
         prefs
     }
 
@@ -418,6 +458,14 @@ impl Controller {
         self.reconcile(true);
     }
 
+    /// Settles a `pending` version on a `--after-update` start. Whoever passes that argument has a
+    /// report to show for a finished setup: setup writes its own before it relaunches the tray, and
+    /// the service starts the tray after setup has ended. A missing report then really means setup
+    /// ended without finishing, so there is nothing to wait for (A-162).
+    pub fn reconcile_after_update(&self) {
+        self.reconcile(false);
+    }
+
     /// True while the setup that writes the report is still running: it holds `update-running.lock`
     /// beside it open with no sharing, and Windows drops that however setup ends. A report that is
     /// not ok says nothing until then: setup writes "did not finish" before it copies, and the
@@ -454,6 +502,10 @@ impl Controller {
         let within_bound = self.within_follow_bound(since_ms);
         // Looked at after the report was read: an ok one written before setup ended stays ok.
         let running_setup = !result.as_ref().is_some_and(|r| r.ok) && self.setup_running();
+        // The mark a settled failure leaves behind names the report file itself (see
+        // `read_marked_result`), shared with `settle_unrecorded_update`.
+        let marked_ms = result_modified_ms(&self.settings.result_path).unwrap_or(0);
+        let reported_version = result.as_ref().or(unanswered.as_ref()).map(|r| r.version.clone());
         self.change(|i| {
             // A service-driven install may still be running: setup has not written its report yet and
             // this tray was started beside it. That is waiting, not "ended without finishing".
@@ -482,10 +534,15 @@ impl Controller {
             match settle(&pending.version, &running, result.as_ref().or(unanswered.as_ref())) {
                 Settled::Updated => {
                     i.stored.last_settled = Some(pending.version.clone());
+                    i.stored.last_failed_settled = None;
                     i.stored.updated_to = Some(pending);
                     i.phase = UpdatePhase::Idle;
                 }
                 Settled::Failed(message) => {
+                    i.stored.last_failed_settled = Some(state::FailedReport {
+                        version: reported_version.clone().unwrap_or_else(|| pending.version.clone()),
+                        modified_ms: marked_ms,
+                    });
                     log::append(&format!("update: {} did not install: {message}", pending.version));
                     i.install_failed_for = Some(pending.version.clone());
                     // The editor's failed-install banner and the tooltip name this version; the
@@ -515,7 +572,18 @@ impl Controller {
             let inner = self.lock();
             (inner.stored.pending.as_ref().map(|p| p.version.clone()), inner.stored.pending_since_ms)
         };
-        let Some(pending) = pending else { return false };
+        let Some(pending) = pending else {
+            // No pending update of this tray's own: an unrecorded failure may be waiting on a
+            // setup still running beside this tray. Look again while it runs; once it ends,
+            // settle the report.
+            return match self.unrecorded_failure_waiting() {
+                Some(_) => true,
+                None => {
+                    self.settle_unrecorded_update();
+                    false
+                }
+            };
+        };
         let fresh = match since_of(since_ms) {
             Some(t) => read_fresh_result(&self.settings.result_path, t),
             None => None,
@@ -549,10 +617,39 @@ impl Controller {
         }
     }
 
-    /// True when a start is waiting on a service-driven install ([`follow_service_install`]).
+    /// True when a start is waiting on a service-driven install ([`follow_service_install`]), or
+    /// on an unrecorded failure whose setup is still running beside this tray.
     pub fn is_following(&self) -> bool {
+        let pending_installing = {
+            let inner = self.lock();
+            inner.stored.pending.is_some() && inner.phase == UpdatePhase::Installing
+        };
+        pending_installing || self.unrecorded_failure_waiting().is_some()
+    }
+
+    /// A not-ok report from an update started elsewhere that this tray has not shown yet,
+    /// because the setup that wrote it is still running: setup writes "did not finish" before it
+    /// copies, so the report says nothing until setup ends (#950). Settled by
+    /// [`follow_service_install`] once setup lets go of its lock, however long that takes: until
+    /// then it can still finish.
+    fn unrecorded_failure_waiting(&self) -> Option<(InstallResult, u64)> {
+        let (report, modified_ms) = read_marked_result(&self.settings.result_path)?;
+        if report.ok || !failed_report_applies(&report.version, &self.current) {
+            return None;
+        }
         let inner = self.lock();
-        inner.stored.pending.is_some() && inner.phase == UpdatePhase::Installing
+        if inner.stored.last_failed_settled.as_ref().is_some_and(|m| m.version == report.version && m.modified_ms == modified_ms) {
+            return None;
+        }
+        if inner.stored.pending.as_ref().is_some_and(|p| p.version == report.version) {
+            return None;
+        }
+        drop(inner);
+        if self.setup_running() {
+            Some((report, modified_ms))
+        } else {
+            None
+        }
     }
 
     /// Looks for the report every few seconds on a blocking thread until [`follow_service_install`]
@@ -567,30 +664,68 @@ impl Controller {
     }
 
     /// A start by the installer (`--after-update`) with no `pending`: the update was not started by
-    /// this tray (the CLI, an agent or the service did it), so nothing was recorded. When the
-    /// installer's report is ok for the running version and that version is not the one last
-    /// recorded, it is recorded as `updated_to` the way a tray-started update is.
+    /// this tray (the CLI, an agent or the service did it), so nothing was recorded. The installer's
+    /// report is settled either way: an ok one for the running version is recorded as `updated_to`
+    /// the way a tray-started update is, and a not ok one is shown as the failure it was, with its
+    /// message, for the running version or a newer one (setup can fail before copying anything,
+    /// leaving this old tray running) (A-160). A report already settled this way is not news again
+    /// on a later start, and a failure is not settled while its setup still runs (#950).
     pub fn settle_unrecorded_update(&self) {
-        let Some(report) = read_result(&self.settings.result_path) else { return };
+        let Some((report, modified_ms)) = read_marked_result(&self.settings.result_path) else { return };
         let running = self.current.to_string();
+        let applies = if report.ok {
+            report.version == running
+        } else {
+            failed_report_applies(&report.version, &self.current)
+        };
+        if !applies {
+            return;
+        }
+        // While setup still runs, a not-ok report is its "did not finish" placeholder, not an
+        // answer: the follow loop settles it when setup ends (see `unrecorded_failure_waiting`).
+        if !report.ok && self.setup_running() {
+            return;
+        }
+        let mark = state::FailedReport { version: report.version.clone(), modified_ms };
         self.change(|i| {
-            if !report.ok || report.version != running {
+            // A report from before the pending update was started is the last update's: it neither
+            // answers nor supersedes this one, which settles in `reconcile`.
+            if i.stored.pending.is_some() && i.stored.pending_since_ms.is_some_and(|since| modified_ms < since) {
                 return;
             }
             // A pending update for this very version settles in `reconcile_pending`, with its notes.
-            if i.stored.pending.as_ref().is_some_and(|p| p.version == running) {
+            if i.stored.pending.as_ref().is_some_and(|p| p.version == report.version) {
                 return;
             }
             // Any other pending update is a stale one (an earlier attempt that ended unknown): this
             // install superseded it.
-            i.stored.pending = None;
-            i.stored.pending_since_ms = None;
-            i.install_failed_for = None;
-            if i.stored.last_settled.as_deref() == Some(running.as_str()) {
-                return;
+            if i.stored.pending.take().is_some() && i.phase == UpdatePhase::Installing {
+                i.phase = UpdatePhase::Idle;
             }
-            i.stored.last_settled = Some(running.clone());
-            i.stored.updated_to = Some(UpdateInfo { version: running, notes: String::new(), pub_date: None });
+            i.stored.pending_since_ms = None;
+            if report.ok {
+                i.install_failed_for = None;
+                i.stored.last_failed_settled = None;
+                if i.stored.last_settled.as_deref() == Some(running.as_str()) {
+                    return;
+                }
+                i.stored.last_settled = Some(running.clone());
+                i.stored.updated_to = Some(UpdateInfo { version: running, notes: String::new(), pub_date: None });
+            } else {
+                if i.stored.last_failed_settled.as_ref() == Some(&mark) {
+                    return;
+                }
+                let message = if report.message.is_empty() {
+                    "The installer reported a failure.".to_string()
+                } else {
+                    report.message.clone()
+                };
+                log::append(&format!("update: an update started elsewhere did not install: {message}"));
+                i.stored.last_failed_settled = Some(mark);
+                i.install_failed_for = Some(report.version.clone());
+                i.available = Some(UpdateInfo { version: report.version.clone(), notes: String::new(), pub_date: None });
+                i.phase = UpdatePhase::InstallFailed { message };
+            }
         });
     }
 
@@ -655,10 +790,37 @@ impl Controller {
 
     // ---- the schedule ----
 
-    /// True when the automatic check should run now.
+    /// True when the automatic check should run now: the daily schedule, or once per run when
+    /// the last check before this run found an offer that is still an offer on the current
+    /// channel. The offer itself is in-memory only, so without this it would stay invisible
+    /// until the daily check (A-004). Only from Idle: a start that settled an update shows how
+    /// it ended, and that stays until the daily check or the person's own.
     pub fn auto_due(&self, now: OffsetDateTime) -> bool {
+        let failed = self.failed_report();
         let inner = self.lock();
-        !in_flight(&inner.phase) && state::auto_check_due(&inner.stored, now)
+        if in_flight(&inner.phase) {
+            return false;
+        }
+        if state::auto_check_due(&inner.stored, now) {
+            return true;
+        }
+        if inner.checked_this_run || !inner.stored.auto_check || inner.phase != UpdatePhase::Idle {
+            return false;
+        }
+        match &inner.stored.last_result {
+            Some(state::LastResult::Available { version }) => {
+                // Still an offer on this channel: strictly newer there, or the repair of the
+                // running version setup reported as not finished. An equal remembered version
+                // on its own is neither.
+                let Ok(release) = version.parse::<Version>() else { return false };
+                let newer = match inner.prefs.channel {
+                    UpdateChannel::Stable => rules::is_update(&self.current, &release),
+                    UpdateChannel::Experimental => rules::is_update_experimental(&self.current, &release),
+                };
+                newer || rules::is_repair(&self.current, &release, failed.as_ref())
+            }
+            _ => false,
+        }
     }
 
     /// Called by the tray's poll once the daemon has answered: runs the automatic check when due.
@@ -708,14 +870,15 @@ impl Controller {
         read_result(&self.settings.result_path).filter(|r| !r.ok).and_then(|r| r.version.parse().ok())
     }
 
-    /// Reads one feed. `allow_pre` says whether that feed may offer a pre-release.
+    /// Reads one feed. `experimental` says whether this is the experimental feed: only that one
+    /// may offer a pre-release, and only its 404 reads as an empty feed (below).
     async fn fetch_feed<R: Runtime>(
         &self,
         app: &AppHandle<R>,
         endpoint: &Url,
-        allow_pre: bool,
+        experimental: bool,
     ) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
-        let updater = self.build_updater(app, endpoint.clone(), allow_pre).map_err(|e| {
+        let updater = self.build_updater(app, endpoint.clone(), experimental).map_err(|e| {
             log::append(&format!("update: could not build the updater: {e}"));
             CheckFailReason::Other
         })?;
@@ -732,6 +895,21 @@ impl Controller {
             }
             Err(e) => {
                 log::append(&format!("update: check failed: {e}"));
+                // A 404 from the experimental feed means no experimental release has been
+                // published yet: an empty feed, not a failed check. The plugin reports every
+                // non-success status as `ReleaseNotFound`, so the status is asked again here;
+                // anything but 404 (a 500, a rate limit, no answer) stays a failure. The stable
+                // feed's 404 stays a failure too (its release may still be attaching).
+                if experimental && matches!(e, tauri_plugin_updater::Error::ReleaseNotFound) {
+                    let endpoint = endpoint.clone();
+                    let status = tauri::async_runtime::spawn_blocking(move || probe_status(&endpoint, PROBE_TIMEOUT))
+                        .await
+                        .unwrap_or(None);
+                    if status == Some(404) {
+                        log::append("update: the experimental feed has no release yet; it reads as empty");
+                        return Ok(None);
+                    }
+                }
                 Err(classify(&e, endpoint).await)
             }
         }
@@ -743,30 +921,37 @@ impl Controller {
     /// The stable channel reads the stable feed and nothing else: no pre-release is ever offered
     /// there. The experimental channel reads both feeds and takes the newer of what they offer;
     /// a pre-release is acceptable only from the experimental feed.
-    async fn fetch_manifest<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
-        // The channel when the check starts decides which feeds are read.
-        let channel = self.channel();
+    async fn fetch_manifest<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        channel: UpdateChannel,
+    ) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
         let stable = self.fetch_feed(app, &self.settings.endpoint, false).await;
         if channel != UpdateChannel::Experimental {
             return stable;
         }
         let experimental = self.fetch_feed(app, &self.settings.experimental_endpoint, true).await;
-        if self.channel() != UpdateChannel::Experimental {
-            // Turned off while the feeds were read: the experimental answer is dropped, so a dev
-            // build is never offered on the stable channel.
-            log::append("update: the channel changed to stable during the check; the experimental feed's answer is dropped");
-            return stable;
-        }
+        // A flip during the read is settled by `run_check` re-reading on the new channel (A-164).
+        // Any offer wins. With no offer, a failure on either feed is the check's failure (the
+        // stable feed's reason when both fail): "could not look" is never "nothing there", so a
+        // check that could not read a feed never says "up to date" (A-163).
         match (stable, experimental) {
             (Ok(stable), Ok(experimental)) => Ok(newest(stable, experimental)),
-            (Ok(stable), Err(why)) => {
-                // One feed down is not a failed check when the other one answered.
+            (Ok(Some(offer)), Err(why)) => {
                 log::append(&format!("update: the experimental feed could not be read: {why:?}"));
-                Ok(stable)
+                Ok(Some(offer))
             }
-            (Err(why), Ok(experimental)) => {
+            (Err(why), Ok(Some(offer))) => {
                 log::append(&format!("update: the stable feed could not be read: {why:?}"));
-                Ok(experimental)
+                Ok(Some(offer))
+            }
+            (Err(why), Ok(None)) => {
+                log::append(&format!("update: the stable feed could not be read: {why:?}"));
+                Err(why)
+            }
+            (Ok(None), Err(why)) => {
+                log::append(&format!("update: the experimental feed could not be read: {why:?}"));
+                Err(why)
             }
             (Err(why), Err(_)) => Err(why),
         }
@@ -783,43 +968,70 @@ impl Controller {
 
     /// The check itself, once `begin` has moved to `Checking`.
     async fn run_check<R: Runtime>(&self, app: &AppHandle<R>, manual: bool) -> UpdateState {
-        let outcome = self.fetch_manifest(app).await;
-        let now = state::rfc3339(OffsetDateTime::now_utc());
-        self.change(|i| match outcome {
-            Ok(None) => {
-                i.stored.last_check = Some(now.clone());
-                i.stored.last_result = Some(state::LastResult::UpToDate);
-                if !manual {
-                    i.stored.snoozed_at = None;
+        // A channel flip while the feeds are read discards the whole outcome and reads again
+        // on the new channel: the check ends on the channel chosen now, whichever way the
+        // switch went (A-164).
+        loop {
+            let started_on = self.channel();
+            let mut outcome = Some(self.fetch_manifest(app, started_on).await);
+            let checked_at = OffsetDateTime::now_utc();
+            let now = state::rfc3339(checked_at);
+            let state = self.change(|i| {
+                // Looked at under the same lock the switch takes, so none slips in between.
+                if i.prefs.channel != started_on {
+                    return;
                 }
-                i.available = None;
-                i.update = None;
-                i.phase = UpdatePhase::UpToDate;
-            }
-            Ok(Some((update, info))) => {
-                i.stored.last_check = Some(now.clone());
-                i.stored.last_result = Some(state::LastResult::Available { version: info.version.clone() });
-                // The next automatic check ends Later; so does a Check now that finds a version.
-                // A Later pressed while this check ran stands.
-                if !i.put_off {
-                    i.stored.snoozed_at = None;
+                let Some(outcome) = outcome.take() else { return };
+                // The look for a remembered offer after a restart, before the day's check is due. The
+                // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
+                // forgets nothing and leaves the day's check where it was.
+                let early = !manual && !i.checked_this_run && !state::auto_check_due(&i.stored, checked_at);
+                i.checked_this_run = true;
+                match outcome {
+                    Ok(None) => {
+                        i.stored.last_check = Some(now.clone());
+                        i.stored.last_result = Some(state::LastResult::UpToDate);
+                        if !manual {
+                            i.stored.snoozed_at = None;
+                        }
+                        i.available = None;
+                        i.update = None;
+                        i.phase = UpdatePhase::UpToDate;
+                    }
+                    Ok(Some((update, info))) => {
+                        let found = state::LastResult::Available { version: info.version.clone() };
+                        let seen_before = early && i.stored.last_result.as_ref() == Some(&found);
+                        i.stored.last_check = Some(now.clone());
+                        i.stored.last_result = Some(found);
+                        // The next automatic check ends Later; so does a Check now that finds a version.
+                        // A Later pressed while this check ran stands.
+                        if !i.put_off && !seen_before {
+                            i.stored.snoozed_at = None;
+                        }
+                        i.available = Some(info);
+                        i.update = Some(update);
+                        i.phase = UpdatePhase::Available;
+                    }
+                    Err(reason) => {
+                        // A failed check withdraws the offer: nothing stale stays installable.
+                        i.available = None;
+                        i.update = None;
+                        if !early {
+                            i.stored.last_result = Some(state::LastResult::Failed { reason });
+                        }
+                        // An automatic check that failed still counts for the day; Check now is not held back.
+                        if !manual && !early {
+                            i.stored.last_attempt = Some(now.clone());
+                        }
+                        i.phase = UpdatePhase::CheckFailed { reason };
+                    }
                 }
-                i.available = Some(info);
-                i.update = Some(update);
-                i.phase = UpdatePhase::Available;
+            });
+            if outcome.is_none() {
+                return state;
             }
-            Err(reason) => {
-                // A failed check withdraws the offer: nothing stale stays installable.
-                i.available = None;
-                i.update = None;
-                i.stored.last_result = Some(state::LastResult::Failed { reason });
-                // An automatic check that failed still counts for the day; Check now is not held back.
-                if !manual {
-                    i.stored.last_attempt = Some(now.clone());
-                }
-                i.phase = UpdatePhase::CheckFailed { reason };
-            }
-        })
+            log::append("update: the channel changed during the check; the feeds are read again");
+        }
     }
 
     // ---- the install ----
@@ -1276,14 +1488,25 @@ fn unreachable(kind: std::io::ErrorKind) -> bool {
     )
 }
 
-/// One plain GET of the feed after the plugin found no manifest: 403/429 with
-/// `x-ratelimit-remaining: 0` is the rate limit, no connection is offline, the rest is other.
-fn probe(endpoint: &Url, timeout: Duration) -> CheckFailReason {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn probe_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .build()
-        .into();
+        .into()
+}
+
+/// The status one plain GET of the feed answers, when it answers at all. The plugin reports
+/// every non-success status alike (`ReleaseNotFound`), so telling a 404 from a 500 takes this
+/// second look.
+fn probe_status(endpoint: &Url, timeout: Duration) -> Option<u16> {
+    probe_agent(timeout).get(endpoint.as_str()).call().ok().map(|resp| resp.status().as_u16())
+}
+
+/// One plain GET of the feed after the plugin found no manifest: 403/429 with
+/// `x-ratelimit-remaining: 0` is the rate limit, no connection is offline, the rest is other.
+fn probe(endpoint: &Url, timeout: Duration) -> CheckFailReason {
+    let agent = probe_agent(timeout);
     match agent.get(endpoint.as_str()).call() {
         // As in `classify`: only a failure to reach the host is offline; a timeout is something else.
         Err(ureq::Error::ConnectionFailed | ureq::Error::HostNotFound) => CheckFailReason::Offline,
@@ -1344,8 +1567,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
     if has_after_update_arg(args) {
         log::append("update: started by the installer (--after-update)");
         controller.settle_unrecorded_update();
+        controller.reconcile_after_update();
+    } else {
+        controller.reconcile_pending();
     }
-    controller.reconcile_pending();
     if controller.is_following() {
         controller.spawn_follow();
     }
@@ -1355,7 +1580,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
 /// ended before it stopped this tray, so look at what it reported.
 pub fn forwarded_after_update<R: Runtime>(app: &AppHandle<R>) {
     let Some(controller) = app.try_state::<Arc<Controller>>().map(|c| c.inner().clone()) else { return };
-    controller.reconcile_pending();
+    controller.settle_unrecorded_update();
+    controller.reconcile_after_update();
     if controller.is_following() {
         controller.spawn_follow();
     }

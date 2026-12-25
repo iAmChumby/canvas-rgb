@@ -159,6 +159,9 @@ pub struct RunningDaemon {
     pub process: Box<dyn ChildProcess>,
 }
 
+/// The kind of the error a launch gives while Windows cannot prepare the user's environment.
+pub const NO_USER_ENVIRONMENT: io::ErrorKind = io::ErrorKind::ResourceBusy;
+
 /// How long the service waits for a stale daemon to exit after ending it.
 const STALE_EXIT_WAIT: Duration = Duration::from_secs(5);
 
@@ -403,8 +406,10 @@ pub struct DaemonSupervisor {
     /// The relaunch is held after an exit that ended with the session (#6).
     hold: Option<SessionHold>,
     /// The last launch found no user session. Not a crash: the next ticks launch again until a user
-    /// is logged on (#6).
+    /// is logged on (#6) and Windows can prepare their environment (#948).
     waiting_for_session: bool,
+    /// The wait above is for the environment, not for a user.
+    waiting_for_environment: bool,
     /// The console session the running daemon was launched into (`None` when the launcher cannot say).
     child_session: Option<u32>,
     /// A different console session seen while the daemon runs, and since when (see `SESSION_SETTLE`).
@@ -447,6 +452,7 @@ impl DaemonSupervisor {
             budget_session: None,
             hold: None,
             waiting_for_session: false,
+            waiting_for_environment: false,
             child_session: None,
             pending_move: None,
             pending_console: None,
@@ -621,11 +627,18 @@ impl DaemonSupervisor {
     }
 
     /// The daemon that was launched into `was` has lost its session: its user logged off (the
-    /// console id can stay the same) or another session definitely holds the console. A console that
-    /// reports no session is unknown, not a move. Used for a daemon that already exited.
+    /// console id can stay the same) or a different session **with a user in it** holds the
+    /// console. A console that reports no session is unknown, not a move. Used for a daemon
+    /// that already exited. The new console being alive is required, as in
+    /// [`DaemonSupervisor::session_changed`]: "Switch user" puts the logon screen (no user) on
+    /// the console while the daemon's user stays logged on, and its crash is a crash (#948).
     fn session_ended(&mut self, was: Option<u32>) -> bool {
         let Some(was) = was else { return false };
-        !self.launcher.session_alive(was) || self.launcher.console_session().is_some_and(|c| c != was)
+        !self.launcher.session_alive(was)
+            || self
+                .launcher
+                .console_session()
+                .is_some_and(|c| c != was && self.launcher.session_alive(c))
     }
 
     /// The same question for a daemon that is still running: a logoff is immediate, a move to
@@ -680,14 +693,20 @@ impl DaemonSupervisor {
                 }
                 tracing::info!(exe = %self.exe.display(), "daemon started in the user session");
             }
-            Err(e) if e.kind() == io::ErrorKind::NotConnected => {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotConnected | NO_USER_ENVIRONMENT) => {
                 self.child = None;
                 self.clear_heartbeat_clock();
+                let environment = e.kind() == NO_USER_ENVIRONMENT;
                 // Logged once; the ticks that follow retry without a line each.
-                if !self.waiting_for_session {
-                    tracing::info!(error = %e, "no user is logged on yet; waiting for a session to start the daemon");
+                if !self.waiting_for_session || environment != self.waiting_for_environment {
+                    if environment {
+                        tracing::warn!(error = %e, "Windows cannot prepare the user's environment; the daemon starts once it can");
+                    } else {
+                        tracing::info!(error = %e, "no user is logged on yet; waiting for a session to start the daemon");
+                    }
                 }
                 self.waiting_for_session = true;
+                self.waiting_for_environment = environment;
             }
             Err(e) => {
                 self.count_start(now);
@@ -819,6 +838,60 @@ impl DaemonSupervisor {
         self.record(EndCause::QuitNotice, None, beat);
         tracing::info!("daemon announced a quit; it will not be restarted");
         self.quitting = true;
+    }
+
+    /// The quitting daemon has exited: forget it (#949). A quit otherwise leaves the dead
+    /// process in `child`, and `daemon_pid` would keep reporting it, so the pipe server
+    /// would refuse every client but that pid — including the tray asking for a fresh start.
+    /// Returns whether the daemon was reaped. A daemon still on its way out is left alone:
+    /// [`DaemonSupervisor::forget_quitting_daemon`] ends it when a start supersedes the quit.
+    pub fn reap_exited_quitting_daemon(&mut self) -> bool {
+        if !self.quitting {
+            return false;
+        }
+        let exited = matches!(self.child.as_mut().map(|c| c.try_wait()), Some(Ok(Some(_))));
+        if exited {
+            self.child = None;
+            self.clear_heartbeat_clock();
+            tracing::info!("the daemon that quit has exited");
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Starts the daemon again because the person opened the app after quitting it (#949):
+    /// opening the app means they want it running. Ends the quit and launches through the
+    /// usual bounded relaunch, so a still-exiting daemon is ended first and the start rate
+    /// limit still applies. Without a quit to end it is a no-op. A crash stop is *not*
+    /// cleared: that decision belongs to a new console session, as today, so a tray ask
+    /// cannot resurrect a daemon the crash limit stopped. A wake from sleep, a service
+    /// restart and the start with Windows never call this, so a Quit still stays ended
+    /// through all three, exactly as before.
+    pub fn start_daemon_again(&mut self, now: Instant) -> Result<(), &'static str> {
+        if self.service_stopped {
+            return Err("the service is stopping");
+        }
+        if self.crash_stopped {
+            return Err("the daemon stopped after too many crashes; it starts again at the next sign-in");
+        }
+        if !self.quitting {
+            // It runs, or its start is already planned: after a crash, or once a session that
+            // ended is settled. Those keep their own times.
+            tracing::info!("nobody quit the daemon; the ask to start it changed nothing");
+            return Ok(());
+        }
+        self.quitting = false;
+        self.forget_quitting_daemon();
+        tracing::info!("the app was opened after a quit; starting the daemon again");
+        self.relaunch(now);
+        Ok(())
+    }
+
+    /// Whether the person quit the daemon and it is gone. A client that connects then may ask for
+    /// a start and nothing else (#949).
+    pub fn quit_and_gone(&self) -> bool {
+        self.quitting && self.child.is_none()
     }
 
     /// The PID of the daemon this service launched, while that process is running. `None` when
@@ -1005,6 +1078,10 @@ impl DaemonSupervisor {
             return DaemonAction::None;
         }
         if self.quitting {
+            // The daemon that quit is on its way out or gone: reap it once it has exited so
+            // no dead pid is reported (#949). Starting it again stays the tray's ask or a
+            // new console session's business, never this tick's.
+            self.reap_exited_quitting_daemon();
             return DaemonAction::None;
         }
         if self.crash_stopped {
@@ -1198,7 +1275,7 @@ pub use windows_launcher::{launch_as_console_user, WtsLauncher};
 
 #[cfg(windows)]
 mod windows_launcher {
-    use super::{RunningDaemon, SessionLauncher};
+    use super::{RunningDaemon, SessionLauncher, NO_USER_ENVIRONMENT};
     use crate::process::ChildProcess;
     use std::ffi::c_void;
     use std::io;
@@ -1290,7 +1367,7 @@ mod windows_launcher {
         }
 
         fn launch(&mut self, exe: &Path) -> io::Result<Box<dyn ChildProcess>> {
-            launch_as_console_user(&format!("\"{}\"", exe.display()), exe.parent(), false)
+            launch_as_console_user(&format!("\"{}\"", exe.display()), exe.parent())
         }
     }
 
@@ -1298,10 +1375,11 @@ mod windows_launcher {
     /// the logged-on user's own token: `WTSQueryUserToken` then `CreateProcessAsUserW`, non-elevated,
     /// never the service's. The daemon launch uses it, and so do the update steps that must run as
     /// the user (#43). `dir` is the working directory. An error of kind [`io::ErrorKind::NotConnected`]
-    /// means no user is logged on in the console session. With `require_env`, a failed
-    /// `CreateEnvironmentBlock` is an error and nothing starts (the child would otherwise inherit the
-    /// service's own environment, SYSTEM's profile paths); the daemon launch passes `false`.
-    pub fn launch_as_console_user(command_line: &str, dir: Option<&Path>, require_env: bool) -> io::Result<Box<dyn ChildProcess>> {
+    /// means no user is logged on in the console session. A failed `CreateEnvironmentBlock` is an
+    /// error of kind [`NO_USER_ENVIRONMENT`] and nothing starts (#948): without the block the
+    /// child would inherit the service's own environment and look for the person's settings under
+    /// SYSTEM's profile.
+    pub fn launch_as_console_user(command_line: &str, dir: Option<&Path>) -> io::Result<Box<dyn ChildProcess>> {
         // SAFETY: each Win32 call gets pointers into buffers that live until the call returns,
         // and every handle is closed on every path.
         unsafe {
@@ -1319,11 +1397,10 @@ mod windows_launcher {
                 return Err(error);
             }
             let mut env: *mut c_void = std::ptr::null_mut();
-            let have_env = CreateEnvironmentBlock(&mut env, token, FALSE) != 0;
-            if !have_env && require_env {
+            if CreateEnvironmentBlock(&mut env, token, FALSE) == 0 {
                 let error = io::Error::last_os_error();
                 CloseHandle(token);
-                return Err(io::Error::new(error.kind(), format!("cannot build the user's environment block: {error}")));
+                return Err(io::Error::new(NO_USER_ENVIRONMENT, format!("cannot build the user's environment block: {error}")));
             }
             let mut command: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
             let mut desktop: Vec<u16> = "winsta0\\default".encode_utf16().chain(Some(0)).collect();
@@ -1346,15 +1423,13 @@ mod windows_launcher {
                 // a console; CREATE_NO_WINDOW keeps a debug build from putting a terminal window on
                 // the owner's desktop, where closing that window would end the daemon.
                 CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
-                if have_env { env } else { std::ptr::null() },
+                env,
                 dir.as_ptr(),
                 &startup,
                 &mut info,
             );
             let error = io::Error::last_os_error();
-            if have_env {
-                DestroyEnvironmentBlock(env);
-            }
+            DestroyEnvironmentBlock(env);
             CloseHandle(token);
             if created == 0 {
                 return Err(error);
@@ -1875,6 +1950,100 @@ mod tests {
         assert_eq!(processes.spawns().len(), 1);
     }
 
+    /// After a quit the exited daemon is reaped on the next tick (#949): the supervisor no
+    /// longer reports the dead pid as its daemon, so the pipe has no launched daemon and a
+    /// console client (the tray, reopened) is admitted to ask for a fresh start.
+    #[test]
+    fn an_exited_quitting_daemon_is_reaped_by_the_next_tick() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        sup.start(t0);
+        assert!(sup.daemon_pid().is_some());
+        sup.on_quitting();
+        processes.exit_last();
+        assert_eq!(sup.tick(t0 + Duration::from_secs(1)), DaemonAction::None);
+        assert_eq!(sup.daemon_pid(), None, "the dead pid is still reported as the daemon");
+        assert_eq!(processes.spawns().len(), 1, "reaping a quit starts nothing");
+    }
+
+    /// The person opens the app after quitting it: the ask starts the daemon again (#949),
+    /// and the new daemon is supervised normally — a crash of it restarts it, so the quit
+    /// really ended.
+    #[test]
+    fn an_ask_after_a_quit_starts_the_daemon_again_and_supervises_it() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        sup.start(t0);
+        sup.on_quitting();
+        processes.exit_last();
+        let now = t0 + Duration::from_secs(1);
+        assert_eq!(sup.tick(now), DaemonAction::None);
+        assert_eq!(sup.daemon_pid(), None);
+        let text = logged(|| {
+            sup.start_daemon_again(now).expect("the ask is accepted");
+        });
+        assert!(text.contains("starting the daemon again"), "{text}");
+        assert_eq!(processes.spawns().len(), 2, "the ask did not start a daemon");
+        assert!(sup.daemon_pid().is_some());
+        // Supervised normally: a crash of the new daemon restarts it.
+        processes.exit_last_with(5);
+        assert_eq!(sup.tick(now + Duration::from_secs(1)), DaemonAction::None);
+        assert_eq!(processes.spawns().len(), 3, "a crash after the ask was not restarted");
+    }
+
+    /// The ask while the daemon runs changes nothing (#949): opening the app while it runs
+    /// is the ordinary path and must not spawn a second daemon.
+    #[test]
+    fn an_ask_while_the_daemon_runs_starts_nothing() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        sup.start(t0);
+        sup.start_daemon_again(t0).expect("the ask is accepted");
+        assert_eq!(processes.spawns().len(), 1);
+        assert!(sup.daemon_pid().is_some());
+    }
+
+    /// The ask while a start is already waiting its turn changes nothing (#949): opening the app
+    /// must not push that start further out.
+    #[test]
+    fn an_ask_during_a_start_wait_does_not_delay_the_start() {
+        let (mut sup, processes) = supervisor();
+        let mut now = Instant::now();
+        sup.start(now);
+        // Quit and opened until the start has to wait.
+        for _ in 0..START_BURST {
+            sup.on_quitting();
+            processes.exit_last_with(0);
+            now += Duration::from_secs(1);
+            sup.start_daemon_again(now).expect("the ask is accepted");
+        }
+        assert!(sup.retry_at.is_some(), "the start did not have to wait");
+        now += Duration::from_millis(500);
+        let (planned, level, spawned) = (sup.retry_at, sup.backoff_level, processes.spawns().len());
+        sup.start_daemon_again(now).expect("the ask is accepted");
+        assert_eq!((sup.retry_at, sup.backoff_level), (planned, level), "the ask moved the planned start");
+        assert_eq!(processes.spawns().len(), spawned);
+    }
+
+    /// The ask does not clear a crash stop (#949): the daemon that crashed too often stays
+    /// stopped until a new console session, as today. The tray opening must not resurrect it.
+    #[test]
+    fn an_ask_does_not_clear_a_crash_stop() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.fail_spawns(100);
+        sup.start(t0);
+        let mut now = t0;
+        for _ in 0..4 {
+            now += Duration::from_secs(1);
+            sup.tick(now);
+        }
+        assert!(sup.stopped(), "the crash limit stopped the supervisor");
+        let refused = sup.start_daemon_again(now).expect_err("the ask must be refused");
+        assert!(refused.contains("too many crashes"), "{refused}");
+        assert!(processes.spawns().is_empty(), "the refused ask started something");
+    }
+
     #[test]
     fn a_failed_launch_counts_against_the_limit() {
         let (mut sup, processes) = supervisor();
@@ -1976,6 +2145,132 @@ mod tests {
         processes.log_on(2);
         let _ = run_ticks(&mut sup, now, 5);
         assert_eq!(processes.spawns().len(), 2, "a user logged on in session 2: the daemon moves");
+        assert!(!sup.stopped());
+    }
+
+    /// "Switch user" then a real crash: the logon screen (session 2, no user) holds the console
+    /// while the daemon of session 1 exits with a crash code. That is a crash of session 1's
+    /// daemon, not a planned end of it: it is counted as a crash, nothing is started in the
+    /// logon screen's session (a daemon there could never heartbeat through the pipe), and the
+    /// first tick after that user is back at the console starts one in their session (#948).
+    #[test]
+    fn a_crash_behind_the_logon_screen_counts_as_a_crash_and_waits_for_a_user() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.set_console(1);
+        sup.start(t0);
+        assert_eq!(processes.spawns().len(), 1);
+        processes.log_off(2);
+        processes.set_console(2);
+        processes.exit_last_with(STATUS_ACCESS_VIOLATION);
+        let text = logged(|| { sup.tick(t0 + Duration::from_secs(20)); });
+        assert!(text.contains("daemon crashed; restarting it"), "not counted as a crash: {text}");
+        assert!(!text.contains("ended with its session"), "recorded as a session end: {text}");
+        assert_eq!(processes.spawns().len(), 1, "no process is started in the logon screen's session");
+        assert_eq!(sup.daemon_pid(), None);
+        assert!(sup.waiting_for_session);
+        let _ = run_ticks(&mut sup, t0 + Duration::from_secs(20), 5);
+        assert_eq!(processes.spawns().len(), 1, "still waiting while the logon screen holds the console");
+        processes.set_console(1);
+        sup.tick(t0 + Duration::from_secs(26));
+        assert_eq!(processes.spawns().len(), 2, "the first tick after the user returns starts the daemon");
+        assert!(sup.daemon_pid().is_some());
+        assert_eq!(sup.child_session, Some(1), "started in the returning user's session");
+        assert!(!sup.stopped());
+    }
+
+    /// While Windows cannot prepare the user's environment, the daemon is not started, no crash is
+    /// counted however long it takes, one line says why, and it starts as soon as it can (#948).
+    #[test]
+    fn a_launch_without_the_users_environment_waits_and_spends_no_restart() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.refuse_environment(true);
+        let mut now = t0;
+        let text = logged(|| {
+            sup.start(t0);
+            now = run_ticks(&mut sup, t0, 30);
+        });
+        assert!(processes.spawns().is_empty());
+        assert!(!sup.stopped(), "the wait is not a crash");
+        assert_eq!(text.matches("cannot prepare the user's environment").count(), 1, "{text}");
+        processes.refuse_environment(false);
+        sup.tick(now + Duration::from_secs(1));
+        assert_eq!(processes.spawns().len(), 1);
+        assert!(sup.daemon_pid().is_some());
+    }
+
+    /// Such crashes spend the crash limit like any other: four of them behind the logon screen
+    /// trip it, each one waiting for a user instead of starting a daemon there (#948).
+    #[test]
+    fn crashes_behind_the_logon_screen_still_trip_the_crash_limit() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.set_console(1);
+        sup.start(t0);
+        let mut now = t0;
+        let mut action = DaemonAction::None;
+        for crash in 1..=4 {
+            processes.log_off(2);
+            processes.set_console(2);
+            processes.exit_last_with(STATUS_ACCESS_VIOLATION);
+            now += Duration::from_secs(20);
+            let text = logged(|| action = sup.tick(now));
+            assert!(
+                text.contains("daemon crashed; restarting it") || text.contains("daemon crashed too often"),
+                "crash {crash} not counted as a crash: {text}"
+            );
+            assert_eq!(processes.spawns().len(), crash, "crash {crash} started a daemon behind the logon screen");
+            assert_eq!(sup.stopped(), crash == 4, "crash {crash}");
+            if crash == 4 {
+                assert_eq!(action, DaemonAction::WriteBlack, "the crash limit still works");
+            } else {
+                // The user comes back so the next crash has a daemon to take.
+                processes.set_console(1);
+                now += Duration::from_secs(1);
+                sup.tick(now);
+                assert!(sup.daemon_pid().is_some(), "crash {crash}: no daemon after the user returned");
+            }
+        }
+        assert_eq!(processes.spawns().len(), 4, "first launch plus three restarts");
+    }
+
+    /// Another user signing in while the supervisor waits behind the logon screen gets the
+    /// daemon: their session holds the console, so the waiting launch starts there (#948).
+    #[test]
+    fn another_user_signing_in_while_the_supervisor_waits_gets_the_daemon() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.set_console(1);
+        sup.start(t0);
+        processes.log_off(2);
+        processes.set_console(2);
+        processes.exit_last_with(STATUS_ACCESS_VIOLATION);
+        sup.tick(t0 + Duration::from_secs(20));
+        assert_eq!(processes.spawns().len(), 1, "waiting behind the logon screen");
+        processes.log_on(2);
+        sup.tick(t0 + Duration::from_secs(21));
+        assert_eq!(processes.spawns().len(), 2, "the signing-in user gets a daemon");
+        assert!(sup.daemon_pid().is_some());
+        assert_eq!(sup.child_session, Some(2), "started in the new user's session");
+        assert!(!sup.stopped());
+    }
+
+    /// A planned sign-out stays planned when the logon screen already holds the console: an
+    /// exit whose code says the session ended is a session end, held and not counted (#948).
+    #[test]
+    fn a_session_end_exit_while_the_logon_screen_has_the_console_stays_planned() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.set_console(1);
+        sup.start(t0);
+        processes.log_off(2);
+        processes.set_console(2);
+        processes.exit_last_with(STATUS_DLL_INIT_FAILED_LOGOFF);
+        let text = logged(|| { sup.tick(t0 + Duration::from_secs(1)); });
+        assert!(text.contains("not a crash"), "{text}");
+        assert_eq!(sup.session_ends, 1);
+        assert_eq!(processes.spawns().len(), 1, "the relaunch is held, as for any session end");
         assert!(!sup.stopped());
     }
 

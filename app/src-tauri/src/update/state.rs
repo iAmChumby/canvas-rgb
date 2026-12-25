@@ -53,6 +53,20 @@ pub struct Stored {
     /// The last version this tray recorded as installed. An installer report for it is not news
     /// (a stale `update-result.json`).
     pub last_settled: Option<String>,
+    /// The last failed installer report this tray already showed, so a stale
+    /// `update-result.json` is not news on every `--after-update` start. A state file from
+    /// before this field existed simply has none.
+    pub last_failed_settled: Option<FailedReport>,
+}
+
+/// One failed installer report this tray showed, named by the version it was for and when setup
+/// wrote the file (milliseconds since the Unix epoch). The version alone would hide a second
+/// failed attempt at the same version; the file's own moment tells a new attempt apart from the
+/// stale report of the last one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedReport {
+    pub version: String,
+    pub modified_ms: u64,
 }
 
 impl Default for Stored {
@@ -68,6 +82,7 @@ impl Default for Stored {
             pending_since_ms: None,
             updated_to: None,
             last_settled: None,
+            last_failed_settled: None,
         }
     }
 }

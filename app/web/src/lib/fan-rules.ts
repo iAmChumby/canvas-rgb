@@ -20,7 +20,9 @@ export const HOT_CPU_FAN_FLOOR = 50;
 
 /** The lowest percent a header can be set to. */
 export function baseFloor(header: string, configured: number): number {
-  const floor = Math.max(configured, DEFAULT_FLOOR);
+  // Capped at 100 as `floor_for` does: a status reporting a floor above 100 (a hand-edited
+  // file, #912) reads as 100 here, so the page never asks for more than full speed.
+  const floor = Math.min(100, Math.max(configured, DEFAULT_FLOOR));
   if (header === CPU_FAN) return Math.max(floor, CPU_FAN_MIN);
   if (header.startsWith(GPU_FAN)) return Math.max(floor, GPU_FAN_MIN);
   return floor;

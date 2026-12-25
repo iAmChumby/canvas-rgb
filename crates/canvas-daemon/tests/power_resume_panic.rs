@@ -69,6 +69,7 @@ fn run_on(
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     };
     engine.set_scene(
         vec![light.clone()],

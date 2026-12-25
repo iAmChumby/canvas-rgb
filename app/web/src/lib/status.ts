@@ -2,6 +2,7 @@
 
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { FaultKind } from "@/proto/FaultKind";
+import type { GroupState } from "@/proto/GroupState";
 import type { LinkState } from "@/proto/LinkState";
 import type { Status } from "@/proto/Status";
 import type { DaemonFault } from "@/lib/errors";
@@ -71,6 +72,12 @@ export function links(status: Status | null, fault: DaemonFault | null): Link[] 
       : fault === "down"
         ? "offline"
         : "connecting";
+  // The daemon itself is not answering (#919 A-265): the two links behind it are unknown,
+  // and "connecting" would say something is being attempted when nothing is. They read as
+  // not answering, in the down tone, until the daemon answers and names them again.
+  const behind = !status && fault === "down";
+  const openrgb = status?.openrgb ?? (behind ? "not answering" : "connecting");
+  const service = status?.service ?? (behind ? "not answering" : "connecting");
   return [
     {
       name: "Background service",
@@ -79,15 +86,23 @@ export function links(status: Status | null, fault: DaemonFault | null): Link[] 
     },
     {
       name: "OpenRGB",
-      state: status?.openrgb ?? "connecting",
-      tone: linkTone(status?.openrgb ?? "connecting"),
+      state: openrgb,
+      tone: behind ? "down" : linkTone(status?.openrgb ?? "connecting"),
     },
     {
       name: "Fan service",
-      state: status?.service ?? "connecting",
-      tone: linkTone(status?.service ?? "connecting"),
+      state: service,
+      tone: behind ? "down" : linkTone(status?.service ?? "connecting"),
     },
   ];
+}
+
+/**
+ * Whether a group's report of `failed` leaves it dark: its effect could not be built, panicked, or
+ * an older daemon reported it (no `still_drawing`). A script that keeps failing still draws.
+ */
+export function groupIsDark(state: Pick<GroupState, "failed" | "still_drawing">): boolean {
+  return state.failed !== null && state.still_drawing !== true;
 }
 
 /** What the scenes are doing wrong, for the status mark: groups that cannot light, and a read that failed. */
@@ -215,6 +230,18 @@ export function effectNameOf(effects: EffectSummary[] | null, id: string): strin
   const found = effects?.find((e) => e.id === id);
   if (found) return found.name;
   return effects === null ? readableEffectId(id) : MISSING_EFFECT;
+}
+
+/**
+ * The effect whose frames the main preview feed is showing. A daemon that reports `preview_effect`
+ * says exactly which effect its preview belongs to (the first playing group that is not failing);
+ * an older daemon only lists the scene's effects, so its first one stands in. `undefined` is an
+ * older daemon, `null` is no effect at all.
+ */
+export function previewingEffect(status: Status | null): string | null {
+  if (!status) return null;
+  if (status.preview_effect !== undefined) return status.preview_effect;
+  return status.active_effects?.[0] ?? null;
 }
 
 /** The effects list has arrived and does not hold `id`: the effect is no longer installed. */

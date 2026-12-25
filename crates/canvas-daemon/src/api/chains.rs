@@ -14,17 +14,18 @@
 
 use axum::extract::{Path, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{
     ChainSetupState, ChainView, ChainsResponse, LightView, SetupCommit, SetupCommitted, SetupEmpty,
     SetupLight, SetupStarted,
 };
-use canvas_proto::device::{DeviceInfo, ZoneInfo};
-use canvas_proto::scene::{ChainState, Light};
+use canvas_proto::scene::ChainState;
 use canvas_proto::DeviceId;
 use std::path::Path as FsPath;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use crate::api::lights::view;
 use crate::api::{ApiFailure, ApiResult};
 use crate::chain_records::RestoreRecord;
 use crate::state::App;
@@ -54,7 +55,7 @@ pub async fn list_chains(State(app): State<Arc<App>>) -> Json<ChainsResponse> {
                 .lights
                 .iter()
                 .filter(|light| light.device_id == device.id && light.zone_index == zone.index)
-                .map(|light| light_view(light, &devices))
+                .map(|light| view(light, &devices))
                 .collect();
             // Chain order: a part's run starts where it sits along the header, and the whole-zone
             // light of a chain that was never split owns it from LED 0.
@@ -229,7 +230,7 @@ async fn start_the_setup(app: &Arc<App>, id: String, zone: u32) -> ApiResult<Set
 pub async fn light_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupLight>,
+    ObjectJson(request): ObjectJson<SetupLight>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = DeviceId(id.clone());
     let Some(device) = app.device(&device_id).await else {
@@ -269,7 +270,7 @@ pub async fn light_setup(
 pub async fn cancel_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupEmpty>,
+    ObjectJson(request): ObjectJson<SetupEmpty>,
 ) -> ApiResult<Json<serde_json::Value>> {
     // The work runs on its own task: the client may go away while it runs, and the OpenRGB
     // request must not be cancelled with it.
@@ -341,7 +342,7 @@ async fn cancel_the_setup(
 pub async fn commit_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupCommit>,
+    ObjectJson(request): ObjectJson<SetupCommit>,
 ) -> ApiResult<Json<SetupCommitted>> {
     // The work runs on its own task: the client may go away while it runs, and the OpenRGB
     // request must not be cancelled with it.
@@ -611,7 +612,7 @@ async fn commit_the_setup(
             .lights
             .iter()
             .filter(|light| light.device_id == device_id && light.zone_index == zone)
-            .map(|light| light_view(light, &devices))
+            .map(|light| view(light, &devices))
             .collect();
         parts.sort_by_key(|part| part.light.leds.map_or(0, |slice| slice.start));
         parts
@@ -639,7 +640,7 @@ async fn commit_the_setup(
 pub async fn empty_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupEmpty>,
+    ObjectJson(request): ObjectJson<SetupEmpty>,
 ) -> ApiResult<Json<serde_json::Value>> {
     // The work runs on its own task: the client may go away while it runs, and the OpenRGB
     // request must not be cancelled with it.
@@ -1117,40 +1118,4 @@ fn session_id() -> String {
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     format!("setup-{:016x}", nanos ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15))
-}
-
-/// What the editor shows beside a light: the same shape the lights route answers with.
-fn light_view(light: &Light, devices: &[DeviceInfo]) -> LightView {
-    let device = devices.iter().find(|device| device.id == light.device_id);
-    let zone = device
-        .and_then(|device| device.zones.iter().find(|zone| zone.index == light.zone_index));
-    LightView {
-        light: light.clone(),
-        led_count: zone.map(|zone| led_count(light, zone)).unwrap_or(0),
-        connected: device.is_some_and(|device| device.connected),
-        label: label(light, device, zone),
-    }
-}
-
-/// The LEDs the light has now: its run clamped to the zone, or the zone's whole count.
-fn led_count(light: &Light, zone: &ZoneInfo) -> u32 {
-    match light.leds {
-        None => zone.led_count,
-        Some(slice) => {
-            let start = slice.start.min(zone.led_count);
-            slice.count.min(zone.led_count - start)
-        }
-    }
-}
-
-/// The owner's name, else the device and zone name, else the light's id.
-fn label(light: &Light, device: Option<&DeviceInfo>, zone: Option<&ZoneInfo>) -> String {
-    if let Some(name) = light.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
-        return name.to_string();
-    }
-    match (device, zone) {
-        (Some(device), Some(zone)) => format!("{} {}", device.name, zone.name),
-        (Some(device), None) => device.name.clone(),
-        _ => light.id.clone(),
-    }
 }

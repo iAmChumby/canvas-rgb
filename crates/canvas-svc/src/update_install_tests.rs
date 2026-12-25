@@ -137,12 +137,17 @@ pub(crate) struct SetupState {
     pub on_launch: Mutex<Option<LaunchHook>>,
     /// Runs inside `resume`, i.e. at the moment setup would start running.
     pub on_resume: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// While set, the fake setup process holds the staged exe open (no delete
+    /// sharing), as a really mapped suspended setup does.
+    pub hold_exe: AtomicBool,
 }
 
 struct FakeSetup(Arc<SetupState>);
 
 struct FakeSetupProcess {
     state: Arc<SetupState>,
+    #[allow(dead_code)]
+    held_exe: Option<std::fs::File>,
 }
 
 impl ChildProcess for FakeSetupProcess {
@@ -186,7 +191,15 @@ impl SetupLauncher for FakeSetup {
         assert!(tmp.is_dir(), "the private temp folder exists before setup is created");
         self.0.tmps.lock().unwrap().push(tmp.to_path_buf());
         self.0.launches.lock().unwrap().push((exe.to_path_buf(), raw_args.to_string(), dir.to_path_buf()));
-        Ok(Box::new(FakeSetupProcess { state: Arc::clone(&self.0) }))
+        // Share-read only (no delete sharing): a delete is refused while held,
+        // as it is for a really mapped suspended image (measured: os error 5).
+        let held_exe = if self.0.hold_exe.load(Ordering::SeqCst) {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(1).open(exe).ok()
+        } else {
+            None
+        };
+        Ok(Box::new(FakeSetupProcess { state: Arc::clone(&self.0), held_exe }))
     }
 }
 
@@ -198,6 +211,10 @@ pub(crate) struct UserState {
     pub hang: AtomicBool,
     /// Set when the service ended a started step.
     pub killed: AtomicBool,
+    /// The exit code a started step reports. `None` is the fake's usual 1.
+    pub exit_code: Mutex<Option<i32>>,
+    /// While set, starting a step fails outright.
+    pub fail_start: AtomicBool,
 }
 
 struct FakeUser(Arc<UserState>, FakeProcesses);
@@ -226,11 +243,14 @@ impl UserCommands for FakeUser {
         if self.0.no_user.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "nobody is logged on (fake)"));
         }
+        if self.0.fail_start.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the user step could not be started (fake)"));
+        }
         self.0.commands.lock().unwrap().push(command_line.to_string());
         // A child that has already exited.
         let child = crate::process::ProcessSpawner::spawn(&mut crate::fakes::FakeSpawner(self.1.clone()), Path::new("user-step.exe"), &[])?;
         if !self.0.hang.load(Ordering::SeqCst) {
-            self.1.exit_last();
+            self.1.exit_last_with(self.0.exit_code.lock().unwrap().unwrap_or(1));
         }
         Ok(Box::new(KillSpy { inner: child, state: Arc::clone(&self.0) }))
     }
@@ -1197,6 +1217,55 @@ fn a_marker_that_cannot_be_written_ends_setup_before_it_runs() {
     assert!(!r.installer.is_busy());
 }
 
+/// A-293: when the watcher thread cannot start, the suspended setup is ended
+/// first and only then is the staged file deleted. The fake setup holds the
+/// staged exe open with no delete sharing, as a really mapped suspended
+/// setup does, so deleting before the end would be refused and the staged
+/// file would stay behind with the marker already gone.
+#[test]
+fn a_watcher_that_cannot_start_takes_the_staged_file_back_after_ending_setup() {
+    let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
+    r.setup.hold_exe.store(true, Ordering::SeqCst);
+    let response = r.install(PAYLOAD, SIG_011);
+    assert_eq!(code_of(&response), error_codes::INTERNAL, "{response:?}");
+    assert!(r.setup.killed.load(Ordering::SeqCst));
+    assert!(!r.setup.resumed.load(Ordering::SeqCst), "setup never ran");
+    assert!(r.staged_files().is_empty(), "the staged installer was left on disk: {:?}", r.staged_files());
+    assert!(!r.marker_exists());
+    assert!(!r.installer.is_busy());
+    // The wait for the ended setup is bounded short (#941 review), not by the
+    // 30-minute setup_wait_limit: this path must answer the pipe promptly.
+    assert!(
+        SETUP_END_WAIT_LIMIT < Duration::from_secs(60),
+        "the failed-watcher wait must be a few seconds, is {SETUP_END_WAIT_LIMIT:?}"
+    );
+}
+
+/// #941 review: a staged file that cannot be deleted then keeps its marker, so that the next
+/// install deletes it instead of leaving it there for good.
+#[test]
+fn a_staged_file_that_cannot_be_deleted_keeps_its_marker_and_goes_with_the_next_install() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
+    let held = Arc::new(Mutex::new(None));
+    let hold = Arc::clone(&held);
+    *r.setup.on_launch.lock().unwrap() = Some(Box::new(move |exe: &Path| {
+        let mut held = hold.lock().unwrap();
+        if held.is_none() {
+            *held = Some(std::fs::OpenOptions::new().read(true).share_mode(1).open(exe).unwrap());
+        }
+    }));
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::INTERNAL);
+    assert!(r.staged_files().iter().any(|f| f.ends_with(".exe")), "another program holds the staged installer");
+    assert!(r.marker_exists(), "nothing says any more that the staged installer is there");
+    // It lets go: the next install takes both files back.
+    held.lock().unwrap().take().unwrap();
+    *r.setup.on_launch.lock().unwrap() = None;
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::INTERNAL);
+    assert!(r.staged_files().is_empty(), "left on disk: {:?}", r.staged_files());
+    assert!(!r.marker_exists());
+}
+
 #[test]
 fn a_watcher_that_cannot_start_ends_setup_and_refuses_instead_of_reporting_started() {
     let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
@@ -1767,6 +1836,70 @@ fn a_setup_user_that_hits_the_step_limit_is_logged_as_a_warning_and_the_tray_sti
     assert!(line.contains("WARN"), "{line}");
 }
 
+/// A-161: a per-user step that fails must reach the tray. Setup already wrote `ok:true`, so the
+/// service rewrites that same result file to not-ok with the failure before it starts the tray;
+/// the released tray reads the same file the same way.
+#[test]
+fn a_failed_setup_user_step_rewrites_the_result_file_before_the_tray_starts() {
+    let r = rig("0.1.1");
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    // The fake step exits with code 1 (its usual exit).
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(r.commands().len(), 2, "the tray still starts, after the failing script");
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("version").and_then(|v| v.as_str()), Some("0.1.1"), "{text}");
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
+    let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
+    assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
+}
+
+#[test]
+fn a_timed_out_setup_user_step_rewrites_the_result_file() {
+    let r = rig_with("0.1.1", PUB_TEST, |c| c.user_step_limit = Duration::from_millis(30), |i| i);
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    r.user.hang.store(true, Ordering::SeqCst);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(r.commands().len(), 2, "the tray still starts");
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
+    let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
+    assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
+}
+
+#[test]
+fn a_setup_user_step_that_cannot_start_rewrites_the_result_file() {
+    let r = rig("0.1.1");
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    r.user.fail_start.store(true, Ordering::SeqCst);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
+    let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
+    assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
+}
+
+#[test]
+fn a_successful_setup_user_step_leaves_the_result_file_ok() {
+    let r = rig("0.1.1");
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    *r.user.exit_code.lock().unwrap() = Some(0);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(r.commands().len(), 2);
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(true), "{text}");
+}
+
 /// Real Win32, no fake: the folder Inno installed on this PC must pass the install-folder check, or
 /// every update through the service is refused. It needs an install, so it is `#[ignore]`d and shows as
 /// "ignored" in the cargo summary instead of passing silently where nothing is installed. Run it on a PC
@@ -1860,4 +1993,18 @@ fn a_survivor_noted_by_number_alone_is_dropped_once_settled() {
     let mut unseen = noted.clone();
     drop_settled(&mut unseen, &[10], None);
     assert_eq!(unseen, vec![(11, 0), (12, 0), (13, 7)], "no list, nothing is known to be gone");
+}
+
+/// #941 review: the watcher frees the slot before its retry check, and its guard is dropped later.
+/// That drop must leave a slot alone that another install has taken in between.
+#[test]
+fn a_released_slot_is_not_freed_a_second_time() {
+    let slot = Arc::new(AtomicBool::new(false));
+    let first = BusyGuard::claim(&slot).unwrap();
+    first.release();
+    let second = BusyGuard::claim(&slot).expect("a released slot is free");
+    drop(first);
+    assert!(BusyGuard::claim(&slot).is_none(), "the old guard's drop freed the newer install's slot");
+    drop(second);
+    assert!(BusyGuard::claim(&slot).is_some());
 }

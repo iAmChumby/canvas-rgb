@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use canvas_proto::device::DeviceId;
 use canvas_proto::display::{DisplayConfig, DisplayInfo, DisplayMode, DisplaySource, DisplayUnit, DisplayValue};
-use canvas_proto::fans::{FansStatus, TempSource};
+use canvas_proto::fans::{FansStatus, TempSource, PIPE_LOST_WARN_MS};
 use canvas_proto::traits::{AdapterError, NumericDisplayAdapter};
 
 use crate::state::App;
@@ -62,11 +62,14 @@ pub struct DisplaysFile {
     pub schema_version: u32,
     #[serde(default)]
     pub displays: Vec<DisplayConfig>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for DisplaysFile {
     fn default() -> Self {
-        Self { schema_version: DISPLAYS_SCHEMA, displays: Vec::new() }
+        Self { schema_version: DISPLAYS_SCHEMA, displays: Vec::new(), extra: Default::default() }
     }
 }
 
@@ -379,6 +382,7 @@ pub fn default_config(device: DeviceId) -> DisplayConfig {
         unit: DisplayUnit::Celsius,
         decimals: 1,
         blink_above: None,
+        extra: Default::default(),
     }
 }
 
@@ -623,7 +627,13 @@ pub async fn tick(app: &App, now: Instant) -> Duration {
     }
 
     let interval = write_interval(adapter.write_interval_ms());
-    let fans = app.fans.read().await.clone();
+    // Fan readings count while the service has answered within the warning time; after that they
+    // count as not read, as when the service never answered.
+    let fans = if app.service_down_ms.load(Ordering::SeqCst) >= PIPE_LOST_WARN_MS {
+        None
+    } else {
+        app.fans.read().await.clone()
+    };
     // Read what the pass needs under a short lock; the adapter calls below hold none.
     let (found, apis) = {
         let runtime = hub.runtime.read().await;
@@ -657,6 +667,7 @@ mod tests {
             unit,
             decimals,
             blink_above,
+            extra: Default::default(),
         }
     }
 
@@ -665,6 +676,7 @@ mod tests {
             profile_revs: Default::default(),
             chip_problem: None,
             chip_checked: true,
+            gpu_fans_without_board: false,
             chip: None,
             hardware_watchdog: None,
             headers: headers
@@ -846,6 +858,7 @@ mod tests {
         let file = DisplaysFile {
             schema_version: DISPLAYS_SCHEMA,
             displays: vec![config(DisplaySource::BoardTemp { sensor: "board_temp0".into() }, DisplayUnit::Fahrenheit, 1, Some(90.0))],
+            extra: Default::default(),
         };
         let text = serde_json::to_string(&file).expect("serializes");
         let back: DisplaysFile = serde_json::from_str(&text).expect("parses");

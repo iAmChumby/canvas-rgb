@@ -401,7 +401,7 @@ fn with_area(mut layer: StackLayer, area: LayerArea) -> StackLayer {
 }
 
 fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-    Stack { rev: 0, id: id.to_string(), layers }
+    Stack { rev: 0, id: id.to_string(), layers , extra: Default::default() }
 }
 
 /// A clock the tests move by hand: `Instant` plus a millisecond offset.
@@ -1008,6 +1008,7 @@ async fn a_stack_delete_writes_what_the_stores_hold() {
     let stacks = canvas_proto::stack::StackFile {
         schema_version: canvas_proto::stack::STACKS_SCHEMA,
         stacks: harness.app.stacks.all(),
+        extra: Default::default(),
     };
     assert_eq!(
         std::fs::read(harness.home.path.join(STACKS_FILE)).unwrap(),
@@ -4660,6 +4661,65 @@ async fn a_failed_draft_build_answers_its_error_on_every_beat() {
 }
 
 #[tokio::test]
+async fn a_draft_that_timed_out_loading_is_built_again_on_a_later_beat() {
+    // A-086: the first build runs past its load budget (the machine was busy), so it must not be
+    // remembered like a script error. A later beat builds it again, after a pause, and it lands.
+    let builds = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&builds);
+    let base = canvas_daemon::user_effects::html_builder();
+    let builder: canvas_daemon::user_effects::Builder = Arc::new(move |id: &str, source: &str| {
+        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err("timeout: the effect's script ran longer than 2000 ms".to_string());
+        }
+        base(id, source)
+    });
+    let harness = build_with_draft("r3-draft-timeout-retry", builder);
+    prior_is_solid(&harness).await;
+
+    let first = put_html_draft(&harness, VALID_HTML).await;
+    assert_eq!(first.status(), StatusCode::UNPROCESSABLE_ENTITY, "the timed-out beat is refused");
+    assert_eq!(builds.load(Ordering::SeqCst), 1);
+
+    // The next beat too soon still answers the stored error: a slow script must not cost a core
+    // on every beat.
+    let soon = put_html_draft(&harness, VALID_HTML).await;
+    assert_eq!(soon.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(builds.load(Ordering::SeqCst), 1, "no rebuild before the pause is over");
+
+    // After the pause the same source is built again, and this time it lands.
+    harness.draft_clock.advance(Duration::from_secs(10));
+    let retried = put_html_draft(&harness, VALID_HTML).await;
+    assert_eq!(retried.status(), StatusCode::OK, "a load timeout is retried on a later beat");
+    assert_eq!(json(retried).await["applied"], true);
+    assert_eq!(builds.load(Ordering::SeqCst), 2, "the draft was built again exactly once");
+}
+
+#[tokio::test]
+async fn a_draft_that_always_times_out_stops_being_rebuilt() {
+    // A-086: a script slower than the load budget on every machine is rebuilt only a few times;
+    // after that the stored error stands, as a script error's does.
+    let builds = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&builds);
+    let builder: canvas_daemon::user_effects::Builder = Arc::new(move |_id: &str, _source: &str| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Err("timeout: the effect's script ran longer than 2000 ms".to_string())
+    });
+    let harness = build_with_draft("r3-draft-timeout-cap", builder);
+    prior_is_solid(&harness).await;
+
+    for beat in 1..=6 {
+        let response = put_html_draft(&harness, VALID_HTML).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "beat {beat} is refused");
+        harness.draft_clock.advance(Duration::from_secs(10));
+    }
+    assert_eq!(
+        builds.load(Ordering::SeqCst),
+        3,
+        "a draft that always times out is built a few times at most, not on every beat for ever"
+    );
+}
+
+#[tokio::test]
 async fn a_builder_that_panics_leaves_the_draft_route_free() {
     let (builder, armed) = panicking_builder();
     let harness = build_with_draft("r3-draft-panic", builder);
@@ -5913,6 +5973,7 @@ fn strip_and_fan() -> (
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         },
         Light {
             id: zone_light_id(&devices[0].id, 1),
@@ -5925,6 +5986,7 @@ fn strip_and_fan() -> (
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         },
     ];
     let members: Vec<String> = lights.iter().map(|l| l.id.clone()).collect();
@@ -7063,7 +7125,7 @@ async fn the_expected_rev_query_parses_through_the_router() {
 #[tokio::test]
 async fn a_stack_loaded_from_disk_keeps_its_rev() {
     let home = TempHome::new("rev-reload");
-    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] };
+    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] , extra: Default::default() };
     canvas_daemon::stacks::write_file(&home.path, std::slice::from_ref(&saved))
         .expect("stacks.json is written");
     let harness = harness_at(home);

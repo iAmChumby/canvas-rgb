@@ -14,7 +14,7 @@ use canvas_proto::config::{
     EFFECTS_FILE, EFFECTS_SCHEMA, EXPORT_SCHEMA, LAYOUTS_FILE, LAYOUTS_SCHEMA, ZONES_FILE,
     ZONES_SCHEMA, CONFIG_SCHEMA,
 };
-use canvas_proto::fans::{validate_hot_limits, validate_profile, FanValidationError, HotLimitError};
+use canvas_proto::fans::{repaired_fan_mode, validate_hot_limits, validate_profile, FanValidationError, HotLimitError};
 use canvas_proto::scene::{
     zone_light_id, Arrangement, Light, LightsFile, ScenesFile, LIGHTS_FILE, LIGHTS_SCHEMA,
     SCENES_FILE, SCENES_SCHEMA,
@@ -990,6 +990,60 @@ pub fn set_aside_in(home: &Path) -> Vec<SetAsideFile> {
         .unwrap_or_default()
 }
 
+/// The keys `key_of` gives two or more entries in `entries`, once each, in file order (#912
+/// A-300): an entry copied by hand inside a saved file.
+fn duplicate_keys<T>(entries: &[T], mut key_of: impl FnMut(&T) -> String) -> Vec<String> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut duplicated = Vec::new();
+    for entry in entries {
+        let key = key_of(entry);
+        if !seen.insert(key.clone()) && reported.insert(key.clone()) {
+            duplicated.push(key);
+        }
+    }
+    duplicated
+}
+
+/// Keeps the first entry for each key in `entries` and drops the rest (#912 A-300). Returns the
+/// dropped keys, once each, in file order.
+fn dedupe_first_by<T>(entries: &mut Vec<T>, mut key_of: impl FnMut(&T) -> String) -> Vec<String> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reported: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dropped = Vec::new();
+    entries.retain(|entry| {
+        let key = key_of(entry);
+        if seen.insert(key.clone()) {
+            return true;
+        }
+        if reported.insert(key.clone()) {
+            dropped.push(key);
+        }
+        false
+    });
+    dropped
+}
+
+/// Copies `path` aside as [`quarantine`] does, for a load that is about to drop entries the
+/// file holds (#912 A-300): the dropped entries stay recoverable from the copy. Nothing is
+/// recorded for the copy: the file was read fine, so the set-aside note ("could not be read
+/// and was reset") would be false for a copied entry. The caller's log line names the drop.
+/// True when nothing on disk can be lost (a copy was kept, or there is no file); false when the
+/// copy could not be made, so the caller keeps the entries as they are.
+fn copied_aside(path: &Path) -> bool {
+    match quarantine(path) {
+        Ok(Some(_copy)) => true,
+        Ok(None) => true,
+        Err(error) => {
+            tracing::error!(
+                path = %path.display(), error = %error,
+                "the file could not be copied aside; its copied entries load as they are"
+            );
+            false
+        }
+    }
+}
+
 /// Copies a file that would not parse aside as `<name>.<stamp>.corrupt`, so it is not lost when
 /// the next save replaces the original. The original is never renamed or deleted here: a failed
 /// save after a partly damaged load must leave it in place (#909 A-027). An identical copy
@@ -1313,6 +1367,7 @@ fn is_untouched_with(light: &Light, default_arrangement: Arrangement) -> bool {
         kind,
         copies,
         first_led,
+        extra: _,
     } = light;
     name.is_none()
         && *arrangement == default_arrangement
@@ -1442,7 +1497,7 @@ impl Default for Store {
             blocked: BTreeSet::new(),
             recovery_stale: false,
             lights_save_warned: false,
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             displays: DisplaysFile::default(),
             peripherals: PeripheralsFile::default(),
@@ -1503,6 +1558,7 @@ impl Store {
             read_or_block(&config, CONFIG_SCHEMA, CONFIG_FILE, &mut blocked).map(
                 |mut c: ConfigFile| {
                     clamp_settings(&mut c.settings);
+                    c.drop_port_keys_from_extra();
                     c
                 },
             );
@@ -1512,10 +1568,49 @@ impl Store {
         let layouts_value: Option<LayoutsFile> = read_layouts_read_only(&layouts);
         let zones_value: Option<ZonesFile> =
             read_or_block(&zones, ZONES_SCHEMA, ZONES_FILE, &mut blocked);
-        let effects_value: Option<EffectsFile> =
+        let mut effects_value: Option<EffectsFile> =
             read_or_block(&effects, EFFECTS_SCHEMA, EFFECTS_FILE, &mut blocked);
-        let displays_value: Option<DisplaysFile> =
+        // #912 A-300: a preset copied inside the file (the same name twice) and a favorite
+        // listed twice load once, the first copies, with the file as it was kept beside it
+        // before a later save erases the second copies. Two presets whose names differ only in
+        // case are two entries, kept as they are: a saved file may hold them, and the editor
+        // lets the owner delete one while editing the other.
+        if let Some(effects_file) = &mut effects_value {
+            let copied_presets: Vec<String> = effects_file
+                .presets
+                .iter()
+                .flat_map(|(effect, presets)| {
+                    duplicate_keys(presets, |p| p.name.clone())
+                        .into_iter()
+                        .map(move |name| format!("{effect}:{name}"))
+                })
+                .collect();
+            let copied_favorites = duplicate_keys(&effects_file.favorites, |f| f.clone());
+            if (!copied_presets.is_empty() || !copied_favorites.is_empty()) && copied_aside(&effects) {
+                for presets in effects_file.presets.values_mut() {
+                    dedupe_first_by(presets, |p| p.name.clone());
+                }
+                dedupe_first_by(&mut effects_file.favorites, |f| f.clone());
+                tracing::warn!(
+                    presets = ?copied_presets, favorites = ?copied_favorites,
+                    "effects.json held an entry twice; the first copy loads and the file as it was is kept beside it"
+                );
+            }
+        }
+        let mut displays_value: Option<DisplaysFile> =
             read_or_block(&displays, DISPLAYS_SCHEMA, DISPLAYS_FILE, &mut blocked);
+        // #912 A-300: a display config copied inside the file loads once, the first copy, with
+        // the file as it was kept beside it.
+        if let Some(displays_file) = &mut displays_value {
+            let copied = duplicate_keys(&displays_file.displays, |d| d.device.0.clone());
+            if !copied.is_empty() && copied_aside(&displays) {
+                dedupe_first_by(&mut displays_file.displays, |d| d.device.0.clone());
+                tracing::warn!(
+                    displays = ?copied,
+                    "displays.json held an entry twice; the first copy loads and the file as it was is kept beside it"
+                );
+            }
+        }
         let peripherals_value: Option<PeripheralsFile> =
             read_or_block(&peripherals, PERIPHERALS_SCHEMA, PERIPHERALS_FILE, &mut blocked);
         // The fan config is the daemon's copy of what the service holds. It is read lazily by the
@@ -1585,7 +1680,26 @@ impl Store {
         let mut orphans: Vec<String> = Vec::new();
         let mut scenes_repaired = false;
         match lights {
-            Loaded::Parsed(lights) => {
+            Loaded::Parsed(mut lights) => {
+                // #912 A-300: a light (or a header's chain record) copied inside the file loads
+                // once, the first copy, with the file as it was kept beside it before a later
+                // save erases the second copies.
+                let copied_lights = duplicate_keys(&lights.lights, |l| l.id.clone());
+                let copied_chains = duplicate_keys(&lights.chains, |c| {
+                    format!("{} zone {}", c.device_id.0, c.zone_index)
+                });
+                if (!copied_lights.is_empty() || !copied_chains.is_empty())
+                    && copied_aside(&self.home.join(LIGHTS_FILE))
+                {
+                    dedupe_first_by(&mut lights.lights, |l| l.id.clone());
+                    dedupe_first_by(&mut lights.chains, |c| {
+                        format!("{} zone {}", c.device_id.0, c.zone_index)
+                    });
+                    tracing::warn!(
+                        lights = ?copied_lights, chains = ?copied_chains,
+                        "lights.json held an entry twice; the first copy loads and the file as it was is kept beside it"
+                    );
+                }
                 orphans = lights
                     .lights
                     .iter()
@@ -1745,11 +1859,19 @@ impl Store {
                 .unwrap_or(LEFTOVER_ARRANGEMENT)
         };
         let placeholder = |light: &Light| is_untouched_with(light, default_arrangement(light));
-        for light in migrated.lights {
+        for mut light in migrated.lights {
             match lights.lights.iter_mut().find(|l| l.id == light.id) {
                 Some(held) => {
                     if layouts.is_some() && placeholder(held) {
+                        // The replacement carries the held light's kept fields over (#913):
+                        // the placeholder being replaced is untouched in every field this
+                        // build knows, but a newer build's fields on it are the owner's.
+                        let mut carried = std::mem::take(&mut held.extra);
+                        for (key, value) in std::mem::take(&mut light.extra) {
+                            carried.entry(key).or_insert(value);
+                        }
                         *held = light;
+                        held.extra = carried;
                     }
                 }
                 None => lights.lights.push(light),
@@ -2279,6 +2401,24 @@ pub fn validate_settings(settings: &canvas_proto::config::Settings) -> Result<()
     Ok(())
 }
 
+/// Issue #912: an export an older version wrote can carry curve temperatures a save would
+/// refuse (0.24.0 saved curves with no temperature check), so an import repairs each such
+/// curve with the one pure repair ([`repaired_fan_mode`], the same one the fan service runs at
+/// load) before it validates or writes: the export still imports and cools at least as much,
+/// while saves from the editor, the API and the command line stay refused. Repairing an
+/// already-repaired file changes nothing.
+pub fn repaired_fans_file(fans: &FansFile) -> FansFile {
+    let mut fans = fans.clone();
+    for profile in &mut fans.profiles {
+        for mode in profile.headers.values_mut() {
+            if let Some(repaired) = repaired_fan_mode(mode) {
+                *mode = repaired;
+            }
+        }
+    }
+    fans
+}
+
 /// Validates an export bundle. Fan values below the floors are refused.
 pub fn validate_bundle(bundle: &ExportBundle) -> Result<(), ImportError> {
     validate_bundle_rated(bundle, &[], None, None)
@@ -2299,8 +2439,11 @@ pub fn validate_bundle_rated(
         return Err(ImportError::Schema { found: bundle.schema_version, expected: EXPORT_SCHEMA });
     }
     validate_settings(&bundle.settings).map_err(ImportError::Settings)?;
-    for profile in &bundle.fans.profiles {
-        validate_profile(profile, bundle.fans.floor_percent).map_err(ImportError::Fans)?;
+    // The repaired copy is validated (#912): a 0.24.0 export with an out-of-range curve
+    // temperature imports repaired, never refused for the temperature alone.
+    let fans = repaired_fans_file(&bundle.fans);
+    for profile in &fans.profiles {
+        validate_profile(profile, fans.floor_percent).map_err(ImportError::Fans)?;
     }
     validate_hot_limits(&bundle.fans.hot_limits, rated_cpu_max_c, rated_gpu_max_c).map_err(ImportError::HotLimits)?;
     // The same checks as a PUT to the display route, and one config per device.
@@ -2325,6 +2468,10 @@ fn validate_bundle_scenes(bundle: &ExportBundle, devices: &[DeviceInfo]) -> Resu
         return Ok(());
     };
     let before = scenes;
+    // #912 A-136: a blank scene or group name is not a refusal here. The repair gives it a
+    // plain name (see `crate::scenes::repair`), for every bundle version: a file 0.24.0 wrote
+    // can hold a blank, and a newer daemon that loaded such a file exports it under its own
+    // stamp, so refusing by stamp would refuse the owner's own backup.
     let (lights, scenes, _) = prepared_scenes(bundle.lights.as_ref(), scenes, devices);
     // A member the repair had to drop on a device that IS known (a split light of a bundle exported
     // without its lights file) would be lost without a word: refuse and name it instead, so the owner
@@ -2367,19 +2514,40 @@ fn validate_bundle_scenes(bundle: &ExportBundle, devices: &[DeviceInfo]) -> Resu
 /// the scenes' whole-zone members are known lights again and the repair does not drop them. A
 /// member the devices do not bring back is still dropped, and the scenes are refused only if that
 /// leaves one invalid.
+///
+/// A light (or a header's chain record) the bundle carries twice is kept once, the first copy
+/// (#912 A-300), as at a normal load. A blank scene or group name becomes a plain one in the
+/// repair (#912 A-136), as at a normal load.
 fn prepared_scenes(
     lights: Option<&LightsFile>,
     scenes: &ScenesFile,
     devices: &[DeviceInfo],
 ) -> (LightsFile, ScenesFile, Vec<String>) {
+    let mut changes = Vec::new();
     let mut lights = lights.cloned().unwrap_or_else(crate::scenes::empty_lights);
+    let copied_lights = dedupe_first_by(&mut lights.lights, |l| l.id.clone());
+    if !copied_lights.is_empty() {
+        changes.push(format!(
+            "the bundle carried {} twice; the first copy is kept",
+            copied_lights.join(", ")
+        ));
+    }
+    let copied_chains = dedupe_first_by(&mut lights.chains, |c| {
+        format!("{} zone {}", c.device_id.0, c.zone_index)
+    });
+    if !copied_chains.is_empty() {
+        changes.push(format!(
+            "the bundle carried a chain record twice ({}); the first copy is kept",
+            copied_chains.join(", ")
+        ));
+    }
     if lights.lights.is_empty() && !devices.is_empty() {
         crate::scenes::sync_lights(&mut lights, devices);
     }
     lights.schema_version = LIGHTS_SCHEMA;
     let mut scenes = scenes.clone();
     scenes.schema_version = SCENES_SCHEMA;
-    let changes = crate::scenes::repair(&mut scenes, &lights);
+    changes.extend(crate::scenes::repair(&mut scenes, &lights));
     (lights, scenes, changes)
 }
 
@@ -2477,6 +2645,30 @@ pub fn carries_fan_settings(fans: &FansFile) -> bool {
     fans.profiles.iter().any(|p| !p.headers.is_empty())
 }
 
+/// Drops the `null` values an unknown field carries, nested ones included, from a kept-field
+/// map on its way into a file written as TOML (#913): JSON has a null and TOML has no way to
+/// write one, so one kept `null` would fail the whole file's write — and the whole import with
+/// it. A null inside a kept array goes the same way; the entries around it stay.
+fn drop_unknown_nulls(map: &mut serde_json::Map<String, serde_json::Value>) {
+    map.retain(|_, value| !value.is_null());
+    for value in map.values_mut() {
+        drop_unknown_nulls_in(value);
+    }
+}
+
+fn drop_unknown_nulls_in(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => drop_unknown_nulls(map),
+        serde_json::Value::Array(items) => {
+            items.retain(|item| !item.is_null());
+            for item in items {
+                drop_unknown_nulls_in(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The whole import: the store files and the stacks and patterns the caller validated, written
 /// as one set. The route passes its canonicalised stacks and rev-bumped patterns here; a direct
 /// caller passes the bundle's own.
@@ -2516,14 +2708,19 @@ pub fn import_bundle_with_saved(
     // A bundle carries the settings and nothing else of `config.toml`, so everything else stays this
     // machine's: the audio source, whose endpoint ids are its own (#166), the white balance of its
     // LEDs (#50), its ports, and what its owner already finished or dismissed (#864).
-    let current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
+    let mut current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
         .map_err(|e| unreadable_for_import(CONFIG_FILE, e.into()))?
         .unwrap_or_default();
+    current.drop_port_keys_from_extra();
 
     // The import is a save over the settings that are already there, so their `rev` goes up by one
     // (#473): a window that had the old settings is refused on its next save instead of putting
     // the old values back over the imported ones.
     let mut settings = bundle.settings.clone();
+    // `config.toml` is written as TOML, which has no null: a kept field a newer version wrote
+    // as JSON `null` is dropped here instead of failing the whole import (#913).
+    drop_unknown_nulls(&mut settings.extra);
+    drop_unknown_nulls(&mut current.extra);
     settings.rev = current.settings.rev.saturating_add(1);
 
     let config = ConfigFile { schema_version: CONFIG_SCHEMA, settings, ..current };
@@ -2574,7 +2771,7 @@ pub fn import_bundle_with_saved(
     let fans = match previous_fans {
         Some(previous) if !carries_fan_settings(&bundle.fans) => previous,
         previous => {
-            let mut fans = bundle.fans.clone();
+            let mut fans = repaired_fans_file(&bundle.fans);
             fans.schema_version = canvas_proto::config::FANS_SCHEMA;
             for profile in &mut fans.profiles {
                 let saved = previous.iter().flat_map(|f| &f.profiles).find(|p| p.name == profile.name);
@@ -2586,7 +2783,7 @@ pub fn import_bundle_with_saved(
 
     // Replaces displays.json like the other files. A bundle from before displays has no list and
     // reads as an empty one, so it clears the saved display configs, as it clears the rest.
-    let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone() };
+    let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone(), extra: Default::default() };
 
     // The whole import is one set (#632): the store files, the stacks and the patterns all land,
     // or a reported error leaves every one of them as it was. With no lights or scenes in the
@@ -2671,8 +2868,9 @@ fn chrono_like_timestamp() -> String {
 /// Reads a bundle from a JSON file.
 pub fn read_bundle(path: &Path) -> Result<ExportBundle, ImportError> {
     let bytes = std::fs::read(path)?;
-    let bundle: ExportBundle = serde_json::from_slice(without_bom(&bytes))
+    let mut bundle: ExportBundle = serde_json::from_slice(without_bom(&bytes))
         .map_err(|e| ImportError::NotAnExport(e.to_string()))?;
+    bundle.fans = repaired_fans_file(&bundle.fans);
     validate_bundle(&bundle)?;
     Ok(bundle)
 }
@@ -2783,7 +2981,8 @@ mod tests {
         // FollowDefault.
         let mut config = ConfigFile::default();
         let text = toml::to_string_pretty(&config).unwrap();
-        let back: ConfigFile = toml::from_str(&text).unwrap();
+        let mut back: ConfigFile = toml::from_str(&text).unwrap();
+        back.drop_port_keys_from_extra();
         assert_eq!(back.audio_source, AudioSource::FollowDefault);
         assert_eq!(back, config);
         // A pinned endpoint.
@@ -2793,7 +2992,8 @@ mod tests {
             name_hint: "Microphone".into(),
         };
         let text = toml::to_string_pretty(&config).unwrap();
-        let back: ConfigFile = toml::from_str(&text).unwrap();
+        let mut back: ConfigFile = toml::from_str(&text).unwrap();
+        back.drop_port_keys_from_extra();
         assert_eq!(back.audio_source, config.audio_source);
         assert_eq!(back, config);
     }
@@ -2913,7 +3113,7 @@ power = "running"
             app_version: "0.0.0".into(),
             settings,
             layouts: default_layouts(),
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -2960,6 +3160,7 @@ power = "running"
             onboarding_complete: true,
             dismissed_faults: vec!["a-note".into()],
             settings: Settings::default(),
+            extra: Default::default(),
         };
         write_toml(&dir.join(CONFIG_FILE), &current).unwrap();
         // A bundle from another machine (its settings, no audio_source at all).
@@ -2970,7 +3171,7 @@ power = "running"
             app_version: "0.0.0".into(),
             settings: Settings { brightness: 7, ..Settings::default() },
             layouts: default_layouts(),
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -3024,6 +3225,202 @@ power = "running"
         );
     }
 
+    #[test]
+    fn an_export_with_an_out_of_range_curve_temperature_imports_repaired() {
+        use canvas_proto::fans::{CurvePoint, FanMode, FanProfile, TempSource};
+        // A curve 0.24.0 could save (it had no temperature check, #912): -50 and 200 °C.
+        let mut headers = BTreeMap::new();
+        headers.insert(
+            "cpu_fan".to_string(),
+            FanMode::Curve {
+                source: TempSource::Cpu,
+                points: vec![CurvePoint { temp_c: -50.0, percent: 30 }, CurvePoint { temp_c: 200.0, percent: 80 }],
+            },
+        );
+        let fans = canvas_proto::config::FansFile {
+            profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+            ..Default::default()
+        };
+        let dir = temp_home("old-curve-temps");
+        let export = export_bundle(&dir, fans);
+        let bundle = ExportBundle { schema_version: EXPORT_SCHEMA, fans: export.fans, ..export };
+        assert!(validate_bundle(&bundle).is_ok(), "the repaired curve validates");
+        import_bundle(&dir, &bundle, &[]).unwrap();
+        let landed = load_fans_last(&dir).unwrap().expect("the import wrote the fans copy");
+        let mode = landed.profiles[0].headers.get("cpu_fan").expect("the header landed");
+        assert_eq!(
+            *mode,
+            FanMode::Curve {
+                source: TempSource::Cpu,
+                points: vec![CurvePoint { temp_c: -40.0, percent: 32 }, CurvePoint { temp_c: 150.0, percent: 80 }],
+            },
+            "the landed curve is the repaired one, never slower"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bundle whose lights and one scene are valid, stamped with `app_version`.
+    fn valid_scenes_bundle(app_version: &str) -> ExportBundle {
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        let scenes = crate::scenes::default_scenes(&lights);
+        let mut bundle = bundle_of(default_layouts(), Some(lights), Some(scenes));
+        bundle.app_version = app_version.into();
+        bundle
+    }
+
+    /// #912 A-136: a blank scene or group name imports with a plain name whatever version
+    /// stamped the bundle. A file 0.24.0 wrote can hold a blank name, and a newer daemon that
+    /// loaded such a file exports it under its own version — refusing that stamp would refuse
+    /// the owner's own backup. The repair heals it instead (see `scenes::repair`).
+    #[test]
+    fn a_bundle_with_blank_names_imports_with_plain_names_whatever_its_version() {
+        for stamp in ["0.24.0", "9.9.9"] {
+            let mut bundle = valid_scenes_bundle(stamp);
+            {
+                let scene = &mut bundle.scenes.as_mut().expect("the bundle has scenes").scenes[0];
+                scene.name = "  ".into();
+                scene.groups[0].name.clear();
+            }
+            let dir = temp_home(&format!("blank-names-{stamp}"));
+            import_bundle(&dir, &bundle, &[]).unwrap_or_else(|e| panic!("a {stamp} bundle with blank names imports: {e}"));
+            let scenes = read_scenes(&dir);
+            assert_eq!(scenes.scenes[0].name, "Unnamed scene", "stamp {stamp}");
+            assert_eq!(scenes.scenes[0].groups[0].name, "Unnamed group", "stamp {stamp}");
+            let lights = read_lights(&dir);
+            canvas_proto::scene::validate_scene(&scenes.scenes[0], &lights.lights).expect("the imported scene is valid");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// #912 A-136: a `scenes.json` holding a blank name (written by a 0.24.0 import) loads
+    /// healed, and the healed scene then saves.
+    #[test]
+    fn a_scenes_file_with_blank_names_loads_healed_and_the_repaired_scene_saves() {
+        let dir = temp_home("blank-names-load");
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        let mut scenes = crate::scenes::default_scenes(&lights);
+        scenes.scenes[0].name.clear();
+        scenes.scenes[0].groups[0].name = "  ".into();
+        std::fs::write(dir.join(LIGHTS_FILE), serde_json::to_vec(&lights).unwrap()).unwrap();
+        std::fs::write(dir.join(SCENES_FILE), serde_json::to_vec(&scenes).unwrap()).unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.scenes.scenes[0].name, "Unnamed scene", "the scene name is healed at load");
+        assert_eq!(store.scenes.scenes[0].groups[0].name, "Unnamed group", "the group name is healed at load");
+        store.save_scenes().expect("the repaired scene saves");
+        let saved = read_scenes(&dir);
+        assert_eq!(saved.scenes[0].name, "Unnamed scene");
+        assert_eq!(saved.scenes[0].groups[0].name, "Unnamed group");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: an entry copied inside `lights.json` (a light, and a chain record for one
+    /// header) loads once, the first copy, with the file as it was kept beside it.
+    #[test]
+    fn a_lights_file_with_a_copied_entry_loads_the_first_once_and_keeps_a_copy_aside() {
+        use canvas_proto::device::DeviceId;
+        use canvas_proto::scene::{ChainRecord, ChainState};
+        let dir = temp_home("duplicate-light");
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        lights.lights[0].name = Some("First".into());
+        let mut copied = lights.lights[0].clone();
+        copied.name = Some("Second".into());
+        lights.lights.push(copied);
+        let device = DeviceId("openrgb:board".into());
+        lights.chains.push(ChainRecord { device_id: device.clone(), zone_index: 0, state: ChainState::Empty });
+        lights.chains.push(ChainRecord { device_id: device, zone_index: 0, state: ChainState::SetUp });
+        let bytes = serde_json::to_vec(&lights).unwrap();
+        std::fs::write(dir.join(LIGHTS_FILE), &bytes).unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.lights.lights.len(), 2, "each light loads once: {:?}", store.lights.lights.iter().map(|l| &l.id).collect::<Vec<_>>());
+        assert_eq!(store.lights.lights[0].name.as_deref(), Some("First"), "the first copy is the one kept");
+        assert_eq!(store.lights.chains.len(), 1, "each header's record loads once");
+        assert_eq!(store.lights.chains[0].state, ChainState::Empty, "the first record is the one kept");
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(LIGHTS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        assert!(set_aside_in(&dir).is_empty(), "a copied entry raises no set-aside note: the file was read fine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: a display config copied inside `displays.json` loads once, the first copy,
+    /// with the file as it was kept beside it.
+    #[test]
+    fn a_displays_file_with_a_copied_entry_loads_the_first_once_and_keeps_a_copy_aside() {
+        use canvas_proto::device::DeviceId;
+        use canvas_proto::display::{DisplayConfig, DisplaySource, DisplayUnit};
+        let dir = temp_home("duplicate-display");
+        let config = |decimals| DisplayConfig {
+            device: DeviceId("chione:1".into()),
+            source: DisplaySource::CpuTemp,
+            unit: DisplayUnit::Celsius,
+            decimals,
+            blink_above: None,
+            extra: Default::default(),
+        };
+        let file = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: vec![config(1), config(2)], extra: Default::default() };
+        let bytes = serde_json::to_vec(&file).unwrap();
+        std::fs::write(dir.join(DISPLAYS_FILE), &bytes).unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.displays.displays.len(), 1, "the display loads once");
+        assert_eq!(store.displays.displays[0].decimals, 1, "the first copy is the one kept");
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(DISPLAYS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        assert!(set_aside_in(&dir).is_empty(), "a copied entry raises no set-aside note: the file was read fine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: a preset copied inside `effects.json` (the same name twice) and a favorite
+    /// listed twice load once, the first copies, with the file as it was kept beside it.
+    #[test]
+    fn an_effects_file_with_a_copied_entry_loads_the_first_once_and_keeps_a_copy_aside() {
+        use canvas_proto::props::{Preset, PropValue};
+        let dir = temp_home("duplicate-preset");
+        let mut effects = EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() };
+        let second = Preset {
+            name: "Warm".into(),
+            props: BTreeMap::from([("speed".to_string(), PropValue::Number(2.0))]),
+            extra: Default::default(),
+        };
+        effects.presets.insert(
+            "solid".into(),
+            vec![Preset { name: "Warm".into(), props: Default::default(), extra: Default::default() }, second],
+        );
+        effects.favorites = vec!["aurora".into(), "aurora".into()];
+        let bytes = serde_json::to_vec(&effects).unwrap();
+        std::fs::write(dir.join(EFFECTS_FILE), &bytes).unwrap();
+
+        let store = Store::load_from(&dir);
+        let presets = &store.effects.presets["solid"];
+        assert_eq!(presets.len(), 1, "the preset loads once");
+        assert_eq!(presets[0].name, "Warm", "the first copy is the one kept");
+        assert!(presets[0].props.is_empty(), "the kept preset is the first copy, not the copied entry's values");
+        assert_eq!(store.effects.favorites, vec!["aurora".to_string()], "the favorite loads once");
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(EFFECTS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        assert!(set_aside_in(&dir).is_empty(), "a copied entry raises no set-aside note: the file was read fine");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A temp home of its own for the bundle tests.
     fn temp_home(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("canvas-rgb-bundle-{tag}-{}", std::process::id()));
@@ -3057,6 +3454,31 @@ power = "running"
             zones,
             connected: true,
         }
+    }
+
+    /// #913: the scenes migration replacing an untouched held light with the migrated one
+    /// carries the held light's kept fields over, instead of dropping them with the
+    /// placeholder it replaces.
+    #[test]
+    fn build_scenes_carries_a_replaced_lights_kept_fields_over() {
+        let mut held = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut held, &[bundle_board()]);
+        let light_id = held.lights[0].id.clone();
+        held.lights[0].extra.insert("future_light".to_string(), serde_json::json!(1));
+        let mut layouts = default_layouts();
+        layouts.layouts[0].zones = vec![bundle_placed("openrgb:board", 0)];
+
+        let (lights, _) = Store::build_scenes(&held, Some(&layouts), &[bundle_board()]);
+        let replaced = lights
+            .lights
+            .iter()
+            .find(|l| l.id == light_id)
+            .expect("the migrated light is held");
+        assert_eq!(
+            replaced.extra.get("future_light"),
+            Some(&serde_json::json!(1)),
+            "the kept field survives the replacement"
+        );
     }
 
     /// A board with a 30-LED strip and a 20-LED strip.
@@ -3125,7 +3547,7 @@ power = "running"
             app_version: "0.13.0".into(),
             settings: Settings::default(),
             layouts,
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -3350,7 +3772,9 @@ power = "running"
                         sequence: None,
                     },
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         write_json(&from.join(LIGHTS_FILE), &lights).unwrap();
         write_json(&from.join(SCENES_FILE), &scenes).unwrap();
@@ -3391,7 +3815,9 @@ power = "running"
                     // No members at all.
                     bundle_group("empty", &[]),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let bundle = bundle_of(default_layouts(), Some(lights.clone()), Some(damage));
 
@@ -3420,7 +3846,9 @@ power = "running"
                     plays: Plays::Off,
                     ..bundle_group("a", &["nowhere#z0"])
                 }],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let refused = bundle_of(default_layouts(), None, Some(nameless));
         assert!(
@@ -3526,6 +3954,7 @@ power = "running"
                     kind: None,
                     copies: None,
                     first_led: None,
+                    extra: Default::default(),
                 },
                 Light {
                     id: "openrgb:board#z0p2".into(),
@@ -3538,8 +3967,10 @@ power = "running"
                     kind: None,
                     copies: None,
                     first_led: None,
+                    extra: Default::default(),
                 },
             ],
+            extra: Default::default(),
         };
         // The layouts place the whole zone, as a 0.13 bundle does: the migration can only make a
         // whole-zone light, so the two split lights are the bundle's own data.
@@ -3580,7 +4011,9 @@ power = "running"
                 name: "S".into(),
                 rev: 1,
                 groups: vec![bundle_group("a", &["openrgb:board#z0"])],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let bundle = bundle_of(default_layouts(), None, Some(scenes.clone()));
 
@@ -3672,7 +4105,7 @@ power = "running"
             app_version: "0.24.0".into(),
             settings: Settings { brightness: 7, ..Settings::default() },
             layouts: LayoutsFile { schema_version: LAYOUTS_SCHEMA, active: String::new(), layouts: Vec::new() },
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -3757,7 +4190,9 @@ power = "running"
                 name: "S".into(),
                 rev: 1,
                 groups: vec![bundle_group("a", &["openrgb:board#z0", "openrgb:board#z0p2"])],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let bundle = bundle_of(default_layouts(), None, Some(scenes));
         let dir = temp_home("drop-member");
@@ -3851,7 +4286,9 @@ power = "running"
                 name: "Mine".into(),
                 rev: 5,
                 groups: vec![bundle_group("g", &["openrgb:board#z0"])],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         write_json(&dir.join(LIGHTS_FILE), &lights).unwrap();
         write_json(&dir.join(SCENES_FILE), &mine).unwrap();
@@ -4408,7 +4845,7 @@ power = "running"
         ));
         store.peripherals.set(
             &canvas_proto::DeviceId("fake:pad".into()),
-            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false },
+            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false , extra: Default::default() },
         );
     }
 
@@ -4641,6 +5078,7 @@ power = "running"
                 id: "stack:Old".into(),
                 rev: 0,
                 layers: Vec::new(),
+                extra: Default::default(),
             }],
         )
         .unwrap();
@@ -4677,6 +5115,7 @@ power = "running"
             id: "stack:Imported".into(),
             rev: 0,
             layers: Vec::new(),
+            extra: Default::default(),
         }];
         bundle
     }
@@ -4726,6 +5165,7 @@ power = "running"
                 schema_version: SCENES_SCHEMA,
                 active: String::new(),
                 scenes: Vec::new(),
+                extra: Default::default(),
             },
             &[],
             &[],

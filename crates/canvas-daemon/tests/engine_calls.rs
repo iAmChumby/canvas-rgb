@@ -289,7 +289,9 @@ fn build() -> Rig {
                 brightness: 100,
                 sequence: None,
             }],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     };
     let engine = FakeEngine::new();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -544,6 +546,7 @@ fn the_scenes_route_answers_with_the_group_states_it_knew() {
     rig.engine.set_states(vec![GroupState {
         id: GROUP.into(),
         failed: Some("the effect could not be built".into()),
+        still_drawing: false,
         fits: Vec::new(),
     }]);
     // The daemon's watcher fills the copy of the group states.
