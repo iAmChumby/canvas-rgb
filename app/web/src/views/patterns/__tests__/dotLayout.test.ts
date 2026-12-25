@@ -140,6 +140,19 @@ describe("the dots of a device", () => {
     expect(dotsBetween(dots, { x: 0, y: 0 }, { x: 900, y: 0 })).toEqual([]);
   });
 
+  it("a bottom inset keeps every dot clear of the strip at the foot of the box", () => {
+    // The pattern editor's LED-order keys lie over the foot of the surface (A-106): with the
+    // inset, no dot sits under them, whatever the arrangement.
+    for (const one of [builtOn(300, "strip"), builtOn(126, "grid", { width: 21, height: 6 }), builtOn(48, "ring")]) {
+      const dots = layoutDots(one, 800, 400, 36);
+      expect(dots).toHaveLength(one.led_count);
+      for (const dot of dots) {
+        expect(dot.y + dot.r).toBeLessThanOrEqual(400 - 36);
+        expect(dotAt(dots, dot.x, dot.y)).toBe(dot.index);
+      }
+    }
+  });
+
   it("every dot stays in the box on the densest devices", () => {
     // The sizes the editor is looked at on, and the ones the spine's cap allows: a strip of 300 and
     // of 4096 in the well a phone gives, a ring of 4096, and a 5 by 4 grid.

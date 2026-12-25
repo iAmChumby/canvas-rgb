@@ -78,6 +78,26 @@ describe("the LED 1 marker after the #715 redesign", () => {
   // The box this file's getBoundingClientRect gives every element: 76 x 36 around a 132 x 132 ring.
   const SCALE = Math.min(BOX.width / 132, BOX.height / 132);
 
+  it("puts the thumb beside its LED, so the LED itself can still be pressed", () => {
+    // The pattern editor's geometry: supplied dots at a 1:1 scale, LED 0 at the top of its ring.
+    const dots = Array.from({ length: 12 }, (_, j) => {
+      const theta = ((-90 + (360 * j) / 12) * Math.PI) / 180;
+      return { index: j, x: 38 + 12 * Math.cos(theta), y: 18 + 12 * Math.sin(theta), r: 5 };
+    });
+    render(
+      <LedOrderControl ledCount={12} firstLed={0} reversed={false} ring label="Fan" width={76} height={36} dots={dots} onFirstLed={vi.fn()} />,
+    );
+    const led = dots[0]!;
+    const thumb = screen.getByTestId("first-led-thumb");
+    const notch = screen.getByTestId("first-led-notch");
+    const between = Math.hypot(Number(thumb.getAttribute("cx")) - led.x, Number(thumb.getAttribute("cy")) - led.y);
+    // The thumb and its hit circle both clear the LED they name, and sit on each other.
+    expect(between).toBeGreaterThan(Number(thumb.getAttribute("r")));
+    expect(between).toBeGreaterThan(Number(notch.getAttribute("r")));
+    expect(notch.getAttribute("cx")).toBe(thumb.getAttribute("cx"));
+    expect(notch.getAttribute("cy")).toBe(thumb.getAttribute("cy"));
+  });
+
   it("has a visible thumb ring on the marker", () => {
     render(<LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={vi.fn()} />);
     const thumb = screen.getByTestId("first-led-thumb");

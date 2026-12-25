@@ -56,6 +56,7 @@ export function DotCanvas({
   spin,
   play,
   playClock,
+  bottomInset = 0,
   overlay,
   ledOrder,
   label,
@@ -85,6 +86,8 @@ export function DotCanvas({
    * moment. Left out, the played document runs from the first frame the dots draw, as before.
    */
   playClock?: number | null;
+  /** A strip at the foot of the surface no dot is drawn in, for keys laid over it (the LED-order stepper). */
+  bottomInset?: number;
   /** Drawn over the surface, in its box (the Gradient tool's handles). */
   overlay?: ReactNode;
   /**
@@ -114,7 +117,10 @@ export function DotCanvas({
   const held = useRef(false);
   const started = useRef<number | null>(null);
 
-  const dots = useMemo(() => layoutDots(builtOn, box.width, box.height), [builtOn, box.width, box.height]);
+  const dots = useMemo(
+    () => layoutDots(builtOn, box.width, box.height, bottomInset),
+    [builtOn, box.width, box.height, bottomInset],
+  );
 
   /** The surface's box now. Called before every pointer use, so a resized box is never stale. */
   const measure = useCallback(() => {
@@ -246,7 +252,7 @@ export function DotCanvas({
     return {
       x: event.clientX - rect.left,
       y: event.clientY - rect.top,
-      dots: layoutDots(builtOn, rect.width, rect.height),
+      dots: layoutDots(builtOn, rect.width, rect.height, bottomInset),
     };
   };
 

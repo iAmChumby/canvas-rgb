@@ -292,6 +292,12 @@ export function Tooltip({
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
     if (holdOnPress) window.addEventListener("keydown", moved, true);
+    // A control that already holds the focus when this binds (a sheet's Close key, focused as
+    // it opens) never fires focusin here, so place its bubble now instead of at the CSS default.
+    if (host.contains(document.activeElement)) {
+      focused = true;
+      update();
+    }
     return () => {
       host.removeEventListener("pointerenter", enter);
       host.removeEventListener("pointerleave", leave);

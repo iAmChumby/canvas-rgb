@@ -51,7 +51,8 @@
    "Add", "Move here" and "Added" never shift the row. */
 .rowEnd {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: var(--s3);
   margin-left: auto;

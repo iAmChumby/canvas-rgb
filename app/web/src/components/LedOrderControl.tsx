@@ -27,6 +27,8 @@ interface Marker {
   baseB: [number, number];
   arrowFrom: [number, number];
   arrowTo: [number, number];
+  /** The thumb's center: the base midpoint, beside the dot, so the dot itself stays paintable. */
+  grip: [number, number];
 }
 
 /** The ring/line geometry of the marker, from the same dots the LEDs are drawn at. */
@@ -49,6 +51,7 @@ function markerOf(dot: Dot, dots: Dot[], reversed: boolean, ring: boolean): Mark
       baseB: [baseX + uy * 5, baseY - ux * 5],
       arrowFrom: [baseX + ux * 5 - tx * 9, baseY + uy * 5 - ty * 9],
       arrowTo: [baseX + ux * 5 + tx * 9, baseY + uy * 5 + ty * 9],
+      grip: [baseX, baseY],
     };
   }
   const y = dot.y - dot.r - 3;
@@ -58,6 +61,7 @@ function markerOf(dot: Dot, dots: Dot[], reversed: boolean, ring: boolean): Mark
     baseB: [dot.x + 6, y - 11],
     arrowFrom: [dot.x - sign * 10, y - 11],
     arrowTo: [dot.x + sign * 10, y - 11],
+    grip: [dot.x, y - 11],
   };
 }
 
@@ -231,11 +235,11 @@ export function LedOrderControl({
             </marker>
           </defs>
           <g className={s.grip}>
-            <circle className={s.thumb} cx={dot.x} cy={dot.y} r={gripR} data-testid="first-led-thumb" />
+            <circle className={s.thumb} cx={marker.grip[0]} cy={marker.grip[1]} r={gripR} data-testid="first-led-thumb" />
             <circle
               className={s.handle}
-              cx={dot.x}
-              cy={dot.y}
+              cx={marker.grip[0]}
+              cy={marker.grip[1]}
               r={hitR}
               role="slider"
               tabIndex={disabled ? -1 : 0}

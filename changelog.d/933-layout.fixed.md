@@ -1,0 +1,1 @@
+- Setup, Scenes and Patterns keep their room at every window size: the chain header, color chips, group preview, device rows, tooltips, LED markers, pattern dots, the settings placeholder and the scene rename all size and place as drawn. (#933)

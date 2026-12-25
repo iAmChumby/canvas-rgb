@@ -823,6 +823,7 @@ export function PatternEditor({
           spin={spinOf(editor.motion)}
           play={play}
           playClock={lightsClock}
+          bottomInset={36}
           label={`${name}, ${kindWords(editor.builtOn)}`}
           onBegin={editor.beginStroke}
           onStroke={editor.stroke}
