@@ -579,6 +579,45 @@ or acts as if a step worked without checking that it did.
   `update_install` (`app/src-tauri/src/update/mod.rs`) reads the feed first and installs what it offers.
   **Sibling search:** the tray menu's Update row and the editor's banner and Updates page all go through
   that command or open the page; no other caller installs a stored release.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), saved files: a locked, damaged, empty or
+  oddly encoded file was treated as empty or fine, and the next save wrote over it. Fixed: one
+  load-and-save rule in `storage.rs` covers every saved file (stacks, patterns, displays, chain
+  records, scenes, lights, effects, config, peripherals, fans.last and agent runs). Missing, empty and
+  unreadable are told apart; a file that exists but cannot be read at load is never written over
+  (`stacks.json`'s put, delete and delete-with-files, the displays routes, the chain records and an
+  agent run's record now refuse it too); a damaged file is copied aside as `*.corrupt` and its
+  original left in place until a save replaces it, so a failed save never takes the old file with it
+  (patterns and stacks used to rename it away first); a leading UTF-8 byte-order mark is skipped by
+  every JSON and TOML reader; and `write_atomic` and `write_set` refuse a save over
+  `paths::MAX_CONFIG_BYTES` (8 MiB), which used to make `patterns.json` unreadable after a restart.
+  Tests: `every_saved_file_keeps_its_bytes_and_tells_damage_from_missing`,
+  `a_failed_save_after_a_partly_damaged_load_keeps_the_original_file`,
+  `saves_through_the_api_refuse_stores_that_were_locked_at_start`,
+  `a_locked_stacks_file_refuses_put_delete_and_delete_with_files`,
+  `a_pattern_that_would_take_patterns_json_over_the_read_cap_is_refused` and
+  `files_written_by_the_released_version_still_load_save_and_delete` (`tests/saved_files.rs`); red on
+  the old code, green after. Review r969-980: an empty or byte-order-mark-only `lights.json` or
+  `scenes.json` is not damaged and no longer blocks a config import
+  (`an_empty_or_bom_only_lights_or_scenes_file_does_not_block_an_import` in `storage.rs`); patterns
+  `delete` and `delete_with_files` refuse before looking up when `patterns.json` could not be read at
+  start, as stacks do (`a_locked_patterns_file_refuses_put_delete_and_delete_with_files`); the
+  `tests/saved_files.rs` table covers `peripheral-values.json` through
+  `PeripheralHub::save_kept_now`, which refuses a save over a file unreadable at start; and an
+  unreadable chain record's refusal names the file and the next step
+  (`a_start_over_a_too_big_chain_record_names_the_file_and_what_helps`,
+  `a_start_over_a_held_chain_record_names_the_file_and_what_helps` in `tests/chains.rs`). **Sibling
+  search:** every `serde_json`/`toml` parse of a daemon file
+  (including `layouts.json`, `snapshot-skips.json`, `peripheral-values.json` and the config import's
+  parse check) and every store save path; the tray's own files are handled separately (A-210).
+  Review round 2: the branch keeps main's one size check (`refuse_too_large`, `ErrorKind::FileTooLarge`, #912/#983)
+  and drops the second one, so `patterns.rs`'s plain-word "8 MB" refusal and main's
+  `a_save_that_would_outgrow_the_read_cap_is_refused_and_the_rest_still_loads` stay green; every
+  saved-file reader treats whitespace-only bytes as empty through `storage::is_blank` (the table's
+  blank row and the import `blank` case); and a permission-denied chain record says to check that
+  the file may be read by the user
+  (`a_start_over_a_permission_denied_chain_record_says_how_to_allow_it` in `tests/chains.rs`).
+  **The rule:** a saved file's read tells missing from empty and unreadable, a damaged one is copied
+  aside before it is replaced, and a save that would exceed the read cap is refused.
 - [#945](https://github.com/iAmChumby/canvas-rgb/issues/945): what a playing stack needed was worked
   out when it started and trusted from then on. A deleted effect stayed on the lights, a skipped
   layer's mask kept the capture on, a layer shown later was read on a strip the old way, and a mask

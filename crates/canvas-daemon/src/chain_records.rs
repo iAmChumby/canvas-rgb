@@ -44,8 +44,13 @@ pub struct IntentRecord {
 }
 
 /// Writes `chain-restore.json` atomically: it must be on disk before the length is raised.
+/// A file already there that cannot be read is refused, and a damaged one is copied aside first.
 pub fn write_restore(home: &Path, r: &RestoreRecord) -> io::Result<()> {
-    storage::write_json(&home.join(CHAIN_RESTORE_FILE), r)
+    let path = home.join(CHAIN_RESTORE_FILE);
+    storage::check_before_replace(&path, CHAIN_RESTORE_FILE, |body| {
+        serde_json::from_slice::<RestoreRecord>(body).is_ok()
+    })?;
+    storage::write_json(&path, r)
 }
 
 /// The record of an open setup, if there is one. `None` when the file is absent or could not be
@@ -60,8 +65,13 @@ pub fn delete_restore(home: &Path) {
 }
 
 /// Writes `chain-intent.json` atomically: it must be on disk before the final resize.
+/// A file already there that cannot be read is refused, and a damaged one is copied aside first.
 pub fn write_intent(home: &Path, i: &IntentRecord) -> io::Result<()> {
-    storage::write_json(&home.join(CHAIN_INTENT_FILE), i)
+    let path = home.join(CHAIN_INTENT_FILE);
+    storage::check_before_replace(&path, CHAIN_INTENT_FILE, |body| {
+        serde_json::from_slice::<IntentRecord>(body).is_ok()
+    })?;
+    storage::write_json(&path, i)
 }
 
 /// Writes the setup's restore record and the commit's intent as one set (#681).
@@ -74,11 +84,59 @@ pub fn write_intent(home: &Path, i: &IntentRecord) -> io::Result<()> {
 /// commit back as a whole (the files from its snapshot, the header to `restore_leds`); one that
 /// finds only the restore record puts the header back for a setup that never committed.
 pub fn write_records(home: &Path, r: &RestoreRecord, i: &IntentRecord) -> io::Result<()> {
+    let restore_path = home.join(CHAIN_RESTORE_FILE);
+    let intent_path = home.join(CHAIN_INTENT_FILE);
+    storage::check_before_replace(&restore_path, CHAIN_RESTORE_FILE, |body| {
+        serde_json::from_slice::<RestoreRecord>(body).is_ok()
+    })?;
+    storage::check_before_replace(&intent_path, CHAIN_INTENT_FILE, |body| {
+        serde_json::from_slice::<IntentRecord>(body).is_ok()
+    })?;
     let files = vec![
-        (home.join(CHAIN_RESTORE_FILE), storage::json_bytes(CHAIN_RESTORE_FILE, r)?),
-        (home.join(CHAIN_INTENT_FILE), storage::json_bytes(CHAIN_INTENT_FILE, i)?),
+        (restore_path, storage::json_bytes(CHAIN_RESTORE_FILE, r)?),
+        (intent_path, storage::json_bytes(CHAIN_INTENT_FILE, i)?),
     ];
     storage::write_set(&files)
+}
+
+/// A chain record that exists but could not be read at all. The file is named so an answer can
+/// say which one it is, and the underlying error is kept for the log.
+#[derive(Debug)]
+pub struct UnreadableRecord {
+    pub file: &'static str,
+    pub error: io::Error,
+}
+
+impl std::fmt::Display for UnreadableRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} exists but could not be read at start, so it is not written over: {}",
+            self.file, self.error
+        )
+    }
+}
+
+impl std::error::Error for UnreadableRecord {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
+/// Refuses while either chain record exists but cannot be read at all: a new setup or commit
+/// must not write over it. Damaged records are allowed here; their writes copy them aside first.
+pub fn refuse_unreadable(home: &Path) -> Result<(), UnreadableRecord> {
+    for name in [CHAIN_RESTORE_FILE, CHAIN_INTENT_FILE] {
+        let path = home.join(name);
+        if let Err(error) = paths::read_checked(&path) {
+            tracing::error!(
+                path = %path.display(), error = %error,
+                "{name} exists but could not be read; it is left alone and nothing is written over it"
+            );
+            return Err(UnreadableRecord { file: name, error });
+        }
+    }
+    Ok(())
 }
 
 /// The record of an unfinished commit, if there is one. `None` when the file is absent or could
@@ -101,7 +159,15 @@ fn snapshot_skips(from: &Path) -> io::Result<std::collections::BTreeSet<String>>
     let Some(bytes) = paths::read_checked(&from.join(storage::SNAPSHOT_SKIPS_FILE))? else {
         return Ok(std::collections::BTreeSet::new());
     };
-    let record: std::collections::BTreeMap<String, String> = serde_json::from_slice(&bytes)
+    let bytes = crate::storage::without_bom(&bytes);
+    if crate::storage::is_blank(bytes) {
+        tracing::warn!(
+            file = storage::SNAPSHOT_SKIPS_FILE,
+            "the snapshot's skip record is empty; no file is treated as skipped"
+        );
+        return Ok(std::collections::BTreeSet::new());
+    }
+    let record: std::collections::BTreeMap<String, String> = serde_json::from_slice(bytes)
         .map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -282,7 +348,15 @@ fn read_record<T: DeserializeOwned>(home: &Path, name: &str) -> Option<T> {
             return None;
         }
     };
-    match serde_json::from_slice(&bytes) {
+    let bytes = crate::storage::without_bom(&bytes);
+    if crate::storage::is_blank(bytes) {
+        tracing::warn!(
+            path = %path.display(),
+            "{name} is empty; it is left on disk and nothing is treated as held"
+        );
+        return None;
+    }
+    match serde_json::from_slice(bytes) {
         Ok(value) => Some(value),
         Err(e) => {
             tracing::warn!(
