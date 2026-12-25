@@ -840,21 +840,16 @@ export function PatternEditor({
                 dots={dots}
                 disabled={orderLocked}
                 onFirstLed={(led) => void setFirstLed(led)}
-                barClassName={
-                  editor.builtOn.arrangement === "ring" && !reversed
-                    ? `${s.orderStepper} ${s.orderStepperLeft}`
-                    : s.orderStepper
-                }
+                barClassName={s.orderStepper}
                 barLabel="LED order, applied to the light at once"
                 barStart={
                   <>
-                    {/* The two LED-order keys and the stepper, one group in the stage's top band
-                        (`.orderStepper`, at the left for a forward ring: LED 1 sits at the top
-                        centre and its arrow runs right along the band, so the keys take the end
-                        the arrow runs away from): the notch says where the run starts, these say
-                        which way it goes and light that LED on the device. They write the light
-                        at once, as the note row says (#740). In the band above the surface no key
-                        lies over a dot, and the thumb keeps clear of the keys. */}
+                    {/* The two LED-order keys and the stepper, one group at the right end of the
+                        stage's top band (`.orderStepper`): the notch says where the run starts,
+                        these say which way it goes and light that LED on the device. They write
+                        the light at once, as the note row says (#740). In the band above the
+                        surface no key lies over a dot, and the thumb keeps clear of the keys —
+                        inside the ring on a ring, on the surface beside its LED on a line. */}
                     <Chip
                       icon={<Crosshair size={14} weight="bold" aria-hidden="true" />}
                       label={`Find LED ${firstLed + 1}`}

@@ -78,14 +78,16 @@ describe("the LED 1 marker after the #715 redesign", () => {
   // The box this file's getBoundingClientRect gives every element: 76 x 36 around a 132 x 132 ring.
   const SCALE = Math.min(BOX.width / 132, BOX.height / 132);
 
-  it("puts the thumb beside its LED, so the LED itself can still be pressed", () => {
+  it("puts the ring thumb inside the ring, clear of its LED", () => {
     // The pattern editor's geometry: supplied dots at a 1:1 scale, LED 0 at the top of its ring.
+    // The thumb sits toward the ring's center from its LED (#933, second redo), so it never
+    // leaves the surface and never meets the keys in the band above it, wherever LED 1 is.
     const dots = Array.from({ length: 12 }, (_, j) => {
       const theta = ((-90 + (360 * j) / 12) * Math.PI) / 180;
-      return { index: j, x: 38 + 12 * Math.cos(theta), y: 18 + 12 * Math.sin(theta), r: 5 };
+      return { index: j, x: 120 + 100 * Math.cos(theta), y: 120 + 100 * Math.sin(theta), r: 10 };
     });
     render(
-      <LedOrderControl ledCount={12} firstLed={0} reversed={false} ring label="Fan" width={76} height={36} dots={dots} onFirstLed={vi.fn()} />,
+      <LedOrderControl ledCount={12} firstLed={0} reversed={false} ring label="Fan" width={240} height={240} dots={dots} onFirstLed={vi.fn()} />,
     );
     const led = dots[0]!;
     const thumb = screen.getByTestId("first-led-thumb");
@@ -97,11 +99,63 @@ describe("the LED 1 marker after the #715 redesign", () => {
     expect(between).toBeGreaterThan(Number(notch.getAttribute("r")) + led.r);
     expect(notch.getAttribute("cx")).toBe(thumb.getAttribute("cx"));
     expect(notch.getAttribute("cy")).toBe(thumb.getAttribute("cy"));
+    // Inside the ring: the thumb is nearer the ring's center than its LED is, and the whole
+    // arrow (line and head) stays inside the ring's circle too.
+    const center = { x: 120, y: 120 };
+    const radial = (x: number, y: number) => Math.hypot(x - center.x, y - center.y);
+    expect(radial(Number(thumb.getAttribute("cx")), Number(thumb.getAttribute("cy")))).toBeLessThan(radial(led.x, led.y));
+    const arrow = screen.getByTestId("led-order").querySelector("line")!;
+    for (const attr of ["x1", "x2"] as const) {
+      const yAttr = attr === "x1" ? "y1" : "y2";
+      expect(radial(Number(arrow.getAttribute(attr)), Number(arrow.getAttribute(yAttr)))).toBeLessThan(radial(led.x, led.y));
+    }
   });
 
-  it("puts the line thumb fully clear of its LED, above the run", () => {
-    // The pattern editor's line geometry (grid/strip): LED 0's thumb above it, far enough that
-    // neither the thumb nor its hit circle covers the dot (#933 redo).
+  it("keeps the ring thumb inside the surface for every first LED", () => {
+    const dots = Array.from({ length: 40 }, (_, j) => {
+      const theta = ((-90 + (360 * j) / 40) * Math.PI) / 180;
+      return { index: j, x: 120 + 100 * Math.cos(theta), y: 120 + 100 * Math.sin(theta), r: 10 };
+    });
+    const { rerender } = render(
+      <LedOrderControl ledCount={40} firstLed={0} reversed={false} ring label="Fan" width={240} height={240} dots={dots} onFirstLed={vi.fn()} />,
+    );
+    const problems: string[] = [];
+    for (let led = 0; led < 40; led++) {
+      rerender(<LedOrderControl ledCount={40} firstLed={led} reversed={false} ring label="Fan" width={240} height={240} dots={dots} onFirstLed={vi.fn()} />);
+      const thumb = screen.getByTestId("first-led-thumb");
+      const notch = screen.getByTestId("first-led-notch");
+      const cx = Number(thumb.getAttribute("cx"));
+      const cy = Number(thumb.getAttribute("cy"));
+      const hitR = Number(notch.getAttribute("r"));
+      if (cx - hitR < -0.01 || cx + hitR > 240.01 || cy - hitR < -0.01 || cy + hitR > 240.01) {
+        problems.push(`LED ${led + 1}: handle outside the surface`);
+      }
+      if (Math.hypot(cx - 120, cy - 120) >= Math.hypot(dots[led]!.x - 120, dots[led]!.y - 120)) {
+        problems.push(`LED ${led + 1}: thumb not inside the ring`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("stops the ring thumb at the center when the ring is too small for its clearance", () => {
+    // Radius 12 against a clearance of 19: the thumb lands on the center, never past it toward
+    // the far side's LEDs.
+    const dots = Array.from({ length: 12 }, (_, j) => {
+      const theta = ((-90 + (360 * j) / 12) * Math.PI) / 180;
+      return { index: j, x: 38 + 12 * Math.cos(theta), y: 18 + 12 * Math.sin(theta), r: 5 };
+    });
+    render(
+      <LedOrderControl ledCount={12} firstLed={6} reversed={false} ring label="Fan" width={76} height={36} dots={dots} onFirstLed={vi.fn()} />,
+    );
+    const thumb = screen.getByTestId("first-led-thumb");
+    expect(Number(thumb.getAttribute("cx"))).toBeCloseTo(38);
+    expect(Number(thumb.getAttribute("cy"))).toBeCloseTo(18);
+  });
+
+  it("puts the line thumb fully clear of its LED and on the surface", () => {
+    // The pattern editor's line geometry (grid/strip) in a squeezed box: LED 0 at the left end
+    // of the only row, where above and below both leave the surface — the thumb takes the side
+    // that keeps the handle on the surface, still clear of its LED (#933, second redo).
     const dots = Array.from({ length: 12 }, (_, j) => ({ index: j, x: 6 + j * 6, y: 18, r: 5 }));
     render(
       <LedOrderControl ledCount={12} firstLed={0} reversed={false} ring={false} label="Strip" width={76} height={36} dots={dots} onFirstLed={vi.fn()} />,
@@ -110,9 +164,70 @@ describe("the LED 1 marker after the #715 redesign", () => {
     const thumb = screen.getByTestId("first-led-thumb");
     const notch = screen.getByTestId("first-led-notch");
     const between = Math.hypot(Number(thumb.getAttribute("cx")) - led.x, Number(thumb.getAttribute("cy")) - led.y);
-    expect(Number(thumb.getAttribute("cy"))).toBeLessThan(led.y);
     expect(between).toBeGreaterThan(Number(thumb.getAttribute("r")) + led.r);
     expect(between).toBeGreaterThan(Number(notch.getAttribute("r")) + led.r);
+    const hitR = Number(notch.getAttribute("r"));
+    expect(Number(notch.getAttribute("cx")) - hitR).toBeGreaterThanOrEqual(0);
+    expect(Number(notch.getAttribute("cx")) + hitR).toBeLessThanOrEqual(76);
+    expect(Number(notch.getAttribute("cy")) - hitR).toBeGreaterThanOrEqual(0);
+    expect(Number(notch.getAttribute("cy")) + hitR).toBeLessThanOrEqual(36);
+  });
+
+  it("keeps the line handle on the surface and covering no more of another LED than the old marker, for every first LED of a grid", () => {
+    // A 21x6 grid on the shallow 900x600 surface and on the 1440x900 one, at a 1:1 scale (the
+    // box this file mocks for every element would shrink the scale and inflate the hit circle,
+    // so the surface is mocked at its real size for this case and restored after).
+    const grid = (w: number, h: number) => {
+      const cellW = w / 21;
+      const cellH = h / 6;
+      const r = Math.max(0.5, Math.min(20, Math.max(3, Math.min(cellW, cellH) * 0.32), Math.min(cellW, cellH) / 2 - 0.5));
+      return Array.from({ length: 126 }, (_, j) => ({
+        index: j,
+        x: ((j % 21) + 0.5) * cellW,
+        y: (Math.floor(j / 21) + 0.5) * cellH,
+        r,
+      }));
+    };
+    const original = Element.prototype.getBoundingClientRect;
+    const problems: string[] = [];
+    try {
+      for (const [w, h] of [[714, 62], [980, 456]] as const) {
+        Element.prototype.getBoundingClientRect = () =>
+          ({ x: 0, y: 0, left: 0, top: 0, width: w, height: h, right: w, bottom: h, toJSON() {} }) as DOMRect;
+        const dots = grid(w, h);
+        const { rerender, unmount } = render(
+          <LedOrderControl ledCount={126} firstLed={0} reversed={false} ring={false} label="Grid" width={w} height={h} dots={dots} onFirstLed={vi.fn()} />,
+        );
+        for (let led = 0; led < 126; led++) {
+          rerender(
+            <LedOrderControl ledCount={126} firstLed={led} reversed={false} ring={false} label="Grid" width={w} height={h} dots={dots} onFirstLed={vi.fn()} />,
+          );
+          const at = `${w}x${h} LED ${led + 1}`;
+          const thumb = screen.getByTestId("first-led-thumb");
+          const notch = screen.getByTestId("first-led-notch");
+          const cx = Number(thumb.getAttribute("cx"));
+          const cy = Number(thumb.getAttribute("cy"));
+          const thumbR = Number(thumb.getAttribute("r"));
+          const hitR = Number(notch.getAttribute("r"));
+          const dot = dots[led]!;
+          if (cx - hitR < -0.01 || cx + hitR > w + 0.01 || cy - hitR < -0.01 || cy + hitR > h + 0.01) {
+            problems.push(`${at}: handle outside the surface`);
+          }
+          const between = Math.hypot(cx - dot.x, cy - dot.y);
+          if (!(between > thumbR + dot.r && between > hitR + dot.r)) problems.push(`${at}: thumb or handle covers its own LED`);
+          // Another LED covered by the thumb disc here, against the old marker's thumb disc
+          // (above its LED at dot.r + 8.5, the same thumb radius): never more.
+          const covers = (px: number, py: number) =>
+            dots.filter((d, j) => j !== led && Math.hypot(px - d.x, py - d.y) < thumbR + d.r).length;
+          if (covers(cx, cy) > covers(dot.x, dot.y - dot.r - 8.5)) problems.push(`${at}: thumb covers more of another LED than the old marker`);
+        }
+        unmount();
+      }
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+    }
+    expect(problems.slice(0, 12)).toEqual([]);
+    expect(problems).toHaveLength(0);
   });
 
   it("has a visible thumb ring on the marker", () => {

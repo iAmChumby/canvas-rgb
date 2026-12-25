@@ -242,9 +242,13 @@ scroll, so the content was clipped and unreachable.
 - **Class fix, ninth mechanism:** done (#933). The header keeps `.bar`, the run strip is
   `.runBar`; the chip is `display: block`; `.sheetRun` is `flex: none` in `.sheetScroll`;
   `.addName` grows while `.addWhere` and the row end truncate first; `Tooltip` places on bind
-  when the control already holds the focus; the LED 1 thumb sits at the marker's base midpoint
-  (`Marker.grip`), clear of the dot; the pattern editor's stepper keys moved into the stage's top band, above the
-  dots (`.orderStepper`), so the dots keep their size; `SettingsShape` renders directly in the
+  when the control already holds the focus; the LED 1 thumb sits clear of its dot at
+  (`Marker.grip`): inside the ring toward its centre on a ring (stopping at the centre on a ring
+  too small for the clearance), and on a line or a grid on whichever side of its LED — above,
+  below, beside or diagonal — keeps the hit circle on the surface and covers the least of the
+  other LEDs, for every first LED and at every size; the pattern editor's stepper keys stay at
+  the right end of the stage's top band for every arrangement (`.orderStepper`), above the dots,
+  so the dots keep their size and no key meets the thumb; `SettingsShape` renders directly in the
   `.rd-settings-grid` columns with a `.settings-shape` rule that holds outside
   `.rd-settings`; and `SceneStrip` takes a `renaming` prop that holds its bubbles away.
   Guarded by `app/web/src/test/layout933.test.ts` (the CSS contracts), a `Tooltip` bind case,
