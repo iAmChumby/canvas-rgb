@@ -423,9 +423,21 @@ pub async fn config_import(
     // shape and not axum's plain text.
     let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
     let bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
-        ApiFailure::validation("This file is not a canvas-rgb backup.")
-            .with_hint("Choose a backup file exported from canvas-rgb, then try again.")
-            .logged(e)
+        // Every backup carries both names: a file with them is one, only unreadable here.
+        let is_backup = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .is_ok_and(|v| v.get("schema_version").is_some() && v.get("exported_at").is_some());
+        let (message, hint) = if is_backup {
+            (
+                "This canvas-rgb backup is damaged, or a newer version of canvas-rgb wrote it.",
+                "Update canvas-rgb or choose another backup, then try again.",
+            )
+        } else {
+            (
+                "This file is not a canvas-rgb backup.",
+                "Choose a backup file exported from canvas-rgb, then try again.",
+            )
+        };
+        ApiFailure::validation(message).with_hint(hint).logged(e)
     })?;
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status

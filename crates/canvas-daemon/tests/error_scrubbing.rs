@@ -542,28 +542,32 @@ async fn a_binary_4xx_body_is_byte_identical() {
 
 #[tokio::test]
 async fn wrong_config_import_file_says_it_is_not_a_backup() {
-    let (router, _app, _home) = build();
-    let response = router
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(routes::CONFIG_IMPORT)
-                .header("host", "127.0.0.1:9430")
-                .header("authorization", format!("Bearer {TOKEN}"))
-                .header("content-type", "application/json")
-                .body(Body::from(r#"{"not":"a backup"}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
-    assert_eq!(parsed["error"], "validation");
-    assert_eq!(parsed["message"], "This file is not a canvas-rgb backup.");
-    assert!(
-        parsed["details"].as_str().is_some_and(|d| d.contains("schema_version")),
-        "raw serde detail stays in details: {parsed}"
-    );
+    let real_but_unreadable = r#"{"schema_version":1,"exported_at":"2026-12-01T00:00:00Z","settings":7}"#;
+    for (file, message) in [
+        (r#"{"not":"a backup"}"#, "This file is not a canvas-rgb backup."),
+        (r#"{"schema_version":1,"lights":[]}"#, "This file is not a canvas-rgb backup."),
+        ("not json", "This file is not a canvas-rgb backup."),
+        (
+            real_but_unreadable,
+            "This canvas-rgb backup is damaged, or a newer version of canvas-rgb wrote it.",
+        ),
+    ] {
+        let (router, _app, _home) = build();
+        let request = Request::builder()
+            .method("POST")
+            .uri(routes::CONFIG_IMPORT)
+            .header("host", "127.0.0.1:9430")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .header("content-type", "application/json")
+            .body(Body::from(file))
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{file}");
+        let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
+        assert_eq!(parsed["error"], "validation", "{file}");
+        assert_eq!(parsed["message"], message, "{file}");
+        assert!(parsed["details"].as_str().is_some_and(|d| !d.is_empty()), "{file}: {parsed}");
+    }
 }
 
 #[tokio::test]
