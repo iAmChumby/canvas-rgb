@@ -1,0 +1,1 @@
+- An unplugged light now waits for 30 seconds of live OpenRGB connection before leaving the list after an outage; time with OpenRGB gone no longer counts toward that wait. (#919)
