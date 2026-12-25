@@ -8,7 +8,7 @@ Area: Fans.
 
 **GET /api/v1/fans**
 
-Reports the fan headers, the temperatures and the active profile.
+Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -69,6 +69,6 @@ No field list is published for this body.
 
 **GET**
 
-Reports the fan headers, the temperatures and the active profile.
+Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings.
 
 This route takes no request body.

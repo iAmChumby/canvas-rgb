@@ -1,0 +1,1 @@
+- If the lighting server that canvas-rgb started stops, canvas-rgb starts it again; the lights stayed off until the app was restarted. (#921)

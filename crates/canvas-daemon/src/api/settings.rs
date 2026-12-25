@@ -471,7 +471,11 @@ pub async fn config_import(
 }
 
 /// The import itself, on its own task: validation, the files, memory, and the lights.
-async fn import_config(app: Arc<App>, bundle: ExportBundle) -> ApiResult<Json<ConfigImported>> {
+async fn import_config(app: Arc<App>, mut bundle: ExportBundle) -> ApiResult<Json<ConfigImported>> {
+    // Issue #912: an export a 0.24.0 build wrote can carry a curve temperature a save would
+    // refuse; the import repairs it (the same pure repair the service runs at load) before it
+    // validates, writes or sends the fans to the service, so the backup still imports.
+    bundle.fans = crate::storage::repaired_fans_file(&bundle.fans);
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.

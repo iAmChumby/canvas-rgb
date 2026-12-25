@@ -1,0 +1,1 @@
+- Fan saves and header setups are no longer reported as timed out while the daemon is still carrying them out on a slow device, and a profile save or delete whose answer arrives late is read back from the fan service and reported as saved or deleted when the service holds that result. (#926)

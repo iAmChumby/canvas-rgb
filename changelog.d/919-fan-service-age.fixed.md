@@ -1,0 +1,2 @@
+- With the fan service down, the fans and active-profile reads answer unavailable instead of showing old readings as current, and the status counts how long the service has not answered from its last answer. (#919)
+- A display fed by the fan service now treats the last temperature or RPM as not read after the service has been gone for 10 seconds, instead of showing it as current. (#919)

@@ -14,7 +14,7 @@ use canvas_proto::config::{
     EFFECTS_FILE, EFFECTS_SCHEMA, EXPORT_SCHEMA, LAYOUTS_FILE, LAYOUTS_SCHEMA, ZONES_FILE,
     ZONES_SCHEMA, CONFIG_SCHEMA,
 };
-use canvas_proto::fans::{validate_hot_limits, validate_profile, FanValidationError, HotLimitError};
+use canvas_proto::fans::{repaired_fan_mode, validate_hot_limits, validate_profile, FanValidationError, HotLimitError};
 use canvas_proto::scene::{
     zone_light_id, Arrangement, Light, LightsFile, ScenesFile, LIGHTS_FILE, LIGHTS_SCHEMA,
     SCENES_FILE, SCENES_SCHEMA,
@@ -2279,6 +2279,24 @@ pub fn validate_settings(settings: &canvas_proto::config::Settings) -> Result<()
     Ok(())
 }
 
+/// Issue #912: an export an older version wrote can carry curve temperatures a save would
+/// refuse (0.24.0 saved curves with no temperature check), so an import repairs each such
+/// curve with the one pure repair ([`repaired_fan_mode`], the same one the fan service runs at
+/// load) before it validates or writes: the export still imports and cools at least as much,
+/// while saves from the editor, the API and the command line stay refused. Repairing an
+/// already-repaired file changes nothing.
+pub fn repaired_fans_file(fans: &FansFile) -> FansFile {
+    let mut fans = fans.clone();
+    for profile in &mut fans.profiles {
+        for mode in profile.headers.values_mut() {
+            if let Some(repaired) = repaired_fan_mode(mode) {
+                *mode = repaired;
+            }
+        }
+    }
+    fans
+}
+
 /// Validates an export bundle. Fan values below the floors are refused.
 pub fn validate_bundle(bundle: &ExportBundle) -> Result<(), ImportError> {
     validate_bundle_rated(bundle, &[], None, None)
@@ -2299,8 +2317,11 @@ pub fn validate_bundle_rated(
         return Err(ImportError::Schema { found: bundle.schema_version, expected: EXPORT_SCHEMA });
     }
     validate_settings(&bundle.settings).map_err(ImportError::Settings)?;
-    for profile in &bundle.fans.profiles {
-        validate_profile(profile, bundle.fans.floor_percent).map_err(ImportError::Fans)?;
+    // The repaired copy is validated (#912): a 0.24.0 export with an out-of-range curve
+    // temperature imports repaired, never refused for the temperature alone.
+    let fans = repaired_fans_file(&bundle.fans);
+    for profile in &fans.profiles {
+        validate_profile(profile, fans.floor_percent).map_err(ImportError::Fans)?;
     }
     validate_hot_limits(&bundle.fans.hot_limits, rated_cpu_max_c, rated_gpu_max_c).map_err(ImportError::HotLimits)?;
     // The same checks as a PUT to the display route, and one config per device.
@@ -2574,7 +2595,7 @@ pub fn import_bundle_with_saved(
     let fans = match previous_fans {
         Some(previous) if !carries_fan_settings(&bundle.fans) => previous,
         previous => {
-            let mut fans = bundle.fans.clone();
+            let mut fans = repaired_fans_file(&bundle.fans);
             fans.schema_version = canvas_proto::config::FANS_SCHEMA;
             for profile in &mut fans.profiles {
                 let saved = previous.iter().flat_map(|f| &f.profiles).find(|p| p.name == profile.name);
@@ -2671,8 +2692,9 @@ fn chrono_like_timestamp() -> String {
 /// Reads a bundle from a JSON file.
 pub fn read_bundle(path: &Path) -> Result<ExportBundle, ImportError> {
     let bytes = std::fs::read(path)?;
-    let bundle: ExportBundle = serde_json::from_slice(without_bom(&bytes))
+    let mut bundle: ExportBundle = serde_json::from_slice(without_bom(&bytes))
         .map_err(|e| ImportError::NotAnExport(e.to_string()))?;
+    bundle.fans = repaired_fans_file(&bundle.fans);
     validate_bundle(&bundle)?;
     Ok(bundle)
 }
@@ -3022,6 +3044,40 @@ power = "running"
             validate_bundle(&bundle).is_err(),
             "the fallback path refuses 85 °C"
         );
+    }
+
+    #[test]
+    fn an_export_with_an_out_of_range_curve_temperature_imports_repaired() {
+        use canvas_proto::fans::{CurvePoint, FanMode, FanProfile, TempSource};
+        // A curve 0.24.0 could save (it had no temperature check, #912): -50 and 200 °C.
+        let mut headers = BTreeMap::new();
+        headers.insert(
+            "cpu_fan".to_string(),
+            FanMode::Curve {
+                source: TempSource::Cpu,
+                points: vec![CurvePoint { temp_c: -50.0, percent: 30 }, CurvePoint { temp_c: 200.0, percent: 80 }],
+            },
+        );
+        let fans = canvas_proto::config::FansFile {
+            profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+            ..Default::default()
+        };
+        let dir = temp_home("old-curve-temps");
+        let export = export_bundle(&dir, fans);
+        let bundle = ExportBundle { schema_version: EXPORT_SCHEMA, fans: export.fans, ..export };
+        assert!(validate_bundle(&bundle).is_ok(), "the repaired curve validates");
+        import_bundle(&dir, &bundle, &[]).unwrap();
+        let landed = load_fans_last(&dir).unwrap().expect("the import wrote the fans copy");
+        let mode = landed.profiles[0].headers.get("cpu_fan").expect("the header landed");
+        assert_eq!(
+            *mode,
+            FanMode::Curve {
+                source: TempSource::Cpu,
+                points: vec![CurvePoint { temp_c: -40.0, percent: 32 }, CurvePoint { temp_c: 150.0, percent: 80 }],
+            },
+            "the landed curve is the repaired one, never slower"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A temp home of its own for the bundle tests.

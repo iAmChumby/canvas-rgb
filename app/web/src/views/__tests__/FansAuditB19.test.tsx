@@ -128,6 +128,62 @@ describe("the curve chart's drag (#724, #725)", () => {
     expect(first.getAttribute("aria-valuetext")).toBe("30 °C, 30%");
   });
 
+  it("arrow keys stop next to the neighbouring point, and duplicate temperatures do not break the chart (A-149)", () => {
+    const onCommit = vi.fn();
+    const { container } = render(
+      <FanCurveEditor
+        header="cpu_fan"
+        points={[
+          { temp_c: 30, percent: 30 },
+          { temp_c: 35, percent: 50 },
+        ]}
+        floor={20}
+        currentTemp={null}
+        currentDuty={null}
+        onChange={vi.fn()}
+        onCommit={onCommit}
+      />,
+    );
+    const first = container.querySelectorAll(".curve-point")[0] as SVGCircleElement;
+    // Shift+ArrowRight is +5: it stops at 34, one degree before the neighbour at 35.
+    fireEvent.keyDown(first, { key: "ArrowRight", shiftKey: true });
+    expect(onCommit).toHaveBeenCalledWith([
+      { temp_c: 34, percent: 30 },
+      { temp_c: 35, percent: 50 },
+    ]);
+
+    // Two points already on the same temperature: the chart still renders and an arrow
+    // key leaves the point where it is instead of pushing it past the top of the scale.
+    cleanup();
+    const onCommit2 = vi.fn();
+    const again = render(
+      <FanCurveEditor
+        header="cpu_fan"
+        points={[
+          { temp_c: 100, percent: 50 },
+          { temp_c: 100, percent: 90 },
+        ]}
+        floor={20}
+        currentTemp={null}
+        currentDuty={null}
+        onChange={vi.fn()}
+        onCommit={onCommit2}
+      />,
+    );
+    const dup = again.container.querySelectorAll(".curve-point")[0] as SVGCircleElement;
+    expect(dup.getAttribute("aria-valuetext")).toBe("100 °C, 50%");
+    fireEvent.keyDown(dup, { key: "ArrowRight" });
+    const sent = onCommit2.mock.calls.at(-1)?.[0] as Array<{ temp_c: number }> | undefined;
+    expect(sent?.every((p) => p.temp_c <= 100)).toBe(true);
+    // The duplicate on the same temperature is neither neighbour: ArrowLeft moves the point
+    // away to 99 instead of leaving it pinned on the duplicate.
+    fireEvent.keyDown(dup, { key: "ArrowLeft" });
+    expect(onCommit2.mock.calls.at(-1)?.[0]).toEqual([
+      { temp_c: 99, percent: 50 },
+      { temp_c: 100, percent: 90 },
+    ]);
+  });
+
   it("the don't-exceed handle is 28 px wide, and Escape abandons its drag too", () => {
     const onHotCommit = vi.fn(async () => true);
     render(
@@ -234,6 +290,49 @@ describe("the fans page words and states (B19)", () => {
         sent.some((m) => m.mode === "curve" && m.points.length === 4 && m.points[1]?.temp_c === 50 && m.points[1]?.percent === 45),
       ).toBe(true),
     );
+  });
+
+  it("a typed temperature stops next to the neighbouring point, and Add point finds a free temperature (A-149)", async () => {
+    await page({ cpu_fan: CURVE });
+    const sent: FanMode[] = [];
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      return {} as never;
+    });
+    // Typing the neighbour's exact temperature (50) stops one degree short of it.
+    const input = screen.getByLabelText("Point 1 temperature");
+    fireEvent.change(input, { target: { value: "50" } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(
+        sent.some((m) => m.mode === "curve" && m.points[0]?.temp_c === 49),
+      ).toBe(true),
+    );
+    expect(sent.some((m) => m.mode === "curve" && m.points.some((p, i) => i > 0 && p.temp_c === m.points[0]?.temp_c))).toBe(false);
+  });
+
+  it("Add point at the top of the scale takes a free temperature instead of duplicating 100 (A-149)", async () => {
+    const top: FanMode = {
+      mode: "curve",
+      source: { type: "cpu" },
+      points: [
+        { temp_c: 30, percent: 30 },
+        { temp_c: 100, percent: 100 },
+      ],
+    };
+    await page({ cpu_fan: top });
+    const sent: FanMode[] = [];
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      return {} as never;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add point" }));
+    await waitFor(() => expect(sent.some((m) => m.mode === "curve" && m.points.length === 3)).toBe(true));
+    const added = sent.find((m) => m.mode === "curve" && m.points.length === 3);
+    if (added?.mode !== "curve") throw new Error("no curve sent");
+    const temps = added.points.map((p) => p.temp_c);
+    expect(new Set(temps).size).toBe(temps.length);
+    expect(temps.every((t) => t > 30 && t < 100 || t === 30 || t === 100)).toBe(true);
   });
 
   it("a poll landing while a curve write is in flight does not rewind the undo baseline (#916 A-289)", async () => {

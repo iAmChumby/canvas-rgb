@@ -140,6 +140,14 @@
       "expected": 100
     },
     {
+      "name": "cpu_fan base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "cpu_fan",
+      "configured": 120,
+      "expected": 100
+    },
+    {
       "name": "cpu_fan hot floor at configured 0",
       "rule": "hotFloor",
       "rust": "runtime_floor_at",
@@ -329,6 +337,14 @@
       "rust": "floor_for",
       "header": "pump_fan",
       "configured": 100,
+      "expected": 100
+    },
+    {
+      "name": "pump_fan base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "pump_fan",
+      "configured": 120,
       "expected": 100
     },
     {
@@ -524,6 +540,14 @@
       "expected": 100
     },
     {
+      "name": "sys_fan1 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "sys_fan1",
+      "configured": 120,
+      "expected": 100
+    },
+    {
       "name": "sys_fan1 hot floor at configured 0",
       "rule": "hotFloor",
       "rust": "runtime_floor_at",
@@ -713,6 +737,14 @@
       "rust": "floor_for",
       "header": "sys_fan2",
       "configured": 100,
+      "expected": 100
+    },
+    {
+      "name": "sys_fan2 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "sys_fan2",
+      "configured": 120,
       "expected": 100
     },
     {
@@ -908,6 +940,14 @@
       "expected": 100
     },
     {
+      "name": "sys_fan3 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "sys_fan3",
+      "configured": 120,
+      "expected": 100
+    },
+    {
       "name": "sys_fan3 hot floor at configured 0",
       "rule": "hotFloor",
       "rust": "runtime_floor_at",
@@ -1097,6 +1137,14 @@
       "rust": "floor_for",
       "header": "sys_fan4",
       "configured": 100,
+      "expected": 100
+    },
+    {
+      "name": "sys_fan4 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "sys_fan4",
+      "configured": 120,
       "expected": 100
     },
     {
@@ -1292,6 +1340,14 @@
       "expected": 100
     },
     {
+      "name": "sys_fan5 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "sys_fan5",
+      "configured": 120,
+      "expected": 100
+    },
+    {
       "name": "sys_fan5 hot floor at configured 0",
       "rule": "hotFloor",
       "rust": "runtime_floor_at",
@@ -1481,6 +1537,14 @@
       "rust": "floor_for",
       "header": "sys_fan6",
       "configured": 100,
+      "expected": 100
+    },
+    {
+      "name": "sys_fan6 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "sys_fan6",
+      "configured": 120,
       "expected": 100
     },
     {
@@ -1676,6 +1740,14 @@
       "expected": 100
     },
     {
+      "name": "pump_fan2 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "pump_fan2",
+      "configured": 120,
+      "expected": 100
+    },
+    {
       "name": "pump_fan2 hot floor at configured 0",
       "rule": "hotFloor",
       "rust": "runtime_floor_at",
@@ -1865,6 +1937,14 @@
       "rust": "floor_for",
       "header": "gpu_fan1",
       "configured": 100,
+      "expected": 100
+    },
+    {
+      "name": "gpu_fan1 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "gpu_fan1",
+      "configured": 120,
       "expected": 100
     },
     {
@@ -2060,6 +2140,14 @@
       "expected": 100
     },
     {
+      "name": "gpu_fan2 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "gpu_fan2",
+      "configured": 120,
+      "expected": 100
+    },
+    {
       "name": "gpu_fan2 hot floor at configured 0",
       "rule": "hotFloor",
       "rust": "runtime_floor_at",
@@ -2252,6 +2340,14 @@
       "expected": 100
     },
     {
+      "name": "gpu_fan3 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "gpu_fan3",
+      "configured": 120,
+      "expected": 100
+    },
+    {
       "name": "gpu_fan3 hot floor at configured 0",
       "rule": "hotFloor",
       "rust": "runtime_floor_at",
@@ -2441,6 +2537,14 @@
       "rust": "floor_for",
       "header": "gpu_fan4",
       "configured": 100,
+      "expected": 100
+    },
+    {
+      "name": "gpu_fan4 base floor at configured 120",
+      "rule": "baseFloor",
+      "rust": "floor_for",
+      "header": "gpu_fan4",
+      "configured": 120,
       "expected": 100
     },
     {
