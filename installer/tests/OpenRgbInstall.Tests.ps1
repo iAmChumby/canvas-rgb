@@ -917,6 +917,11 @@ function Set-Service { param(`$Name, `$StartupType) Write-Host "CALL Set-Service
             Assert-Equal (@([regex]::Matches($r.Out, 'CALL Start-Service')).Count) 0 "not started: $($r.Out)"
         }
     }
+    Test-Case 'a first install that ends in the middle of the copy stopped nothing and says so (#950)' {
+        $r = Invoke-RestartCanvasSandbox 'first950' -CopyStarted -NoService
+        Assert-Equal $r.Code 3 "no message about a stopped canvas-rgb or old files: $($r.Out)"
+        Assert-True ($r.Out -notmatch 'CALL') "nothing touched: $($r.Out)"
+    }
     Test-Case 'the installer asks the one decision for a service update too, and starts nothing itself (#950)' {
         $deinit = Get-IssFunction 'procedure DeinitializeSetup'
         Assert-True ($deinit -notmatch 'start canvas-rgb-svc') 'no direct sc.exe start that skips the decision'

@@ -39,6 +39,11 @@ try {
             exit 3
         }
         'leave-stopped' {
+            if (-not (Get-Service -Name (Get-CanvasConst).ServiceName -ErrorAction SilentlyContinue)) {
+                # A first install that ended in the middle of the copy: no old files, nothing stopped.
+                Say '  canvas-rgb is not installed as a service on this PC, so there is nothing to start again'
+                exit 3
+            }
             Set-CanvasRgbServiceHold -Hold $true | ForEach-Object { Say $_ }
             Say '  canvas-rgb is not started again: the install folder may hold a mix of the old and the new files, so it could run the wrong program. Your fans stay on your motherboard''s own settings. Run setup again.'
             exit 2
