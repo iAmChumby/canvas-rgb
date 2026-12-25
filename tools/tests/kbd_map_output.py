@@ -11,6 +11,7 @@ import pathlib
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("kbd_map", pathlib.Path(__file__).parent.parent / "kbd-map.py")
 tool = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tool)
