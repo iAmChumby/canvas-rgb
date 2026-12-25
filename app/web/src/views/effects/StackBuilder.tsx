@@ -518,7 +518,18 @@ export function StackBuilder({
                     `change ${key} on ${draft.layers.find((layer) => layer.id === id)?.name ?? "the layer"}`,
                   )
                 }
-                onPropChangeEnd={() => setEdit((current) => endRun(current))}
+                onPropChangeEnd={() => {
+                  dragSnapshot.current = null;
+                  setEdit((current) => endRun(current));
+                }}
+                onHandleDragStart={() => {
+                  dragSnapshot.current = edit;
+                }}
+                onHandleCancel={() => {
+                  const snapshot = dragSnapshot.current;
+                  dragSnapshot.current = null;
+                  if (snapshot) setEdit(() => snapshot);
+                }}
                 previewError={preview.previewError}
                 draftError={lights.draftError}
                 feedProblem={preview.feedProblem}

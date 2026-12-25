@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { NotifyHost } from "@/components/Notify";
+import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { refreshAll } from "@/lib/store";
 import { EffectsView } from "@/views/EffectsView";
@@ -38,6 +38,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  dismissNotifications();
   cleanup();
   vi.restoreAllMocks();
 });
@@ -107,6 +108,58 @@ describe("deleting an effect", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByRole("button", { name: /^Ink Drop/ })).toBeTruthy();
+  });
+});
+
+describe("undoing an effect delete (#916 A-017)", () => {
+  /** The detail Ink Drop opens with, enriched: a tuned starting value, a star, one preset. */
+  const enrich = () => {
+    const original = api.effect.bind(api);
+    vi.spyOn(api, "effect").mockImplementation(async (id: string) => {
+      const d = await original(id);
+      return {
+        ...d,
+        favorite: true,
+        props: { ...d.props, speed: { type: "number", value: 42 } },
+        user_presets: [{ name: "Mine", props: { speed: { type: "number", value: 9 } } }],
+      } as Awaited<ReturnType<typeof api.effect>>;
+    });
+  };
+
+  it("puts back the starting values, the star and the presets too", async () => {
+    await mount();
+    enrich();
+    const patch = vi.spyOn(api, "patchEffectDefaults").mockResolvedValue(undefined);
+    const star = vi.spyOn(api, "setFavorite").mockResolvedValue(undefined);
+    const preset = vi
+      .spyOn(api, "createPreset")
+      .mockResolvedValue({ user_presets: [{ name: "Mine", props: { speed: { type: "number", value: 9 } } }] } as never);
+    await openEffect(/^Ink Drop/);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete with presets" }));
+    expect(await screen.findByText("Deleted Ink Drop")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    const newId = patch.mock.calls[0]?.[0] as string;
+    expect(patch.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ speed: { type: "number", value: 42 } }));
+    expect(star).toHaveBeenCalledWith(newId, { favorite: true });
+    expect(preset).toHaveBeenCalledWith(newId, { name: "Mine", props: { speed: { type: "number", value: 9 } } });
+  });
+
+  it("says what could not be put back when part of the replay fails", async () => {
+    await mount();
+    enrich();
+    vi.spyOn(api, "patchEffectDefaults").mockResolvedValue(undefined);
+    vi.spyOn(api, "setFavorite").mockRejectedValue(new Error("the star did not save"));
+    vi.spyOn(api, "createPreset").mockResolvedValue({ user_presets: [] } as never);
+    await openEffect(/^Ink Drop/);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete with presets" }));
+    expect(await screen.findByText("Deleted Ink Drop")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText(/could not be put back/)).toBeTruthy();
   });
 });
 

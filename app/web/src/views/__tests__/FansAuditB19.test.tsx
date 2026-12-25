@@ -236,6 +236,46 @@ describe("the fans page words and states (B19)", () => {
     );
   });
 
+  it("a poll landing while a curve write is in flight does not rewind the undo baseline (#916 A-289)", async () => {
+    await page({ cpu_fan: CURVE });
+    const sent: FanMode[] = [];
+    let releaseFirst: () => void = () => {};
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let calls = 0;
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      calls += 1;
+      if (calls === 1) await firstHeld;
+      return {} as never;
+    });
+    const point = () => screen.getByRole("slider", { name: "Point 1: 30 °C" });
+    const bump = () => fireEvent.keyDown(point(), { key: "ArrowUp" });
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    bump(); // 30 -> 31: committed, waiting for its debounce timer.
+    await wait(300); // The timer fires: the 31 write is sent and held in flight.
+    await waitFor(() => expect(sent).toHaveLength(1));
+    bump(); // 31 -> 32: committed locally, not yet sent.
+
+    // A poll confirming the first write (31) lands while 32 is still unsent.
+    service.modes.cpu_fan = {
+      ...CURVE,
+      points: CURVE.points.map((p, i) => (i === 0 ? { ...p, percent: 31 } : p)),
+    };
+    act(() => {
+      patchSnap({ fans: answer() });
+    });
+    bump(); // 32 -> 33: its undo snapshot must be 32, never the poll's stale 31.
+
+    releaseFirst();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the move of point 1" }));
+    await wait(300);
+    const lastCurve = [...sent].reverse().find((m) => m.mode === "curve");
+    expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(32);
+  });
+
   it("a fan at 0 RPM under a curve is Stopped, and the panel sentence follows the measured duty", async () => {
     await page({ cpu_fan: CURVE });
     const fans = getSnap().fans!;

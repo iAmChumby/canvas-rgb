@@ -641,6 +641,17 @@ export function EffectsView() {
     setDeleting(null);
     clearWrite(null);
     const name = detailRef.current?.schema.name ?? id;
+    // What the delete takes with the file — starting values, the star, the presets — is held
+    // here so Undo can replay it onto the re-imported effect (#916). `props` is the saved values
+    // over the schema defaults, which is what the defaults write expects.
+    const goneDetail = detailRef.current && detailRef.current.schema.id === id ? detailRef.current : null;
+    const heldDetail = goneDetail
+      ? {
+          props: { ...goneDetail.props },
+          favorite: goneDetail.favorite,
+          user_presets: goneDetail.user_presets.map((p) => ({ name: p.name, props: { ...p.props } })),
+        }
+      : null;
     // The file's source is read before the delete, so the offer to Undo can put the effect
     // back exactly as it was (#737). Without a source the delete still goes, with no offer.
     let held: { file_name: string; source: string } | null = null;
@@ -674,6 +685,37 @@ export function EffectsView() {
               html: keep.source,
               replace: false,
             });
+            // The import brings the file back; its starting values, star and presets were
+            // deleted with it, so they are replayed onto the new id (#916). A piece that
+            // fails is named in a warning rather than failing the whole put-back.
+            if (heldDetail) {
+              const newId = r.effect.id;
+              const missing: string[] = [];
+              try {
+                await api.patchEffectDefaults(newId, heldDetail.props);
+              } catch {
+                missing.push("starting values");
+              }
+              if (heldDetail.favorite) {
+                try {
+                  await api.setFavorite(newId, { favorite: true });
+                } catch {
+                  missing.push("star");
+                }
+              }
+              if (!keepPresets) {
+                for (const preset of heldDetail.user_presets) {
+                  try {
+                    await api.createPreset(newId, { name: preset.name, props: preset.props });
+                  } catch {
+                    missing.push(`preset “${preset.name}”`);
+                  }
+                }
+              }
+              if (missing.length > 0) {
+                notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
+              }
+            }
             setPicked(r.effect.id);
             await refreshAll();
           } catch (e) {
