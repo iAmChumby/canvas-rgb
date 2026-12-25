@@ -846,9 +846,12 @@ async fn roll_back_intent(
 ) {
     let mut reload_store = !intent.files_restored;
     if !intent.files_restored {
-        if !crate::paths::backups_dir_in(home).join(&intent.snapshot).is_dir() {
-            give_up_intent_without_snapshot(app, home, intent).await;
-            return;
+        match crate::chain_records::snapshot_state(home, &intent.snapshot) {
+            crate::chain_records::SnapshotState::Recoverable => {}
+            reason => {
+                give_up_intent_without_snapshot(app, home, intent, reason).await;
+                return;
+            }
         }
         if let Err(e) = crate::chain_records::rollback_files_async(home, intent).await {
             tracing::warn!(
@@ -860,10 +863,21 @@ async fn roll_back_intent(
         // Record that the files are back before touching the header, so a resize error leaves a
         // record that retries only the resize (#909 A-029).
         let marked = crate::chain_records::IntentRecord { files_restored: true, ..intent.clone() };
-        if let Err(e) = crate::chain_records::write_intent_async(home, &marked).await {
+        let mark = if app.take_intent_mark_failure() {
+            Err(std::io::Error::other("a test forced the intent mark to fail"))
+        } else {
+            crate::chain_records::write_intent_async(home, &marked).await
+        };
+        if let Err(e) = mark {
+            // The files are back but memory still holds the interrupted commit's copies: no save
+            // may write them over the restored files (review round 2 #980).
+            crate::store_io::store_edit(app, |store| {
+                store.recovery_stale = true;
+            })
+            .await;
             tracing::warn!(
                 device = %intent.device_id, zone = intent.zone_index, error = %e,
-                "the files were put back but the record could not be marked; both records stay for the next start"
+                "the files were put back but the record could not be marked; memory is stale and saves refuse until a reload works or canvas-rgb restarts, and both records stay for the next start"
             );
             return;
         }
@@ -959,19 +973,35 @@ async fn reload_after_rollback(
     tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from)).await.ok()
 }
 
-/// When the snapshot folder of an unfinished commit is gone, retrying cannot bring the files
-/// back. Keep the live files, put the header at the size `zones.json` holds for it (or leave the
-/// header as it is when `zones.json` holds none), log it, and remove both records so the next
-/// setup can start (review r969-980 point 5).
+/// When the snapshot of an unfinished commit cannot give the files back, retrying cannot help:
+/// the folder is gone, it holds none of the three files with no skip record naming one, or its
+/// skip record cannot be read (review r969-980 point 5, review round 2 #980). Keep the live
+/// files, put the header at the size `zones.json` holds for it (or leave the header as it is when
+/// `zones.json` holds none), log it, and remove both records so the next setup can start.
 async fn give_up_intent_without_snapshot(
     app: &Arc<App>,
     home: &FsPath,
     intent: &crate::chain_records::IntentRecord,
+    reason: crate::chain_records::SnapshotState,
 ) {
     let live = crate::chain_records::live_zone_size(home, &intent.device_id, intent.zone_index);
+    let what = match reason {
+        crate::chain_records::SnapshotState::Missing => {
+            "the unfinished chain commit's snapshot folder is missing"
+        }
+        crate::chain_records::SnapshotState::Empty => {
+            "the unfinished chain commit's snapshot folder holds none of the files it should hold (lights.json, scenes.json, zones.json)"
+        }
+        crate::chain_records::SnapshotState::SkipsUnreadable => {
+            "the unfinished chain commit's snapshot-skips.json could not be read"
+        }
+        crate::chain_records::SnapshotState::Recoverable => {
+            "the unfinished chain commit's snapshot cannot be used"
+        }
+    };
     tracing::warn!(
         device = %intent.device_id, zone = intent.zone_index, snapshot = %intent.snapshot,
-        "the unfinished chain commit's snapshot folder is missing, so its files cannot be put back; the live files are kept, the header is set to the length zones.json holds (or left as it is when zones.json holds none), and both records are removed"
+        "{what}, so its files cannot be put back; the live files are kept, the header is set to the length zones.json holds (or left as it is when zones.json holds none), and both records are removed"
     );
     match live {
         Some(leds) => {

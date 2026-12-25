@@ -631,7 +631,17 @@ or acts as if a step worked without checking that it did.
   `a_leftover_intent_with_a_missing_snapshot_and_no_saved_zone_size_leaves_the_header`); when a
   rollback marked `files_restored` but the store reload fails, `Store::recovery_stale` refuses
   saves until a later reload works and retries the reload on the next recovery attempt
-  (`a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_works`). **The rule:** a
-  snapshot requires only what the action will write, a missing backup folder changes nothing
+  (`a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_works`). Round 2: the same
+  give-up path runs when the snapshot folder holds none of `lights.json`, `scenes.json` and
+  `zones.json` and no skip record names one, or when `snapshot-skips.json` cannot be read.
+  `chain_records::snapshot_state` tells that from a snapshot that legitimately lacks a file,
+  including a 0.24.0 snapshot with no skip record: it holds at least one of the three files, or its
+  valid skip record accounts for one. Tests:
+  `a_leftover_intent_with_an_empty_snapshot_folder_keeps_the_live_files_and_lets_a_setup_start`,
+  `a_leftover_intent_with_a_damaged_skip_record_keeps_the_live_files_and_lets_a_setup_start` and
+  `a_snapshot_with_a_file_or_a_valid_skip_is_recoverable_and_an_empty_or_damaged_one_is_not`; when
+  marking `files_restored` fails after the files were put back, `recovery_stale` is set too
+  (`a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recovery_works`). **The rule:** a
+  snapshot requires only what the action will write, a missing or unrecoverable backup folder changes nothing
   permanent, a finished recovery is recorded so it never runs twice, and stale memory never saves
   over restored files.

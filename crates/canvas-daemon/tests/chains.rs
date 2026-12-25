@@ -2249,6 +2249,269 @@ async fn a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_work
     );
 }
 
+/// Review round 2 #980: when marking `files_restored` fails after the files were put back,
+/// memory is stale like after a failed reload and saves refuse until a later recovery works.
+#[tokio::test]
+async fn a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recovery_works() {
+    let device = DeviceId(BOARD.into());
+    let rig = rig("mark-fails", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    assert!(
+        wait_until(Duration::from_secs(30), || rig
+            .app
+            .leftovers_replayed
+            .load(std::sync::atomic::Ordering::SeqCst))
+        .await,
+        "the start-up replay never ran"
+    );
+    let old_lights = rig_lights();
+    let old_scenes = rig_scenes(&old_lights.lights);
+    let old_zones = ZonesFile {
+        schema_version: canvas_proto::config::ZONES_SCHEMA,
+        sizes: std::collections::BTreeMap::from([(
+            BOARD.to_string(),
+            std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
+        )]),
+    };
+    let old_lights_bytes = serde_json::to_vec_pretty(&old_lights).unwrap();
+    let old_scenes_bytes = serde_json::to_vec_pretty(&old_scenes).unwrap();
+    let old_zones_bytes = serde_json::to_vec_pretty(&old_zones).unwrap();
+    std::fs::write(rig.home.join(LIGHTS_FILE), &old_lights_bytes).unwrap();
+    std::fs::write(rig.home.join(SCENES_FILE), &old_scenes_bytes).unwrap();
+    std::fs::write(rig.home.join(ZONES_FILE), &old_zones_bytes).unwrap();
+    let snapshot_dir = snapshot(&rig.home, "before-chain-setup").expect("the commit's snapshot");
+    let snapshot_name = snapshot_dir.file_name().unwrap().to_str().unwrap().to_string();
+    let mut stale_lights = old_lights.clone();
+    stale_lights.lights[0].name = Some("Stale".into());
+    std::fs::write(
+        rig.home.join(LIGHTS_FILE),
+        serde_json::to_vec_pretty(&stale_lights).unwrap(),
+    )
+    .unwrap();
+    {
+        let mut store = rig.app.store.write().await;
+        store.lights = stale_lights.clone();
+        store.scenes = old_scenes.clone();
+        store.zones = old_zones.clone();
+    }
+    write_intent(
+        &rig.home,
+        &IntentRecord {
+            device_id: device.clone(),
+            zone_index: 0,
+            restore_leds: EARLIER,
+            final_leds: EARLIER,
+            snapshot: snapshot_name,
+            files_restored: false,
+        },
+    )
+    .unwrap();
+    write_restore(
+        &rig.home,
+        &RestoreRecord { device_id: device.clone(), zone_index: 0, leds: EARLIER },
+    )
+    .unwrap();
+
+    rig.app.fail_next_intent_mark();
+    canvas_daemon::api::chains::replay_leftovers(&rig.app).await;
+
+    assert_eq!(
+        std::fs::read(rig.home.join(LIGHTS_FILE)).unwrap(),
+        old_lights_bytes,
+        "lights.json is back from the snapshot"
+    );
+    assert_eq!(
+        std::fs::read(rig.home.join(SCENES_FILE)).unwrap(),
+        old_scenes_bytes,
+        "scenes.json is back from the snapshot"
+    );
+    let intent = read_intent(&rig.home).expect("the intent stays for the next attempt");
+    assert!(!intent.files_restored, "the failed mark left files_restored false");
+    assert!(rig.home.join(CHAIN_RESTORE_FILE).exists(), "the restore record stays");
+    assert!(rig.app.store.read().await.recovery_stale, "stale memory refuses saves");
+    assert_eq!(rig.app.store.read().await.lights, stale_lights, "memory is still stale");
+    let patch_path =
+        routes::LIGHT.replace("{id}", &zone_light_id(&device, 0).replace('#', "%23"));
+    let (status, body) =
+        send(&rig, "PATCH", &patch_path, Some(r#"{"name":"Overwritten"}"#)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        std::fs::read(rig.home.join(LIGHTS_FILE)).unwrap(),
+        old_lights_bytes,
+        "lights.json is not put back to the stale copy"
+    );
+    assert!(rig.app.store.read().await.save_zones().is_err(), "a zones save refuses too");
+
+    canvas_daemon::api::chains::replay_leftovers(&rig.app).await;
+    assert!(!rig.home.join(CHAIN_INTENT_FILE).exists(), "the intent is removed");
+    assert!(!rig.home.join(CHAIN_RESTORE_FILE).exists(), "the restore record is removed");
+    {
+        let store = rig.app.store.read().await;
+        assert_eq!(store.lights, old_lights, "memory holds the restored lights");
+        assert_eq!(store.scenes, old_scenes, "memory holds the restored scenes");
+        assert_eq!(store.zones, old_zones, "memory holds the restored zones");
+        assert!(!store.recovery_stale, "saves are allowed again");
+    }
+    let (status, body) =
+        send(&rig, "PATCH", &patch_path, Some(r#"{"name":"After recovery"}"#)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Review round 2 #980: a snapshot folder that is there but holds none of the three files gives
+/// up like a missing folder: the live files stay and a new setup can start.
+#[tokio::test]
+async fn a_leftover_intent_with_an_empty_snapshot_folder_keeps_the_live_files_and_lets_a_setup_start()
+{
+    let logs = common::global_logs();
+    let device = DeviceId(BOARD.into());
+    let live_lights = rig_lights();
+    let live_scenes = rig_scenes(&live_lights.lights);
+    let live_zones = ZonesFile {
+        schema_version: canvas_proto::config::ZONES_SCHEMA,
+        sizes: std::collections::BTreeMap::from([(
+            BOARD.to_string(),
+            std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
+        )]),
+    };
+    let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
+    let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();
+    let zones_bytes = serde_json::to_vec_pretty(&live_zones).unwrap();
+    let (l, s, z) = (lights_bytes.clone(), scenes_bytes.clone(), zones_bytes.clone());
+    let snapshot = "20260101T120000-before-chain-setup";
+    let prepare = move |home: &Path| {
+        std::fs::write(home.join(LIGHTS_FILE), &l).unwrap();
+        std::fs::write(home.join(SCENES_FILE), &s).unwrap();
+        std::fs::write(home.join(ZONES_FILE), &z).unwrap();
+        std::fs::create_dir_all(canvas_daemon::paths::backups_dir_in(home).join(snapshot))
+            .expect("an empty snapshot folder");
+        write_intent(
+            home,
+            &IntentRecord {
+                device_id: device.clone(),
+                zone_index: 0,
+                restore_leds: EARLIER,
+                final_leds: 300,
+                snapshot: snapshot.into(),
+                files_restored: false,
+            },
+        )
+        .unwrap();
+        write_restore(
+            home,
+            &RestoreRecord { device_id: device.clone(), zone_index: 0, leds: EARLIER },
+        )
+        .unwrap();
+    };
+    let rig = rig_prepared("empty-snapshot", fake(290).await, prepare).await;
+
+    assert!(
+        wait_until(Duration::from_secs(60), || {
+            !rig.home.join(CHAIN_INTENT_FILE).exists()
+                && !rig.home.join(CHAIN_RESTORE_FILE).exists()
+        })
+        .await,
+        "the empty snapshot's records were not removed"
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || logs.text().contains("holds none of the files"))
+            .await,
+        "the recovery did not log the empty snapshot plainly: {}",
+        logs.text()
+    );
+    assert_eq!(std::fs::read(rig.home.join(LIGHTS_FILE)).unwrap(), lights_bytes);
+    assert_eq!(std::fs::read(rig.home.join(SCENES_FILE)).unwrap(), scenes_bytes);
+    assert_eq!(std::fs::read(rig.home.join(ZONES_FILE)).unwrap(), zones_bytes);
+    assert!(
+        wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(211)).await,
+        "the header is not at the length zones.json holds: {:?}",
+        rig.server.zone_leds(0, 0)
+    );
+    let setup = started(&rig, 0).await;
+    assert_eq!(setup.restore_to, 211);
+    let (status, body) = cancel(&rig, 0, &setup.session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Review round 2 #980: a damaged snapshot-skips.json is an unrecoverable snapshot: the live
+/// files stay, both records are removed, and a new setup starts.
+#[tokio::test]
+async fn a_leftover_intent_with_a_damaged_skip_record_keeps_the_live_files_and_lets_a_setup_start()
+{
+    let logs = common::global_logs();
+    let device = DeviceId(BOARD.into());
+    let live_lights = rig_lights();
+    let live_scenes = rig_scenes(&live_lights.lights);
+    let live_zones = ZonesFile {
+        schema_version: canvas_proto::config::ZONES_SCHEMA,
+        sizes: std::collections::BTreeMap::from([(
+            BOARD.to_string(),
+            std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
+        )]),
+    };
+    let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
+    let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();
+    let zones_bytes = serde_json::to_vec_pretty(&live_zones).unwrap();
+    let (l, s, z) = (lights_bytes.clone(), scenes_bytes.clone(), zones_bytes.clone());
+    let snapshot = "20260101T120000-before-chain-setup";
+    let prepare = move |home: &Path| {
+        std::fs::write(home.join(LIGHTS_FILE), &l).unwrap();
+        std::fs::write(home.join(SCENES_FILE), &s).unwrap();
+        std::fs::write(home.join(ZONES_FILE), &z).unwrap();
+        let dir = canvas_daemon::paths::backups_dir_in(home).join(snapshot);
+        std::fs::create_dir_all(&dir).expect("the snapshot folder");
+        std::fs::write(dir.join(LIGHTS_FILE), &l).unwrap();
+        std::fs::write(dir.join(canvas_daemon::storage::SNAPSHOT_SKIPS_FILE), b"{ not json")
+            .unwrap();
+        write_intent(
+            home,
+            &IntentRecord {
+                device_id: device.clone(),
+                zone_index: 0,
+                restore_leds: EARLIER,
+                final_leds: 300,
+                snapshot: snapshot.into(),
+                files_restored: false,
+            },
+        )
+        .unwrap();
+        write_restore(
+            home,
+            &RestoreRecord { device_id: device.clone(), zone_index: 0, leds: EARLIER },
+        )
+        .unwrap();
+    };
+    let rig = rig_prepared("damaged-skip-record", fake(290).await, prepare).await;
+
+    assert!(
+        wait_until(Duration::from_secs(60), || {
+            !rig.home.join(CHAIN_INTENT_FILE).exists()
+                && !rig.home.join(CHAIN_RESTORE_FILE).exists()
+        })
+        .await,
+        "the damaged skip record's snapshot left its records behind"
+    );
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            logs.text().contains("snapshot-skips.json could not be read")
+        })
+        .await,
+        "the recovery did not log the unreadable skip record plainly: {}",
+        logs.text()
+    );
+    assert_eq!(std::fs::read(rig.home.join(LIGHTS_FILE)).unwrap(), lights_bytes);
+    assert_eq!(std::fs::read(rig.home.join(SCENES_FILE)).unwrap(), scenes_bytes);
+    assert_eq!(std::fs::read(rig.home.join(ZONES_FILE)).unwrap(), zones_bytes);
+    assert!(
+        wait_until(Duration::from_secs(30), || rig.server.zone_leds(0, 0) == Some(211)).await,
+        "the header is not at the length zones.json holds: {:?}",
+        rig.server.zone_leds(0, 0)
+    );
+    let setup = started(&rig, 0).await;
+    assert_eq!(setup.restore_to, 211);
+    let (status, body) = cancel(&rig, 0, &setup.session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// Review Focus 4 in the files: setting the same chain up again with fewer parts keeps the ids by
 /// position and drops the vanished part from every group.
 #[tokio::test]

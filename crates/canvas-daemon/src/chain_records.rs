@@ -221,6 +221,51 @@ fn snapshot_skips(from: &Path) -> io::Result<std::collections::BTreeSet<String>>
     Ok(record.into_keys().collect())
 }
 
+/// What a snapshot folder can give back for an unfinished chain commit (review round 2 #980).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnapshotState {
+    /// The folder holds at least one of the three committed files, or its valid skip record names
+    /// one it could not capture when the snapshot was taken.
+    Recoverable,
+    /// The folder itself is gone.
+    Missing,
+    /// The folder is there but holds none of the three committed files, with no skip record
+    /// naming one.
+    Empty,
+    /// `snapshot-skips.json` is there but cannot be read.
+    SkipsUnreadable,
+}
+
+/// Tells a snapshot that can be restored from one that cannot. A snapshot legitimately lacks a
+/// file that did not exist when it was taken (#681), including a snapshot from 0.24.0 with no
+/// `snapshot-skips.json`: it still holds at least one of the three files, or its valid skip record
+/// accounts for one. A folder with none of them and no skip entry for them, or with an unreadable
+/// skip record, is past retrying.
+pub(crate) fn snapshot_state(home: &Path, snapshot: &str) -> SnapshotState {
+    let from = paths::backups_dir_in(home).join(snapshot);
+    if !from.is_dir() {
+        return SnapshotState::Missing;
+    }
+    let skips = match snapshot_skips(&from) {
+        Ok(skips) => skips,
+        Err(error) => {
+            tracing::warn!(
+                path = %from.join(storage::SNAPSHOT_SKIPS_FILE).display(),
+                error = %error,
+                "snapshot-skips.json could not be read; no file can be restored from this snapshot"
+            );
+            return SnapshotState::SkipsUnreadable;
+        }
+    };
+    let has_copy = COMMITTED_FILES.iter().any(|name| from.join(name).exists());
+    let has_skip = COMMITTED_FILES.iter().any(|name| skips.contains(*name));
+    if has_copy || has_skip {
+        SnapshotState::Recoverable
+    } else {
+        SnapshotState::Empty
+    }
+}
+
 /// Copies `lights.json`, `scenes.json` and `zones.json` back from the snapshot folder; other
 /// files are untouched. `snapshot` is the folder name [`storage::snapshot`] returned, and the
 /// copies are read from under `backups\` in `home`, where it put them.
@@ -799,5 +844,55 @@ mod tests {
             !home.join(ZONES_FILE).exists(),
             "a file that was not skipped and is absent from the snapshot is still removed"
         );
+    }
+
+    /// Review round 2 #980: a snapshot can legitimately lack a file it never had (#681),
+    /// including one taken by 0.24.0 with no skip record: it still holds one of the three files.
+    /// A folder with none of them and no skip entry is empty (contents deleted by hand), and a
+    /// damaged skip record cannot be trusted.
+    #[test]
+    fn a_snapshot_with_a_file_or_a_valid_skip_is_recoverable_and_an_empty_or_damaged_one_is_not() {
+        let home = temp_home("snapshot-state");
+        std::fs::write(home.join(LIGHTS_FILE), br#"{"schema_version":1,"lights":[]}"#).unwrap();
+        let dir = storage::snapshot(&home, "before-chain-setup").unwrap();
+        let name = dir.file_name().unwrap().to_str().unwrap().to_string();
+        assert_eq!(
+            snapshot_state(&home, &name),
+            SnapshotState::Recoverable,
+            "a 0.24.0 snapshot with only lights.json and no skip record restores"
+        );
+        assert_eq!(
+            snapshot_state(&home, "20260101T120000-none"),
+            SnapshotState::Missing
+        );
+
+        let empty = paths::backups_dir_in(&home).join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(snapshot_state(&home, "empty"), SnapshotState::Empty);
+
+        let other = paths::backups_dir_in(&home).join("other-only");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("config.toml"), b"x").unwrap();
+        assert_eq!(
+            snapshot_state(&home, "other-only"),
+            SnapshotState::Empty,
+            "a file outside the three does not make a snapshot restorable"
+        );
+
+        // A valid skip record accounts for a file it could not capture.
+        std::fs::remove_file(dir.join(LIGHTS_FILE)).unwrap();
+        let skips: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::from([(LIGHTS_FILE.to_string(), "held".to_string())]);
+        std::fs::write(
+            dir.join(storage::SNAPSHOT_SKIPS_FILE),
+            serde_json::to_vec(&skips).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(snapshot_state(&home, &name), SnapshotState::Recoverable);
+
+        // A damaged skip record is no good.
+        std::fs::write(dir.join(storage::SNAPSHOT_SKIPS_FILE), b"{ not json").unwrap();
+        assert_eq!(snapshot_state(&home, &name), SnapshotState::SkipsUnreadable);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
