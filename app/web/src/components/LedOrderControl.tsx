@@ -12,7 +12,7 @@
 // has a well of its own with the keys under it; over the pattern editor's stage they float. Blink is
 // an ordinary key, not a glyph inside the picture; the direction belongs to the switch beside it.
 
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { CaretLeft, CaretRight, Crosshair } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { cancelPress } from "@/lib/pressDrag";
@@ -31,8 +31,14 @@ interface Marker {
   grip: [number, number];
 }
 
-/** The ring/line geometry of the marker, from the same dots the LEDs are drawn at. */
-function markerOf(dot: Dot, dots: Dot[], reversed: boolean, ring: boolean): Marker {
+/**
+ * The ring/line geometry of the marker, from the same dots the LEDs are drawn at. `clearance` is
+ * how far the thumb's centre sits from the dot's centre: the hit circle's radius and the dot's own
+ * radius plus a gap, so neither the thumb nor the circle that takes its presses covers the LED it
+ * names — at the top of a grid or a strip that puts the thumb in the spare band above the run
+ * (#933), not on the dot.
+ */
+function markerOf(dot: Dot, dots: Dot[], reversed: boolean, ring: boolean, clearance: number): Marker {
   const sign = reversed ? -1 : 1;
   if (ring) {
     // Outward from the ring's centre, and the tangent the run follows from the notch.
@@ -43,8 +49,8 @@ function markerOf(dot: Dot, dots: Dot[], reversed: boolean, ring: boolean): Mark
     const uy = (dot.y - cy) / len;
     const tx = -uy * sign;
     const ty = ux * sign;
-    const baseX = dot.x + ux * (dot.r + 11);
-    const baseY = dot.y + uy * (dot.r + 11);
+    const baseX = dot.x + ux * clearance;
+    const baseY = dot.y + uy * clearance;
     return {
       tip: [dot.x + ux * (dot.r + 2), dot.y + uy * (dot.r + 2)],
       baseA: [baseX - uy * 5, baseY + ux * 5],
@@ -54,14 +60,14 @@ function markerOf(dot: Dot, dots: Dot[], reversed: boolean, ring: boolean): Mark
       grip: [baseX, baseY],
     };
   }
-  const y = dot.y - dot.r - 3;
+  const y = dot.y - clearance;
   return {
-    tip: [dot.x, y],
-    baseA: [dot.x - 6, y - 11],
-    baseB: [dot.x + 6, y - 11],
-    arrowFrom: [dot.x - sign * 10, y - 11],
-    arrowTo: [dot.x + sign * 10, y - 11],
-    grip: [dot.x, y - 11],
+    tip: [dot.x, dot.y - dot.r - 2],
+    baseA: [dot.x - 6, y],
+    baseB: [dot.x + 6, y],
+    arrowFrom: [dot.x - sign * 10, y],
+    arrowTo: [dot.x + sign * 10, y],
+    grip: [dot.x, y],
   };
 }
 
@@ -101,6 +107,9 @@ export function LedOrderControl({
   onIdentify,
   identifyOff = false,
   panel = false,
+  barClassName,
+  barStart,
+  barLabel,
 }: {
   ledCount: number;
   firstLed: number;
@@ -120,6 +129,13 @@ export function LedOrderControl({
   identifyOff?: boolean;
   /** Drawn as a block of its own: the picture in a well, the keys in a row under it. */
   panel?: boolean;
+  /** Extra class on the stepper bar, for a caller that lifts the bar out of the picture's foot
+   *  into a band of its own above it (the pattern editor's stage: no key over a dot). */
+  barClassName?: string;
+  /** Keys drawn in the bar before the stepper, in the same row. */
+  barStart?: ReactNode;
+  /** What the bar's group says it does, when `barStart` keys do more than step the first LED. */
+  barLabel?: string;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const w = width ?? (ring ? 132 : 220);
@@ -135,7 +151,6 @@ export function LedOrderControl({
   };
   const shown = dragged ?? firstLed;
   const dot = notchDot(placed, shown);
-  const marker = dot ? markerOf(dot, placed, reversed, ring) : null;
 
   // How many CSS px one view unit is worth where this view is drawn (the same letterbox maths as
   // the pointer). The thumb and its hit circle are sized from it, so a 76 px row and a full-stage
@@ -156,6 +171,9 @@ export function LedOrderControl({
   }, [w, h]);
   const gripR = Math.max(dot ? dot.r + 3 : 7, 7 / scale);
   const hitR = Math.max(gripR + 4, 12 / scale);
+  // The marker's own geometry waits for the hit circle's size: the thumb sits clear of both the
+  // visible dot and the press that would steal its paint (see `markerOf`).
+  const marker = dot ? markerOf(dot, placed, reversed, ring, dot.r + hitR + 2) : null;
 
   // The pointer in the SVG's own coordinates, through the letterbox the viewBox leaves in a box of
   // another shape (the Devices row is 76 x 36 around a 132 x 132 ring).
@@ -269,7 +287,8 @@ export function LedOrderControl({
   return (
     <>
       {panel ? <div className={s.well}>{picture}</div> : picture}
-      <div className={panel ? s.panelBar : s.bar} role="group" aria-label={`${label}: change the first LED`}>
+      <div className={panel ? s.panelBar : `${s.bar} ${barClassName ?? ""}`} role="group" aria-label={barLabel ?? `${label}: change the first LED`}>
+        {barStart}
         <span className={s.stepper}>
           <IconButton
             size="sm"
