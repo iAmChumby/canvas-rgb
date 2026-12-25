@@ -244,13 +244,16 @@ or acts as if a step worked without checking that it did.
   only in memory, a restart forgot it, and the hour's cap was beaten by restarting while the
   picture mode wore the flash at every still scene change. `start_upload` already refused on
   the same save failure; the entry path now does too: the stamp is popped back and the entry
-  refused, so the caller keeps the whole-board colour streaming and no picture mode report
-  goes out. `persist` already logs the cause once an hour ("no picture will be uploaded this
-  run") and stops writing the flash for the run. The other swallowed saves are benign by
+  refused, so the caller keeps the whole-board color streaming and no picture mode report
+  goes out. A failed save refuses that attempt only, not the run: `persist` records when it
+  failed, retries the save at most once a second, and logs the cause once an hour ("no picture
+  will be uploaded until it can be written"), so a disk that comes back lets the picture return.
+  The other swallowed saves are benign by
   their own comments: `drop_picture` ("a failed save here only costs a rewrite later") and
   the hash saves in `picture_shown` and page 6 of an upload (a failed save costs a rewrite
-  next run, never an uncounted entry). Test:
-  `an_entry_that_cannot_be_saved_does_not_enter_the_picture_mode`. **The rule:** a counter
+  next run, never an uncounted entry). Tests:
+  `an_entry_that_cannot_be_saved_does_not_enter_the_picture_mode` and
+  `an_entry_comes_back_once_the_save_works_again`. **The rule:** a counter
   that caps wear on a device is spent only once its save is durable; a failed save takes the
   stamp back.
 - [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
