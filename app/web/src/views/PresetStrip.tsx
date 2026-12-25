@@ -106,8 +106,18 @@ export function PresetStrip({
   }, [running?.name, user.length]);
 
   const everyName = [builtIn, user];
-  const runningUser = running ? user.find((p) => p.name === running.name) : undefined;
-  const runningAny = running ? [...builtIn, ...user].find((p) => p.name === running.name) : undefined;
+  // A built-in wins over a user preset of the same name, in any case (#936 A-120): the
+  // daemon looks built-ins up first, so the shadowed user preset is never the running
+  // one. It must not light, and Update must never be offered for it.
+  const shadowedOf = (p: Preset) =>
+    builtIn.some((b) => b.name.toLowerCase() === p.name.toLowerCase());
+  const runningBuiltIn = running
+    ? (builtIn.find((p) => p.name === running.name) ??
+      builtIn.find((p) => p.name.toLowerCase() === running.name.toLowerCase()))
+    : undefined;
+  const runningUser =
+    running && !runningBuiltIn ? user.find((p) => p.name === running.name) : undefined;
+  const runningAny = runningBuiltIn ?? runningUser;
   const changes = running?.modified && runningAny ? diffProps(defs, runningAny.props, live) : [];
   const changeText = (() => {
     const shown = changes
@@ -181,14 +191,14 @@ export function PresetStrip({
   };
 
   const chipFor = (p: Preset, mine: boolean) => {
-    const lit = running?.name === p.name;
-    const marked = lit && running.modified;
     // A built-in preset added under a name this owner's preset already uses wins: the daemon
     // looks up built-ins first, so the user's key cannot be reached until it is renamed.
-    const shadowed = mine && builtIn.some((b) => b.name.toLowerCase() === p.name.toLowerCase());
+    const shadowed = mine && shadowedOf(p);
+    const lit = !shadowed && running?.name === p.name;
+    const marked = lit && running.modified;
     const chip = (
       <Chip
-        key={p.name}
+        key={`${mine ? "user" : "builtin"}:${p.name}`}
         label={`Apply preset ${p.name}${marked ? " (modified)" : ""}${shadowed ? " (shadowed)" : ""}`}
         pressed={lit}
         marked={marked}
@@ -204,7 +214,7 @@ export function PresetStrip({
     );
     if (!mine) return chip;
     return (
-      <span className="preset-key" key={p.name} data-lit={lit ? "true" : "false"}>
+      <span className="preset-key" key={`user:${p.name}`} data-lit={lit ? "true" : "false"}>
         {chip}
         <span className="preset-more" onClickCapture={(e) => (menuAnchor.current = e.currentTarget)}>
           <IconButton

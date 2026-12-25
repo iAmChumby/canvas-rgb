@@ -50,7 +50,24 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
-    return commands.filter((c) => `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q));
+    const matched = commands.filter((c) =>
+      `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q),
+    );
+    // A match in hidden keywords (a docs page's description, #939) ranks below a label match.
+    // Ranking only kicks in when some row matched that way, so every other search keeps the
+    // caller's order exactly. Rows are ranked inside their own group, so a group is still named
+    // once, and the sort is stable within a rank.
+    const rank = (c: Command) =>
+      c.label.toLowerCase().includes(q)
+        ? 0
+        : (c.hint ?? "").toLowerCase().includes(q)
+          ? 1
+          : (c.keywords ?? "").toLowerCase().includes(q)
+            ? 2
+            : 3;
+    if (!matched.some((c) => rank(c) === 2)) return matched;
+    const groupOrder = [...new Set(matched.map((c) => c.group))];
+    return matched.sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group) || rank(a) - rank(b));
   }, [commands, query]);
 
   // The filtered list can shrink out from under the highlight (a search). Reset to the first
@@ -142,11 +159,13 @@ export function CommandPalette({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [actionable, active, onClose]);
 
-  // Keep the active row in view.
+  // Keep the active row in view. Scrolled on the highlight and on the row ids, not on the
+  // filtered array itself: the shell rebuilds that array every status poll, and scrolling
+  // then would keep snapping the list back to the highlighted row.
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
     el?.scrollIntoView({ block: "nearest" });
-  }, [active, filtered]);
+  }, [active, filteredKey]);
 
   // The group a row starts, so a group is named once and not on every row.
   const groups = useMemo(() => {

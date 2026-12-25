@@ -211,6 +211,10 @@ pub trait FanChip: Send {
     fn set_manual(&mut self, channel: usize, manual: bool) -> io::Result<()>;
     /// Writes a duty and waits for the chip to acknowledge it. Fails for tach-only headers.
     fn write_duty_percent(&mut self, channel: usize, percent: u8) -> io::Result<()>;
+    /// Lowest manual duty percent this channel accepts on the hardware (#923).
+    fn min_duty_percent(&self, _channel: usize) -> u8 {
+        0
+    }
     /// Board sensor in degrees C, `None` for an unknown name.
     fn read_board_temp(&mut self, name: &str) -> io::Result<Option<f32>>;
 }

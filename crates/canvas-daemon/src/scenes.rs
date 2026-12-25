@@ -86,6 +86,16 @@ pub fn empty_lights() -> LightsFile {
     LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: Vec::new() }
 }
 
+/// The arrangement a whole-zone light on this device and zone starts with (`sync_lights`).
+/// Also used to tell an untouched placeholder from a light whose owner changed its shape.
+pub(crate) fn default_arrangement(device: &DeviceInfo, zone: &ZoneInfo) -> Arrangement {
+    if device.id.0.starts_with(RING_PREFIX) {
+        Arrangement::Ring
+    } else {
+        Arrangement::default_for(&zone.kind)
+    }
+}
+
 /// The light that is a whole zone, with the arrangement its kind starts as.
 ///
 /// The one exception is the controller's stick rings: the hardware cannot say it is a ring, but
@@ -100,7 +110,7 @@ fn whole_zone_light(device: &DeviceInfo, zone: &ZoneInfo) -> Light {
         zone_index: zone.index,
         leds: None,
         name: None,
-        arrangement: if stick_ring { Arrangement::Ring } else { Arrangement::default_for(&zone.kind) },
+        arrangement: default_arrangement(device, zone),
         reversed: false,
         kind: None,
         copies: None,
@@ -570,6 +580,38 @@ pub fn needs_of(app: &App, scene: &Scene) -> InputNeeds {
         }
     }
     needs
+}
+
+/// Sets the captures to what the active scene needs now, after a running stack's layers changed
+/// (#945). A takeover's needs stay as they are: its end applies the scene again. The caller holds
+/// the draft gate.
+pub async fn refresh_needs(app: &App) {
+    if !app.scene.is_on() || app.scene.is_taken_over() || safe_mode(app) {
+        return;
+    }
+    let scene = active_scene(&app.store.read().await.scenes).clone();
+    let mut needs = InputNeeds::default();
+    for group in &scene.groups {
+        let mut read = group_needs(app, group);
+        // A stack that runs asks for no more than what built: a layer that failed reads nothing.
+        if let Plays::Effect { effect, .. } = &group.plays {
+            if let Some(built) = app.stacks.built_needs(effect) {
+                read.screen &= built.screen;
+                read.audio &= built.audio;
+            }
+        }
+        needs.screen |= read.screen;
+        needs.audio |= read.audio;
+    }
+    app.inputs.apply_needs(needs);
+}
+
+/// True when the active scene now starts more HTML runtimes than a scene may: an effect that came
+/// back to a stack counts again. Applying the scene leaves the groups past the limit dark.
+pub async fn over_html_limit(app: &App) -> bool {
+    let known = crate::stacks::KnownEffects::from_user(&app.user_effects);
+    let scene = active_scene(&app.store.read().await.scenes).clone();
+    html_runtime_count(&scene, &|id| saved_stack_slots(app, id, &known)) > SCENE_HTML_MAX
 }
 
 /// The effect that is running in a scene, and the props it runs with.

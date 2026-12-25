@@ -42,12 +42,27 @@ export function setShown(effectId: string, value: RunningPreset | null) {
   emit();
 }
 
+/** ASCII case never tells two preset names apart: the daemon looks built-ins up that way (#936 A-120). */
+const fold = (c: string) => (c >= "A" && c <= "Z" ? c.toLowerCase() : c);
+const sameName = (a: string, b: string) => {
+  const bs = [...b];
+  return [...a].length === bs.length && [...a].every((c, i) => fold(c) === fold(bs[i] as string));
+};
+
+/** The preset of this name: the exact spelling first, then any case, as the daemon looks (#990). */
+const named = (presets: EffectDetail["user_presets"], name: string) =>
+  presets.find((p) => p.name === name) ?? presets.find((p) => sameName(p.name, name));
+
 /** Which preset the detail's live values mean: a match, else the one applied last, modified. */
 export function runningOf(detail: EffectDetail, live = detail.props): RunningPreset | null {
   const defs = detail.schema.properties;
   const all = [...detail.schema.presets, ...detail.user_presets];
   const last = appliedName(detail.schema.id);
-  const lastPreset = last ? all.find((p) => p.name === last) ?? null : null;
+  // The daemon resolves a name built-ins first, so a name applied for either spelling runs
+  // the built-in when both spellings exist: it is the running preset, in its own spelling.
+  const lastPreset = last
+    ? (named(detail.schema.presets, last) ?? named(detail.user_presets, last) ?? null)
+    : null;
   // The one applied last wins a tie, so two presets with equal values do not swap names.
   const equalLast = lastPreset && matchingPreset(defs, [lastPreset], live);
   if (equalLast) return { name: equalLast.name, modified: false };

@@ -17,7 +17,7 @@
 // on the panel's Back key on a phone, on the browser's Back and on a closed window. The prompt is
 // the stack builder's own, with the same words.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { ArrowsLeftRight, Crosshair, FloppyDisk, X } from "@phosphor-icons/react";
 import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
@@ -36,7 +36,7 @@ import { kindWords } from "@/lib/patternFit";
 import { draftDocument, timingKey } from "@/lib/patternDraft";
 import { isStill, timelineOf } from "@/lib/patternPlay";
 import { spinOf } from "@/lib/spin";
-import { getSnap, useSnap } from "@/lib/store";
+import { getSnap, useServiceReturn, useSnap } from "@/lib/store";
 import { STAYED_OPEN, cameFromApp, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { notify } from "@/components/Notify";
 import { DotCanvas } from "@/views/patterns/DotCanvas";
@@ -64,6 +64,9 @@ const SUPERSEDED = "another window has the lights now; this editor's strokes are
 /** What Tab reaches inside the prompt, in document order. */
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled])';
 
+/** How a page reaches the editor's guarded Cancel: the name field's Escape asks it (#928). */
+export type PatternEditorHandle = { requestLeave: () => void };
+
 export function PatternEditor({
   pattern,
   note,
@@ -71,6 +74,7 @@ export function PatternEditor({
   unsaved = false,
   onCancel,
   ownsEntry = false,
+  ref,
 }: {
   /** The loaded pattern: the whole document, frames, motion and unknown fields included. */
   pattern: Pattern;
@@ -92,6 +96,8 @@ export function PatternEditor({
    * panel in the effects view, whose entry is the effects page itself and stays behind the link.
    */
   ownsEntry?: boolean;
+  /** The owner's guarded way out, for a control outside the editor (the name field's Escape). */
+  ref?: Ref<PatternEditorHandle>;
 }) {
   // The draft's epoch, made once when the editor opens: 16 hex characters, as the daemon's own
   // pages make them.
@@ -208,6 +214,12 @@ export function PatternEditor({
     },
     [send],
   );
+
+  // The service answering again resends the current document at once (#928), instead of leaving
+  // the failed heartbeat's error on screen until the next beat: the first success clears it.
+  useServiceReturn(() => {
+    void send(latest.current);
+  });
 
   // The lights and devices the daemon lists: which light a shape or LED-order change writes, and
   // the state of that light before an undo tries to write it again (#491).
@@ -671,6 +683,19 @@ export function PatternEditor({
     }
     onCancel?.();
   };
+
+  // The name field outside the editor reaches the same guarded Cancel, never the raw close:
+  // its Escape stops propagation, so the editor would never hear it otherwise (#928).
+  useImperativeHandle(
+    ref,
+    () => ({
+      requestLeave: () => {
+        if (dirty) setLeaving("close");
+        else onCancel?.();
+      },
+    }),
+    [dirty, onCancel],
+  );
 
   // The prompt takes focus when it opens, keeps Tab inside it, and gives the focus back when it
   // closes.

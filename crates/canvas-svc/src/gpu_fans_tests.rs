@@ -240,3 +240,32 @@ fn a_gpu_that_cannot_count_its_fans_adds_no_headers() {
     assert_eq!(chip.channels().len(), 9);
     assert_eq!(chip.chip_name(), "NCT6687D-R @ 0xA20");
 }
+
+#[test]
+fn issue923_a138_gpu_minimum_above_30_clamps_instead_of_handing_back() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let nct = FakeChip::new(MSI_ALT1_MAP);
+    let gpu = FakeGpuFans::new(1);
+    gpu.set_min_max_fan_speed(Some((40, 100)));
+    gpu.set_enforce_min_speed(true);
+    let mut fans = controller(&dir, Box::new(composite(&nct, &gpu)), confirmed(), t0);
+
+    fans.set_header_mode("gpu_fan1", FanMode::Fixed { percent: 30 }, t0).unwrap();
+    let status = fans.status();
+    let h = header(&status, "gpu_fan1");
+    assert!(!h.on_bios, "quiet setting on a 40%-min GPU must stay manual, not hand back: {h:?}");
+    assert_eq!(h.pwm_percent, Some(40), "duty should be clamped to the card's 40% minimum: {h:?}");
+
+    // An invalid min/max pair falls back to the 30% default.
+    let bad = FakeGpuFans::new(1);
+    bad.set_min_max_fan_speed(Some((150, 100)));
+    let chip = composite(&nct, &bad);
+    assert_eq!(chip.min_duty_percent(GPU_FAN1), 30);
+
+    // A lower reported minimum still respects the app's 30% floor.
+    let low = FakeGpuFans::new(1);
+    low.set_min_max_fan_speed(Some((20, 100)));
+    let chip = composite(&nct, &low);
+    assert_eq!(chip.min_duty_percent(GPU_FAN1), 30);
+}

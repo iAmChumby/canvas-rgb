@@ -766,7 +766,11 @@ async fn stacks_round_trip_and_a_broken_file_never_stops_the_daemon() {
     let harness = harness_at(corrupt);
     let response = harness.router.clone().oneshot(request("GET", routes::STATUS)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "the daemon still answers");
-    assert!(!harness.home.path.join(STACKS_FILE).exists(), "the corrupt file is moved aside");
+    assert_eq!(
+        std::fs::read(harness.home.path.join(STACKS_FILE)).unwrap(),
+        b"{ not json {{",
+        "the damaged file stays in place until a save replaces it"
+    );
     let body = json(harness.router.clone().oneshot(request("GET", routes::STACKS)).await.unwrap()).await;
     assert_eq!(body["stacks"].as_array().map(Vec::len), Some(0));
 

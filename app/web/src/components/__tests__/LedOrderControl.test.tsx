@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LedOrderControl } from "@/components/LedOrderControl";
 
@@ -261,6 +262,40 @@ describe("the LED 1 marker after the #715 redesign", () => {
     render(<LedOrderControl ledCount={16} firstLed={0} reversed={false} ring label="Fan" onFirstLed={onFirstLed} />);
     fireEvent.click(screen.getByRole("button", { name: "Move the start back one LED" }));
     expect(onFirstLed).toHaveBeenLastCalledWith(15);
+  });
+
+  it("announces only the settled LED: the live readout waits for the release (#932 A-064)", async () => {
+    // A host that holds the value, as the real callers do.
+    function Host() {
+      const [first, setFirst] = useState(0);
+      return <LedOrderControl ledCount={16} firstLed={first} reversed={false} ring label="Fan" onFirstLed={setFirst} />;
+    }
+    const { container } = render(<Host />);
+    const live = () => container.querySelector(".sr-only[aria-live]") as HTMLElement;
+    expect(live().textContent).toBe("LED 1 of 16");
+
+    const svg = screen.getByTestId("led-order");
+    const leds = Array.from(svg.querySelectorAll("circle")).filter((c) => !c.getAttribute("role") && !c.closest("g"));
+    const scale = 36 / 132;
+    const bandX = (76 - 132 * scale) / 2;
+    const notch = screen.getByTestId("first-led-notch");
+    const target = leds[5]!;
+    await act(async () => {
+      fireEvent.pointerDown(notch, { pointerId: 1 });
+      fireEvent.pointerMove(notch, {
+        pointerId: 1,
+        clientX: BOX.left + bandX + Number(target.getAttribute("cx")) * scale,
+        clientY: BOX.top + Number(target.getAttribute("cy")) * scale,
+      });
+    });
+    // The on-screen readout follows the drag; the announced value has not settled yet.
+    expect(screen.getByText("LED 6")).toBeTruthy();
+    expect(live().textContent).toBe("LED 1 of 16");
+
+    await act(async () => {
+      fireEvent.pointerUp(notch, { pointerId: 1 });
+    });
+    expect(live().textContent).toBe("LED 6 of 16");
   });
 
   it("offers Blink as an ordinary key, and draws no direction key in the picture", () => {

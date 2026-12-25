@@ -497,6 +497,28 @@ fn fans_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Resul
     Submenu::with_items(app, title, snap.daemon && snap.fans.is_some(), &refs)
 }
 
+/// `text` as one path segment: everything but `A-Z a-z 0-9 - . _ ~` is percent-encoded. The
+/// same rule the daemon's command line applies (`path_segment` in
+/// `crates/canvas-daemon/src/cli/shared.rs`, which this crate cannot reach) and the editor
+/// applies with `encodeURIComponent`, so a favorite id with a space or `#` reaches the daemon
+/// instead of breaking the request URI (#946).
+fn path_segment(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The activate route for one effect id, as one encoded path segment.
+fn activate_path(effect: &str) -> String {
+    routes::EFFECT_ACTIVATE.replace("{id}", &path_segment(effect))
+}
+
 fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if let Some(power) = id.strip_prefix("power:") {
         let power = if power == "paused" { Power::Paused } else { Power::Running };
@@ -506,7 +528,7 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
                 .map(drop)
         });
     } else if let Some(effect) = id.strip_prefix("effect:") {
-        let path = routes::EFFECT_ACTIVATE.replace("{id}", effect);
+        let path = activate_path(effect);
         act(app, "activate effect", move |client| {
             client
                 .post::<_, serde_json::Value>(&path, &ActivateEffect::default())
@@ -590,6 +612,29 @@ mod tests {
 
     fn snap() -> Snapshot {
         Snapshot { daemon: true, running: true, onboarding_complete: true, ..Snapshot::offline() }
+    }
+
+    /// #946 (A-167): a favorite whose id has a space (or `#`, `%`, `?`, accents, Japanese)
+    /// starts from the tray: its id goes into the route as one percent-encoded segment, the
+    /// same rule the command line uses (`path_segment` in the daemon's CLI) and the editor
+    /// (`encodeURIComponent`). A literal `%20` in the id has its `%` encoded, so it is not
+    /// decoded into a space.
+    #[test]
+    fn an_effect_id_is_encoded_as_one_path_segment_for_the_tray() {
+        let cases = [
+            ("html:My Effect 2", "/api/v1/effects/html%3AMy%20Effect%202/activate"),
+            ("html:NIGHT", "/api/v1/effects/html%3ANIGHT/activate"),
+            ("html:Café Noir", "/api/v1/effects/html%3ACaf%C3%A9%20Noir/activate"),
+            ("html:夜の光", "/api/v1/effects/html%3A%E5%A4%9C%E3%81%AE%E5%85%89/activate"),
+            ("html:a#b", "/api/v1/effects/html%3Aa%23b/activate"),
+            ("html:a%b", "/api/v1/effects/html%3Aa%25b/activate"),
+            ("html:a?b", "/api/v1/effects/html%3Aa%3Fb/activate"),
+            ("html:a%20b", "/api/v1/effects/html%3Aa%2520b/activate"),
+            ("aurora", "/api/v1/effects/aurora/activate"),
+        ];
+        for (id, expected) in cases {
+            assert_eq!(activate_path(id), expected, "{id}");
+        }
     }
 
     #[test]
