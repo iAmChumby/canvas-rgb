@@ -429,7 +429,15 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     api.chains
       .light(device, zone, { session: id, runs })
       .then(() => {
-        if (sent === sends.current) held.current = false;
+        if (sent === sends.current) {
+          held.current = false;
+          // A light call that lands again clears its own failure (#928): an outage's
+          // did-not-answer error does not stay on screen beside a working light.
+          if (failure.current === "light") {
+            fail(null);
+            setError(null);
+          }
+        }
       })
       .catch((e: unknown) => {
         // An answer about a session this flow has since replaced says nothing.

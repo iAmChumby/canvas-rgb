@@ -3,7 +3,7 @@
 // the document is visible (status and fans every 1 s; the rest every 4 s), and an
 // `canvas://state-changed` event refetches everything.
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, daemonFault, messageOf, type DaemonFault } from "@/lib/errors";
 import { canUpdate, getUpdateState, onStateChanged, onUpdateState } from "@/lib/host";
@@ -165,6 +165,24 @@ function subscribe(listener: () => void): () => void {
 export function patchSnap(partial: Partial<Snap>): void {
   snap = { ...snap, ...partial };
   for (const l of listeners) l();
+}
+
+/**
+ * Runs `onReturn` once each time the service answers again after not answering: the status
+ * error going from set to clear (#928). A preview or draft that failed while the service was
+ * away sends again from here, by itself, instead of staying failed until the next edit.
+ */
+export function useServiceReturn(onReturn: () => void): void {
+  const statusError = useSnap((s) => s.statusError);
+  const wereDown = useRef(statusError !== null);
+  const latest = useRef(onReturn);
+  useEffect(() => {
+    latest.current = onReturn;
+  });
+  useEffect(() => {
+    if (wereDown.current && statusError === null) latest.current();
+    wereDown.current = statusError !== null;
+  }, [statusError]);
 }
 
 /** Reads one field of the snapshot. Selectors must return existing references, not new objects. */

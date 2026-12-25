@@ -16,28 +16,6 @@ let cachedConfig: ApiConfig | null = null;
 let pendingConfig: Promise<ApiConfig> | null = null;
 
 /**
- * While the background service is not answering, the page it replaced stays mounted under the
- * down panel (#928). A kept page must send nothing: its polls and heartbeats would beat on a
- * dead service and race its return. The Shell holds every request except the status read that
- * notices the service answering again; a held request fails the way an unanswered one does,
- * without leaving.
- */
-let serviceHeld = false;
-
-/** Holds or releases every request but the status read. The Shell calls it with the down state. */
-export function setServiceHeld(next: boolean): void {
-  serviceHeld = next;
-}
-
-function heldFailure(): ApiFailure {
-  return new ApiFailure(
-    0,
-    "unreachable",
-    "canvas-rgb did not answer. It may be stopped, or the browser was not allowed to read its reply.",
-  );
-}
-
-/**
  * The address and token the tray hands out. Every fetch re-runs the tray's check that the 9430
  * listener is canvas-rgbd.exe under this user, so the cache lives only while requests succeed:
  * `dropApiConfig` clears it on a network failure and on a 401, and the next request asks the
@@ -405,7 +383,6 @@ export async function request<T>(
   body?: unknown,
   opts?: RequestOptions,
 ): Promise<T> {
-  if (serviceHeld && path !== routes.status) throw heldFailure();
   if (isDemo()) {
     // A request the caller has already let go of is not made at all. The demo backend answers
     // from memory and there is no request to let go of, but the caller's end is its own doing,
@@ -433,7 +410,6 @@ export async function request<T>(
 
 /** A GET whose answer is binary (the effect thumbnails). */
 export async function requestBinary(path: string): Promise<ArrayBuffer> {
-  if (serviceHeld && path !== routes.status) throw heldFailure();
   if (isDemo()) {
     return (await demoRequest("GET", path, undefined)) as ArrayBuffer;
   }

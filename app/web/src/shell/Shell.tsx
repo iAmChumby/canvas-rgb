@@ -8,14 +8,13 @@ import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
 import { onNavigate } from "@/lib/host";
 import { installBrowserGuard } from "@/lib/browserGuard";
-import { setServiceHeld } from "@/lib/api";
-import { requestNavigation } from "@/lib/navigationGuard";
+import { hasNavigationGuard, requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
 import { Rail, NAV } from "@/shell/Rail";
 import { RegionNav } from "@/shell/RegionNav";
 import { StatusStrip } from "@/shell/StatusStrip";
-import { GlobalBanners, StandingNotices } from "@/shell/GlobalBanners";
+import { GlobalBanners, ServiceDownNotice, StandingNotices } from "@/shell/GlobalBanners";
 import { applyMotion, applyTheme, nextTheme, readMotion, readTheme } from "@/shell/prefs";
 import { NotifyHost, notify } from "@/components/Notify";
 import { CommandPalette, type Command } from "@/components/CommandPalette";
@@ -130,33 +129,23 @@ function Frame({ children }: { children: ReactNode }) {
   // The page is not drawn until the daemon has answered once. The standing notices depend on that
   // first answer, so drawing the page first would push it down after it had been painted.
   const answered = status !== null || statusError !== null;
+  const current = pathname.endsWith("/") || pathname === "" ? pathname : `${pathname}/`;
 
-  // A page that was up when the service stopped answering stays mounted under the down panel,
-  // unsaved work intact (#928). A first start with the service down never showed a page, so
-  // there is nothing to keep: the panel shows alone, as it always has.
-  const [wasUp, setWasUp] = useState(false);
-  if (status !== null && !wasUp) setWasUp(true);
-
-  // While the panel shows, the kept page sends nothing but the status read that notices the
-  // service answering again: its polls and heartbeats are held at the one request path.
-  useEffect(() => {
-    setServiceHeld(daemonDown);
-    return () => setServiceHeld(false);
-  }, [daemonDown]);
-
-  // The kept page must not catch shortcuts either: while the panel shows, a key pressed
-  // anywhere but on the panel itself never reaches the page's own listeners. The panel's
-  // keys (its Try again key, Tab into it) still work.
-  useEffect(() => {
-    if (!daemonDown) return;
-    const block = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("[data-down-panel]")) return;
-      e.stopPropagation();
-    };
-    window.addEventListener("keydown", block, true);
-    return () => window.removeEventListener("keydown", block, true);
-  }, [daemonDown]);
+  // Unsaved work survives an outage (#928): at the moment the service is declared down, ask once
+  // whether the page holds work (its navigation guard). No guard: the down panel replaces the
+  // page, exactly as before. A guard: the page simply stays, visible and usable, under one
+  // standing notice until the service answers or the person leaves it. The answer is latched
+  // for the outage, so undoing the last stroke does not flip the page to the panel mid-outage;
+  // leaving the guarded page does hand the panel its place back.
+  const [outage, setOutage] = useState<{ keepPage: boolean; pathname: string } | null>(null);
+  if (daemonDown && outage === null) {
+    setOutage({ keepPage: hasNavigationGuard(), pathname: current });
+  } else if (!daemonDown && outage !== null) {
+    setOutage(null);
+  } else if (daemonDown && outage !== null && outage.keepPage && current !== outage.pathname) {
+    setOutage({ keepPage: false, pathname: current });
+  }
+  const keepPage = daemonDown && outage?.keepPage === true;
 
   useEffect(() => startSync(), []);
 
@@ -339,8 +328,6 @@ function Frame({ children }: { children: ReactNode }) {
     return list;
   }, [router, status, statusError, statusFault, effects, scenes, togglePower, runEffect, runScene]);
 
-  const current = pathname.endsWith("/") || pathname === "" ? pathname : `${pathname}/`;
-
   // #749: the window title names the page, agreeing with the heading and the marked rail item.
   useEffect(() => {
     document.title = pageTitleFor(current) ?? "canvas-rgb";
@@ -386,39 +373,37 @@ function Frame({ children }: { children: ReactNode }) {
         <main className="content" id="workspace" tabIndex={-1}>
           {/* canvas-rgb is up and its render engine is not answering (#241): the daemon's
               own words are shown, and starting it again would not help. */}
-          {daemonDown ? (
-            <div data-down-panel>
-              {statusFault === "engine" ? (
-                <EngineDown
-                  onRetry={retryDaemon}
-                  lastTryAt={statusRetry().lastTryAt}
-                  nextTryInMs={statusRetry().nextTryInMs}
-                  message={statusError}
-                />
-              ) : (
-                <DaemonDown
-                  onRetry={retryDaemon}
-                  lastTryAt={statusRetry().lastTryAt}
-                  nextTryInMs={statusRetry().nextTryInMs}
-                />
-              )}
-            </div>
+          {daemonDown && !keepPage ? (
+            statusFault === "engine" ? (
+              <EngineDown
+                onRetry={retryDaemon}
+                lastTryAt={statusRetry().lastTryAt}
+                nextTryInMs={statusRetry().nextTryInMs}
+                message={statusError}
+              />
+            ) : (
+              <DaemonDown
+                onRetry={retryDaemon}
+                lastTryAt={statusRetry().lastTryAt}
+                nextTryInMs={statusRetry().nextTryInMs}
+              />
+            )
           ) : !answered ? (
             <ShellLoadingFrame pathname={current} />
+          ) : keepPage ? (
+            !takeover && (
+              <div className="banners-flow">
+                <ServiceDownNotice engine={statusFault === "engine"} />
+              </div>
+            )
           ) : (
             !takeover && <StandingNotices />
           )}
-          {/* The page itself, in the same place whatever the panel does, so it is never
-              remounted by the service stopping or answering (#928). While the panel shows it
-              is inert and hidden: no focus, no screen-reader reading, no events. */}
-          {(daemonDown ? wasUp : answered) && (
-            <div
-              className="page-enter"
-              key={current}
-              inert={daemonDown || undefined}
-              aria-hidden={daemonDown || undefined}
-              hidden={daemonDown || undefined}
-            >
+          {/* The page itself, in the same place whatever the outage does, so it is never
+              remounted by the service stopping or answering (#928). While the panel stands
+              alone (no guard when the outage began) the page is not drawn, as before. */}
+          {((daemonDown && keepPage) || (!daemonDown && answered)) && (
+            <div className="page-enter" key={current}>
               {children}
             </div>
           )}
