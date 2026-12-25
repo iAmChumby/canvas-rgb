@@ -418,6 +418,14 @@ impl Controller {
         self.reconcile(true);
     }
 
+    /// Settles a `pending` version on a `--after-update` start. Every launcher that passes that
+    /// argument does so only once setup is over: setup writes its report before it relaunches the
+    /// tray, and the service starts the tray after setup has ended. A missing report then really
+    /// means setup ended without finishing, so there is nothing to wait for (A-162).
+    pub fn reconcile_after_update(&self) {
+        self.reconcile(false);
+    }
+
     /// True while the setup that writes the report is still running: it holds `update-running.lock`
     /// beside it open with no sharing, and Windows drops that however setup ends. A report that is
     /// not ok says nothing until then: setup writes "did not finish" before it copies, and the
@@ -482,10 +490,12 @@ impl Controller {
             match settle(&pending.version, &running, result.as_ref().or(unanswered.as_ref())) {
                 Settled::Updated => {
                     i.stored.last_settled = Some(pending.version.clone());
+                    i.stored.last_failed_settled = None;
                     i.stored.updated_to = Some(pending);
                     i.phase = UpdatePhase::Idle;
                 }
                 Settled::Failed(message) => {
+                    i.stored.last_failed_settled = Some(pending.version.clone());
                     log::append(&format!("update: {} did not install: {message}", pending.version));
                     i.install_failed_for = Some(pending.version.clone());
                     // The editor's failed-install banner and the tooltip name this version; the
@@ -567,16 +577,17 @@ impl Controller {
     }
 
     /// A start by the installer (`--after-update`) with no `pending`: the update was not started by
-    /// this tray (the CLI, an agent or the service did it), so nothing was recorded. When the
-    /// installer's report is ok for the running version and that version is not the one last
-    /// recorded, it is recorded as `updated_to` the way a tray-started update is.
+    /// this tray (the CLI, an agent or the service did it), so nothing was recorded. The installer's
+    /// report for the running version is settled either way: ok is recorded as `updated_to` the way a
+    /// tray-started update is, and not ok is shown as the failure it was, with its message (A-160).
+    /// A report already settled this way is not news again on a later start.
     pub fn settle_unrecorded_update(&self) {
         let Some(report) = read_result(&self.settings.result_path) else { return };
         let running = self.current.to_string();
+        if report.version != running {
+            return;
+        }
         self.change(|i| {
-            if !report.ok || report.version != running {
-                return;
-            }
             // A pending update for this very version settles in `reconcile_pending`, with its notes.
             if i.stored.pending.as_ref().is_some_and(|p| p.version == running) {
                 return;
@@ -585,12 +596,29 @@ impl Controller {
             // install superseded it.
             i.stored.pending = None;
             i.stored.pending_since_ms = None;
-            i.install_failed_for = None;
-            if i.stored.last_settled.as_deref() == Some(running.as_str()) {
-                return;
+            if report.ok {
+                i.install_failed_for = None;
+                i.stored.last_failed_settled = None;
+                if i.stored.last_settled.as_deref() == Some(running.as_str()) {
+                    return;
+                }
+                i.stored.last_settled = Some(running.clone());
+                i.stored.updated_to = Some(UpdateInfo { version: running, notes: String::new(), pub_date: None });
+            } else {
+                if i.stored.last_failed_settled.as_deref() == Some(running.as_str()) {
+                    return;
+                }
+                let message = if report.message.is_empty() {
+                    "The installer reported a failure.".to_string()
+                } else {
+                    report.message.clone()
+                };
+                log::append(&format!("update: an update started elsewhere did not install: {message}"));
+                i.stored.last_failed_settled = Some(running.clone());
+                i.install_failed_for = Some(running.clone());
+                i.available = Some(UpdateInfo { version: running, notes: String::new(), pub_date: None });
+                i.phase = UpdatePhase::InstallFailed { message };
             }
-            i.stored.last_settled = Some(running.clone());
-            i.stored.updated_to = Some(UpdateInfo { version: running, notes: String::new(), pub_date: None });
         });
     }
 
@@ -1344,8 +1372,10 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
     if has_after_update_arg(args) {
         log::append("update: started by the installer (--after-update)");
         controller.settle_unrecorded_update();
+        controller.reconcile_after_update();
+    } else {
+        controller.reconcile_pending();
     }
-    controller.reconcile_pending();
     if controller.is_following() {
         controller.spawn_follow();
     }
@@ -1355,7 +1385,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
 /// ended before it stopped this tray, so look at what it reported.
 pub fn forwarded_after_update<R: Runtime>(app: &AppHandle<R>) {
     let Some(controller) = app.try_state::<Arc<Controller>>().map(|c| c.inner().clone()) else { return };
-    controller.reconcile_pending();
+    controller.settle_unrecorded_update();
+    controller.reconcile_after_update();
     if controller.is_following() {
         controller.spawn_follow();
     }

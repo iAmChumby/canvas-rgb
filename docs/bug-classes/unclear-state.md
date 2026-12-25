@@ -44,3 +44,18 @@ toast at the bottom right.
   stack or pattern said it was "removed in another window" (`refuse_rev_on_missing`), `record.save()`
   failures after a successful daemon write reported `saved: false` (`CliError::SavedWithoutRecord`
   across all 14 sites), and `config export` and `diag dump-frames` ignored `--json`.
+
+## An outcome one process knows and the next never reads
+
+The installer, the service and the tray each hold one piece of an update's outcome. A piece written
+for the next process (`update-result.json`) was only read on the path that expected success, or was
+never rewritten when a later step failed after an ok report already stood.
+
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): a failed command-line update set no
+  state in the tray (`settle_unrecorded_update` returned on `!ok`); a failed per-user step after a
+  service update was logged by the service while setup's earlier `ok:true` stood, so the tray said
+  "Updated"; and a `--after-update` start waited up to 30 minutes for a report from a setup that
+  was already over. The class fix is to settle from the report file on every `--after-update`
+  start (ok recorded, not-ok shown, each once), to have the service rewrite that same file when
+  its step fails (every tray version reads it the same way), and to wait only while setup is not
+  known to be over.

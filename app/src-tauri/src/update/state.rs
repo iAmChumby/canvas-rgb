@@ -53,6 +53,10 @@ pub struct Stored {
     /// The last version this tray recorded as installed. An installer report for it is not news
     /// (a stale `update-result.json`).
     pub last_settled: Option<String>,
+    /// The last failed installer report this tray already showed for the running version, so a
+    /// stale `update-result.json` is not news on every `--after-update` start. A state file from
+    /// before this field existed simply has none.
+    pub last_failed_settled: Option<String>,
 }
 
 impl Default for Stored {
@@ -68,6 +72,7 @@ impl Default for Stored {
             pending_since_ms: None,
             updated_to: None,
             last_settled: None,
+            last_failed_settled: None,
         }
     }
 }

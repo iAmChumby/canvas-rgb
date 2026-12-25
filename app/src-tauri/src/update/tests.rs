@@ -544,6 +544,7 @@ fn state_file_round_trips() {
         pending_since_ms: Some(1_790_000_000_000),
         updated_to: Some(info("0.1.0")),
         last_settled: Some("0.1.0".into()),
+        last_failed_settled: Some("0.0.9".into()),
     };
     state::save(&path, &state::Loaded::new(stored.clone())).unwrap();
     assert_eq!(state::load(&path).value, stored);
@@ -1170,6 +1171,65 @@ fn an_unrecorded_report_that_does_not_match_is_ignored() {
     let ctl = after_update_controller(&h, "0.1.1");
     ctl.settle_unrecorded_update();
     assert_eq!(ctl.state().updated_to, None);
+}
+
+#[test]
+fn a_failed_update_started_elsewhere_is_shown_when_the_installer_starts_the_tray() {
+    // A-160: nothing pending in the tray (the command line started it), setup failed, and the
+    // installer started this tray with --after-update. The failure and its reason are shown.
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.1","ok":false,"code":10,"message":"Setup could not finish the background part."}"#,
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.1");
+    ctl.settle_unrecorded_update();
+    let s = ctl.state();
+    assert_eq!(s.phase, UpdatePhase::InstallFailed { message: "Setup could not finish the background part.".into() });
+    assert_eq!(s.available.as_ref().map(|u| u.version.as_str()), Some("0.1.1"));
+    assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
+    assert_eq!(s.updated_to, None);
+    // Not news again on a later --after-update start with the same stale report.
+    let again = after_update_controller(&h, "0.1.1");
+    again.settle_unrecorded_update();
+    assert_eq!(again.state().phase, UpdatePhase::Idle, "the same failure is not shown twice");
+}
+
+#[test]
+fn a_failed_unrecorded_report_for_another_version_is_ignored() {
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.0","ok":false,"code":10,"message":"Setup could not finish."}"#,
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.1");
+    ctl.settle_unrecorded_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle);
+    assert_eq!(ctl.failed_version(), None);
+}
+
+#[test]
+fn an_after_update_start_with_no_report_settles_instead_of_waiting() {
+    // A-162: --after-update reaches this tray only after setup is over (the service starts it
+    // then, and setup writes its report before it relaunches the tray). No report then means
+    // setup died without finishing, not "still installing".
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    state::save(
+        &h.dir.path().join("update.json"),
+        &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.reconcile_pending();
+    assert_eq!(ctl.state().phase, UpdatePhase::Installing, "a plain start beside a running install still waits");
+    assert_eq!(state::load(&h.dir.path().join("update.json")).pending.as_ref().map(|p| p.version.as_str()), Some("0.1.1"));
+    ctl.reconcile_after_update();
+    let s = ctl.state();
+    assert!(matches!(&s.phase, UpdatePhase::InstallFailed { message } if message.contains("without finishing")), "{:?}", s.phase);
+    assert_eq!(s.available, Some(info("0.1.1")));
+    assert_eq!(state::load(&h.dir.path().join("update.json")).pending, None);
 }
 
 #[test]
