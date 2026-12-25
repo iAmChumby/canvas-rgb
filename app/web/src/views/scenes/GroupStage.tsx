@@ -51,8 +51,10 @@ export interface GroupStageProps {
   group: Group;
   /** The name of the effect it plays, or "Off". */
   effectName: string;
-  /** Why the group is dark, from the daemon; null while it runs. */
+  /** Why the group's effect is failing, from the daemon; null while it runs. */
   failed: string | null;
+  /** True when the group still draws while `failed` reports its script keeps failing. */
+  stillDrawing?: boolean;
   /** True when the group plays a pattern: a pattern has no picture. */
   pattern: boolean;
   /** True when the daemon holds this group in its saved scene. */
@@ -82,6 +84,7 @@ export function GroupStage({
   group,
   effectName,
   failed,
+  stillDrawing = false,
   pattern,
   saved,
   paused,
@@ -97,9 +100,10 @@ export function GroupStage({
   const safe = useSnap((st) => st.status?.safe_start?.active ?? false);
   const preview = useGroupPreview({ groupId: pattern || safe ? null : group.id, saved });
 
+  const darkFailure = failed !== null && !stillDrawing ? failed : null;
   const state: GroupStageState = safe
     ? "safe"
-    : failed
+    : darkFailure
     ? "failed"
     : off
       ? "off"
@@ -135,7 +139,7 @@ export function GroupStage({
 
   const words =
     state === "failed"
-      ? (failed ?? "")
+      ? (darkFailure ?? "")
       : state === "live"
         ? ""
         : STAGE_WORDS[state];
@@ -183,6 +187,11 @@ export function GroupStage({
         >
           Group brightness only.
         </p>
+        {failed !== null && stillDrawing && (
+          <p className={s.stageReport} role="alert">
+            {failed}
+          </p>
+        )}
       </div>
       <div className={s.stageSide}>
         <div className={s.stageControls}>

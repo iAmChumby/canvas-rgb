@@ -2,6 +2,7 @@
 
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { FaultKind } from "@/proto/FaultKind";
+import type { GroupState } from "@/proto/GroupState";
 import type { LinkState } from "@/proto/LinkState";
 import type { Status } from "@/proto/Status";
 import type { DaemonFault } from "@/lib/errors";
@@ -94,6 +95,14 @@ export function links(status: Status | null, fault: DaemonFault | null): Link[] 
       tone: behind ? "down" : linkTone(status?.service ?? "connecting"),
     },
   ];
+}
+
+/**
+ * Whether a group's report of `failed` leaves it dark: its effect could not be built, panicked, or
+ * an older daemon reported it (no `still_drawing`). A script that keeps failing still draws.
+ */
+export function groupIsDark(state: Pick<GroupState, "failed" | "still_drawing">): boolean {
+  return state.failed !== null && state.still_drawing !== true;
 }
 
 /** What the scenes are doing wrong, for the status mark: groups that cannot light, and a read that failed. */

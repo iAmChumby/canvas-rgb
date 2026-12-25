@@ -16,7 +16,7 @@ use canvas_proto::scene::{
     Arrangement, Group, GroupMode, Light, LightsFile, Plays, Scene, ScenesFile, LIGHTS_SCHEMA,
     SCENES_SCHEMA,
 };
-use canvas_proto::traits::{Canvas, Effect, Engine, EngineSettings, FrameSink, Inputs};
+use canvas_proto::traits::{Canvas, Effect, Engine, EngineSettings, FrameSink, Inputs, PreviewSink};
 use canvas_proto::Rgb8;
 use common::FakeAdapter;
 use std::sync::{Arc, Mutex};
@@ -102,6 +102,33 @@ impl FrameSink for Rec {
         }
         frames.push_back(colors);
         self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A main-preview sink that keeps the newest picture it was handed.
+#[derive(Default)]
+struct RecPreview {
+    last: Mutex<Option<(u32, u32, Vec<u8>)>>,
+}
+
+impl RecPreview {
+    fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn first_pixel(&self) -> Option<Rgb8> {
+        self.last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(_, _, rgb)| rgb.len() >= 3)
+            .map(|(_, _, rgb)| Rgb8::new(rgb[0], rgb[1], rgb[2]))
+    }
+}
+
+impl PreviewSink for RecPreview {
+    fn submit(&self, width: u32, height: u32, rgb: Vec<u8>) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((width, height, rgb));
     }
 }
 
@@ -5297,13 +5324,15 @@ async fn deleting_a_scene_over_the_html_limit_forgets_the_groups_it_kept() {
 
 // ---------------------------------------------------------------- broken effects (#919 A-016, A-094)
 
-/// An HTML effect whose draw callback throws on every frame it runs.
+/// An HTML effect that paints red and then throws on every frame it runs.
 const THROWS_EVERY_FRAME: &str = r##"<head><title>Broken</title></head>
 <body><canvas id="c" width="16" height="16"></canvas></body>
 <script>
   var ctx = document.getElementById("c").getContext("2d");
   function draw() {
     window.requestAnimationFrame(draw);
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 16, 16);
     oops.nothing();
   }
   window.requestAnimationFrame(draw);
@@ -5374,11 +5403,10 @@ async fn html_rig(scenes: ScenesFile, name: &str, source: &str) -> Rig {
     rig
 }
 
-/// Polls the scenes route until the group `broken` reports a failure containing [needle].
+/// Polls the scenes route up to 500 times until `broken` reports a failure containing `needle`.
 async fn wait_broken(rig: &Rig, needle: &str) {
-    let start = Instant::now();
     let mut last = serde_json::Value::Null;
-    while start.elapsed() < Duration::from_secs(10) {
+    for _ in 0..500 {
         let (_, body) = send(rig, "GET", routes::SCENES, None).await;
         if let Some(reason) = body["group_states"]
             .as_array()
@@ -5398,7 +5426,20 @@ async fn wait_broken(rig: &Rig, needle: &str) {
 #[tokio::test]
 async fn a_broken_html_effect_is_reported_failed_with_its_reason_everywhere() {
     let rig = html_rig(broken_scene("html:broken"), "broken.html", THROWS_EVERY_FRAME).await;
+    let preview = RecPreview::new();
+    rig.app.engine.set_preview(Some(preview.clone()));
     wait_broken(&rig, "oops").await;
+
+    let (_, scenes) = send(&rig, "GET", routes::SCENES, None).await;
+    let broken = scenes["group_states"]
+        .as_array()
+        .and_then(|a| a.iter().find(|g| g["id"] == "broken"))
+        .expect("the broken group is listed");
+    assert!(
+        broken["failed"].as_str().is_some_and(|r| r.contains("oops")),
+        "the scene group reports the script error: {scenes}"
+    );
+    assert_eq!(broken["still_drawing"], true, "the group still draws: {scenes}");
 
     let (status, body) = send(&rig, "GET", routes::STATUS, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -5412,8 +5453,8 @@ async fn a_broken_html_effect_is_reported_failed_with_its_reason_everywhere() {
         "the reason names the script error: {entry}"
     );
     assert_eq!(
-        body["preview_effect"], "solid",
-        "the preview belongs to the working group, not the broken one: {body}"
+        body["preview_effect"], "html:broken",
+        "the preview is the failing effect's own picture: {body}"
     );
 
     let (status, body) = send(&rig, "GET", routes::EFFECTS, None).await;
@@ -5426,7 +5467,9 @@ async fn a_broken_html_effect_is_reported_failed_with_its_reason_everywhere() {
         "the effects list names the failing effect: {body}"
     );
 
+    shows(&rig.a, rgb((255, 0, 0)), "the failing effect still paints red on its lights").await;
     shows(&rig.b, rgb(BLUE), "the other group keeps running while one fails").await;
+    wait_until(|| preview.first_pixel() == Some(rgb((255, 0, 0)))).await;
 }
 
 #[tokio::test]
@@ -5458,13 +5501,13 @@ async fn a_failing_effect_that_recovers_is_running_again() {
     wait_broken(&rig, "oops").await;
     let (_, status) = send(&rig, "GET", routes::STATUS, None).await;
     assert_eq!(
-        status["preview_effect"], "solid",
-        "while the first effect keeps failing the preview is the working group's: {status}"
+        status["preview_effect"], "html:recover",
+        "while the first effect keeps failing its own picture stays the preview: {status}"
     );
 
-    // It stops throwing: the group is running again, and the preview returns to it.
+    // It stops throwing: the group reports no failure, and it still paints and previews itself.
     shows(&rig.a, rgb((0, 255, 0)), "the effect recovered and painted").await;
-    let start = Instant::now();
+    let mut polls = 0;
     loop {
         let (_, scenes) = send(&rig, "GET", routes::SCENES, None).await;
         let broken = scenes["group_states"]
@@ -5478,8 +5521,9 @@ async fn a_failing_effect_that_recovers_is_running_again() {
         {
             return;
         }
+        polls += 1;
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            polls < 500,
             "the recovered effect stays failed: scenes {scenes}; status {status}"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;

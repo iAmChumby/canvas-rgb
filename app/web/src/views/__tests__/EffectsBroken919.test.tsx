@@ -142,6 +142,24 @@ describe("a failing effect (#919)", () => {
     await screen.findByText("Live");
   });
 
+  it("keeps the live picture of a failing effect that still draws", async () => {
+    await mountBroken();
+    // A runtime script failure is reported while the effect still draws, so the preview belongs
+    // to it and stays live instead of hiding the picture.
+    patchSnap({
+      status: {
+        ...getSnap().status!,
+        preview_effect: "aurora",
+        failed_effects: [{ effect: "aurora", reason: REASON }],
+      },
+    });
+    await waitFor(() => expect(preview.onFrame).toHaveBeenCalled());
+    expect(await screen.findByText("Failed")).toBeTruthy();
+    expect(screen.getByText(`The effect is failing: ${REASON}`)).toBeTruthy();
+    expect(await screen.findByText("Live")).toBeTruthy();
+    expect(screen.queryByText("Not live")).toBeNull();
+  });
+
   it("the preview component follows preview_effect, never another effect's frames", async () => {
     const { EffectPreview } = await import("@/components/EffectPreview");
     patchSnap({

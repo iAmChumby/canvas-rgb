@@ -66,10 +66,11 @@ fn queued_callbacks(globals: &rquickjs::Object<'_>) -> rquickjs::Result<usize> {
 /// The most distinct error messages an instance keeps.
 const MAX_REPORTED: usize = 32;
 /// How many frames in a row a script error must fail before the instance reports itself failed
-/// (#919 A-016). One bad frame is not a broken effect; an effect that keeps failing on every
-/// frame is. Any frame that finishes clears the count, so an effect that recovers is running
-/// again. A frame dropped for running past its deadline does not count either way.
-const FAILED_AFTER_FRAMES: usize = 2;
+/// (#919 A-016). About one second of effect frames at [`EFFECT_FPS`]: a short hiccup is not a
+/// broken effect; an effect that keeps failing on every frame is. Any frame that finishes
+/// clears the count, so an effect that recovers is running again. A frame dropped for running
+/// past its deadline does not count either way.
+const FAILED_AFTER_FRAMES: usize = EFFECT_FPS as usize;
 /// How many times a callback stopped by the deadline is run again on a later frame
 /// (#921). One busy moment on the PC must not freeze a playing effect for good, so a
 /// timed-out animation-frame or timer callback is queued again behind the callbacks

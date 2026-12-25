@@ -1133,12 +1133,9 @@ export function EffectsView() {
   const outputPaused = status?.power === "paused";
   const selectedFailure = selectedId !== null ? (failedByEffect.get(selectedId) ?? null) : null;
   // The preview's caption: its live feed follows the effect the daemon's preview frames belong to
-  // (never the first scene effect when that one failed), and a paused output sends no frames (#741).
+  // (a failing script still draws its own picture), and a paused output sends no frames (#741).
   const previewLive =
-    detail !== null &&
-    previewingEffect(status) === detail.schema.id &&
-    !outputPaused &&
-    selectedFailure === null;
+    detail !== null && previewingEffect(status) === detail.schema.id && !outputPaused;
 
   // Which preset the values on screen mean, and whether they have moved off it. The rail and the
   // strip read it from the same place.
@@ -1612,7 +1609,7 @@ export function EffectsView() {
                 {detail.schema.description}
               </p>
               <p className={`effect-live-note ${styles.liveNote}`}>
-                {isPattern ? "Dots" : selectedFailure ? "Failed" : needsInput ? "Live frame" : previewLive ? "Live" : "Not live"}
+                {isPattern ? "Dots" : needsInput ? "Live frame" : previewLive ? "Live" : "Not live"}
               </p>
             </div>
             {isPattern && (

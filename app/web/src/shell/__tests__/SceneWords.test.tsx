@@ -198,6 +198,26 @@ describe("the status strip", () => {
     expect(mark().getAttribute("data-tone")).toBe("warn");
   });
 
+  it("does not count a script that keeps failing while the group still draws as dark", () => {
+    const states =
+      DEMO_SCENES.scenes[0]?.groups.map((g, i) => ({
+        id: g.id,
+        failed: i === 0 ? "script: Error: oops is not defined" : null,
+        still_drawing: i === 0,
+        fits: [],
+      })) ?? [];
+    patchSnap({
+      status: status(),
+      effects: EFFECTS,
+      statusError: null,
+      scenes: { active: "gaming", scenes: structuredClone(DEMO_SCENES.scenes), group_states: states },
+      scenesError: null,
+    });
+    strip();
+    expect(mark().getAttribute("aria-label")).not.toContain("group dark");
+    expect(mark().textContent).not.toContain("group dark");
+  });
+
   it("says the scenes could not be read, where the scene's name would otherwise sit over a green tick", () => {
     patchSnap({ status: status(), effects: EFFECTS, statusError: null, scenes: null, scenesError: "refused" });
     strip();

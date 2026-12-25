@@ -247,7 +247,9 @@ impl Effect for FailingRuntimeEffect {
 
     fn update(&mut self, _dt: f32, canvas: &mut Canvas, _inputs: &canvas_proto::traits::Inputs) {
         self.updates.fetch_add(1, Ordering::AcqRel);
-        if !self.failing.load(Ordering::Acquire) {
+        if self.failing.load(Ordering::Acquire) {
+            canvas.fill([1.0, 0.0, 0.0]);
+        } else {
             canvas.fill([0.0, 1.0, 0.0]);
         }
     }
@@ -791,7 +793,7 @@ mod scene {
     }
 
     #[test]
-    fn a_runtime_failure_is_reported_and_cleared_when_the_effect_recovers() {
+    fn a_runtime_failure_is_reported_while_the_group_draws_and_clears_when_it_recovers() {
         let engine = spawn(settings(60));
         let devices = vec![strip_device("d1", 12)];
         let sink = RecordingSink::new();
@@ -827,10 +829,19 @@ mod scene {
             "the persistent failure is reported: {:?}",
             engine.group_states()
         );
+        assert!(
+            engine.group_states().iter().find(|s| s.id == "a").is_some_and(|s| s.still_drawing),
+            "a runtime failure is reported while the group still draws: {:?}",
+            engine.group_states()
+        );
         // The effect is still called while it fails, so it can recover on its own.
         let seen = updates.load(Ordering::Acquire);
         assert!(wait_until(FIRST_FRAME_WAIT, || updates.load(Ordering::Acquire) > seen + 2));
-        assert!(sink.last().is_some_and(|f| all(&f, Rgb8::BLACK)), "a failing group is dark");
+        assert!(
+            sink.last().is_some_and(|f| all(&f, Rgb8::new(255, 0, 0))),
+            "a failing group keeps drawing its red picture: {:?}",
+            sink.last().map(|f| f[0])
+        );
 
         failing.store(false, Ordering::Release);
         assert!(
@@ -849,7 +860,7 @@ mod scene {
     }
 
     #[test]
-    fn the_main_preview_skips_a_group_whose_effect_keeps_failing() {
+    fn the_main_preview_keeps_a_failing_groups_own_picture() {
         let engine = spawn(settings(60));
         let preview = RecordingPreview::new();
         engine.set_preview(Some(preview.clone()));
@@ -879,7 +890,7 @@ mod scene {
         );
         assert!(
             wait_until(FIRST_FRAME_WAIT, || {
-                preview.count() >= 2 && preview.first_pixel() == Some(BLUE)
+                preview.count() >= 2 && preview.first_pixel() == Some(RED)
             }),
             "the main preview got {} pictures, last {:?}",
             preview.count(),
@@ -887,8 +898,8 @@ mod scene {
         );
         let frames = preview.frames.lock().unwrap_or_else(|e| e.into_inner()).clone();
         assert!(
-            frames.iter().all(|(_, _, rgb)| rgb[..3] == [0, 0, 255]),
-            "no picture of the failing group is shown: {:?}",
+            frames.iter().all(|(_, _, rgb)| rgb[..3] == [255, 0, 0]),
+            "the failing group's own red picture stays in the preview: {:?}",
             frames.iter().map(|(_, _, rgb)| rgb[..3].to_vec()).collect::<Vec<_>>()
         );
         engine.shutdown();

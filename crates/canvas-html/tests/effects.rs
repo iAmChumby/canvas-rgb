@@ -2265,7 +2265,7 @@ fn an_effect_that_fails_every_frame_reports_it_and_recovers_after_a_good_frame()
   function draw() {
     window.requestAnimationFrame(draw);
     n++;
-    if (n <= 3) { throw new Error("oops is not defined"); }
+    if (n <= 90) { throw new Error("oops is not defined"); }
     ctx.fillStyle = "#00ff00";
     ctx.fillRect(0, 0, 100, 100);
   }
@@ -2275,15 +2275,28 @@ fn an_effect_that_fails_every_frame_reports_it_and_recovers_after_a_good_frame()
     let mut canvas = Canvas::new(100, 100);
     let inputs = Inputs::default();
 
-    effect.update(DT, &mut canvas, &inputs);
-    assert_eq!(effect.failure(), None, "the first bad frame alone is not a failure");
-    effect.update(DT, &mut canvas, &inputs);
+    // A short burst is a hiccup, not a failed effect.
+    for _ in 0..10 {
+        effect.update(DT, &mut canvas, &inputs);
+    }
+    assert_eq!(effect.failure(), None, "a hiccup of ten frames is not a failed effect");
+
+    // About a second of failed frames in a row reports the script error.
+    let mut updates = 10;
+    while effect.failure().is_none() {
+        effect.update(DT, &mut canvas, &inputs);
+        updates += 1;
+        assert!(updates < 120, "about a second of failed frames never reported the effect failed");
+    }
+    assert!(updates >= 30, "reported after only {updates} updates, before about a second at 60 Hz");
     let why = effect.failure().expect("frames keep failing");
     assert!(why.contains("oops is not defined"), "the reason is the script error: {why}");
-    effect.update(DT, &mut canvas, &inputs);
-    assert!(effect.failure().is_some(), "still failing on the third frame");
 
-    effect.update(DT, &mut canvas, &inputs);
+    // It stops throwing: a good frame clears the report and paints again.
+    while updates < 100 {
+        effect.update(DT, &mut canvas, &inputs);
+        updates += 1;
+    }
     assert_eq!(effect.failure(), None, "a good frame means the effect is running again");
     assert_eq!(px8(&canvas, 50, 50), [0, 255, 0], "the recovered frame painted");
 }

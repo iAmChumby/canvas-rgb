@@ -9487,7 +9487,13 @@
           "name": "failed",
           "type": "string or null",
           "optional": false,
-          "meaning": "The text of the error in the effect, or why it could not be built; the group stays dark while it is set."
+          "meaning": "The text of an error in the effect, why it could not be built, or why its script keeps failing. A group whose effect could not be built or panicked is dark; one whose script keeps failing still draws."
+        },
+        {
+          "name": "still_drawing",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True while the group draws its effect, including while `failed` reports that its script keeps failing; false when the group is dark because its effect could not be built or panicked. Absent from older daemons."
         },
         {
           "name": "fits",

@@ -104,8 +104,9 @@ pub(crate) struct GroupSlot {
     /// Why the group is dark: the text of a panic. The effect is not called again until it is
     /// replaced.
     pub failed: Option<String>,
-    /// Why the group's effect keeps failing right now (its script throws on every frame). The
-    /// effect is still called each frame so it can recover; cleared when a frame finishes.
+    /// Why the group's effect keeps failing right now (its script throws on every frame). This
+    /// is a report only: the group still draws and the effect is still called each frame so it
+    /// can recover; cleared when a frame finishes.
     pub runtime_failure: Option<String>,
 }
 
@@ -1167,8 +1168,9 @@ fn run_group(
     }
 
     // A group with no effect, or one that has failed, is black. A pattern group copies the
-    // colours fitted for each light; a canvas group samples the canvas.
-    let live = !work.failed && failure.is_none() && runtime_failure.is_none() && effect.is_some();
+    // colours fitted for each light; a canvas group samples the canvas. A script that keeps
+    // failing is only reported: the group still draws while its effect keeps being called.
+    let live = !work.failed && failure.is_none() && effect.is_some();
     let factor = f32::from(work.brightness.min(100)) / 100.0;
     group.factor = factor;
     group.drawn = if !live {
