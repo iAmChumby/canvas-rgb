@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The list of devices a group can take: every light with the group it is in, a flash on the
 // hardware while the pointer is on it, and the move when one is chosen.
 
-const { api, refreshLights, refreshScenes, notify } = vi.hoisted(() => ({
+const { api, refreshLights, refreshScenes, notify, snap } = vi.hoisted(() => ({
+  snap: { lights: [] as unknown[] | null, lightsError: null as string | null },
   api: { lights: { flash: vi.fn(), list: vi.fn(), patch: vi.fn(), remove: vi.fn() } },
   refreshLights: vi.fn(),
   refreshScenes: vi.fn(),
@@ -12,7 +13,7 @@ const { api, refreshLights, refreshScenes, notify } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/endpoints", () => ({ api }));
-vi.mock("@/lib/store", () => ({ refreshLights, refreshScenes }));
+vi.mock("@/lib/store", () => ({ refreshLights, refreshScenes, useSnap: <T,>(pick: (s: typeof snap) => T) => pick(snap) }));
 vi.mock("@/components/Notify", () => ({ notify }));
 
 import { DEMO_LIGHTS } from "@/lib/fixtures";
@@ -114,6 +115,7 @@ function fake(): UseScene & { calls: Record<string, unknown[][]> } {
 }
 
 beforeEach(() => {
+  Object.assign(snap, { lights: [], lightsError: null });
   api.lights.flash.mockReset();
   api.lights.flash.mockResolvedValue({ ok: true });
   api.lights.remove.mockReset();
@@ -488,6 +490,22 @@ describe("a removal that fails after its row's question closed (#798)", () => {
 });
 
 describe("the empty sections when there is nothing to add (#920 A-218)", () => {
+  it("says the devices are being read, or could not be, before there is an answer", () => {
+    const list = () => <AddDevices groupId="g-one" lights={[]} use={fake()} onClose={() => {}} />;
+    snap.lights = null;
+    const { rerender } = render(list());
+    expect(screen.getByText("Reading the devices…")).toBeTruthy();
+    expect(screen.queryByText("No devices yet.")).toBeNull();
+    snap.lightsError = "the lights could not be read";
+    rerender(list());
+    expect(screen.getByText(/The devices could not be read/)).toBeTruthy();
+    expect(screen.queryByText("No other group holds a device.")).toBeNull();
+    snap.lights = [];
+    snap.lightsError = null;
+    rerender(list());
+    expect(screen.getByText("No devices yet.")).toBeTruthy();
+  });
+
   it("with no lights at all, neither section claims every device is placed", () => {
     render(<AddDevices groupId="g-one" lights={[]} use={fake()} onClose={() => {}} />);
     const unassigned = screen.getByRole("region", { name: "Unassigned devices" });

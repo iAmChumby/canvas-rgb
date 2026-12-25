@@ -24,7 +24,7 @@ import { notify } from "@/components/Notify";
 import { ErrorState } from "@/components/ErrorState";
 import { caught, type Failure } from "@/lib/errors";
 import { driven } from "@/lib/drive";
-import { refreshLights, refreshScenes } from "@/lib/store";
+import { refreshLights, refreshScenes, useSnap } from "@/lib/store";
 import { shownWords } from "@/views/chain/limits";
 import { moveLight } from "@/views/scenes/groupEdit";
 import type { LightView } from "@/proto/LightView";
@@ -71,6 +71,8 @@ export function flash(lightId: string, stop: boolean): void {
 export function AddDevices({ groupId, lights, use, onClose, selected: picked, onToggleLight, onEmptied }: AddDevicesProps) {
   const { edit } = use;
   const scene = use.scene;
+  // An empty list is an answer only once the lights were read (#920 A-218).
+  const notRead = useSnap((st) => (st.lights !== null ? null : st.lightsError !== null ? "failed" : "loading"));
   /** The lights that are flashing now: each one stops on its own, and all of them on close. */
   const flashing = useRef(new Set<string>());
 
@@ -290,8 +292,15 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
 
   // The order a person placing a light wants (#751): the unassigned and newly plugged-in
   // devices first, then the ones another group holds, and this group's own devices last.
-  return (
-    <div className={s.addList} data-testid="add-devices">
+  const unread = lights.length === 0 ? notRead : null;
+  const sections = unread ? (
+    <ul className={s.addRows} aria-busy={unread === "loading"}>
+      <li className={s.addEmpty}>
+        {unread === "failed" ? "The devices could not be read. Trying again." : "Reading the devices…"}
+      </li>
+    </ul>
+  ) : (
+    <>
       <section className={s.addSection} aria-label="Unassigned devices">
         <h3 className={s.pickerHeading}>Unassigned devices</h3>
         <ul className={s.addRows}>
@@ -324,6 +333,11 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
           </ul>
         </section>
       )}
+    </>
+  );
+  return (
+    <div className={s.addList} data-testid="add-devices">
+      {sections}
       {/* Inside an existing group this list confirms its own picks. On the New group page the
           caller owns the picks and its Create key confirms them, so no second confirm row. */}
       {!onToggleLight && (
