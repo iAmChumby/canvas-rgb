@@ -415,25 +415,30 @@ pub async fn put_scene(
         seam.reached();
         seam.wait_for_go().await;
     }
-    replace_saved(&app, new.clone()).await?;
-    if is_active(&app, &id).await {
-        let replace = crate::draft::hold_for_replace(&app).await;
-        if replace.ended_takeover() {
-            // Something held the lights: the whole scene goes on again, so the group the
-            // takeover was on plays the scene's effect and not the takeover's.
-            replace.end_takeover(&app, true).await;
-        } else {
-            scenes::apply_group_change(&app, &lock, &old, &new).await;
+    // From the save on, the unit owns the scene order and finishes even if the client goes away.
+    let app_for_unit = Arc::clone(&app);
+    crate::unit::on_its_own("saving the scene", async move {
+        replace_saved(&app_for_unit, new.clone()).await?;
+        if is_active(&app_for_unit, &id).await {
+            let replace = crate::draft::hold_for_replace(&app_for_unit).await;
+            if replace.ended_takeover() {
+                // Something held the lights: the whole scene goes on again, so the group the
+                // takeover was on plays the scene's effect and not the takeover's.
+                replace.end_takeover(&app_for_unit, true).await;
+            } else {
+                scenes::apply_group_change(&app_for_unit, &lock, &old, &new).await;
+            }
         }
-    }
-    Ok(SceneAnswer::Saved(new))
+        Ok(SceneAnswer::Saved(new))
+    })
+    .await
 }
 
 /// What the engine is told after the active scene changed from `old` to `new`: the same tail as
 /// [`put_scene`]. A takeover that held the lights ends and the whole scene goes on again; else
 /// the engine follows the change (a group added or removed rebuilds the scene's effects, as any
 /// change of its shape does).
-async fn tell_engine(app: &Arc<App>, lock: &SceneLock<'_>, old: &Scene, new: &Scene) {
+async fn tell_engine(app: &Arc<App>, lock: &SceneLock, old: &Scene, new: &Scene) {
     let replace = crate::draft::hold_for_replace(app).await;
     if replace.ended_takeover() {
         replace.end_takeover(app, true).await;
@@ -452,55 +457,58 @@ pub async fn move_group(
     Path((id, group)): Path<(String, String)>,
     Json(request): Json<GroupMove>,
 ) -> Result<Json<GroupMoved>, SceneFailure> {
-    let lock = app.scene.lock().await;
-    let from = find_scene(&app, &id).await?;
-    let to = find_scene(&app, &request.to).await?;
-    if from.id == to.id {
-        return Err(ApiFailure::validation("A group goes to another scene.").into());
-    }
-    if from.rev != request.expected_rev_from {
-        return Err(SceneFailure::Conflict { which: Some("from"), scene: Box::new(from) });
-    }
-    if to.rev != request.expected_rev_to {
-        return Err(SceneFailure::Conflict { which: Some("to"), scene: Box::new(to) });
-    }
-    let plan = scene_move::plan_move(&from, &to, &group, request.copy).map_err(|e| match e {
-        scene_move::MoveError::SameScene => ApiFailure::validation("A group goes to another scene."),
-        scene_move::MoveError::NoGroup(group) => {
-            ApiFailure::not_found(format!("scene {} has no group {group}", from.id))
+    crate::unit::on_its_own("moving the group", async move {
+        let lock = app.scene.lock().await;
+        let from = find_scene(&app, &id).await?;
+        let to = find_scene(&app, &request.to).await?;
+        if from.id == to.id {
+            return Err(ApiFailure::validation("A group goes to another scene.").into());
         }
-    })?;
-    // Every scene that would be written passes the one door every write path uses.
-    {
-        let store = app.store.read().await;
+        if from.rev != request.expected_rev_from {
+            return Err(SceneFailure::Conflict { which: Some("from"), scene: Box::new(from) });
+        }
+        if to.rev != request.expected_rev_to {
+            return Err(SceneFailure::Conflict { which: Some("to"), scene: Box::new(to) });
+        }
+        let plan = scene_move::plan_move(&from, &to, &group, request.copy).map_err(|e| match e {
+            scene_move::MoveError::SameScene => ApiFailure::validation("A group goes to another scene."),
+            scene_move::MoveError::NoGroup(group) => {
+                ApiFailure::not_found(format!("scene {} has no group {group}", from.id))
+            }
+        })?;
+        // Every scene that would be written passes the one door every write path uses.
+        {
+            let store = app.store.read().await;
+            if plan.from_changed {
+                scenes::check_saveable(&app, &plan.from, &store.lights.lights)?;
+            }
+            scenes::check_saveable(&app, &plan.to, &store.lights.lights)?;
+        }
+        let answer = |saved: bool| GroupMoved {
+            group_id: plan.group_id.clone(),
+            saved,
+            scenes: vec![plan.from.clone(), plan.to.clone()],
+            before: vec![from.clone(), to.clone()],
+            taken: plan.taken.clone(),
+            emptied: plan.emptied.clone(),
+        };
+        if request.dry_run {
+            return Ok(Json(answer(false)));
+        }
+        let mut written = vec![plan.to.clone()];
         if plan.from_changed {
-            scenes::check_saveable(&app, &plan.from, &store.lights.lights)?;
+            written.insert(0, plan.from.clone());
         }
-        scenes::check_saveable(&app, &plan.to, &store.lights.lights)?;
-    }
-    let answer = |saved: bool| GroupMoved {
-        group_id: plan.group_id.clone(),
-        saved,
-        scenes: vec![plan.from.clone(), plan.to.clone()],
-        before: vec![from.clone(), to.clone()],
-        taken: plan.taken.clone(),
-        emptied: plan.emptied.clone(),
-    };
-    if request.dry_run {
-        return Ok(Json(answer(false)));
-    }
-    let mut written = vec![plan.to.clone()];
-    if plan.from_changed {
-        written.insert(0, plan.from.clone());
-    }
-    replace_all_saved(&app, written).await?;
-    let active = scenes::active_scene(&app.store.read().await.scenes).id.clone();
-    if active == from.id && plan.from_changed {
-        tell_engine(&app, &lock, &from, &plan.from).await;
-    } else if active == to.id {
-        tell_engine(&app, &lock, &to, &plan.to).await;
-    }
-    Ok(Json(answer(true)))
+        replace_all_saved(&app, written).await?;
+        let active = scenes::active_scene(&app.store.read().await.scenes).id.clone();
+        if active == from.id && plan.from_changed {
+            tell_engine(&app, &lock, &from, &plan.from).await;
+        } else if active == to.id {
+            tell_engine(&app, &lock, &to, &plan.to).await;
+        }
+        Ok(Json(answer(true)))
+    })
+    .await
 }
 
 /// `PUT /api/v1/scenes` (#368 undo and redo, #371 scene order).
@@ -515,104 +523,107 @@ pub async fn put_scenes(
     State(app): State<Arc<App>>,
     Json(write): Json<ScenesWrite>,
 ) -> Result<Json<ScenesResponse>, SceneFailure> {
-    let lock = app.scene.lock().await;
-    let (current, ids): (Vec<Scene>, Vec<String>) = {
-        let store = app.store.read().await;
-        (store.scenes.scenes.clone(), store.scenes.scenes.iter().map(|s| s.id.clone()).collect())
-    };
+    crate::unit::on_its_own("saving the scenes", async move {
+        let lock = app.scene.lock().await;
+        let (current, ids): (Vec<Scene>, Vec<String>) = {
+            let store = app.store.read().await;
+            (store.scenes.scenes.clone(), store.scenes.scenes.iter().map(|s| s.id.clone()).collect())
+        };
 
-    // Shape first: ids that name a scene, each once; an order that names every scene once.
-    let mut seen = std::collections::HashSet::new();
-    for item in &write.scenes {
-        let id = item.scene.id.as_str();
-        if !ids.iter().any(|known| known == id) {
-            return Err(ApiFailure::validation(format!("there is no scene with the id {id}")).into());
-        }
-        if !seen.insert(id) {
-            return Err(ApiFailure::validation(format!("the scene {id} is named twice")).into());
-        }
-    }
-    if let Some(order) = &write.order {
-        let mut sorted_new: Vec<&String> = order.iter().collect();
-        let mut sorted_now: Vec<&String> = ids.iter().collect();
-        sorted_new.sort();
-        sorted_now.sort();
-        if sorted_new != sorted_now {
-            return Err(ApiFailure::validation("The order must name every scene once.").into());
-        }
-    }
-
-    // Then every revision and the order, before any write.
-    for item in &write.scenes {
-        let now = current.iter().find(|s| s.id == item.scene.id).expect("checked above");
-        if now.rev != item.expected_rev {
-            return Err(SceneFailure::Conflict { which: None, scene: Box::new(now.clone()) });
-        }
-    }
-    if let Some(expected) = &write.expected_order {
-        if *expected != ids {
-            return Err(SceneFailure::OrderConflict(ids));
-        }
-    }
-
-    // Each scene is saveable as it will be written.
-    let mut planned: Vec<(Scene, Scene)> = Vec::with_capacity(write.scenes.len());
-    {
-        let store = app.store.read().await;
-        for item in write.scenes {
-            let old = current.iter().find(|s| s.id == item.scene.id).expect("checked above").clone();
-            let mut new = item.scene;
-            new.rev = old.rev + 1;
-            scenes::check_saveable(&app, &new, &store.lights.lights)?;
-            fit_group_props(&app, &mut new)?;
-            planned.push((old, new));
-        }
-    }
-    let reorder = write.order.filter(|order| *order != ids);
-    if planned.is_empty() && reorder.is_none() {
-        // Nothing was written, so there is nothing that can have failed: the answer is
-        // the state the daemon knows (#241).
-        return Ok(Json(response_after_write(&app).await));
-    }
-
-    // One save for the lot; a failed save puts everything back.
-    let planned_save = planned.clone();
-    let reorder_save = reorder.clone();
-    crate::store_io::store_save_rolled(
-        &app,
-        move |store| {
-            let before = store.scenes.clone();
-            for (_, new) in &planned_save {
-                if let Some(slot) = store.scenes.scenes.iter().position(|s| s.id == new.id) {
-                    store.scenes.scenes[slot] = new.clone();
-                }
+        // Shape first: ids that name a scene, each once; an order that names every scene once.
+        let mut seen = std::collections::HashSet::new();
+        for item in &write.scenes {
+            let id = item.scene.id.as_str();
+            if !ids.iter().any(|known| known == id) {
+                return Err(ApiFailure::validation(format!("there is no scene with the id {id}")).into());
             }
-            if let Some(order) = &reorder_save {
-                let mut sorted = Vec::with_capacity(order.len());
-                for id in order {
-                    if let Some(slot) = store.scenes.scenes.iter().position(|s| &s.id == id) {
-                        sorted.push(store.scenes.scenes[slot].clone());
+            if !seen.insert(id) {
+                return Err(ApiFailure::validation(format!("the scene {id} is named twice")).into());
+            }
+        }
+        if let Some(order) = &write.order {
+            let mut sorted_new: Vec<&String> = order.iter().collect();
+            let mut sorted_now: Vec<&String> = ids.iter().collect();
+            sorted_new.sort();
+            sorted_now.sort();
+            if sorted_new != sorted_now {
+                return Err(ApiFailure::validation("The order must name every scene once.").into());
+            }
+        }
+
+        // Then every revision and the order, before any write.
+        for item in &write.scenes {
+            let now = current.iter().find(|s| s.id == item.scene.id).expect("checked above");
+            if now.rev != item.expected_rev {
+                return Err(SceneFailure::Conflict { which: None, scene: Box::new(now.clone()) });
+            }
+        }
+        if let Some(expected) = &write.expected_order {
+            if *expected != ids {
+                return Err(SceneFailure::OrderConflict(ids));
+            }
+        }
+
+        // Each scene is saveable as it will be written.
+        let mut planned: Vec<(Scene, Scene)> = Vec::with_capacity(write.scenes.len());
+        {
+            let store = app.store.read().await;
+            for item in write.scenes {
+                let old = current.iter().find(|s| s.id == item.scene.id).expect("checked above").clone();
+                let mut new = item.scene;
+                new.rev = old.rev + 1;
+                scenes::check_saveable(&app, &new, &store.lights.lights)?;
+                fit_group_props(&app, &mut new)?;
+                planned.push((old, new));
+            }
+        }
+        let reorder = write.order.filter(|order| *order != ids);
+        if planned.is_empty() && reorder.is_none() {
+            // Nothing was written, so there is nothing that can have failed: the answer is
+            // the state the daemon knows (#241).
+            return Ok(Json(response_after_write(&app).await));
+        }
+
+        // One save for the lot; a failed save puts everything back.
+        let planned_save = planned.clone();
+        let reorder_save = reorder.clone();
+        crate::store_io::store_save_rolled(
+            &app,
+            move |store| {
+                let before = store.scenes.clone();
+                for (_, new) in &planned_save {
+                    if let Some(slot) = store.scenes.scenes.iter().position(|s| s.id == new.id) {
+                        store.scenes.scenes[slot] = new.clone();
                     }
                 }
-                store.scenes.scenes = sorted;
-            }
-            Ok(((), before))
-        },
-        |store| store.save_scenes(),
-        |before, store, e, _| {
-            store.scenes = before;
-            save_failure(store, e)
-        },
-    )
+                if let Some(order) = &reorder_save {
+                    let mut sorted = Vec::with_capacity(order.len());
+                    for id in order {
+                        if let Some(slot) = store.scenes.scenes.iter().position(|s| &s.id == id) {
+                            sorted.push(store.scenes.scenes[slot].clone());
+                        }
+                    }
+                    store.scenes.scenes = sorted;
+                }
+                Ok(((), before))
+            },
+            |store| store.save_scenes(),
+            |before, store, e, _| {
+                store.scenes = before;
+                save_failure(store, e)
+            },
+        )
+        .await
+        .map_err(SceneFailure::from)?;
+        let active = scenes::active_scene(&app.store.read().await.scenes).id.clone();
+        if let Some((old, new)) = planned.iter().find(|(_, new)| new.id == active) {
+            tell_engine(&app, &lock, old, new).await;
+        }
+        // The write landed: the answer is the state the daemon knows, and not a 503 that
+        // says the write failed when it did not (#241).
+        Ok(Json(response_after_write(&app).await))
+    })
     .await
-    .map_err(SceneFailure::from)?;
-    let active = scenes::active_scene(&app.store.read().await.scenes).id.clone();
-    if let Some((old, new)) = planned.iter().find(|(_, new)| new.id == active) {
-        tell_engine(&app, &lock, old, new).await;
-    }
-    // The write landed: the answer is the state the daemon knows, and not a 503 that
-    // says the write failed when it did not (#241).
-    Ok(Json(response_after_write(&app).await))
 }
 
 /// The caps and the schema fit a props patch applies, for every group of a whole scene. A stack
@@ -636,42 +647,45 @@ pub async fn delete_scene(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<ScenesResponse>> {
-    let lock = app.scene.lock().await;
-    let key = id.clone();
-    let was_active = crate::store_io::store_save_rolled(
-        &app,
-        move |store| {
-            let Some(slot) = store.scenes.scenes.iter().position(|s| s.id == key) else {
-                return Err(ApiFailure::not_found(format!("no scene with the id {key}")));
-            };
-            if store.scenes.scenes.len() == 1 {
-                return Err(ApiFailure::conflict("the last scene cannot be deleted"));
-            }
-            let before = store.scenes.clone();
-            let was_active = store.scenes.active == key;
-            store.scenes.scenes.remove(slot);
-            if was_active {
-                store.scenes.active = store.scenes.scenes[0].id.clone();
-            }
-            Ok((was_active, before))
-        },
-        |store| store.save_scenes(),
-        |before, store, e, _| {
-            store.scenes = before;
-            save_failure(store, e)
-        },
-    )
-    .await?;
-    // The scene is gone, so the groups it kept an HTML runtime for are named by nothing: the
-    // record of the choice (#384) would otherwise outlive it.
-    app.scene.set_html_kept(&id, Vec::new());
-    if was_active {
-        let _replace = crate::draft::hold_for_replace(&app).await;
-        scenes::apply_with(&app, &lock, true).await;
-    }
-    // The write landed: the answer is the state the daemon knows, and not a 503 that
-    // says the write failed when it did not (#241).
-    Ok(Json(response_after_write(&app).await))
+    crate::unit::on_its_own("deleting the scene", async move {
+        let lock = app.scene.lock().await;
+        let key = id.clone();
+        let was_active = crate::store_io::store_save_rolled(
+            &app,
+            move |store| {
+                let Some(slot) = store.scenes.scenes.iter().position(|s| s.id == key) else {
+                    return Err(ApiFailure::not_found(format!("no scene with the id {key}")));
+                };
+                if store.scenes.scenes.len() == 1 {
+                    return Err(ApiFailure::conflict("the last scene cannot be deleted"));
+                }
+                let before = store.scenes.clone();
+                let was_active = store.scenes.active == key;
+                store.scenes.scenes.remove(slot);
+                if was_active {
+                    store.scenes.active = store.scenes.scenes[0].id.clone();
+                }
+                Ok((was_active, before))
+            },
+            |store| store.save_scenes(),
+            |before, store, e, _| {
+                store.scenes = before;
+                save_failure(store, e)
+            },
+        )
+        .await?;
+        // The scene is gone, so the groups it kept an HTML runtime for are named by nothing: the
+        // record of the choice (#384) would otherwise outlive it.
+        app.scene.set_html_kept(&id, Vec::new());
+        if was_active {
+            let _replace = crate::draft::hold_for_replace(&app).await;
+            scenes::apply_with(&app, &lock, true).await;
+        }
+        // The write landed: the answer is the state the daemon knows, and not a 503 that
+        // says the write failed when it did not (#241).
+        Ok(Json(response_after_write(&app).await))
+    })
+    .await
 }
 
 /// `PUT /api/v1/scenes/active`.
@@ -682,35 +696,38 @@ pub async fn put_active(
     State(app): State<Arc<App>>,
     Json(request): Json<SceneActivePut>,
 ) -> ApiResult<Json<ScenesResponse>> {
-    let lock = app.scene.lock().await;
-    {
-        let store = app.store.read().await;
-        let Some(scene) = store.scenes.scenes.iter().find(|s| s.id == request.id) else {
-            return Err(ApiFailure::not_found(format!("no scene with the id {}", request.id)));
-        };
-        // The scene must not start more HTML runtimes than a scene may: it is about to be on the
-        // lights.
-        scenes::check_html_limit(&app, scene).map_err(ApiFailure::validation)?;
-    }
-    let active_id = request.id.clone();
-    crate::store_io::store_save_rolled(
-        &app,
-        |store| {
-            let before = std::mem::replace(&mut store.scenes.active, active_id);
-            Ok(((), before))
-        },
-        |store| store.save_scenes(),
-        |before, store, e, _| {
-            store.scenes.active = before;
-            save_failure(store, e)
-        },
-    )
-    .await?;
-    let _replace = crate::draft::hold_for_replace(&app).await;
-    scenes::apply_with(&app, &lock, true).await;
-    // The write landed: the answer is the state the daemon knows, and not a 503 that
-    // says the write failed when it did not (#241).
-    Ok(Json(response_after_write(&app).await))
+    crate::unit::on_its_own("setting the active scene", async move {
+        let lock = app.scene.lock().await;
+        {
+            let store = app.store.read().await;
+            let Some(scene) = store.scenes.scenes.iter().find(|s| s.id == request.id) else {
+                return Err(ApiFailure::not_found(format!("no scene with the id {}", request.id)));
+            };
+            // The scene must not start more HTML runtimes than a scene may: it is about to be on the
+            // lights.
+            scenes::check_html_limit(&app, scene).map_err(ApiFailure::validation)?;
+        }
+        let active_id = request.id.clone();
+        crate::store_io::store_save_rolled(
+            &app,
+            |store| {
+                let before = std::mem::replace(&mut store.scenes.active, active_id);
+                Ok(((), before))
+            },
+            |store| store.save_scenes(),
+            |before, store, e, _| {
+                store.scenes.active = before;
+                save_failure(store, e)
+            },
+        )
+        .await?;
+        let _replace = crate::draft::hold_for_replace(&app).await;
+        scenes::apply_with(&app, &lock, true).await;
+        // The write landed: the answer is the state the daemon knows, and not a 503 that
+        // says the write failed when it did not (#241).
+        Ok(Json(response_after_write(&app).await))
+    })
+    .await
 }
 
 /// Finds the group index of `group` in `scene`, or a 404.
@@ -733,34 +750,37 @@ pub async fn patch_group_props(
     Json(patch): Json<Props>,
 ) -> ApiResult<Json<Scene>> {
     crate::api::effects::check_props_caps(&patch)?;
-    let lock = app.scene.lock().await;
-    let _gate = app.draft.gate().lock().await;
-    let old = find_scene(&app, &id).await?;
-    let at = group_index(&old, &group)?;
-    let Plays::Effect { effect, props: current } = &old.groups[at].plays else {
-        return Err(ApiFailure::conflict(format!("group {group} plays nothing; pick an effect first")));
-    };
-    if effect.starts_with(STACK_ID_PREFIX) {
-        return Err(ApiFailure::conflict(format!(
-            "{effect} is a stack; change its values in the stack builder, not with this route"
-        )));
-    }
-    let patch = match crate::api::effects::find_schema(&app.user_effects, &app.stacks, &app.patterns, effect) {
-        Some(schema) => crate::api::effects::fit_props_to_schema(&schema, patch, "the group"),
-        None => patch,
-    };
-    let mut merged = current.clone();
-    merged.extend(patch);
-    let mut new = old.clone();
-    new.rev = old.rev + 1;
-    new.groups[at].plays = Plays::Effect { effect: effect.clone(), props: merged.clone() };
-    replace_saved(&app, new.clone()).await?;
-    if is_active(&app, &id).await {
-        // Through the same path as a whole-scene save, so what the engine runs and what a repeat
-        // device list compares against stay one thing.
-        scenes::apply_group_change(&app, &lock, &old, &new).await;
-    }
-    Ok(Json(new))
+    crate::unit::on_its_own("saving the group's values", async move {
+        let lock = app.scene.lock().await;
+        let _gate = app.draft.gate().lock().await;
+        let old = find_scene(&app, &id).await?;
+        let at = group_index(&old, &group)?;
+        let Plays::Effect { effect, props: current } = &old.groups[at].plays else {
+            return Err(ApiFailure::conflict(format!("group {group} plays nothing; pick an effect first")));
+        };
+        if effect.starts_with(STACK_ID_PREFIX) {
+            return Err(ApiFailure::conflict(format!(
+                "{effect} is a stack; change its values in the stack builder, not with this route"
+            )));
+        }
+        let patch = match crate::api::effects::find_schema(&app.user_effects, &app.stacks, &app.patterns, effect) {
+            Some(schema) => crate::api::effects::fit_props_to_schema(&schema, patch, "the group"),
+            None => patch,
+        };
+        let mut merged = current.clone();
+        merged.extend(patch);
+        let mut new = old.clone();
+        new.rev = old.rev + 1;
+        new.groups[at].plays = Plays::Effect { effect: effect.clone(), props: merged.clone() };
+        replace_saved(&app, new.clone()).await?;
+        if is_active(&app, &id).await {
+            // Through the same path as a whole-scene save, so what the engine runs and what a repeat
+            // device list compares against stay one thing.
+            scenes::apply_group_change(&app, &lock, &old, &new).await;
+        }
+        Ok(Json(new))
+    })
+    .await
 }
 
 /// `PUT /api/v1/scenes/{id}/groups/{group}/brightness`.
@@ -776,18 +796,21 @@ pub async fn put_group_brightness(
     if request.brightness > GROUP_BRIGHTNESS_MAX {
         return Err(ApiFailure::validation(format!("brightness is 0 to {GROUP_BRIGHTNESS_MAX}")));
     }
-    let lock = app.scene.lock().await;
-    let _gate = app.draft.gate().lock().await;
-    let old = find_scene(&app, &id).await?;
-    let at = group_index(&old, &group)?;
-    let mut new = old.clone();
-    new.rev = old.rev + 1;
-    new.groups[at].brightness = request.brightness;
-    replace_saved(&app, new.clone()).await?;
-    if is_active(&app, &id).await {
-        scenes::apply_group_change(&app, &lock, &old, &new).await;
-    }
-    Ok(Json(new))
+    crate::unit::on_its_own("saving the group's brightness", async move {
+        let lock = app.scene.lock().await;
+        let _gate = app.draft.gate().lock().await;
+        let old = find_scene(&app, &id).await?;
+        let at = group_index(&old, &group)?;
+        let mut new = old.clone();
+        new.rev = old.rev + 1;
+        new.groups[at].brightness = request.brightness;
+        replace_saved(&app, new.clone()).await?;
+        if is_active(&app, &id).await {
+            scenes::apply_group_change(&app, &lock, &old, &new).await;
+        }
+        Ok(Json(new))
+    })
+    .await
 }
 
 /// What `POST /effects/{id}/activate` does to the active scene: the groups it names (or every
@@ -850,7 +873,7 @@ pub async fn plan_activation(
 /// the save fails, so a takeover is never left on the lights with nothing owning it.
 pub async fn commit_activation(
     app: &Arc<App>,
-    lock: &SceneLock<'_>,
+    lock: &SceneLock,
     planned: (Scene, Scene),
     full: bool,
     replace: &crate::draft::ReplaceGuard<'_>,
