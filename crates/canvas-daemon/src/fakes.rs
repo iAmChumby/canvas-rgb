@@ -144,6 +144,21 @@ pub fn capture_origin_allowed(fakes: bool, origin: &str) -> bool {
     capture_origin_allowed_with(fakes, on_debug_test_port, cfg!(debug_assertions), capture_port(), origin)
 }
 
+/// The OpenRGB port this daemon uses: the fixed one (#952). In fakes mode, and in a debug build
+/// whose environment names a fake port (a test that runs the real binary), it is the fake port, so
+/// neither ever reaches the OpenRGB that drives this machine's lights.
+pub fn openrgb_port(fakes: bool) -> u16 {
+    openrgb_port_with(fakes, cfg!(debug_assertions), std::env::var(FAKE_OPENRGB_PORT_ENV).ok().as_deref())
+}
+
+fn openrgb_port_with(fakes: bool, debug: bool, value: Option<&str>) -> u16 {
+    if fakes || (debug && value.is_some()) {
+        fake_openrgb_port_from(value)
+    } else {
+        canvas_proto::consts::OPENRGB_PORT
+    }
+}
+
 /// The fake OpenRGB port from an environment value, or [`FAKE_OPENRGB_PORT`]
 /// when it is missing/invalid. Pure, so both build kinds are testable. The
 /// real OpenRGB port (6742), the real API port (9430) and the test API port
@@ -967,6 +982,16 @@ mod tests {
     #[test]
     fn fakes_support_matches_the_build_kind() {
         assert_eq!(fakes_supported(), cfg!(debug_assertions));
+    }
+
+    #[test]
+    fn only_fakes_mode_or_a_debug_test_leaves_the_fixed_openrgb_port() {
+        let real = canvas_proto::consts::OPENRGB_PORT;
+        assert_eq!(openrgb_port_with(false, true, None), real);
+        assert_eq!(openrgb_port_with(false, false, Some("16800")), real, "a release build has no test port");
+        assert_eq!(openrgb_port_with(false, true, Some("16800")), 16800);
+        assert_eq!(openrgb_port_with(false, true, Some("6742")), FAKE_OPENRGB_PORT);
+        assert_eq!(openrgb_port_with(true, true, None), FAKE_OPENRGB_PORT);
     }
 
     #[test]

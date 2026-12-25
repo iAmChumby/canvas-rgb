@@ -2,11 +2,16 @@
 //! test instead checks that the daemon refuses to start.
 //!
 //! The test runs the real `canvas-rgbd` binary against a temporary home. The API port comes
-//! from the temporary config (`exit_lines.rs` does the same), so the test never needs
+//! from `CANVAS_RGB_TEST_API_PORT` for the child (`exit_lines.rs` does the same; #952 moved
+//! it off the config file, whose port keys are ignored), so the test never needs
 //! 127.0.0.1:9430 and never touches a running daemon. The Host check wants 9430, so
 //! requests carry an explicit `Host: 127.0.0.1:9430` header while connecting to the free
-//! port. The OpenRGB port is likewise a free port, so the test never reaches a real
-//! OpenRGB server.
+//! port. The OpenRGB port is a free port too (`CANVAS_RGB_FAKE_OPENRGB_PORT`), so the test never
+//! reaches a real OpenRGB server.
+
+// A release daemon ignores the test ports: it would take the installed app's API port and drive the
+// real OpenRGB (#952).
+#![cfg(debug_assertions)]
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -38,8 +43,14 @@ impl Drop for TempHome {
 }
 
 fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port is free");
-    listener.local_addr().expect("the listener has an address").port()
+    loop {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port is free");
+        let port = listener.local_addr().expect("the listener has an address").port();
+        // The debug test port may not be a fixed port (#952).
+        if port != canvas_proto::consts::API_PORT && port != canvas_proto::consts::OPENRGB_PORT {
+            return port;
+        }
+    }
 }
 
 /// Every log file under the temporary home, for a failure message.
@@ -88,11 +99,7 @@ enum Start {
 /// daemon that neither answers nor exits fails the test instead of holding it.
 fn start(home: &Path) -> Start {
     let api_port = free_port();
-    let config = canvas_proto::config::ConfigFile {
-        api_port,
-        openrgb_port: free_port(),
-        ..Default::default()
-    };
+    let config = canvas_proto::config::ConfigFile::default();
     std::fs::write(
         home.join(canvas_proto::config::CONFIG_FILE),
         toml::to_string(&config).expect("the config serialises"),
@@ -101,6 +108,8 @@ fn start(home: &Path) -> Start {
 
     let child = Command::new(env!("CARGO_BIN_EXE_canvas-rgbd"))
         .env("CANVAS_RGB_HOME", home)
+        .env(canvas_proto::consts::TEST_API_PORT_ENV, api_port.to_string())
+        .env(canvas_daemon::fakes::FAKE_OPENRGB_PORT_ENV, free_port().to_string())
         .env("CANVAS_RGB_OPENRGB", home.join("no-such-OpenRGB.exe"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
