@@ -1029,6 +1029,51 @@ function Assert-MachineHomeSafe { param(`$Path) }
         Assert-True ($restart -match 'if \(Result = 1\) and not \(FStoppedRunningService or FCopyStarted\) then Result := 3') $restart
     }
 
+    # ---- #950: a by-hand setup never runs beside a hung one ----
+    function Invoke-PreflightSandbox([string]$Name, [string]$MarkerText, [switch]$ServiceUpdate) {
+        $root = Join-Path $dir $Name
+        $scripts = Join-Path $root 'scripts'; $updates = Join-Path $root 'PD\canvas-rgb\updates'
+        New-Item -ItemType Directory -Path $scripts, $updates -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\preflight.ps1'), (Join-Path $PSScriptRoot '..\lib.ps1') -Destination $scripts
+        Add-Content -LiteralPath (Join-Path $scripts 'lib.ps1') -Value @'
+function Test-IsAdmin { return $true }
+function Assert-MachineHomeSafe { param($Path) }
+function Test-OpenRgbLock { param($Path) @{ Ok = $true } }
+'@
+        if ($MarkerText) { [System.IO.File]::WriteAllText((Join-Path $updates 'update-pending.json'), $MarkerText) }
+        $sw = if ($ServiceUpdate) { '-ServiceUpdate' } else { '' }
+        $cmd = '$env:ProgramData=''{0}''; & ''{1}'' {2}; exit $LASTEXITCODE' -f (Join-Path $root 'PD'), (Join-Path $scripts 'preflight.ps1'), $sw
+        $out = & powershell.exe -NoProfile -Command $cmd 2>&1 | Out-String
+        return @{ Out = $out; Code = $LASTEXITCODE }
+    }
+    Test-Case 'a by-hand setup refuses while an earlier update still runs (#950)' {
+        # This test's own process stands in for the running setup.
+        $born = (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+        $running = '{"setup_pid":' + $PID + ',"setup_created":' + $born + '}'
+        $survivor = '{"setup_pid":0,"setup_created":0,"survivors":[[' + $PID + ',' + $born + ']]}'
+        $unknown = '{"setup_pid":0,"setup_created":0,"survivors":[[' + $PID + ',0]]}'
+        $n = 0
+        foreach ($m in $running, $survivor, $unknown) {
+            $n++
+            $r = Invoke-PreflightSandbox "pre950-$n" $m
+            Assert-Equal $r.Code 1 "$m : $($r.Out)"
+            Assert-True ($r.Out -match 'earlier update is still running.*restart') "plain words: $($r.Out)"
+        }
+        $r = Invoke-PreflightSandbox 'pre950-svc' $running -ServiceUpdate
+        Assert-Equal $r.Code 0 "the marker names a service update itself: $($r.Out)"
+        $reused = '{"setup_pid":' + $PID + ',"setup_created":' + ($born + 1) + '}'
+        $n = 0
+        foreach ($m in $reused, '{"setup_pid":999999999,"setup_created":1}', 'not json', '') {
+            $n++
+            $r = Invoke-PreflightSandbox "pre950-ok$n" $m
+            Assert-Equal $r.Code 0 "does not block: [$m] $($r.Out)"
+        }
+        $prep = Get-IssFunction 'function PrepareToInstall'
+        Assert-True ($prep -match 'if IsServiceUpdateRun then Args := Args \+ '' -ServiceUpdate''') 'the installer says which kind of run it is'
+        $src = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\setup-elevated.ps1'))
+        Assert-True ($src -match '(?s)if \(-not \$InnoMode\) \{\s+\$busy = Get-RunningUpdateRefusal') 'the script install asks too'
+    }
+
     Test-Case 'the decision to start canvas-rgb again is made on the three facts, either way' {
         Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $true) 'restart'
         Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $true -CopyStarted $true) 'leave-stopped'

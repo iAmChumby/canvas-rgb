@@ -704,3 +704,13 @@ or acts as if a step worked without checking that it did.
   **Sibling search:** every start of the service after an install (`restart-canvas.ps1`, the catch
   in `setup-elevated.ps1`, whose own script-install copy had the same half-copied case, and the
   uninstall paths, which start nothing from a half-copied folder).
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): ending a hung setup ended the recorded
+  process and took that for the whole setup. A child outlives its parent on Windows, so the setup
+  doing the work ran on beside the next one, and the result of the end was logged and ignored. The
+  probe now ends the whole tree (children created after their parent only), and what will not end
+  is kept in the marker and refuses the next install (`update_install.rs`). **Sibling search:**
+  every `TerminateProcess` in the service: the daemon and the user-step kills end one process of
+  their own by design.
+  The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
+  no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
+  reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).
