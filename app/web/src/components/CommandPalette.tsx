@@ -142,11 +142,13 @@ export function CommandPalette({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [actionable, active, onClose]);
 
-  // Keep the active row in view.
+  // Keep the active row in view. Scrolled on the highlight and on the row ids, not on the
+  // filtered array itself: the shell rebuilds that array every status poll, and scrolling
+  // then would keep snapping the list back to the highlighted row.
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
     el?.scrollIntoView({ block: "nearest" });
-  }, [active, filtered]);
+  }, [active, filteredKey]);
 
   // The group a row starts, so a group is named once and not on every row.
   const groups = useMemo(() => {

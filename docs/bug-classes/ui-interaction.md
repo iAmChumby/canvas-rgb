@@ -43,6 +43,22 @@ elements with `pointer-events: none`, so a press on such an element lands on wha
   press-drag); the stage's own `user-select: none` stays as the second guard for the empty-desk
   marquee.
 
+- [#930](https://github.com/iAmChumby/canvas-rgb/issues/930): keyboard focus was dropped by
+  the controls themselves. A pending control was disabled, dropping focus to the page top; a
+  radio group could have no tab stop at all; a blocked checkbox drew the partly-ticked minus
+  while `aria-checked` said unticked.
+- **Class fix:** done (#930, #932). Pending never disables: `Chip` refuses presses through
+  `aria-disabled` and a guarded click (its keys still reach their handlers, so the scene
+  strip's Ctrl+Arrow reorder works while a switch is in flight), as `Button` already does for
+  busy; the pressed look also excludes `aria-disabled`. A radio group always has one tab stop
+  (checked-and-enabled, else first enabled, else none) and its arrows start from the focused
+  choice. The tick glyph is one shared component (`TickGlyph` in `Checkbox.tsx`, used by the
+  phone fan card too) and matches `aria-checked`. A per-second countdown is not a live region,
+  a drag readout announces only the settled value, and an expand key names its panel with
+  `aria-controls` (#930, #932). Siblings checked: `InspectorSection` and `Select` already
+  carry `aria-controls`, and `ColorField`'s anchor gets one from `Popover` while open; the
+  other `aria-live` spans announce discrete status changes, not per-tick counters or
+  per-drag floods.
 - [#931](https://github.com/iAmChumby/canvas-rgb/issues/931): a drag surface that captured every
   pointer let a second finger fight the first over the value, and a drag the browser interrupted
   (pointercancel or lost capture) stranded the live-changed value uncommitted. The class rule,
