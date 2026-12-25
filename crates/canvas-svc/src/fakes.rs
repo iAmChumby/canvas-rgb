@@ -484,6 +484,10 @@ struct GpuSim {
     fail_count: bool,
     /// When set, `set_default` returns `Ok(())` without leaving manual mode (unconfirmed handback).
     drop_set_default: bool,
+    /// Optional minimum/maximum manual speed reported by `min_max_fan_speed` (#923).
+    min_max_fan_speed: Option<(u32, u32)>,
+    /// When set, `set_speed` rejects any percent below `min_max_fan_speed.0`, like real NVML.
+    enforce_min_speed: bool,
     /// The slowdown threshold NVML reports, in °C (issue #130: the GPU's rated maximum).
     slowdown_threshold_c: Option<f32>,
     /// Every `set_speed` call as (fan, percent), including failed ones.
@@ -508,7 +512,7 @@ impl FakeGpuFans {
     /// `count` fans, all on auto with the 30% idle target.
     pub fn new(count: usize) -> Self {
         let fans = (0..count).map(|_| GpuFan { target: 30, manual: false }).collect();
-        let sim = GpuSim { fans, fail_set_speed: false, fail_count: false, drop_set_default: false, slowdown_threshold_c: None, speed_calls: Vec::new(), default_calls: Vec::new() };
+        let sim = GpuSim { fans, fail_set_speed: false, fail_count: false, drop_set_default: false, min_max_fan_speed: None, enforce_min_speed: false, slowdown_threshold_c: None, speed_calls: Vec::new(), default_calls: Vec::new() };
         Self { sim: Arc::new(Mutex::new(sim)) }
     }
 
@@ -525,6 +529,16 @@ impl FakeGpuFans {
     /// Makes `set_default` report `Ok(())` while leaving the fan in manual mode.
     pub fn set_drop_set_default(&self, drop: bool) {
         gpu_lock(&self.sim).drop_set_default = drop;
+    }
+
+    /// Sets the `(min, max)` manual fan speed reported by `min_max_fan_speed` (#923).
+    pub fn set_min_max_fan_speed(&self, value: Option<(u32, u32)>) {
+        gpu_lock(&self.sim).min_max_fan_speed = value;
+    }
+
+    /// Rejects `set_speed` calls below the reported minimum speed, matching a strict driver.
+    pub fn set_enforce_min_speed(&self, enforce: bool) {
+        gpu_lock(&self.sim).enforce_min_speed = enforce;
     }
 
     /// Sets the slowdown threshold NVML reports, in °C (issue #130: the GPU's rated maximum).
@@ -595,6 +609,13 @@ impl GpuFanApi for FakeGpuFans {
         if sim.fail_set_speed {
             return Err(io::Error::other("fake NVML set_speed failure"));
         }
+        if sim.enforce_min_speed {
+            if let Some((min, _)) = sim.min_max_fan_speed {
+                if percent < min {
+                    return Err(io::Error::other(format!("NVML rejected speed {percent}% below minimum {min}%")));
+                }
+            }
+        }
         let f = sim.fans.get_mut(fan as usize).ok_or_else(|| no_fan(fan))?;
         f.target = percent;
         f.manual = true;
@@ -615,6 +636,10 @@ impl GpuFanApi for FakeGpuFans {
 
     fn slowdown_threshold_c(&mut self) -> io::Result<Option<f32>> {
         Ok(gpu_lock(&self.sim).slowdown_threshold_c)
+    }
+
+    fn min_max_fan_speed(&mut self) -> io::Result<Option<(u32, u32)>> {
+        Ok(gpu_lock(&self.sim).min_max_fan_speed)
     }
 }
 

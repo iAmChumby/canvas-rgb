@@ -1478,9 +1478,19 @@ impl FanController {
         // Issue #255: a mode change restarts the closed loop. The boost is an integral term
         // over the current mode; carrying it across a change would apply one mode's heat
         // history to another.
+        // Issue #923: the safety latches (hot floor and ceiling) survive edits of the same
+        // hot-limit kind (including Fixed <-> CPU curve) and reset only on a kind change.
         if self.slots[ch].mode.as_ref() != Some(&mode) {
-            self.slots[ch].curve.hot_boost = 0.0;
-            self.slots[ch].curve.boost_last_at = None;
+            let same_kind = self.slots[ch].mode.as_ref().is_some_and(|prev| same_hot_kind(prev, &mode));
+            let curve = &mut self.slots[ch].curve;
+            curve.hot_boost = 0.0;
+            curve.boost_last_at = None;
+            if !same_kind {
+                curve.hot_latched = false;
+                curve.hot_below_since = None;
+                curve.ceiling_latched = false;
+                curve.ceiling_below_since = None;
+            }
             self.slots[ch].mode = Some(mode.clone());
         }
         let (target, reference, kind) = match &mode {
@@ -1496,26 +1506,23 @@ impl FanController {
                 if let Some(temp) = self.temp_cache.get(source).copied() {
                     let curve = &mut self.slots[ch].curve;
                     if curve.mode.as_ref() != Some(&mode) {
-                        // A mode or points change restarts the curve's smoothing, but the
-                        // safety latches (hot floor and ceiling) survive it for the same
-                        // source kind: clearing them on an edit would drop a latched 100 %
-                        // to the edited curve's lower duty. Only a kind change resets them.
-                        let kept = match curve.mode.as_ref() {
-                            Some(previous) if same_hot_kind(previous, &mode) => Some((
-                                curve.hot_latched,
-                                curve.hot_below_since,
-                                curve.ceiling_latched,
-                                curve.ceiling_below_since,
-                            )),
-                            _ => None,
+                        // A mode or points change restarts the curve's smoothing; the safety
+                        // latches were already kept or reset above by comparing `slots[ch].mode`
+                        // across Fixed and Curve edits (#923).
+                        let (hot, hot_since, ceiling, ceiling_since) = (
+                            curve.hot_latched,
+                            curve.hot_below_since,
+                            curve.ceiling_latched,
+                            curve.ceiling_below_since,
+                        );
+                        *curve = CurveState {
+                            mode: Some(mode.clone()),
+                            hot_latched: hot,
+                            hot_below_since: hot_since,
+                            ceiling_latched: ceiling,
+                            ceiling_below_since: ceiling_since,
+                            ..CurveState::default()
                         };
-                        *curve = CurveState { mode: Some(mode.clone()), ..CurveState::default() };
-                        if let Some((hot, hot_since, ceiling, ceiling_since)) = kept {
-                            curve.hot_latched = hot;
-                            curve.hot_below_since = hot_since;
-                            curve.ceiling_latched = ceiling;
-                            curve.ceiling_below_since = ceiling_since;
-                        }
                     }
                     // The curve keeps stepping while the hot floor is latched: the latch is a
                     // floor under it (`target.max(floor)` below), never a cap, so a CPU that
@@ -1648,6 +1655,11 @@ impl FanController {
                 "hot hold state"
             );
         }
+        // Issue #923: respect the hardware's own minimum manual duty (e.g. a GPU whose
+        // nvmlDeviceGetMinMaxFanSpeed floor is above 30 %) so the readback agrees with the write
+        // instead of failing and handing the fan back to automatic control.
+        let min_duty = self.chip.as_ref().map_or(0, |c| c.min_duty_percent(ch));
+        let percent = percent.max(min_duty);
         match self.write_and_verify(ch, percent) {
             Ok(()) => {
                 if let Some(slot) = self.slots.get_mut(ch) {

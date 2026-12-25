@@ -3513,3 +3513,93 @@ fn issue923_handback_stays_stuck_until_read_confirms_bios() {
     assert!(!gpu.manual_of(0));
     assert!(header(&fans.status(), "gpu_fan1").on_bios);
 }
+
+// ---- Issue #923 PR 2: safety latches across Fixed <-> Curve switches ----
+
+#[test]
+fn issue923_a145_fixed_to_cpu_curve_keeps_ceiling_latch() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_rated(Some("AMD Ryzen 7 7800X3D 8-Core Processor"), Some(91.0));
+    let cpu_ceiling = r
+        .fans
+        .status()
+        .hot
+        .iter()
+        .find(|s| s.kind == canvas_proto::fans::HotKind::Cpu)
+        .unwrap()
+        .ceiling_c;
+
+    // Drive Fixed at the CPU ceiling so ceiling_latched engages (100 %).
+    r.cpu.set(Some(cpu_ceiling));
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 40 }, t0).unwrap();
+    r.fans.tick(t0 + Duration::from_secs(1));
+    assert_eq!(header(&r.fans.status(), "sys_fan1").pwm_percent, Some(100));
+
+    // CPU drops just below the ceiling; switch to a CPU curve that asks for 40 %.
+    r.cpu.set(Some(cpu_ceiling - 1.0));
+    r.fans.tick(t0 + Duration::from_secs(2));
+    let curve = FanMode::Curve {
+        source: TempSource::Cpu,
+        points: vec![point(30.0, 40), point(100.0, 40)],
+    };
+    r.fans.set_header_mode("sys_fan1", curve, t0 + Duration::from_secs(3)).unwrap();
+    assert_eq!(
+        header(&r.fans.status(), "sys_fan1").pwm_percent,
+        Some(100),
+        "Fixed -> CPU Curve must keep the CPU ceiling latch until the hold ends"
+    );
+    let reason = header(&r.fans.status(), "sys_fan1").override_reason.clone().unwrap_or_default();
+    assert!(reason.contains("safety ceiling"), "reason should still report the ceiling: {reason}");
+}
+
+#[test]
+fn issue923_a145_gpu_curve_to_fixed_does_not_keep_gpu_ceiling_latch() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let cpu = FakeTemp::new(40.0);
+    let gpu = FakeTemp::new(40.0);
+    let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
+    let temps: BTreeMap<TempSource, Box<dyn TempReader>> = BTreeMap::from([
+        (TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>),
+        (TempSource::Gpu, Box::new(gpu.clone()) as Box<dyn TempReader>),
+    ]);
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(chip_box),
+        None,
+        temps,
+        FansFile::default(),
+        confirmed(),
+    );
+    fans.set_rated(Some("AMD Ryzen 7 7800X3D 8-Core Processor"), Some(91.0));
+    fans.startup(t0);
+    let gpu_ceiling = fans
+        .status()
+        .hot
+        .iter()
+        .find(|s| s.kind == canvas_proto::fans::HotKind::Gpu)
+        .unwrap()
+        .ceiling_c;
+
+    // GPU curve hits the GPU ceiling (CPU is cool at 40 C).
+    gpu.set(Some(gpu_ceiling));
+    let curve = FanMode::Curve {
+        source: TempSource::Gpu,
+        points: vec![point(30.0, 40), point(100.0, 40)],
+    };
+    fans.set_header_mode("sys_fan1", curve, t0).unwrap();
+    fans.tick(t0 + Duration::from_secs(1));
+    assert_eq!(header(&fans.status(), "sys_fan1").pwm_percent, Some(100));
+
+    // Switch to Fixed (which reads CPU, still cool at 40 C): must NOT mislabel GPU latch as CPU.
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 40 }, t0 + Duration::from_secs(2)).unwrap();
+    let status = fans.status();
+    let h = header(&status, "sys_fan1");
+    assert_eq!(
+        h.pwm_percent,
+        Some(40),
+        "GPU Curve -> Fixed with cool CPU must reset the GPU latch: {h:?}"
+    );
+}
