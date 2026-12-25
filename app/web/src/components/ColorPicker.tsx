@@ -46,6 +46,11 @@ export function ColorPicker({
   const hexErrorId = `${hexId}-error`;
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(value));
   const [draft, setDraft] = useState<string | null>(null);
+  /** A short code Enter or blur refused: the error stands until the text changes again. */
+  const [hexRejected, setHexRejected] = useState(false);
+  // The one pointer that owns each drag surface: a second finger cannot move it mid-drag.
+  const svOwner = useRef<number | null>(null);
+  const hueOwner = useRef<number | null>(null);
   const svRef = useRef<HTMLDivElement>(null);
   const hueRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<number | null>(null);
@@ -74,6 +79,9 @@ export function ColorPicker({
     // The picker did not make this change: it is a preset applied, a reset, or a value read
     // back. The picker cannot tell one of them from a run of them, so it shows at once (#369).
     note("external");
+    // The color changed another way: a refused code no longer stands against it.
+    setDraft(null);
+    setHexRejected(false);
     setHsv(next);
   }, [value]);
 
@@ -100,6 +108,9 @@ export function ColorPicker({
 
   const now = (next: Hsv) => {
     liveRef.current = next;
+    // A drag or a held key sets the color: a refused code no longer stands against it.
+    setDraft(null);
+    setHexRejected(false);
     setHsv(next);
     const hex = hsvToHex(next);
     sentRef.current = hex;
@@ -141,18 +152,23 @@ export function ColorPicker({
 
   const onSvDown = (e: PointerEvent<HTMLDivElement>) => {
     cancelPress(e, { focus: true });
+    if (svOwner.current !== null) return;
+    svOwner.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     const next = svAt(e.clientX, e.clientY);
     if (next) now(next);
   };
 
   const onSvMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    if (e.pointerId !== svOwner.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const next = svAt(e.clientX, e.clientY);
     if (next) now(next);
   };
 
-  const onSvUp = (e: PointerEvent<HTMLDivElement>) => {
+  /** Frees the square whoever ended the owner's drag: up, cancel, or lost capture. */
+  const endSv = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== svOwner.current) return;
+    svOwner.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   };
 
@@ -181,18 +197,23 @@ export function ColorPicker({
 
   const onHueDown = (e: PointerEvent<HTMLDivElement>) => {
     cancelPress(e, { focus: true });
+    if (hueOwner.current !== null) return;
+    hueOwner.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     const h = hueAt(e.clientX);
     if (h !== null) now({ ...liveRef.current, h });
   };
 
   const onHueMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    if (e.pointerId !== hueOwner.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const h = hueAt(e.clientX);
     if (h !== null) now({ ...liveRef.current, h });
   };
 
-  const onHueUp = (e: PointerEvent<HTMLDivElement>) => {
+  /** Frees the strip whoever ended the owner's drag: up, cancel, or lost capture. */
+  const endHue = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== hueOwner.current) return;
+    hueOwner.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   };
 
@@ -213,8 +234,10 @@ export function ColorPicker({
 
   const hex = hsvToHex(hsv);
   const typed = draft ?? hex;
-  // A short text is still being typed, so it is not called wrong yet.
-  const valid = draft === null || draft.trim().length < 4 || parseHex(draft) !== null;
+  // A short text is still being typed, so it is not called wrong yet; once Enter or blur
+  // has refused it, the error stands until the text changes again.
+  const valid =
+    draft === null || parseHex(draft) !== null || (draft.trim().length < 4 && !hexRejected);
 
   // The reveal, decided per change (#369): it plays for a change that lands once - a quick
   // swatch, a typed hex - and never for a direction of travel - a drag on the square or the
@@ -246,8 +269,20 @@ export function ColorPicker({
   const commitDraft = (text: string | null) => {
     if (text === null) return;
     const parsed = parseHex(text);
+    if (!parsed) {
+      // Blank cancels quietly; a short or wrong code stays in the field, marked, so the
+      // refusal is said out loud instead of the colour reverting without a word.
+      if (text.trim() === "") {
+        setHexRejected(false);
+        setDraft(null);
+      } else {
+        setHexRejected(true);
+        setDraft(text);
+      }
+      return;
+    }
+    setHexRejected(false);
     setDraft(null);
-    if (!parsed) return;
     const next = hexToHsv(parsed, liveRef.current.h);
     liveRef.current = next;
     setHsv(next);
@@ -281,7 +316,9 @@ export function ColorPicker({
         onDragStart={refuseDragStart}
         onPointerDown={onSvDown}
         onPointerMove={onSvMove}
-        onPointerUp={onSvUp}
+        onPointerUp={endSv}
+        onPointerCancel={endSv}
+        onLostPointerCapture={endSv}
         onKeyDown={onSvKey}
       >
         <div className="picker-sv-handle" />
@@ -301,7 +338,9 @@ export function ColorPicker({
         onDragStart={refuseDragStart}
         onPointerDown={onHueDown}
         onPointerMove={onHueMove}
-        onPointerUp={onHueUp}
+        onPointerUp={endHue}
+        onPointerCancel={endHue}
+        onLostPointerCapture={endHue}
         onKeyDown={onHueKey}
       >
         <div className="picker-hue-handle" />
@@ -321,13 +360,19 @@ export function ColorPicker({
           spellCheck={false}
           autoComplete="off"
           value={typed}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setHexRejected(false);
+            setDraft(e.target.value);
+          }}
           onBlur={(e) => commitDraft(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
               // Text that is not a colour yet stays in the field, marked as wrong.
-              if (parseHex(e.currentTarget.value) === null) return;
+              if (parseHex(e.currentTarget.value) === null) {
+                if (e.currentTarget.value.trim() !== "") setHexRejected(true);
+                return;
+              }
               commitDraft(e.currentTarget.value);
               e.currentTarget.blur();
             }
@@ -361,6 +406,9 @@ export function ColorPicker({
                 onClick={() => {
                   const next = hexToHsv(swHex, liveRef.current.h);
                   liveRef.current = next;
+                  // The swatch set the color: a refused code no longer stands against it.
+                  setDraft(null);
+                  setHexRejected(false);
                   setHsv(next);
                   sentRef.current = swHex;
                   // A swatch clicked is one choice, made once: it reveals.

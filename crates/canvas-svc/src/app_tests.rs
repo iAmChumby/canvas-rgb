@@ -96,6 +96,8 @@ fn a_confirmation_must_name_exactly_the_detected_map() {
     assert!(check_confirmation("msi_alt1", "msi_alt1").is_ok());
     let err = check_confirmation("msi_alt1", "default").unwrap_err();
     assert!(err.contains("detected channel map is msi_alt1"), "{err}");
+    let err = crate::app::check_confirmation_with_nct_error("nvml-only", "msi_alt1", Some("PawnIO unavailable: missing")).unwrap_err();
+    assert!(err.contains("PawnIO unavailable: missing"), "must surface NCT error instead of nvml-only: {err}");
 }
 
 /// The run loop production uses (`run` builds the core, then calls `run_core`) must start the thread

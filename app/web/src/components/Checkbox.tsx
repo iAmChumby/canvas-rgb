@@ -3,6 +3,19 @@
 import { Check, Minus } from "@phosphor-icons/react";
 
 /**
+ * The tick box's face, shared by `Checkbox` and the phone fan card that plays a tick box.
+ * The glyph matches `aria-checked`: minus only for a partly ticked column, so a blocked
+ * unticked box shows empty rather than looking partly ticked.
+ */
+export function TickGlyph({ checked, mixed }: { checked: boolean; mixed?: boolean }) {
+  return (
+    <span className="tick-box" data-checked={checked ? "true" : undefined} aria-hidden="true">
+      {mixed ? <Minus size={12} weight="bold" /> : checked ? <Check size={12} weight="bold" /> : null}
+    </span>
+  );
+}
+
+/**
  * A tick box with an accessible name. A button with role checkbox, so it sits in the component
  * layer with the switch. `blocked` keeps it in the tab order but refuses the tick, so the reason
  * in `title` can still be read; `mixed` is the header box of a partly ticked column.
@@ -41,9 +54,7 @@ export function Checkbox({
         if (e.key === " ") e.stopPropagation();
       }}
     >
-      <span className="tick-box" aria-hidden="true">
-        {mixed || (blocked && !checked) ? <Minus size={12} weight="bold" /> : checked ? <Check size={12} weight="bold" /> : null}
-      </span>
+      <TickGlyph checked={checked} mixed={mixed} />
     </button>
   );
 }
