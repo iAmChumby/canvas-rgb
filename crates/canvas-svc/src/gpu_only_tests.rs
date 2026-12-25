@@ -400,3 +400,49 @@ fn confirming_a_board_map_keeps_the_setting() {
     old.gpu_fans_without_board = true;
     assert!(crate::app::confirmed_state(Some(old), MSI_ALT1_MAP.name).gpu_fans_without_board);
 }
+
+/// Switched off while the card refuses automatic: the fan is still manual, so a mode or a profile
+/// picked meanwhile must not take its heat protection away.
+#[test]
+fn a_mode_or_profile_picked_while_a_hand_back_is_pending_never_slows_a_hot_fan() {
+    let mut pc = Pc::new();
+    let cpu = FakeTemp::new(40.0);
+    pc.cpu = Some(cpu);
+    let mut core = driving(&pc);
+    let now = Instant::now();
+    pc.temp.set(Some(95.0));
+    core.fans.tick(now + Duration::from_secs(1));
+    assert_eq!((pc.gpu.target_of(0), pc.gpu.target_of(1)), (Some(100), Some(100)));
+    pc.gpu.set_drop_set_default(true);
+    assert!(matches!(set(&mut core, false), PipeResponse::Error { .. }));
+
+    let cool = FanMode::Curve {
+        source: TempSource::Cpu,
+        points: vec![CurvePoint { temp_c: 30.0, percent: 30 }, CurvePoint { temp_c: 90.0, percent: 60 }],
+    };
+    core.handle(PipeRequest::SetHeaderMode { header: "gpu_fan1".into(), mode: cool.clone() }, now);
+    let profile = |name: &str, headers| FanProfile { name: name.into(), rev: 0, headers };
+    let quiet = profile("Quiet", BTreeMap::from([("gpu_fan1".into(), cool), ("gpu_fan2".into(), FanMode::Fixed { percent: 30 })]));
+    for (step, next) in [quiet, profile("None", BTreeMap::new())].into_iter().enumerate() {
+        let name = next.name.clone();
+        core.handle(PipeRequest::PutProfile { profile: next }, now);
+        core.handle(PipeRequest::SetProfile { name: name.clone() }, now);
+        core.fans.tick(now + Duration::from_secs(2 + step as u64));
+        assert_eq!((pc.gpu.target_of(0), pc.gpu.target_of(1)), (Some(100), Some(100)), "{name}");
+    }
+
+    // Cool again, the reason is why the fan is still manual, not the heat that is over.
+    pc.temp.set(Some(40.0));
+    for s in 5..400 {
+        core.fans.tick(now + Duration::from_secs(s));
+    }
+    for header in headers(&mut core) {
+        let reason = header.override_reason.unwrap_or_default();
+        assert!(reason.contains("could not return to BIOS"), "{}: {reason}", header.id);
+    }
+    pc.gpu.set_drop_set_default(false);
+    for s in 400..500 {
+        core.fans.tick(now + Duration::from_secs(s));
+    }
+    assert_eq!(pc.manual(), [false, false], "handed back once the card confirms");
+}

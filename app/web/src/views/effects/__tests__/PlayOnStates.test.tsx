@@ -76,6 +76,48 @@ describe("Play on", () => {
     expect(onPlay).toHaveBeenCalledWith(["Case fans", "Graphics card", "Cooler and desk"]);
   });
 
+  it("submits only groups that still exist when Play is pressed after one was deleted elsewhere", () => {
+    const onPlay = vi.fn();
+    const view = render(
+      <PlayOn effect="aurora" groups={groups} playing={[]} groupsKnown html={false} busy={false} onPlay={onPlay} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play on …" }));
+    const dialog = screen.getByRole("dialog", { name: "Play on" });
+    // Untick one group so the choice is no longer the "every" shortcut.
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
+    // While the popover stays open, another window deletes a ticked group.
+    const fewer = groups.filter((g) => g.name !== "Case fans");
+    view.rerender(
+      <PlayOn effect="aurora" groups={fewer} playing={[]} groupsKnown html={false} busy={false} onPlay={onPlay} />,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
+    expect(onPlay).toHaveBeenCalledWith(["Graphics card", "Cooler and desk"]);
+  });
+
+  it("submits no group that started playing the effect while the popover was open", () => {
+    const onPlay = vi.fn();
+    const view = render(
+      <PlayOn effect="aurora" groups={groups} playing={[]} groupsKnown html={false} busy={false} onPlay={onPlay} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Play on …" }));
+    const dialog = screen.getByRole("dialog", { name: "Play on" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
+    // Another window starts the effect on a ticked group; it is no longer addable here.
+    view.rerender(
+      <PlayOn
+        effect="aurora"
+        groups={groups}
+        playing={["Case fans"]}
+        groupsKnown
+        html={false}
+        busy={false}
+        onPlay={onPlay}
+      />,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
+    expect(onPlay).toHaveBeenCalledWith(["Graphics card", "Cooler and desk"]);
+  });
+
   it("names its popover with a real heading", () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Play on …" }));

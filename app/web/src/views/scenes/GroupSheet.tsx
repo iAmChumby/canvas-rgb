@@ -267,6 +267,14 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
     [undo, use],
   );
 
+  // The group is gone (its last device was taken out, it was deleted elsewhere, or another
+  // scene became active): the sheet closes for good (#930 A-231). Rendering nothing while the
+  // page still held the sheet open left its focus trap registered over a hidden sheet, and the
+  // sheet popped back when an undo or a switch brought the group again.
+  useEffect(() => {
+    if (!group) onClose();
+  }, [group, onClose]);
+
   if (!group) return null;
 
   const effectName = effectId ? effectNameOf(effects, effectId) : "Off";
