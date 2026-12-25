@@ -458,10 +458,10 @@ impl Controller {
         self.reconcile(true);
     }
 
-    /// Settles a `pending` version on a `--after-update` start. Every launcher that passes that
-    /// argument does so only once setup is over: setup writes its report before it relaunches the
-    /// tray, and the service starts the tray after setup has ended. A missing report then really
-    /// means setup ended without finishing, so there is nothing to wait for (A-162).
+    /// Settles a `pending` version on a `--after-update` start. Whoever passes that argument has a
+    /// report to show for a finished setup: setup writes its own before it relaunches the tray, and
+    /// the service starts the tray after setup has ended. A missing report then really means setup
+    /// ended without finishing, so there is nothing to wait for (A-162).
     pub fn reconcile_after_update(&self) {
         self.reconcile(false);
     }
@@ -630,8 +630,8 @@ impl Controller {
     /// A not-ok report from an update started elsewhere that this tray has not shown yet,
     /// because the setup that wrote it is still running: setup writes "did not finish" before it
     /// copies, so the report says nothing until setup ends (#950). Settled by
-    /// [`follow_service_install`] once setup lets go of its lock, within the same bound as any
-    /// other wait.
+    /// [`follow_service_install`] once setup lets go of its lock, however long that takes: until
+    /// then it can still finish.
     fn unrecorded_failure_waiting(&self) -> Option<(InstallResult, u64)> {
         let (report, modified_ms) = read_marked_result(&self.settings.result_path)?;
         if report.ok || !failed_report_applies(&report.version, &self.current) {
@@ -645,7 +645,7 @@ impl Controller {
             return None;
         }
         drop(inner);
-        if self.setup_running() && self.within_follow_bound(Some(modified_ms)) {
+        if self.setup_running() {
             Some((report, modified_ms))
         } else {
             None
@@ -683,7 +683,7 @@ impl Controller {
         }
         // While setup still runs, a not-ok report is its "did not finish" placeholder, not an
         // answer: the follow loop settles it when setup ends (see `unrecorded_failure_waiting`).
-        if !report.ok && self.setup_running() && self.within_follow_bound(Some(modified_ms)) {
+        if !report.ok && self.setup_running() {
             return;
         }
         let mark = state::FailedReport { version: report.version.clone(), modified_ms };
@@ -921,9 +921,11 @@ impl Controller {
     /// The stable channel reads the stable feed and nothing else: no pre-release is ever offered
     /// there. The experimental channel reads both feeds and takes the newer of what they offer;
     /// a pre-release is acceptable only from the experimental feed.
-    async fn fetch_manifest<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
-        // The channel when the check starts decides which feeds are read.
-        let channel = self.channel();
+    async fn fetch_manifest<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        channel: UpdateChannel,
+    ) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
         let stable = self.fetch_feed(app, &self.settings.endpoint, false).await;
         if channel != UpdateChannel::Experimental {
             return stable;
@@ -969,62 +971,67 @@ impl Controller {
         // A channel flip while the feeds are read discards the whole outcome and reads again
         // on the new channel: the check ends on the channel chosen now, whichever way the
         // switch went (A-164).
-        let outcome = loop {
+        loop {
             let started_on = self.channel();
-            let outcome = self.fetch_manifest(app).await;
-            if self.channel() == started_on {
-                break outcome;
+            let mut outcome = Some(self.fetch_manifest(app, started_on).await);
+            let checked_at = OffsetDateTime::now_utc();
+            let now = state::rfc3339(checked_at);
+            let state = self.change(|i| {
+                // Looked at under the same lock the switch takes, so none slips in between.
+                if i.prefs.channel != started_on {
+                    return;
+                }
+                let Some(outcome) = outcome.take() else { return };
+                // The look for a remembered offer after a restart, before the day's check is due. The
+                // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
+                // forgets nothing and leaves the day's check where it was.
+                let early = !manual && !i.checked_this_run && !state::auto_check_due(&i.stored, checked_at);
+                i.checked_this_run = true;
+                match outcome {
+                    Ok(None) => {
+                        i.stored.last_check = Some(now.clone());
+                        i.stored.last_result = Some(state::LastResult::UpToDate);
+                        if !manual {
+                            i.stored.snoozed_at = None;
+                        }
+                        i.available = None;
+                        i.update = None;
+                        i.phase = UpdatePhase::UpToDate;
+                    }
+                    Ok(Some((update, info))) => {
+                        let found = state::LastResult::Available { version: info.version.clone() };
+                        let seen_before = early && i.stored.last_result.as_ref() == Some(&found);
+                        i.stored.last_check = Some(now.clone());
+                        i.stored.last_result = Some(found);
+                        // The next automatic check ends Later; so does a Check now that finds a version.
+                        // A Later pressed while this check ran stands.
+                        if !i.put_off && !seen_before {
+                            i.stored.snoozed_at = None;
+                        }
+                        i.available = Some(info);
+                        i.update = Some(update);
+                        i.phase = UpdatePhase::Available;
+                    }
+                    Err(reason) => {
+                        // A failed check withdraws the offer: nothing stale stays installable.
+                        i.available = None;
+                        i.update = None;
+                        if !early {
+                            i.stored.last_result = Some(state::LastResult::Failed { reason });
+                        }
+                        // An automatic check that failed still counts for the day; Check now is not held back.
+                        if !manual && !early {
+                            i.stored.last_attempt = Some(now.clone());
+                        }
+                        i.phase = UpdatePhase::CheckFailed { reason };
+                    }
+                }
+            });
+            if outcome.is_none() {
+                return state;
             }
             log::append("update: the channel changed during the check; the feeds are read again");
-        };
-        let checked_at = OffsetDateTime::now_utc();
-        let now = state::rfc3339(checked_at);
-        self.change(|i| {
-            // The look for a remembered offer after a restart, before the day's check is due. The
-            // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
-            // forgets nothing and leaves the day's check where it was.
-            let early = !manual && !i.checked_this_run && !state::auto_check_due(&i.stored, checked_at);
-            i.checked_this_run = true;
-            match outcome {
-            Ok(None) => {
-                i.stored.last_check = Some(now.clone());
-                i.stored.last_result = Some(state::LastResult::UpToDate);
-                if !manual {
-                    i.stored.snoozed_at = None;
-                }
-                i.available = None;
-                i.update = None;
-                i.phase = UpdatePhase::UpToDate;
-            }
-            Ok(Some((update, info))) => {
-                let found = state::LastResult::Available { version: info.version.clone() };
-                let seen_before = early && i.stored.last_result.as_ref() == Some(&found);
-                i.stored.last_check = Some(now.clone());
-                i.stored.last_result = Some(found);
-                // The next automatic check ends Later; so does a Check now that finds a version.
-                // A Later pressed while this check ran stands.
-                if !i.put_off && !seen_before {
-                    i.stored.snoozed_at = None;
-                }
-                i.available = Some(info);
-                i.update = Some(update);
-                i.phase = UpdatePhase::Available;
-            }
-            Err(reason) => {
-                // A failed check withdraws the offer: nothing stale stays installable.
-                i.available = None;
-                i.update = None;
-                if !early {
-                    i.stored.last_result = Some(state::LastResult::Failed { reason });
-                }
-                // An automatic check that failed still counts for the day; Check now is not held back.
-                if !manual && !early {
-                    i.stored.last_attempt = Some(now.clone());
-                }
-                i.phase = UpdatePhase::CheckFailed { reason };
-            }
-            }
-        })
+        }
     }
 
     // ---- the install ----

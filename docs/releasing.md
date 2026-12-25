@@ -254,8 +254,8 @@ After setup ends, the service runs `setup-user.ps1` as the console user; if that
 not finish in time or cannot be started, the service rewrites `update-result.json` to not-ok with its
 own failure message before it starts the tray, so the tray reports the failure instead of "Updated".
 Every tray version reads that file the same way. A `--after-update` start settles a pending update without
-waiting for a report: every launcher that passes the argument does so only once setup is over, so a missing
-report then means setup ended without finishing.
+waiting for a report: every launcher that passes the argument does so only once setup has written its last
+report or has ended, so a missing report then means setup ended without finishing.
 When the tray starts with `--after-update` and nothing is pending (the update came from the command line), an ok
 `update-result.json` for the running version is recorded as "Updated to X" unless that version was already
 recorded, and a not-ok one for the running version or a newer one is shown as the failed install it was,
