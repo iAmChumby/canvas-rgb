@@ -742,7 +742,7 @@ begin
   // nothing started the service, so the flag stays false and the restart decides (#65).
   Log := ExpandConstant('{tmp}\canvas-rgb-setup-elevated.log');
   Args := '-PayloadDir "' + ExpandConstant('{app}') + '" -InstallDir "' + ExpandConstant('{app}') + '" -InnoMode' +
-          ' -OpenRgbZip "' + Trim(String(FOpenRgbZip)) + '" -DisableSignalRgb ' + GetSignalRgb + ' -LogFile "' + Log + '"';
+          ' -OpenRgbZip "' + Trim(Utf8Decode(FOpenRgbZip)) + '" -DisableSignalRgb ' + GetSignalRgb + ' -LogFile "' + Log + '"';
   Pawn := GetPawnIoPath;
   if Pawn <> '' then Args := Args + ' -PawnIoInstaller "' + Pawn + '"';
   // The first step stopped a running service before the files were copied. This step finds the

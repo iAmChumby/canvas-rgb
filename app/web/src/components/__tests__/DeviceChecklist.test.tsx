@@ -43,7 +43,7 @@ const fault = {
   key: "aaaabbbbccccdddd",
   affected: "Fan headers can't be driven.",
   cause: "The PawnIO driver is missing or did not load.",
-  fix: "Install PawnIO, then restart canvas-rgb.",
+  fix: "Install PawnIO, then restart the PC.",
   ignore_if: "Your motherboard sets the fans.",
   dismissed: false,
 };

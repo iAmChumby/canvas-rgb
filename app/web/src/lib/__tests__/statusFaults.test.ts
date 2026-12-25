@@ -8,7 +8,7 @@ function fault(over: Partial<Fault> = {}): Fault {
     kind: "fan_chip",
     key: "0123456789abcdef",
     affected: "Fan headers can't be driven.",
-    fix: "Install PawnIO, then restart canvas-rgb.",
+    fix: "Install PawnIO, then restart the PC.",
     dismissed: false,
     ...over,
   };

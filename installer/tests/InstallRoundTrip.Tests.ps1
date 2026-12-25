@@ -182,6 +182,27 @@ function New-LocalCanvasData($Sb) {
 }
 
 try {
+    Test-Case 'A-173: setup.ps1 takes a folder with a trailing backslash and refuses a whole drive' {
+        $sb = New-RoundTripSandbox 'a173'
+        $r = Invoke-Sandbox $sb 'setup.ps1' ("-InstallDir '{0}\'" -f (Escape-PsSingle $sb.Install))
+        Assert-True ($r.Out -match 'SANDBOX STOP before build') "the folder is accepted:`n$($r.Out)"
+        Assert-True (-not $r.Out.Contains($sb.Install + '\\')) "no path in the plan has the backslash twice:`n$($r.Out)"
+        # Through the .cmd the README names, the closing quote ends up in the folder.
+        foreach ($name in 'setup.cmd', 'uninstall.cmd') { Copy-Item -LiteralPath (Join-Path $instDir $name) -Destination $sb.Scripts }
+        $typed = Join-Path $sb.Root 'typed.cmd'
+        [System.IO.File]::WriteAllText($typed, "@set `"ProgramData=$($sb.Pd)`"`r`n@set `"APPDATA=$($sb.Ad)`"`r`n@set `"LOCALAPPDATA=$($sb.Lad)`"`r`n@call `"$($sb.Scripts)\setup.cmd`" -InstallDir `"$($sb.Install)\`"`r`n@call `"$($sb.Scripts)\setup.cmd`" -InstallDir `"$($sb.Install)\`" -SignalRgb N`r`n")
+        $out = & cmd.exe /d /c $typed 2>&1 | Out-String
+        Assert-True ($out -match 'SANDBOX STOP before build') "setup.cmd accepts the folder:`n$out"
+        Assert-True ($out -match 'has a quote inside') "a switch swallowed by the quote is refused in words:`n$out"
+        Assert-True ($out -notmatch 'Illegal characters') "no raw error:`n$out"
+        foreach ($root in 'C:\', 'C:\.', 'C:\Windows\..') {
+            $r = Invoke-Sandbox $sb 'setup.ps1' "-InstallDir '$root'"
+            Assert-True ($r.Out -match 'is a whole drive') "$root is refused:`n$($r.Out)"
+            Assert-True ($r.Out -notmatch 'SANDBOX STOP') 'the refusal comes before anything else'
+            Assert-True ($r.Code -eq 1) "exit code $($r.Code)"
+        }
+    }
+
     # ---- A-172: setup.ps1 only prompts about SignalRGB when it is actually detected
     Test-Case 'A-172: setup.ps1 does not claim SignalRGB is installed or prompt when it is absent' {
         $sb = New-RoundTripSandbox 'a172-absent'

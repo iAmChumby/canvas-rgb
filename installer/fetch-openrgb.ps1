@@ -14,7 +14,7 @@ try {
     $zip = Get-VerifiedOpenRgbZip -Lock $lock -OutDir $OutDir
     Write-Host "OpenRGB SHA-256 verified: $(Get-FileSha256Hex -Path $zip)"
     # The Inno installer reads the zip path from here (it does not know the file name in the lock).
-    [System.IO.File]::WriteAllText((Join-Path $OutDir 'zip-path.txt'), $zip, (New-Object System.Text.ASCIIEncoding))
+    [System.IO.File]::WriteAllText((Join-Path $OutDir 'zip-path.txt'), $zip, (New-Object System.Text.UTF8Encoding($false)))
     exit 0
 } catch {
     Write-Host "FAILED: $($_.Exception.Message)"

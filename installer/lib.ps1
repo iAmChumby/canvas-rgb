@@ -523,6 +523,20 @@ function Get-SetupTrayDecision {
 
 # ---------------------------------------------------------------- uninstall safety
 
+# A trailing backslash inside a quoted command line escapes the closing quote under Windows
+# argv rules and swallows the next switch, so the folder is quoted without one. One shared
+# trim, used wherever $InstallDir is handed on: setup.ps1, uninstall.ps1 and the command below.
+# Typed as "D:\canvas-rgb\" to setup.cmd the folder arrives here with that quote at its end, and
+# with a switch after it the switch is inside the folder too: that one is refused.
+function Trim-InstallDir {
+    param([string]$Path)
+    $trimmed = $Path.TrimEnd('\', '"')
+    if ($trimmed.Contains('"')) {
+        throw "STOP: -InstallDir '$trimmed' has a quote inside. Type the folder without a backslash at its end, such as `"$env:ProgramFiles\canvas-rgb`". Nothing was changed."
+    }
+    return $trimmed
+}
+
 # Uninstall deletes with -Recurse -Force, elevated, on a path the caller can choose. Like
 # Assert-MachineHomeSafe on the setup side, this stops with a message and deletes nothing.
 # A folder that exists must be an absolute, non-root, non-junction folder that holds a canvas-rgb
@@ -533,7 +547,7 @@ function Assert-InstallDirSafe {
     if ($Path -notmatch '^[A-Za-z]:\\') {
         throw "STOP: -InstallDir '$Path' is not an absolute drive path. Uninstall never guesses which folder to delete."
     }
-    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $full = Trim-InstallDir ([System.IO.Path]::GetFullPath($Path))
     if ($full -match '^[A-Za-z]:$') {
         throw "STOP: -InstallDir '$Path' is a drive root. Uninstall never deletes a whole drive."
     }
@@ -612,6 +626,7 @@ function Get-RestoreBiosDecision {
 # custom -InstallDir uninstalls the right one.
 function Get-UninstallCommand {
     param([string]$InstallDir, [string]$UninstallerDir)
+    $InstallDir = Trim-InstallDir $InstallDir
     return 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $UninstallerDir 'uninstall.ps1') + '" -InstallDir "' + $InstallDir + '"'
 }
 
