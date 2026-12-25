@@ -25,7 +25,7 @@ import { links, playing, playingLine } from "@/lib/status";
 import { missingDeviceCommand, sceneCommands } from "@/shell/commands";
 import { useTakeover } from "@/views/editor/takeover";
 import { StripSlotsProvider, useBarFlag } from "@/shell/PageHeader";
-import { PAGE_PATHS } from "@/shell/pagePaths";
+import { PAGE_PATHS, routePageName } from "@/shell/pagePaths";
 import { PreviewMarker } from "@/shell/PreviewMarker";
 import { keepPreviewInAddress } from "@/lib/previewMode";
 import { LoadFrame } from "@/components/Loading";
@@ -41,16 +41,9 @@ import {
 } from "@/components/LoadShapes";
 import { SkeletonLines } from "@/components/Skeleton";
 
-/** Pages outside the rail, named for the title the same way (#749). */
-const EXTRA_PAGE_TITLES: Record<string, string> = {
-  "/updates/": "Updates",
-  "/credits/": "Credits",
-  "/patterns/": "Patterns",
-};
-
 /** The window title for a route: "<Page> — canvas-rgb", so Alt-Tab and a screen reader say where you are (#749). */
 export function pageTitleFor(pathname: string): string | null {
-  const name = NAV.find((item) => item.href === pathname)?.label ?? EXTRA_PAGE_TITLES[pathname];
+  const name = routePageName(pathname);
   return name ? `${name} — canvas-rgb` : null;
 }
 
