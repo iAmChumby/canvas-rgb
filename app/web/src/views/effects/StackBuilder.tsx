@@ -40,6 +40,7 @@ import { closePopover } from "@/views/effects/popoverFocus";
 import { nameOf } from "@/views/effects/layerText";
 import { stableJson,
   htmlLayers,
+  knownEffectIds,
   layersForServer,
   MAX_LAYERS,
   toggleLayer,
@@ -187,6 +188,7 @@ export function StackBuilder({
     draft,
     picked,
     canvas,
+    effects,
     draftRef,
     mounted: mountedRef,
     historyMoves,
@@ -262,7 +264,8 @@ export function StackBuilder({
   const pickedLayer = draft.layers.find((layer) => layer.id === picked) ?? null;
   const fpsTarget = status?.fps_target ?? 30;
   const htmlBudget = Math.min(8, 400 / Math.max(1, fpsTarget));
-  const html = htmlLayers(draft.layers);
+  const knownIds = useMemo(() => knownEffectIds(effects), [effects]);
+  const html = htmlLayers(draft.layers, knownIds);
 
   function stackForServer(): Stack {
     const id = isNew
@@ -640,7 +643,7 @@ export function StackBuilder({
         rest={mask.maskList.rest}
         active={mask.maskActive}
         listRef={mask.maskListRef}
-        refusalOf={(effect) => (mask.maskFor ? maskRefusal(draft.layers, mask.maskFor, effect.id) : null)}
+        refusalOf={(effect) => (mask.maskFor ? maskRefusal(draft.layers, mask.maskFor, effect.id, knownIds) : null)}
         onChoose={(effect) => {
           if (mask.maskFor) void mask.chooseMaskEffect(mask.maskFor, effect);
         }}

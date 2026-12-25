@@ -294,8 +294,14 @@ impl Patterns {
         }
         self.refuse_unreadable()?;
         self.keep_aside_after_a_dropped_load()?;
-        crate::storage::write_json(&self.path(), &file)
-            .map_err(|e| PatternsError::Io(e.to_string()))?;
+        crate::storage::write_json(&self.path(), &file).map_err(|e| match e.kind() {
+            std::io::ErrorKind::FileTooLarge => PatternsError::Invalid(
+                "There is no room for this pattern: the saved patterns together would be over 8 MB. \
+                 Give it fewer frames, or delete a pattern you no longer use."
+                    .into(),
+            ),
+            _ => PatternsError::Io(e.to_string()),
+        })?;
         *write_recovering(&self.file) = file;
         self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(pattern)
@@ -489,6 +495,30 @@ mod tests {
         again.reload();
         assert_eq!(again.all(), vec![saved]);
         assert_eq!(again.generation(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912: a file over the read cap is refused whole at the next start, so a save that would
+    /// make one is refused and every pattern saved before it still loads.
+    #[test]
+    fn a_save_that_would_outgrow_the_read_cap_is_refused_and_the_rest_still_loads() {
+        let dir = dir("too-large");
+        let store = Patterns::new(&dir);
+        let big = |n: usize| {
+            let mut big = pattern(&format!("Big{n}"));
+            big.built_on = BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None };
+            let frame = Frame { colors: vec![Rgb8::WHITE; 300], hold: 100, transition: None, extra: serde_json::Map::new() };
+            big.frames = vec![frame; 256];
+            big
+        };
+        let refused = (1..=12).find_map(|n| store.put(big(n)).err()).expect("one save is refused");
+        assert!(matches!(&refused, PatternsError::Invalid(why) if why.contains("8 MB")), "{refused:?}");
+
+        let kept = store.all();
+        assert!(!kept.is_empty());
+        let again = Patterns::new(&dir);
+        again.reload();
+        assert_eq!(again.all(), kept);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

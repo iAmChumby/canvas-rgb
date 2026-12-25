@@ -2141,6 +2141,93 @@ async fn the_config_is_exported_and_imported() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn a_large_pattern_export_imports_back_and_other_routes_keep_the_default_limit() {
+    use canvas_proto::color::Rgb8;
+    use canvas_proto::pattern::{BuiltOn, Frame, Motion, Pattern};
+    use canvas_proto::scene::Arrangement;
+
+    let (router, app, _home) = build();
+    // Three animated patterns (300 LEDs, 256 frames each): the exported JSON is over 2 MiB.
+    for n in 1..=3u8 {
+        let colors: Vec<Rgb8> = (0..300u32)
+            .map(|i| Rgb8::new((i as u8).wrapping_add(n), (i as u8).wrapping_mul(2), (i as u8).wrapping_mul(3)))
+            .collect();
+        let frames: Vec<Frame> = (0..256)
+            .map(|_| Frame {
+                colors: colors.clone(),
+                hold: 100,
+                transition: None,
+                extra: serde_json::Map::new(),
+            })
+            .collect();
+        let pattern = Pattern {
+            rev: 0,
+            id: format!("pattern:Big{n}"),
+            built_on: BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None },
+            frames,
+            motion: Motion::none(),
+            playback: None,
+            extra: serde_json::Map::new(),
+        };
+        app.patterns.put_checked(pattern, None).expect("the pattern saves");
+    }
+
+    let export = router
+        .clone()
+        .oneshot(request("GET", routes::CONFIG_EXPORT))
+        .await
+        .expect("the export answers");
+    assert_eq!(export.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(export.into_body(), 16 * 1024 * 1024)
+        .await
+        .expect("the export reads");
+    // The bundle holds every file at once, so a backup can be larger than any one of them may be:
+    // spaces after the JSON stand in for the scenes and stacks of a full setup.
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8 json");
+    let text = format!("{text}{}", " ".repeat(canvas_daemon::paths::MAX_CONFIG_BYTES as usize));
+
+    let imported = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &text))
+        .await
+        .expect("the import answers");
+    assert_eq!(
+        imported.status(),
+        StatusCode::OK,
+        "an export of {} bytes must import again",
+        text.len()
+    );
+
+    // Over the import route's own limit, the daemon answers 413 with the API error shape.
+    let huge = format!(
+        "{{\"pad\":\"{}\"}}",
+        "x".repeat(canvas_daemon::paths::MAX_BUNDLE_BYTES as usize + 1024)
+    );
+    let refused = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &huge))
+        .await
+        .expect("the import answers");
+    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body = json(refused).await;
+    assert_eq!(
+        body.get("error").and_then(|v| v.as_str()),
+        Some(canvas_proto::api::error_codes::VALIDATION),
+        "{body}"
+    );
+    let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
+    assert!(message.contains("over the limit"), "{message}");
+
+    // Another route keeps axum's 2 MiB default body limit.
+    let over_default = format!("{{\"pad\":\"{}\"}}", "x".repeat(2 * 1024 * 1024 + 1024));
+    let other = router
+        .oneshot(request_with_body("PUT", routes::SETTINGS, &over_default))
+        .await
+        .expect("the route answers");
+    assert_eq!(other.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
 /// The bundle this test app exports, as the request body an import takes.
 async fn exported_bundle(router: &axum::Router) -> String {
     let response = router

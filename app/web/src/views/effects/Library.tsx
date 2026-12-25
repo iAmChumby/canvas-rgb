@@ -10,7 +10,13 @@ import { Code, MagnifyingGlass } from "@phosphor-icons/react";
 import { Segmented } from "@/components/Segmented";
 import { Thumb } from "@/components/Thumb";
 import { Highlighted, matchEffect } from "@/components/Search";
-import { addLayerRefusal, isHtmlEffect, MASK_LEAD_EFFECTS } from "@/views/effects/stackDraft";
+import {
+  addLayerRefusal,
+  isHtmlEffect,
+  knownEffectIds,
+  maskRefusal,
+  MASK_LEAD_EFFECTS,
+} from "@/views/effects/stackDraft";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
@@ -48,6 +54,14 @@ export function Library({
 }) {
   const [tab, setTab] = useState<LibraryTab>("effects");
   const [query, setQuery] = useState("");
+  const knownIds = useMemo(() => knownEffectIds(effects), [effects]);
+
+  const tileDisabled = (effectId: string): boolean => {
+    if (addLayerRefusal(layers, effectId, knownIds) === null) return false;
+    // At the layer (or HTML) cap, a mask tile stays draggable when it can mask an existing layer.
+    if (tab !== "masks") return true;
+    return !layers.some((layer) => maskRefusal(layers, layer.id, effectId, knownIds) === null);
+  };
 
   const rows = useMemo(() => {
     const all = (effects ?? []).filter((effect) => !effect.id.startsWith("stack:"));
@@ -75,7 +89,7 @@ export function Library({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const roving = useRovingList({
     container: gridRef,
-    count: rows.filter(({ effect }) => addLayerRefusal(layers, effect.id) === null).length + 1,
+    count: rows.filter(({ effect }) => !tileDisabled(effect.id)).length + 1,
     axis: "grid",
     item: "[data-roving-item]:not([disabled])",
   });
@@ -119,20 +133,32 @@ export function Library({
       <div className="rd-library-scroll">
         <div className="rd-library-grid" ref={gridRef} onKeyDown={roving.onKeyDown}>
           {rows.map(({ effect, match }) => {
-            const refusal = addLayerRefusal(layers, effect.id);
+            const refusal = addLayerRefusal(layers, effect.id, knownIds);
+            const disabled = tileDisabled(effect.id);
+            const maskOnly = refusal !== null && !disabled;
+            const tip = disabled
+              ? undefined
+              : maskOnly
+                ? `Drag ${effect.name} onto a layer to use it as that layer's mask`
+                : dragHint(effect.name, tab === "masks");
+            const description = disabled
+              ? (refusal ?? undefined)
+              : maskOnly
+                ? `${refusal}. Drag it onto a layer to use it as that layer's mask.`
+                : dragHint(effect.name, tab === "masks");
             return (
               <button
                 key={effect.id}
                 type="button"
                 className="rd-library-tile"
                 data-roving-item=""
-                tabIndex={refusal ? -1 : undefined}
+                tabIndex={disabled ? -1 : undefined}
                 data-lib-tile="true"
                 data-effect={effect.id}
                 aria-label={`Add ${effect.name}`}
-                data-tip={refusal ? undefined : dragHint(effect.name, tab === "masks")}
-                aria-description={refusal ?? dragHint(effect.name, tab === "masks")}
-                disabled={refusal !== null}
+                data-tip={tip}
+                aria-description={description}
+                disabled={disabled}
                 onPointerDown={(event) => onLiftStart(effect, event, tab === "masks")}
                 onKeyDown={(event) => onLiftKey(effect, event, tab === "masks")}
                 onClick={() => onAdd(effect.id)}

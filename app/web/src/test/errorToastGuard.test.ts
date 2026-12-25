@@ -30,6 +30,7 @@ const ALLOWED: [string, string, number, string][] = [
   ["views/SettingsView.tsx", "CONFLICT_MESSAGE", 1, "another window's change; this one was saved"],
   ["views/effects/useSaveAndLeave.ts", "did not start", 1, "Save and leave: the builder is closing"],
   ["views/effects/useStackEdits.ts", "words", 1, "a refused layer while the inspector or list is off screen"],
+  ["views/effects/useStackEdits.ts", "was not put back", 1, "undo of a delete: the row is gone and the stack is full"],
   ["lib/useInlinePlace.ts", "toastText(e, lead)", 1, "the surface closed while the request ran"],
   ["views/scenes/ScenesView.tsx", "was not saved:", 1, "live writes from any control, a finished drag included"],
   ["views/scenes/ScenesView.tsx", 'text,\n        "warn"', 1, "an offer to undo a delete; the row is gone"],

@@ -273,12 +273,13 @@ describe("deleting a layer offers Undo where it happened (#737)", () => {
       return 1;
     });
     const pick = vi.fn();
+    const mirror = new DraftMirror(draft);
     const { result } = renderHook(() =>
       useStackEdits({
         draft,
         picked: "l1",
         canvas: null,
-        draftRef: new DraftMirror(draft),
+        draftRef: mirror,
         mounted: { current: true },
         historyMoves: { current: 0 },
         setDraft: setDraft as never,
@@ -295,6 +296,7 @@ describe("deleting a layer offers Undo where it happened (#737)", () => {
     const action = vi.mocked(notify).mock.calls[0]![2] as { label: string; onClick: () => void };
     const afterDelete = (setDraft.mock.calls[0]![0] as (d: never) => never)(draft);
     expect((afterDelete as { layers: StackLayer[] }).layers.map((l) => l.id)).toEqual(["l2"]);
+    mirror.write(afterDelete, 1);
     act(() => action.onClick());
     const restore = setDraft.mock.calls[1]![0] as (d: never) => never;
     const restored = restore(afterDelete);

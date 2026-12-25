@@ -398,6 +398,11 @@ or acts as if a step worked without checking that it did.
   the API fuzz pins the 422 for a 300-byte id (`crates/canvas-daemon/tests/api_fuzz.rs`).
   **The rule:** a route that stores a caller-chosen key in a saved file bounds the key and the
   map, applies the bound to new keys only, and removes a key whose value means "absent".
+- [#912](https://github.com/iAmChumby/canvas-rgb/issues/912): a save could still write a file over
+  the read cap (six long animated patterns do), and the next start then refused the whole file.
+  `write_atomic` and `write_set` (`crates/canvas-daemon/src/storage.rs`) now refuse to write one, so
+  the file that is there stays. Test:
+  `a_save_that_would_outgrow_the_read_cap_is_refused_and_the_rest_still_loads`.
 - [#632](https://github.com/iAmChumby/canvas-rgb/issues/632): a save that writes several files
   wrote them one after another, so a write error or a full disk left a mixed set no version of
   the app ever made: a new `config.toml` beside an old `effects.json`. Fixed:

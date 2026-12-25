@@ -20,7 +20,7 @@ import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { SkeletonLines } from "@/components/Skeleton";
 import { retryEffects, useSnap } from "@/lib/store";
-import { isHtmlEffect } from "@/views/effects/stackDraft";
+import { isHtmlEffect, MAX_HTML_LAYERS } from "@/views/effects/stackDraft";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import type { DragState } from "@/lib/dragSession";
@@ -157,7 +157,7 @@ export function ChooseEffectPopover({
         ) : (
         <ul className="rd-add-list" role="listbox" aria-label="Effects to choose">
           {chooseList.map((row) => {
-            const full = html > 0 && !isHtmlEffect(pickedEffect ?? "") && isHtmlEffect(row.effect.id);
+            const full = html >= MAX_HTML_LAYERS && !isHtmlEffect(pickedEffect ?? "") && isHtmlEffect(row.effect.id);
             return (
               <li key={row.effect.id}>
                 <button
