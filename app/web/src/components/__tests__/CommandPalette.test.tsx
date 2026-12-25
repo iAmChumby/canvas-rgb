@@ -283,4 +283,21 @@ describe("the command palette", () => {
     expect(options[0]?.textContent).toContain("Painting reference");
     expect(options[1]?.textContent).toContain("Effects guide");
   });
+
+  it("names each group once when a row matched by its keywords only", async () => {
+    const mixed: Command[] = [
+      { id: "a", group: "Go to", label: "Lights", keywords: "missing device", run: () => {} },
+      { id: "b", group: "Go to", label: "Missing parts", run: () => {} },
+      { id: "c", group: "Actions", label: "Find missing lights", run: () => {} },
+    ];
+    render(<CommandPalette commands={mixed} onClose={() => {}} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Search commands" }), { target: { value: "missing" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Missing parts",
+      "Lights",
+      "Find missing lights",
+    ]);
+    expect(screen.getAllByText("Go to")).toHaveLength(1);
+    expect(screen.getAllByText("Actions")).toHaveLength(1);
+  });
 });

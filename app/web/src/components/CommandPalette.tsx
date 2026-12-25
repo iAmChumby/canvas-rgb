@@ -55,7 +55,8 @@ export function CommandPalette({
     );
     // A match in hidden keywords (a docs page's description, #939) ranks below a label match.
     // Ranking only kicks in when some row matched that way, so every other search keeps the
-    // caller's order exactly; status lines stay first, and the sort is stable within a rank.
+    // caller's order exactly. Rows are ranked inside their own group, so a group is still named
+    // once, and the sort is stable within a rank.
     const rank = (c: Command) =>
       c.label.toLowerCase().includes(q)
         ? 0
@@ -65,7 +66,8 @@ export function CommandPalette({
             ? 2
             : 3;
     if (!matched.some((c) => rank(c) === 2)) return matched;
-    return matched.sort((a, b) => Number(b.status ?? false) - Number(a.status ?? false) || rank(a) - rank(b));
+    const groupOrder = [...new Set(matched.map((c) => c.group))];
+    return matched.sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group) || rank(a) - rank(b));
   }, [commands, query]);
 
   // The filtered list can shrink out from under the highlight (a search). Reset to the first
