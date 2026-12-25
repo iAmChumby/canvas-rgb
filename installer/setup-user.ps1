@@ -5,8 +5,8 @@
 .DESCRIPTION
   setup.ps1 runs this after its elevated child. The Inno Setup installer (which itself runs elevated)
   runs it through ExecAsOriginalUser, so HKCU and %APPDATA% are the user who started the installer.
-  Safe to run again: the token is kept, the Run values are overwritten, the SignalRGB record keeps the
-  earlier one.
+  Safe to run again: the token is kept, the Run values are overwritten, the SignalRGB record keeps its
+  earlier entries.
 #>
 param(
     [Parameter(Mandatory)][string]$InstallDir,
@@ -38,49 +38,46 @@ Write-Host "HKCU Run: set $($c.RunKeyTray)"
 if ($SignalRgb -eq 'Y') {
     $restore = Join-Path $appData $c.RestoreFile
     $backupDir = Join-Path $appData 'signalrgb-startup-backup'
-    $moved = @()
-    $skippedBackup = @()
-    foreach ($f in $found.StartupFiles) {
-        $dest = Join-Path $backupDir (Split-Path -Leaf $f)
-        if (Test-Path -LiteralPath $dest) {
-            $skippedBackup += $f
-            continue
+    # An earlier install may have left a record. Its entries stay in it, what SignalRGB has added since goes in
+    # beside them, and only then is anything turned off: uninstall can put back only what the record holds.
+    $earlier = $null
+    $unreadable = $null
+    try {
+        $earlier = Read-RestoreFileSafe -Path $restore
+        if (-not $earlier -and (Test-Path -LiteralPath $restore)) { $unreadable = 'it is empty' }
+    } catch { $unreadable = $_.Exception.Message }
+    if ($unreadable) {
+        Write-Host "restore record unreadable: $restore ($unreadable). It was kept as it is, and SignalRGB still starts with Windows."
+    } else {
+        $oldRuns = @(if ($earlier) { @($earlier.runValues) | Where-Object { $_ -and $_.name } })
+        $oldFiles = @(if ($earlier) { @($earlier.startupShortcuts) | Where-Object { $_ -and $_.originalPath } })
+        $move = @()
+        foreach ($f in $found.StartupFiles) {
+            $dest = Join-Path $backupDir (Split-Path -Leaf $f)
+            if ((Test-Path -LiteralPath $dest) -and -not @($oldFiles | Where-Object { $_.originalPath -ieq $f }).Count) {
+                Write-Host "Startup: left $f in place (a backup with the same name, not in the record, already exists in $backupDir)"
+                continue
+            }
+            $move += [pscustomobject]@{ name = (Split-Path -Leaf $f); originalPath = $f; backupPath = $dest }
         }
-        $moved += [pscustomobject]@{ name = (Split-Path -Leaf $f); originalPath = $f; backupPath = $dest }
-    }
-    $data = [ordered]@{
-        version = 1; recordedAt = (Get-Date).ToString('o')
-        runValues = @($found.RunValues); startupShortcuts = @($moved)
-    }
-    if (Write-RestoreFile -Path $restore -Data $data -KeepExisting) {
+        $data = [ordered]@{
+            version = 1; recordedAt = $(if ($earlier) { [string]$earlier.recordedAt } else { (Get-Date).ToString('o') })
+            runValues = @(@($oldRuns | Where-Object { $_.name -notin @($found.RunValues | ForEach-Object { $_.name }) }) + @($found.RunValues))
+            startupShortcuts = @(@($oldFiles | Where-Object { $_.originalPath -notin @($move | ForEach-Object { $_.originalPath }) }) + @($move))
+        }
+        # Written beside the record and then swapped in, so a crash never leaves half of the only way back.
+        Write-RestoreFile -Path "$restore.new" -Data $data | Out-Null
+        if ($earlier) { [System.IO.File]::Replace("$restore.new", $restore, [NullString]::Value) } else { [System.IO.File]::Move("$restore.new", $restore) }
         Write-Host "recorded SignalRGB autostart in $restore"
         foreach ($r in $found.RunValues) {
             Remove-ItemProperty -LiteralPath $runKey -Name $r.name
             Write-Host "HKCU Run: removed SignalRGB value $($r.name)"
         }
-        foreach ($m in $moved) {
+        foreach ($m in $move) {
             if (-not (Test-Path -LiteralPath $backupDir)) { New-Item -ItemType Directory -Path $backupDir -Force | Out-Null }
             Move-Item -LiteralPath $m.originalPath -Destination $m.backupPath -Force
             Write-Host "Startup: moved $($m.originalPath) aside to $($m.backupPath)"
         }
-        foreach ($s in $skippedBackup) {
-            Write-Host "Startup: left $s in place (a backup with the same name already exists in $backupDir)"
-        }
-    } else {
-        # SignalRGB writes its Run value again by itself. One the record already holds, name and command
-        # alike, can go: uninstall puts it back. Anything else stays, or uninstall could not restore it.
-        $earlier = @()
-        try { $earlier = @((Read-RestoreFileSafe -Path $restore).runValues) } catch { Write-Host "restore record unreadable: $restore ($($_.Exception.Message))" }
-        Write-Host "kept the earlier SignalRGB record in $restore"
-        foreach ($r in $found.RunValues) {
-            if (@($earlier | Where-Object { $_ -and $_.name -eq $r.name -and [string]$_.data -ceq $r.data }).Count) {
-                Remove-ItemProperty -LiteralPath $runKey -Name $r.name
-                Write-Host "HKCU Run: removed SignalRGB value $($r.name) (already recorded)"
-            } else {
-                Write-Host "HKCU Run: left $($r.name) in place (it is not in the record)"
-            }
-        }
-        foreach ($f in $found.StartupFiles) { Write-Host "Startup: left $f in place" }
     }
 }
 

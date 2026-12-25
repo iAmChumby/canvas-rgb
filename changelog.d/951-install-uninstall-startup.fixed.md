@@ -1,4 +1,4 @@
 - Script install only asks about disabling SignalRGB when SignalRGB is actually found on the PC. (#951)
 - Install leaves non-shortcut SignalRGB startup items (such as `.cmd` or `.url` files) where they are instead of moving items that uninstall cannot put back. (#951)
-- Re-running install when a SignalRGB restore record already exists leaves SignalRGB startup entries that are not in the record where they are, so uninstall never loses one. (#951)
+- Installing again with SignalRGB turned off now also covers start-up entries SignalRGB has added since, and uninstall puts every one of them back. (#951)
 - Choosing to delete your canvas-rgb data during uninstall also removes your logs, diagnostics, tray preferences, window position, and saved editor profile (refusing any link or junction), and the confirmation message says what is deleted. (#951)

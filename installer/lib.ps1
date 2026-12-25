@@ -553,13 +553,14 @@ function Get-UserLocalDataDirs {
     )
 }
 
-# A per-user data folder deleted by -PurgeConfig. A junction or symbolic link on the folder or
-# any parent above it is refused, never followed.
+# A per-user data folder deleted by -PurgeConfig. A junction or symbolic link in its place is
+# refused before anything is uninstalled. One further up is refused by the delete itself.
 function Assert-UserHomeSafe {
     param([string]$Path)
-    $bad = Get-ReparseInChain -Path $Path
-    if ($bad) {
-        throw ("STOP: '$bad' is a junction or symbolic link. " +
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw ("STOP: '$Path' is a junction or symbolic link. " +
                "Uninstall never follows or deletes it. Check it yourself and remove or fix it, then run uninstall again.")
     }
 }

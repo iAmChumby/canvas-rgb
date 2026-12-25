@@ -269,10 +269,16 @@ try {
         Assert-True ($r.Out -match 'only \.lnk shortcuts are restored') $r.Out
         Assert-Equal ([System.IO.File]::ReadAllText($bak)) 'legacy-cmd' 'backup file must be preserved'
         Assert-True (Test-Path -LiteralPath $sb.RestoreFile) 'restore record must be kept'
+
+        # Asking to delete the data must not delete the only copy of an item that was not put back.
+        $r2 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}' -PurgeConfig" -f (Escape-PsSingle $sb.Install))
+        Assert-True ($r2.Code -ne 0) $r2.Out
+        Assert-Equal ([System.IO.File]::ReadAllText($bak)) 'legacy-cmd' 'backup file must survive -PurgeConfig'
+        Assert-True $r2.Out.Contains($sb.BackupDir) "must say where the item is:`n$($r2.Out)"
     }
 
     # ---- A-175: install, install again with new entries, uninstall -> nothing lost
-    Test-Case 'A-175: re-running install keeps the earlier record and does not remove or lose unrecorded new entries' {
+    Test-Case 'A-175: re-running install adds new entries to the record, turns them off, and uninstall puts all of them back' {
         $sb = New-RoundTripSandbox 'a175-rerun'
         $oldCmd = '"C:\Old\SignalRgbLauncher.exe" --silent'
         $newCmd = '"C:\New\SignalRgbLauncher.exe" --tray'
@@ -285,10 +291,10 @@ try {
         # First install: records and disables Run value SignalRgb and Startup SignalRgb.lnk; leaves SignalRgb.cmd.
         $r1 = Invoke-Sandbox $sb 'setup-user.ps1' ("-InstallDir '{0}' -SignalRgb Y" -f (Escape-PsSingle $sb.Install))
         Assert-Equal $r1.Code 0 $r1.Out
-        $recBefore = [System.IO.File]::ReadAllText($sb.RestoreFile)
 
-        # User reinstalls SignalRGB: its recorded Run value is back, and a new Startup shortcut and a new
-        # Run value appear.
+        # User reinstalls SignalRGB: its recorded Run value and shortcut are back, and a new shortcut and a
+        # new Run value appear.
+        [System.IO.File]::WriteAllText($lnk1, 'lnk1 again')
         $lnk2 = Join-Path $sb.Startup 'SignalRgb2.lnk'
         [System.IO.File]::WriteAllText($lnk2, 'lnk2')
         $runMid = Read-FakeRunFile $sb.RunFile
@@ -296,19 +302,21 @@ try {
         $runMid['SignalRgbLauncher'] = $newCmd
         Write-FakeRunFile $sb.RunFile $runMid
 
-        # Second install (update): must NOT remove/move unrecorded SignalRgb2.lnk or SignalRgbLauncher.
+        # Second install: the person said yes again, so everything is off, and the record holds all of it.
         $r2 = Invoke-Sandbox $sb 'setup-user.ps1' ("-InstallDir '{0}' -SignalRgb Y" -f (Escape-PsSingle $sb.Install))
         Assert-Equal $r2.Code 0 $r2.Out
-        Assert-Equal ([System.IO.File]::ReadAllText($sb.RestoreFile)) $recBefore 'earlier record must remain untouched'
-        Assert-True (Test-Path -LiteralPath $lnk2) "unrecorded new shortcut must not be moved:`n$($r2.Out)"
+        foreach ($p in $lnk1, $lnk2) { Assert-True (-not (Test-Path -LiteralPath $p)) "still starts with Windows: $p`n$($r2.Out)" }
         $runAfter2 = Read-FakeRunFile $sb.RunFile
-        Assert-Equal $runAfter2['SignalRgbLauncher'] $newCmd "unrecorded new Run value must not be removed:`n$($r2.Out)"
-        Assert-True (-not $runAfter2.ContainsKey('SignalRgb')) "a Run value the record holds must be turned off again:`n$($r2.Out)"
+        foreach ($n in 'SignalRgb', 'SignalRgbLauncher') { Assert-True (-not $runAfter2.ContainsKey($n)) "Run value $n must be off:`n$($r2.Out)" }
+        $rec2 = Read-RestoreFile -Path $sb.RestoreFile
+        Assert-Equal (@($rec2.runValues | ForEach-Object { $_.name } | Sort-Object) -join ',') 'SignalRgb,SignalRgbLauncher'
+        Assert-Equal (@($rec2.startupShortcuts | ForEach-Object { $_.name } | Sort-Object) -join ',') 'SignalRgb.lnk,SignalRgb2.lnk'
+        Assert-True (-not (Test-Path -LiteralPath "$($sb.RestoreFile).new")) 'no half-written record left'
 
-        # Uninstall: restores original entries, leaves script and new entries intact.
+        # Uninstall: puts every entry back and leaves the script alone.
         $r3 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}'" -f (Escape-PsSingle $sb.Install))
         Assert-Equal $r3.Code 0 $r3.Out
-        Assert-Equal ([System.IO.File]::ReadAllText($lnk1)) 'lnk1'
+        Assert-Equal ([System.IO.File]::ReadAllText($lnk1)) 'lnk1 again'
         Assert-Equal ([System.IO.File]::ReadAllText($lnk2)) 'lnk2'
         Assert-Equal ([System.IO.File]::ReadAllText($script1)) 'cmd1'
         $runFinal = Read-FakeRunFile $sb.RunFile
@@ -331,6 +339,21 @@ try {
         Assert-Equal ([System.IO.File]::ReadAllText($sb.RestoreFile)) '{not json'
         Assert-True (Test-Path -LiteralPath $lnk) 'shortcut must stay in place when record is kept'
         Assert-Equal (Read-FakeRunFile $sb.RunFile)['SignalRgb'] '"C:\x\SignalRgb.exe"' 'Run value must stay in place'
+    }
+
+    Test-Case 'A-175: a first install that found nothing does not stop a later one from turning SignalRGB off' {
+        $sb = New-RoundTripSandbox 'a175-empty'
+        Write-FakeRunFile $sb.RunFile @{}
+        $r1 = Invoke-Sandbox $sb 'setup-user.ps1' ("-InstallDir '{0}' -SignalRgb Y" -f (Escape-PsSingle $sb.Install))
+        Assert-Equal $r1.Code 0 $r1.Out
+        $cmd = '"C:\x\SignalRgb.exe"'
+        $run = Read-FakeRunFile $sb.RunFile; $run['SignalRgb'] = $cmd; Write-FakeRunFile $sb.RunFile $run
+        $r2 = Invoke-Sandbox $sb 'setup-user.ps1' ("-InstallDir '{0}' -SignalRgb Y" -f (Escape-PsSingle $sb.Install))
+        Assert-Equal $r2.Code 0 $r2.Out
+        Assert-True (-not (Read-FakeRunFile $sb.RunFile).ContainsKey('SignalRgb')) $r2.Out
+        $r3 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}'" -f (Escape-PsSingle $sb.Install))
+        Assert-Equal $r3.Code 0 $r3.Out
+        Assert-Equal (Read-FakeRunFile $sb.RunFile)['SignalRgb'] $cmd
     }
 
     Test-Case 'A-175: partial failure while moving startup shortcuts allows clean uninstall of the rest' {

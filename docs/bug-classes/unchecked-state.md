@@ -77,8 +77,10 @@ or acts as if a step worked without checking that it did.
   uninstaller skipped an unreadable SignalRGB restore record and still said it finished), and #951
   (`setup.ps1` claimed SignalRGB was installed without checking detection state,
   `Find-SignalRgbAutostart` matched non-`.lnk` Startup files that uninstall refuses, `setup-user.ps1`
-  removed or moved entries even when `Write-RestoreFile -KeepExisting` kept an earlier record, and
-  `-PurgeConfig` left both `%LOCALAPPDATA%` folders behind). Left on
+  removed or moved entries even when `Write-RestoreFile -KeepExisting` kept an earlier record (a second
+  install now adds to that record before it turns anything off), `-PurgeConfig` deleted the only copy
+  of a start-up item uninstall had just refused to put back, and it left both `%LOCALAPPDATA%` folders
+  behind). Left on
   purpose: `composite.rs` `ensure_royuan` (the keyboard is optional), `state.rs` `try_send` (a full
   queue drops a refresh hint), and best-effort UI calls that claim nothing afterwards.
 - **How to check a new notice or log line:** name the field or the measurement behind it. If there

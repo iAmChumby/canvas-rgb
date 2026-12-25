@@ -25,6 +25,7 @@ if ($bad) {
     exit 1
 }
 $failed = $false
+$recordKept = $false
 $backupDir = Join-Path $appData 'signalrgb-startup-backup'
 $startupDir = [Environment]::GetFolderPath('Startup')
 $userRestore = $null
@@ -67,6 +68,7 @@ if ($userRestore) {
         if (Test-Path -LiteralPath $backupDir) { try { Remove-UserTreeNoFollow -Root $backupDir } catch { Write-Host $_.Exception.Message; $failed = $true } }
         Write-Host 'SignalRGB autostart restored; it starts at next logon.'
     } else {
+        $recordKept = $true
         Write-Host 'The SignalRGB record was kept because an entry was refused.'
     }
 }
@@ -74,6 +76,9 @@ $bin = Join-Path $InstallDir 'bin'
 if (Set-UserPathEntry -Entry $bin -Remove) { Write-Host "PATH: removed $bin" } else { Write-Host "PATH: $bin was not on the user PATH" }
 if ($PurgeConfig -and $userRestoreError) {
     Write-Host "kept $appData (-PurgeConfig skipped: it holds the unreadable restore record)"
+} elseif ($PurgeConfig -and $recordKept) {
+    # The only copy of the refused start-up item is in there.
+    Write-Host "kept $appData (-PurgeConfig skipped: it holds a SignalRGB start-up item that was not put back, in $backupDir)"
 } elseif ($PurgeConfig -and (Test-Path -LiteralPath $appData)) {
     try {
         Remove-UserTreeNoFollow -Root $appData
