@@ -378,10 +378,10 @@ pub async fn handle_client(
 ) {
     // A daemon that quit and exited is reaped before admission (#949): its dead pid must
     // not make the pipe refuse the tray, which connects precisely to ask for a fresh start.
-    let launched = {
+    let (launched, after_a_quit) = {
         let mut guard = core.lock().await;
         guard.daemon.reap_exited_quitting_daemon();
-        guard.daemon.daemon_pid()
+        (guard.daemon.daemon_pid(), guard.daemon.quit_and_gone())
     };
     let who = match admit(peer.as_ref(), launched) {
         Ok(who) => who,
@@ -483,10 +483,9 @@ pub async fn handle_client(
             greeted = true;
         }
         // After a quit no daemon runs, and the only client with something to ask is the tray, for a
-        // fresh start (#949). A heartbeat is answered without the core lock; see below.
-        let may_ask_after_a_quit =
-            matches!(request, Ok(PipeRequest::Hello { .. } | PipeRequest::StartDaemon | PipeRequest::Heartbeat) | Err(_));
-        if !may_ask_after_a_quit && core.lock().await.daemon.quit_and_gone() {
+        // fresh start (#949). That stays so for this connection once the daemon runs again.
+        let asks_for_a_start = matches!(request, Ok(PipeRequest::Hello { .. } | PipeRequest::StartDaemon) | Err(_));
+        if after_a_quit && !asks_for_a_start {
             let refusal = error(error_codes::UNAUTHORIZED, "the daemon was quit; only a start is taken");
             if write_response(&mut pipe, &refusal).await.is_err() {
                 return;
@@ -1299,6 +1298,12 @@ pub(crate) mod tests {
         assert_eq!(response, PipeResponse::Ok, "{response:?}");
         assert_eq!(processes.spawns().len(), 2, "the ask did not start a daemon");
         assert!(core.lock().await.daemon.daemon_pid().is_some(), "no daemon is running after the ask");
+        // The start opens nothing else to this connection.
+        let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
         let response = round_trip(&mut client, &PipeRequest::StartDaemon).await;
         assert_eq!(response, PipeResponse::Ok, "{response:?}");
         assert_eq!(processes.spawns().len(), 2, "asking while running started a second daemon");

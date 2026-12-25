@@ -888,8 +888,8 @@ impl DaemonSupervisor {
         Ok(())
     }
 
-    /// Whether the person quit the daemon and it is gone. Until a start ends the quit, the pipe
-    /// takes nothing but the ask for that start (#949).
+    /// Whether the person quit the daemon and it is gone. A client that connects then may ask for
+    /// a start and nothing else (#949).
     pub fn quit_and_gone(&self) -> bool {
         self.quitting && self.child.is_none()
     }
