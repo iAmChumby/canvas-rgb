@@ -76,20 +76,7 @@ impl Default for Stored {
 /// defaults are used in memory, and [`save`] refuses to write over it. A damaged one is copied
 /// aside first, and writes are allowed again.
 pub fn load(path: &Path) -> Loaded<Stored> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(stored) => Loaded::new(stored),
-            Err(e) => crate::state_file::after_parse_error(path, &e.to_string(), "update"),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::default(),
-        Err(e) => {
-            crate::log::append(&format!(
-                "update: {} could not be read ({e}); using defaults and leaving it as it is",
-                path.display()
-            ));
-            Loaded { value: Stored::default(), blocked: true }
-        }
-    }
+    crate::state_file::load_json(path, "update")
 }
 
 /// `Err` names the first existing folder or file from `root` down to `path` that is a symlink or a

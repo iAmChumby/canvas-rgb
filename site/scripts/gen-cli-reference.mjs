@@ -29,7 +29,7 @@ function readCliSource() {
 }
 
 /** The commands that never build a daemon client, read from bin/cli.rs's dispatch. Their errors
- * are all CliError::Other, which exits 1; they cannot reach the exit-2 transport errors. */
+ * are CliError::Other, SavedWithoutRecord or Refused, which exit 1; they cannot reach the exit-2 transport errors. */
 const NO_DAEMON = new Set(["effects-check", "diag-dump-frames"]);
 
 /** A hand-written meaning for a flag with no doc comment, keyed by command and flag. A flag with

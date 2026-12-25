@@ -176,6 +176,9 @@ pub fn patterns_save(api: &dyn Api, args: &PatternSaveArgs, json: bool) -> Resul
         Err(e) if is_not_found(&e) => None,
         Err(e) => return Err(e),
     };
+    if current.is_none() {
+        refuse_rev_on_missing(&format!("the pattern {id}"), pattern_document_rev(&document))?;
+    }
     let expected = pattern_document_rev(&document)
         .or_else(|| current.as_ref().and_then(|answer| answer.get("rev")).and_then(|v| v.as_u64()));
 
@@ -231,7 +234,7 @@ pub fn patterns_save(api: &dyn Api, args: &PatternSaveArgs, json: bool) -> Resul
         record.note_named("pattern", &id, pattern_name(&id), rev, Some(fingerprint_of(&answer)));
         record.finish("pattern-save", &id);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the pattern {id} was saved, but its run record could not be written: {e}"
             ))
         })?;
@@ -291,7 +294,7 @@ pub fn patterns_delete(api: &dyn Api, args: &PatternDeleteArgs, json: bool) -> R
         record.forget_named("pattern", &id);
         record.finish("pattern-delete", &id);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the pattern {id} was deleted, but its run record could not be written: {e}"
             ))
         })?;

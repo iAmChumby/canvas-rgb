@@ -377,19 +377,7 @@ fn load_window_state(path: &Path) -> Loaded<Option<WindowState>> {
             return Loaded { value: None, blocked: true };
         }
     }
-    match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(state) => Loaded::new(Some(state)),
-            Err(e) => state_file::after_parse_error(path, &e.to_string(), "editor window"),
-        },
-        Err(e) => {
-            log::append(&format!(
-                "editor window: {} could not be read ({e}); leaving it as it is",
-                path.display()
-            ));
-            Loaded { value: None, blocked: true }
-        }
-    }
+    state_file::load_json(path, "editor window")
 }
 
 /// Writes next to the file, then renames over it, so a crash never leaves half a file. Refuses
@@ -830,5 +818,148 @@ mod tests {
         save_window_state(&path, &window(9, 9, 900, 700, None), loaded.blocked);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #909 (A-210): every file the tray keeps through `state_file` — prefs, update state and
+    /// the window place — behaves the same way: a damaged file and a file with non-text bytes
+    /// are copied aside and the next save sticks, a byte-order mark reads fine, and a locked
+    /// file is never written over.
+    #[test]
+    fn every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210() {
+        use canvas_proto::tauri::{EditorChoice, TrayPrefs, UpdateChannel};
+
+        let base = temp_window_dir("a210");
+        let _ = std::fs::remove_dir_all(&base);
+        let damaged: &[u8] = b"{ not json";
+        let non_text: &[u8] = &[0xFF, 0xFE, 0x00, 0xFF];
+        let corrupt_bytes = |dir: &Path, name: &str| -> Vec<u8> {
+            std::fs::read(dir.join(format!("{name}.corrupt"))).unwrap_or_default()
+        };
+
+        for (tag, bytes) in [("damaged", damaged), ("nontext", non_text)] {
+            // prefs.json
+            let dir = base.join(tag).join("prefs");
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("prefs.json");
+            std::fs::write(&path, bytes).unwrap();
+            let mut loaded = crate::prefs::load(&path);
+            assert!(!loaded.blocked, "prefs {tag}: a damaged file must not block saves forever");
+            assert_eq!(loaded.value, TrayPrefs::default(), "prefs {tag}: the defaults");
+            assert_eq!(corrupt_bytes(&dir, "prefs.json"), bytes, "prefs {tag}: kept aside");
+            loaded.channel = UpdateChannel::Experimental;
+            crate::prefs::save(&path, &loaded).unwrap();
+            assert_eq!(
+                crate::prefs::load(&path).channel,
+                UpdateChannel::Experimental,
+                "prefs {tag}: the choice sticks after a save"
+            );
+
+            // update.json
+            let dir = base.join(tag).join("update");
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("update.json");
+            std::fs::write(&path, bytes).unwrap();
+            let mut loaded = crate::update::state::load(&path);
+            assert!(!loaded.blocked, "update {tag}: a damaged file must not block saves forever");
+            assert!(loaded.value.auto_check, "update {tag}: the defaults");
+            assert_eq!(corrupt_bytes(&dir, "update.json"), bytes, "update {tag}: kept aside");
+            loaded.value.auto_check = false;
+            crate::update::state::save(&path, &loaded).unwrap();
+            assert!(!crate::update::state::load(&path).value.auto_check, "update {tag}: the choice sticks");
+
+            // window.json
+            let dir = base.join(tag).join("window");
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("window.json");
+            std::fs::write(&path, bytes).unwrap();
+            let loaded = load_window_state(&path);
+            assert!(!loaded.blocked, "window {tag}: a damaged file must not block saves forever");
+            assert_eq!(loaded.value, None, "window {tag}: the defaults");
+            assert_eq!(corrupt_bytes(&dir, "window.json"), bytes, "window {tag}: kept aside");
+            save_window_state(&path, &window(3, 4, 800, 600, None), loaded.blocked);
+            assert_eq!(
+                load_window_state(&path).value,
+                Some(window(3, 4, 800, 600, None)),
+                "window {tag}: the place sticks after a save"
+            );
+        }
+
+        // A leading byte-order mark reads fine, and saves over the file normally.
+        let bom = |json: &str| -> Vec<u8> {
+            let mut out = vec![0xEF, 0xBB, 0xBF];
+            out.extend_from_slice(json.as_bytes());
+            out
+        };
+        let dir = base.join("bom");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let path = dir.join("prefs.json");
+        std::fs::write(&path, bom(r#"{"channel":"experimental"}"#)).unwrap();
+        let loaded = crate::prefs::load(&path);
+        assert!(!loaded.blocked, "prefs bom: not blocked");
+        assert_eq!(loaded.channel, UpdateChannel::Experimental, "prefs bom: read");
+        assert_eq!(loaded.editor, EditorChoice::React, "prefs bom: the other field defaults");
+        crate::prefs::save(&path, &loaded).unwrap();
+        assert_eq!(crate::prefs::load(&path).channel, UpdateChannel::Experimental, "prefs bom: still reads");
+
+        let path = dir.join("update.json");
+        std::fs::write(&path, bom(r#"{"auto_check":false}"#)).unwrap();
+        let loaded = crate::update::state::load(&path);
+        assert!(!loaded.blocked, "update bom: not blocked");
+        assert!(!loaded.value.auto_check, "update bom: read");
+        crate::update::state::save(&path, &loaded).unwrap();
+        assert!(!crate::update::state::load(&path).value.auto_check, "update bom: still reads");
+
+        let path = dir.join("window.json");
+        std::fs::write(
+            &path,
+            bom(r#"{"x":1,"y":2,"width":800,"height":600,"maximized":false,"monitor":"DISPLAY1"}"#),
+        )
+        .unwrap();
+        let loaded = load_window_state(&path);
+        assert!(!loaded.blocked, "window bom: not blocked");
+        assert_eq!(loaded.value, Some(window(1, 2, 800, 600, Some("DISPLAY1"))), "window bom: read");
+
+        // A locked file is left exactly as it is, and no save writes over it. The lock is let go
+        // before the save, so it is the refusal that keeps the bytes and not the lock.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let dir = base.join("locked");
+            std::fs::create_dir_all(&dir).unwrap();
+            let cases: [(&str, &str); 3] = [
+                ("prefs.json", r#"{"channel":"experimental"}"#),
+                ("update.json", r#"{"auto_check":false}"#),
+                ("window.json", r#"{"x":1,"y":2,"width":800,"height":600,"maximized":false}"#),
+            ];
+            for (name, original) in cases {
+                let path = dir.join(name);
+                std::fs::write(&path, original).unwrap();
+                let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+                let blocked = match name {
+                    "prefs.json" => {
+                        let loaded = crate::prefs::load(&path);
+                        drop(held);
+                        let refused = crate::prefs::save(&path, &loaded).is_err();
+                        loaded.blocked && refused
+                    }
+                    "update.json" => {
+                        let loaded = crate::update::state::load(&path);
+                        drop(held);
+                        let refused = crate::update::state::save(&path, &loaded).is_err();
+                        loaded.blocked && refused
+                    }
+                    _ => {
+                        let loaded = load_window_state(&path);
+                        drop(held);
+                        save_window_state(&path, &window(9, 9, 900, 700, None), loaded.blocked);
+                        loaded.blocked
+                    }
+                };
+                assert!(blocked, "{name}: a locked file blocks its save");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "{name}: bytes kept");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

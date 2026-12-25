@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   The per-user half of a canvas-rgb uninstall: HKCU Run entries, SignalRGB autostart restore, user PATH,
-  and %APPDATA%\canvas-rgb only with -PurgeConfig. uninstall.ps1 runs it after its elevated child; the
+  and %APPDATA%\canvas-rgb plus the two %LOCALAPPDATA% canvas-rgb folders only with -PurgeConfig.
+  uninstall.ps1 runs it after its elevated child; the
   Inno uninstaller runs it (it cannot hand work to the original user at uninstall time, so it runs in the
   elevated process: right when the user elevated their own account, the usual case).
 #>
@@ -24,6 +25,7 @@ if ($bad) {
     exit 1
 }
 $failed = $false
+$recordKept = $false
 $backupDir = Join-Path $appData 'signalrgb-startup-backup'
 $startupDir = [Environment]::GetFolderPath('Startup')
 $userRestore = $null
@@ -63,9 +65,19 @@ if ($userRestore) {
     }
     if (-not $failed) {
         Remove-Item -LiteralPath $userRestorePath -Force
-        if (Test-Path -LiteralPath $backupDir) { try { Remove-UserTreeNoFollow -Root $backupDir } catch { Write-Host $_.Exception.Message; $failed = $true } }
+        if (Test-Path -LiteralPath $backupDir) {
+            $kept = @(try { Get-ChildItem -LiteralPath $backupDir -Force -Filter '*.lnk' | ForEach-Object { $_.Name } } catch { })
+            if ($kept.Count) {
+                # Versions up to 0.24.0 could set a shortcut aside without recording it: this is its only copy.
+                $recordKept = $true
+                Write-Host "kept $backupDir (it holds start-up shortcuts no record names: $($kept -join ', '))"
+            } else {
+                try { Remove-UserTreeNoFollow -Root $backupDir } catch { Write-Host $_.Exception.Message; $failed = $true }
+            }
+        }
         Write-Host 'SignalRGB autostart restored; it starts at next logon.'
     } else {
+        $recordKept = $true
         Write-Host 'The SignalRGB record was kept because an entry was refused.'
     }
 }
@@ -73,6 +85,9 @@ $bin = Join-Path $InstallDir 'bin'
 if (Set-UserPathEntry -Entry $bin -Remove) { Write-Host "PATH: removed $bin" } else { Write-Host "PATH: $bin was not on the user PATH" }
 if ($PurgeConfig -and $userRestoreError) {
     Write-Host "kept $appData (-PurgeConfig skipped: it holds the unreadable restore record)"
+} elseif ($PurgeConfig -and $recordKept) {
+    # The only copy of the refused start-up item is in there.
+    Write-Host "kept $appData (-PurgeConfig skipped: it holds a SignalRGB start-up item that was not put back, in $backupDir)"
 } elseif ($PurgeConfig -and (Test-Path -LiteralPath $appData)) {
     try {
         Remove-UserTreeNoFollow -Root $appData
@@ -84,5 +99,23 @@ if ($PurgeConfig -and $userRestoreError) {
     }
 } else {
     Write-Host "kept $appData"
+}
+$localDataDirs = @(Get-UserLocalDataDirs)
+if ($PurgeConfig) {
+    foreach ($d in $localDataDirs) {
+        if (-not (Test-Path -LiteralPath $d)) { continue }
+        try {
+            Remove-UserTreeNoFollow -Root $d
+            Write-Host "deleted $d (-PurgeConfig)"
+        } catch {
+            Write-Host $_.Exception.Message
+            Write-Host "kept $d"
+            $failed = $true
+        }
+    }
+} else {
+    foreach ($d in $localDataDirs) {
+        if (Test-Path -LiteralPath $d) { Write-Host "kept $d" }
+    }
 }
 exit $(if ($failed) { 1 } else { 0 })

@@ -1599,3 +1599,433 @@ fn a_tile_frame_is_never_dropped_for_being_slow_and_a_live_frame_is() {
     assert!(tile_errors.is_empty(), "a slow tile frame is not an error: {tile_errors:?}");
     assert!(tile_pixel[1] > 0.9 && tile_pixel[0] < 0.1, "the slow tile frame completed: {tile_pixel:?}");
 }
+
+// ---------------------------------------------------------------- #940 canvas state
+//
+// Each test runs one small script on a 100x100 canvas and compares pixels with the
+// values headless Chromium reports for the same script (re-take them by running the script on a
+// page through the Playwright in `tools/poison-compare/js`). The values are recorded in each test.
+
+/// Runs `body` once, inside a requestAnimationFrame callback, on a 100x100 canvas.
+fn run_body(body: &str) -> Canvas {
+    let html = format!(
+        r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {{ {body} }}
+  window.requestAnimationFrame(draw);
+</script>"##
+    );
+    let mut effect = HtmlEffect::from_source("t", &html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    effect.update(DT, &mut canvas, &Inputs::default());
+    assert!(effect.errors().is_empty(), "the probe reported: {:?}", effect.errors());
+    canvas
+}
+
+/// One pixel as 0..255 channels.
+fn px8(canvas: &Canvas, x: u32, y: u32) -> [i32; 3] {
+    canvas.get(x, y).map(|v| (v * 255.0).round() as i32)
+}
+
+#[test]
+fn save_and_restore_restore_fill_style() {
+    // A-014 / #940: Chromium paints the rect after restore() red again ([255, 0, 0]
+    // at 75,25), the rect inside save/restore green.
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 50, 50); \
+         ctx.save(); ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 50, 50, 50); \
+         ctx.restore(); ctx.fillRect(50, 0, 50, 50);",
+    );
+    assert_eq!(px8(&canvas, 75, 25), [255, 0, 0], "second rect is not red again");
+    assert_eq!(px8(&canvas, 25, 75), [0, 255, 0], "the saved rect is not green");
+    assert_eq!(px8(&canvas, 25, 25), [255, 0, 0], "the first rect is not red");
+}
+
+#[test]
+fn save_and_restore_restore_the_js_visible_state() {
+    // A-014 / #940: Chromium reads globalAlpha 0.25 after restore(), and 0.5 after a
+    // restore() on an empty stack. Each read picks the paint colour, so the pixels
+    // carry the values the script saw.
+    let canvas = run_body(
+        "ctx.globalAlpha = 0.25; ctx.save(); ctx.globalAlpha = 1.0; ctx.restore(); \
+         var a_ok = ctx.globalAlpha === 0.25; \
+         ctx.globalAlpha = 1.0; \
+         ctx.fillStyle = a_ok ? '#ff0000' : '#0000ff'; ctx.fillRect(0, 0, 50, 100); \
+         ctx.globalAlpha = 0.5; ctx.restore(); \
+         var b_ok = ctx.globalAlpha === 0.5; \
+         ctx.fillStyle = b_ok ? '#ff0000' : '#0000ff'; ctx.globalAlpha = 1.0; ctx.fillRect(50, 0, 50, 100);",
+    );
+    assert_eq!(px8(&canvas, 25, 50), [255, 0, 0], "save/restore did not restore the JS-visible state");
+    assert_eq!(px8(&canvas, 75, 50), [255, 0, 0], "an empty restore changed the JS-visible state");
+}
+
+#[test]
+fn transparent_fill_paints_nothing() {
+    // A-101 / #940: Chromium leaves the red under a `transparent` fill untouched
+    // ([255, 0, 0, 255] at 25,50), and a gradient fading to transparent ends at red
+    // (x=99 reads about [254, 0, 0]).
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 100, 100); \
+         ctx.fillStyle = 'transparent'; ctx.fillRect(0, 0, 50, 100); \
+         var g = ctx.createLinearGradient(50, 0, 100, 0); \
+         g.addColorStop(0, '#0000ff'); g.addColorStop(1, 'transparent'); \
+         ctx.fillStyle = g; ctx.fillRect(50, 0, 50, 100);",
+    );
+    assert_eq!(px8(&canvas, 25, 50), [255, 0, 0], "transparent drew over the red");
+    let end = px8(&canvas, 99, 50);
+    assert!(end[0] >= 240 && end[1] <= 15 && end[2] <= 15, "the gradient to transparent ends at {end:?}, not red");
+}
+
+#[test]
+fn a_colour_with_a_non_finite_number_keeps_the_previous_colour() {
+    // A-274 / #940: Chromium ignores each of these assignments and keeps the red
+    // ([255, 0, 0] at the center of every strip).
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; \
+         ctx.fillStyle = 'rgb(NaN, 0, 0)'; ctx.fillRect(0, 0, 25, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.fillStyle = 'rgba(0, 255, 0, NaN)'; ctx.fillRect(25, 0, 25, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.fillStyle = 'hsl(NaN, 50%, 50%)'; ctx.fillRect(50, 0, 25, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.fillStyle = 'hsl(inf, 50%, 50%)'; ctx.fillRect(75, 0, 25, 100);",
+    );
+    for x in [12, 37, 62, 87] {
+        assert_eq!(px8(&canvas, x, 50), [255, 0, 0], "an invalid colour replaced the previous one at x={x}");
+    }
+}
+
+#[test]
+fn an_invalid_global_alpha_keeps_the_previous_alpha() {
+    // A-275 / #940: Chromium keeps alpha 0.5 through NaN, 1.5 and -1 assignments.
+    // Over black that is about [128, 0, 0] in every strip.
+    let canvas = run_body(
+        "ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, 100, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.globalAlpha = 0.5; \
+         ctx.fillRect(0, 0, 25, 100); \
+         ctx.globalAlpha = NaN; ctx.fillRect(25, 0, 25, 100); \
+         ctx.globalAlpha = 1.5; ctx.fillRect(50, 0, 25, 100); \
+         ctx.globalAlpha = -1; ctx.fillRect(75, 0, 25, 100);",
+    );
+    for x in [12, 37, 62, 87] {
+        let p = px8(&canvas, x, 50);
+        assert!(
+            (p[0] - 128).abs() <= 3 && p[1] <= 3 && p[2] <= 3,
+            "an invalid alpha replaced the previous one at x={x}: {p:?}"
+        );
+    }
+}
+
+#[test]
+fn gradient_stops_listed_out_of_order_are_sorted_by_offset() {
+    // A-099 / #940: Chromium sorts the stops, so the midpoint is mid-grey
+    // ([128, 128, 128] at 50,50) and both ends are present.
+    let canvas = run_body(
+        "var g = ctx.createLinearGradient(0, 0, 100, 0); \
+         g.addColorStop(1, '#ffffff'); g.addColorStop(0, '#000000'); \
+         ctx.fillStyle = g; ctx.fillRect(0, 0, 100, 100);",
+    );
+    let near_black = pixels_near(&canvas, [0, 0, 0], 12);
+    let mid = px8(&canvas, 50, 50);
+    assert!(near_black >= 400, "the black end of the gradient is missing ({near_black} pixels)");
+    assert!(
+        (mid[0] - 128).abs() <= 6 && (mid[1] - 128).abs() <= 6 && (mid[2] - 128).abs() <= 6,
+        "the midpoint is not mid-grey: {mid:?}"
+    );
+}
+
+#[test]
+fn a_radial_gradient_keeps_its_solid_inner_disc() {
+    // A-098 / #940: with r0=30, Chromium keeps the first stop solid inside r0
+    // ([255, 0, 0] at the centre and at 65,50) and blends past it
+    // (95,50 reads about [124, 0, 132]).
+    let canvas = run_body(
+        "var g = ctx.createRadialGradient(50, 50, 30, 50, 50, 60); \
+         g.addColorStop(0, '#ff0000'); g.addColorStop(1, '#0000ff'); \
+         ctx.fillStyle = g; ctx.fillRect(0, 0, 100, 100);",
+    );
+    assert_eq!(px8(&canvas, 50, 50), [255, 0, 0], "inside r0 at (50,50): {:?}", canvas.get(50, 50));
+    assert_eq!(px8(&canvas, 65, 50), [255, 0, 0], "inside r0 at (65,50): {:?}", canvas.get(65, 50));
+    let outer = px8(&canvas, 95, 50);
+    assert!(
+        (95..=155).contains(&outer[0]) && outer[1] <= 20 && (105..=160).contains(&outer[2]),
+        "past r0 at (95,50) is not a red-blue blend: {outer:?}"
+    );
+}
+
+/// Two equal circles paint nothing, in Chromium too: the red below stays.
+#[test]
+fn a_radial_gradient_between_equal_circles_paints_nothing() {
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 100, 100); \
+         var g = ctx.createRadialGradient(50, 50, 30, 50, 50, 30); \
+         g.addColorStop(0, '#00ff00'); g.addColorStop(1, '#0000ff'); \
+         ctx.fillStyle = g; ctx.fillRect(0, 0, 100, 100);",
+    );
+    for (x, y) in [(50, 50), (5, 5)] {
+        let pixel = canvas.get(x, y);
+        assert!(pixel[0] > 0.99 && pixel[1] < 0.01 && pixel[2] < 0.01, "({x}, {y}) is {pixel:?}");
+    }
+}
+
+// ---------------------------------------------------------------- #940 paths, RAF, parse
+//
+// Same rule as the state tests above: the values come from headless Chromium.
+
+#[test]
+fn an_ellipse_added_to_a_path_joins_the_previous_point_with_a_straight_line() {
+    // A-276 / #940: Chromium strokes the straight segment from (0, 0) to the arc
+    // start (70, 50), through (35, 25).
+    let canvas = run_body(
+        "ctx.strokeStyle = '#ff0000'; ctx.lineWidth = 1; ctx.beginPath(); \
+         ctx.moveTo(0, 0); ctx.ellipse(50, 50, 20, 10, 0, 0, Math.PI, false); ctx.stroke();",
+    );
+    assert_eq!(px8(&canvas, 35, 25), [255, 0, 0], "the straight join from (0,0) to the arc start is missing");
+}
+
+#[test]
+fn a_full_ellipse_sweep_paints_the_whole_ellipse() {
+    // A-276 / #940: a sweep of 8*PI is clamped to one full turn, as in Chromium,
+    // whose center (50, 50) is inside the filled ellipse.
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; ctx.beginPath(); \
+         ctx.ellipse(50, 50, 20, 10, 0, 0, Math.PI * 8, false); ctx.fill();",
+    );
+    assert_eq!(px8(&canvas, 50, 50), [255, 0, 0], "the center of a full-turn ellipse is not filled");
+    assert_eq!(px8(&canvas, 65, 50), [255, 0, 0], "a point inside a full-turn ellipse is not filled");
+}
+
+#[test]
+fn two_rectangles_in_one_path_have_no_line_between_them() {
+    // A-323 / #940: Chromium starts the second rectangle fresh; the diagonal
+    // points (40,40), (45,45) and (55,55) stay unpainted.
+    let canvas = run_body(
+        "ctx.strokeStyle = '#ff0000'; ctx.lineWidth = 1; ctx.beginPath(); \
+         ctx.rect(10, 10, 20, 20); ctx.rect(60, 60, 20, 20); ctx.stroke();",
+    );
+    for (x, y) in [(40, 40), (45, 45), (55, 55)] {
+        assert_eq!(px8(&canvas, x, y), [0, 0, 0], "a stray diagonal joins the rectangles at ({x},{y})");
+    }
+    assert_eq!(px8(&canvas, 10, 20), [255, 0, 0], "the first rectangle's edge is not stroked");
+    assert_eq!(px8(&canvas, 60, 70), [255, 0, 0], "the second rectangle's edge is not stroked");
+}
+
+#[test]
+fn two_animation_callbacks_registered_in_one_frame_both_run() {
+    // A-277 / #940: Chromium runs both callbacks, in registration order.
+    let html = r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  requestAnimationFrame(function () { ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 50, 100); });
+  requestAnimationFrame(function () { ctx.fillStyle = '#00ff00'; ctx.fillRect(50, 0, 50, 100); });
+</script>"##;
+    let mut effect = HtmlEffect::from_source("t", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    effect.update(DT, &mut canvas, &Inputs::default());
+    assert!(effect.errors().is_empty(), "reported: {:?}", effect.errors());
+    assert_eq!(px8(&canvas, 25, 50), [255, 0, 0], "the first animation callback never ran");
+    assert_eq!(px8(&canvas, 75, 50), [0, 255, 0], "the second animation callback never ran");
+}
+
+#[test]
+fn canceling_one_animation_callback_keeps_the_other() {
+    // A-277 / #940: cancelAnimationFrame removes only the callback it names,
+    // as in Chromium.
+    let html = r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var first = requestAnimationFrame(function () { ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 50, 100); });
+  requestAnimationFrame(function () { ctx.fillStyle = '#00ff00'; ctx.fillRect(50, 0, 50, 100); });
+  cancelAnimationFrame(first);
+</script>"##;
+    let mut effect = HtmlEffect::from_source("t", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    effect.update(DT, &mut canvas, &Inputs::default());
+    assert!(effect.errors().is_empty(), "reported: {:?}", effect.errors());
+    assert_eq!(px8(&canvas, 25, 50), [0, 0, 0], "the canceled callback ran");
+    assert_eq!(px8(&canvas, 75, 50), [0, 255, 0], "canceling one callback dropped the other");
+}
+
+/// Runs `script` against a 100x100 canvas for `frames` frames; returns the canvas and the errors.
+fn run_frames(script: &str, frames: u32) -> (Canvas, Vec<String>) {
+    let html = format!(
+        "<head><title>T</title></head><body><canvas id=\"c\" width=\"100\" height=\"100\"></canvas></body>\
+         <script>var ctx = document.getElementById('c').getContext('2d'); {script}</script>"
+    );
+    let mut effect = HtmlEffect::from_source("t", &html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    for _ in 0..frames {
+        effect.update(DT, &mut canvas, &Inputs::default());
+    }
+    (canvas, effect.errors().to_vec())
+}
+
+#[test]
+fn a_callback_canceled_earlier_in_the_same_frame_does_not_run() {
+    // Chromium: left red, right black.
+    let (canvas, errors) = run_frames(
+        "var second; \
+         requestAnimationFrame(function () { ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 50, 100); \
+           cancelAnimationFrame(second); }); \
+         second = requestAnimationFrame(function () { ctx.fillStyle = '#00ff00'; ctx.fillRect(50, 0, 50, 100); });",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 25, 50), [255, 0, 0]);
+    assert_eq!(px8(&canvas, 75, 50), [0, 0, 0], "the canceled callback ran");
+}
+
+#[test]
+fn canceling_nothing_leaves_the_queue_alone() {
+    // Chromium: `cancelAnimationFrame()` with an id that names nothing does nothing, and the
+    // first id is above zero, so `if (id)` works.
+    let (canvas, errors) = run_frames(
+        "var id = requestAnimationFrame(function () { ctx.fillStyle = id ? '#00ff00' : '#ff0000'; \
+           ctx.fillRect(0, 0, 100, 100); }); \
+         cancelAnimationFrame(undefined); cancelAnimationFrame(0); cancelAnimationFrame(null);",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [0, 255, 0]);
+}
+
+#[test]
+fn a_failing_callback_does_not_stop_the_others() {
+    // Chromium reports the error and still runs the second callback and the timer.
+    let (canvas, errors) = run_frames(
+        "requestAnimationFrame(function () { throw new Error('first broke'); }); \
+         requestAnimationFrame(function () { ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, 50, 100); }); \
+         setTimeout(function () { ctx.fillStyle = '#0000ff'; ctx.fillRect(50, 0, 50, 100); }, 0);",
+        1,
+    );
+    assert_eq!(errors.len(), 1, "reported: {errors:?}");
+    assert!(errors[0].contains("first broke"), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 25, 50), [0, 255, 0], "the second callback was dropped");
+    assert_eq!(px8(&canvas, 75, 50), [0, 0, 255], "the timer was dropped");
+}
+
+#[test]
+fn callbacks_behind_one_that_runs_too_long_run_in_the_next_frame() {
+    let (canvas, errors) = run_frames(
+        "requestAnimationFrame(function () { while (true) {} }); \
+         requestAnimationFrame(function () { ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, 100, 100); });",
+        2,
+    );
+    assert_eq!(errors.len(), 1, "reported: {errors:?}");
+    assert!(errors[0].contains("ran longer than"), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [0, 255, 0], "the waiting callback was dropped");
+}
+
+#[test]
+fn an_error_whose_message_never_returns_is_stopped_like_any_other_script() {
+    // `at` throws in an animation callback, in a timer and while the file loads.
+    let endless = "function fail() { var e = new Error('x'); \
+        Object.defineProperty(e, 'message', { get: function () { while (true) {} } }); throw e; }";
+    for at in ["requestAnimationFrame(fail);", "setTimeout(fail, 0);"] {
+        let (_, errors) = run_frames(&format!("{endless} {at}"), 1);
+        assert_eq!(errors.len(), 1, "{at} reported: {errors:?}");
+        assert!(errors[0].contains("ran longer than"), "{at} reported: {errors:?}");
+    }
+    let html = format!("<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>{endless} fail();</script>");
+    let loaded = HtmlEffect::from_source("t", &html, &Props::new());
+    assert!(matches!(loaded, Err(HtmlError::Timeout(_))), "a load that never ends must be a timeout");
+}
+
+#[test]
+fn callbacks_kept_after_a_timeout_stay_within_the_queue_limit() {
+    // 63 wait behind the endless one, and it queues 64 more: 64 run in the next frame.
+    let (canvas, errors) = run_frames(
+        "var calls = 0; \
+         function queue() { requestAnimationFrame(function () { calls++; ctx.fillStyle = 'rgb(' + calls + ',0,0)'; \
+           ctx.fillRect(0, 0, 100, 100); }); } \
+         requestAnimationFrame(function () { for (var i = 0; i < 64; i++) { queue(); } while (true) {} }); \
+         for (var i = 0; i < 63; i++) { queue(); }",
+        3,
+    );
+    assert_eq!(errors.len(), 1, "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [64, 0, 0]);
+}
+
+#[test]
+fn a_thrown_string_is_reported_and_a_failing_timer_does_not_hide_it() {
+    let (_, errors) = run_frames(
+        "requestAnimationFrame(function () { throw 'no canvas'; }); \
+         setTimeout(function () { throw new Error('timer'); }, 0);",
+        1,
+    );
+    assert_eq!(errors.len(), 1, "reported: {errors:?}");
+    assert!(errors[0].contains("no canvas"), "reported: {errors:?}");
+}
+
+#[test]
+fn asking_twice_for_the_next_frame_does_not_double_the_work() {
+    // The one deliberate difference from a browser: after 12 frames a browser has called this
+    // draw function 4095 times. Red counts the calls.
+    let (canvas, errors) = run_frames(
+        "var calls = 0; \
+         function draw() { calls++; ctx.fillStyle = 'rgb(' + calls + ',0,0)'; ctx.fillRect(0, 0, 100, 100); \
+           requestAnimationFrame(draw); requestAnimationFrame(draw); } \
+         requestAnimationFrame(draw);",
+        12,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [12, 0, 0]);
+
+    // New functions each time cannot be told apart, so the queue has a limit.
+    let (canvas, errors) = run_frames(
+        "var calls = 0; \
+         function draw() { calls++; ctx.fillStyle = 'rgb(' + calls + ',0,0)'; ctx.fillRect(0, 0, 100, 100); } \
+         for (var i = 0; i < 200; i++) { requestAnimationFrame(function () { draw(); }); }",
+        2,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [64, 0, 0]);
+}
+
+#[test]
+fn a_full_circle_that_continues_a_path_has_no_line_back_to_the_start() {
+    // Chromium: the path goes (10,10) -> (90,10) -> the circle's start (70,50); nothing joins
+    // the circle back to (10,10). (30,23) is on that line, outside the circle.
+    for shape in ["ctx.arc(50, 50, 20, 0, Math.PI * 2);", "ctx.ellipse(50, 50, 20, 20, 0, 0, Math.PI * 2);"] {
+        let canvas = run_body(&format!(
+            "ctx.strokeStyle = '#ff0000'; ctx.lineWidth = 3; ctx.beginPath(); \
+             ctx.moveTo(10, 10); ctx.lineTo(90, 10); {shape} ctx.stroke();"
+        ));
+        assert_eq!(px8(&canvas, 30, 23), [0, 0, 0], "{shape} drew a line back to the path's start");
+        assert_eq!(px8(&canvas, 80, 30), [255, 0, 0], "{shape} lost the line that joins it");
+        assert_eq!(px8(&canvas, 30, 50), [255, 0, 0], "{shape} lost its outline");
+    }
+}
+
+#[test]
+fn a_stray_closing_tag_does_not_swallow_the_next_tag() {
+    // A-100 / #940: a closing tag is not an opening tag. Chromium (and an HTML
+    // parser) reads the title as "Real", the canvas as 80x50, and runs the
+    // script after the stray </script>.
+    let titled = HtmlEffect::from_source(
+        "t",
+        "</title><title>Real</title><script>var x = 1;</script>",
+        &Props::new(),
+    )
+    .expect("loads");
+    assert_eq!(titled.schema().name, "Real", "a stray </title> swallowed the real title");
+
+    let sized = HtmlEffect::from_source(
+        "t",
+        "</canvas><canvas id=\"stage\" width=\"80\" height=\"50\"></canvas><script>var x = 1;</script>",
+        &Props::new(),
+    )
+    .expect("loads");
+    assert_eq!(sized.size(), (80, 50), "a stray </canvas> locked in an empty canvas");
+
+    let html = "</script><script>\
+        var ctx = document.getElementById(\"c\").getContext(\"2d\"); \
+        function draw() { ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 100, 100); } \
+        requestAnimationFrame(draw);</script>";
+    let html = format!(
+        "<head><title>T</title></head><body><canvas id=\"c\" width=\"100\" height=\"100\"></canvas></body>{html}"
+    );
+    let mut effect = HtmlEffect::from_source("t", &html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    effect.update(DT, &mut canvas, &Inputs::default());
+    assert!(effect.errors().is_empty(), "reported: {:?}", effect.errors());
+    assert_eq!(px8(&canvas, 50, 50), [255, 0, 0], "a stray </script> swallowed the real script");
+}

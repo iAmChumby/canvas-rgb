@@ -2467,6 +2467,10 @@ fn a_record_that_cannot_be_written_after_the_daemon_wrote_says_the_scene_was_mad
     let text = error.to_string();
     assert!(text.starts_with("the scene night was created, but its run record could not be written"), "{text}");
     assert_eq!(error.exit_code(), 1);
+    let create_cmd = Command::Scenes(ScenesCommand::Create(args));
+    let doc = failure_document(&create_cmd, &error).expect("failure document for scenes create");
+    assert_eq!(doc["saved"], true, "the daemon created the scene: {doc}");
+    assert_eq!(doc["run"], "agent-1", "{doc}");
     api.write();
     drop(home);
 
@@ -2479,8 +2483,13 @@ fn a_record_that_cannot_be_written_after_the_daemon_wrote_says_the_scene_was_mad
     let moved = serde_json::json!({ "id": "movie", "name": "Movie", "rev": 8, "groups": [] });
     let api = RunApi::answering(run_scenes(), moved).on_write(break_the_record_at_write(record_at(&home)));
     let edit = EditArgs { scene: "movie".into(), from: groups, run: "agent-1".into(), dry_run: false };
-    let text = scenes_edit(&api, &edit, false).expect_err("the record cannot be written").to_string();
+    let error = scenes_edit(&api, &edit, false).expect_err("the record cannot be written");
+    let text = error.to_string();
     assert!(text.starts_with("the scene movie was saved, but its run record could not be written"), "{text}");
+    let edit_cmd = Command::Scenes(ScenesCommand::Edit(edit));
+    let doc = failure_document(&edit_cmd, &error).expect("failure document for scenes edit");
+    assert_eq!(doc["saved"], true, "the daemon saved the scene: {doc}");
+    assert_eq!(doc["run"], "agent-1", "{doc}");
 }
 
 #[test]
@@ -4146,6 +4155,28 @@ fn a_write_the_daemon_may_have_seen_keeps_its_pending_entry_and_a_certain_refusa
 }
 
 #[test]
+fn config_export_refuses_an_existing_file_and_writes_a_new_one() {
+    let home = TempHome::new("config-export");
+    let export = serde_json::json!({ "schema_version": 1, "settings": { "fps": 30 } });
+    let api = FxApi::new(run_scenes()).route("GET", canvas_proto::api::routes::CONFIG_EXPORT, export.clone());
+    let existing = home.write("export.json", "keep me");
+    let refused = config_export(&api, &existing, false).unwrap_err();
+    assert_eq!(refused.to_string(), format!("{existing} already exists; pick another file name"));
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "keep me", "an existing export is not overwritten");
+
+    let fresh = home.path().join("fresh.json").to_string_lossy().into_owned();
+    assert_eq!(text_of(config_export(&api, &fresh, false).unwrap()), format!("wrote {fresh}\n"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&fresh).unwrap()).unwrap(),
+        export
+    );
+    let again = home.path().join("again.json").to_string_lossy().into_owned();
+    let document = json_of(config_export(&api, &again, true).unwrap());
+    assert_eq!(document["file"].as_str(), Some(again.as_str()));
+    assert_eq!(document["bytes"].as_u64(), Some(serde_json::to_string_pretty(&export).unwrap().len() as u64));
+}
+
+#[test]
 fn effects_source_prints_the_source_or_writes_it_to_a_new_file_only() {
     let home = TempHome::new("fx-source");
     let answer = serde_json::json!({ "source": "<html>ink</html>", "file_name": "ink.html" });
@@ -4339,4 +4370,62 @@ fn a_failing_write_keeps_the_sentence_and_the_raw_error_apart() {
     let plain = api(serde_json::json!({ "error": "internal", "message": "Couldn't save." }));
     assert!(failure_document(&command, &plain).unwrap().get("details").is_none());
     assert_eq!(plain.stderr_text(), "error: the API returned 500: Couldn't save.");
+}
+
+#[test]
+fn effects_check_failure_document_returns_its_report_when_built() {
+    let command = Command::Effects(EffectsCommand::Check(CheckArgs {
+        file: "flat.html".into(),
+        png: None,
+        preview: None,
+        props: vec![],
+    }));
+    let report = serde_json::json!({ "name": "Flat", "problems": ["the picture is one flat color"] });
+    let refused = CliError::Refused {
+        message: "the effect is likely broken".into(),
+        body: report.clone(),
+    };
+    assert_eq!(failure_document(&command, &refused), Some(report));
+    assert_eq!(refused.exit_code(), 1);
+    // A failure before the report exists keeps the usual error envelope.
+    let early = CliError::Other("no such file".into());
+    assert_eq!(
+        failure_document(&command, &early),
+        Some(serde_json::json!({ "saved": false, "run": null, "error": "no such file" }))
+    );
+}
+
+#[test]
+fn a_saved_without_record_error_reports_saved_true_in_failure_document() {
+    let error = CliError::SavedWithoutRecord("saved, but its run record could not be written".into());
+    assert_eq!(error.exit_code(), 1);
+    assert_eq!(error.json_body(), None);
+    let command = Command::Effects(EffectsCommand::Import(import_args("a.html", false, Some("r1"))));
+    assert_eq!(
+        failure_document(&command, &error),
+        Some(serde_json::json!({
+            "saved": true,
+            "run": "r1",
+            "error": "saved, but its run record could not be written",
+        }))
+    );
+}
+
+#[test]
+fn config_export_prints_json_when_asked() {
+    let file = std::env::temp_dir().join(format!("canvas-rgb-export-json-{}.json", std::process::id()));
+    let name = file.to_string_lossy().into_owned();
+    let payload = serde_json::json!({ "app_version": "0.24.0" });
+    let expected_bytes = serde_json::to_string_pretty(&payload).unwrap().len();
+    let api = OpsApi::answering(payload);
+    assert_eq!(
+        config::config_export(&api, &name, true).unwrap(),
+        Output::Json(serde_json::json!({ "file": name, "bytes": expected_bytes }))
+    );
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(
+        config::config_export(&api, &name, false).unwrap(),
+        Output::Text(format!("wrote {name}\n"))
+    );
+    let _ = std::fs::remove_file(&file);
 }

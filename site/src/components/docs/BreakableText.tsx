@@ -1,28 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-
-/** Break opportunities after visible separators and between PascalCase words. */
-function breakAfterSeparators(text: string, key: string): ReactNode[] {
-  const out: ReactNode[] = [];
-  let buffer = "";
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charAt(i);
-    const prev = i > 0 ? text.charAt(i - 1) : "";
-    buffer += c;
-    const separator = "/?:-_.,>{}[];".includes(c);
-    const camel = /[A-Z]/.test(c) && /[a-z0-9]/.test(prev);
-    if (separator || camel) {
-      out.push(
-        <Fragment key={`${key}-${i}`}>
-          {buffer}
-          <wbr />
-        </Fragment>,
-      );
-      buffer = "";
-    }
-  }
-  if (buffer) out.push(<Fragment key={`${key}-end`}>{buffer}</Fragment>);
-  return out;
-}
+import { breakable } from "./HighlightedCode";
 
 /** A bracketed flag carries its argument, so `[--width <n>]` is one whitespace token. */
 function chunks(text: string): string[] {
@@ -57,7 +34,7 @@ export function NoBreakText({ value, command = false }: { value: string; command
             </span>
           );
         }
-        return <Fragment key={index}>{breakAfterSeparators(chunk, `p${index}`)}</Fragment>;
+        return <Fragment key={index}>{breakable(chunk, `p${index}`)}</Fragment>;
       })}
     </>
   );

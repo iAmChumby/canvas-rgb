@@ -599,7 +599,7 @@ pub fn scenes_create(api: &dyn Api, args: &CreateArgs, json: bool) -> Result<Out
         record.note_value(&raw_scene);
         record.finish("create", &key);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the scene {} was created, but its run record could not be written: {e}",
                 scene.id
             ))
@@ -678,7 +678,10 @@ pub fn scenes_edit(api: &dyn Api, args: &EditArgs, json: bool) -> Result<Output,
         record.note_value(&raw_scene);
         record.finish("edit", &id);
         record.save().map_err(|e| {
-            CliError::Other(format!("the scene {} was saved, but its run record could not be written: {e}", scene.id))
+            CliError::SavedWithoutRecord(format!(
+                "the scene {} was saved, but its run record could not be written: {e}",
+                scene.id
+            ))
         })?;
     }
     scene_output(false, saved, Some(args.run.as_str()), &scene, json)
@@ -773,7 +776,7 @@ pub fn scenes_delete(api: &dyn Api, args: &DeleteArgs, json: bool) -> Result<Out
         record.forget(&id);
         record.finish("delete", &id);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the scene {id} was deleted, but its run record could not be written: {e}"
             ))
         })?;

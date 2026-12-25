@@ -1,9 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { CaretDown, MagnifyingGlass } from "@phosphor-icons/react";
-import { Button } from "@editor/components/Button";
 import { AREA_KEYS } from "../../lib/area-keys.mjs";
 import type { AreaGroup, CliGroup } from "../../lib/docs-data.mjs";
 import type { Heading } from "../../lib/markdown.mjs";
@@ -33,9 +32,21 @@ function pathWithBreaks(routePath: string) {
 
 export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], sections = [] }: TreeProps) {
   const [filter, setFilter] = useState("");
-  const [open, setOpen] = useState(false);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const query = filter.trim().toLowerCase();
   const label = mode === "routes" ? "Routes" : mode === "commands" ? "Commands" : "Sections";
+
+  // Keep the native disclosure open on desktop widths (and collapsed on narrow screens).
+  // CSS ::details-content also keeps the desktop tree visible when scripts are disabled.
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 900px)");
+    const sync = () => {
+      if (detailsRef.current) detailsRef.current.open = !mq.matches;
+    };
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   const shownAreas = useMemo(
     () =>
@@ -65,16 +76,12 @@ export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], se
 
   return (
     <nav className="a-tree" aria-label={`${label} tree`}>
-      <Button
-        className="a-tree-summary"
-        size="sm"
-        aria-expanded={open}
-        icon={<CaretDown size={12} className={open ? "is-open" : ""} aria-hidden="true" />}
-        onClick={() => setOpen((was) => !was)}
-      >
-        {label}
-      </Button>
-      <div className={`a-tree-body ${open ? "is-open" : ""}`}>
+      <details className="a-tree-details" ref={detailsRef}>
+        <summary className="btn btn-sm a-tree-summary">
+          <CaretDown size={12} className="a-tree-caret" aria-hidden="true" />
+          {label}
+        </summary>
+        <div className="a-tree-body">
         <div className="a-tree-head">
           <span className="eyebrow">{label}</span>
           <span className="led" data-on={mode === "commands" ? "a5" : "a1"} />
@@ -103,8 +110,9 @@ export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], se
               <div className="c-board-keys ac-area-keys" aria-label="Area shortcuts">
                 {AREA_KEYS.map((key) => {
                   const first = areaGroups.find((group) => key.areas.includes(group.area));
+                  const prefix = currentUrl === "/docs/api" ? "#area-" : "#tree-area-";
                   return (
-                    <a className="c-key" key={key.label} href={first ? `#area-${first.key.toLowerCase()}` : "#"}>
+                    <a className="c-key" key={key.label} href={first ? `${prefix}${first.slug}` : "#"}>
                       {key.label}
                     </a>
                   );
@@ -112,7 +120,7 @@ export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], se
               </div>
             </div>
             {shownAreas.map((group) => (
-              <div className="a-tree-group" key={group.area} id={`area-${group.key.toLowerCase()}`}>
+              <div className="a-tree-group" key={group.area} id={`tree-area-${group.slug}`}>
                 <div className="a-tree-group-title">{group.area}</div>
                 <ul className="a-tree-list">
                   {group.routes.flatMap((route) =>
@@ -189,7 +197,8 @@ export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], se
             </ul>
           </div>
         ) : null}
-      </div>
+        </div>
+      </details>
     </nav>
   );
 }

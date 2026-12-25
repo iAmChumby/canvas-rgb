@@ -60,7 +60,7 @@ export default function ApiOverviewPage() {
           <span className="seq">02</span> <span>Routes by area</span> <span className="hair" />
         </h2>
         {areaGroups.map((group) => (
-          <div className="docs-area" key={group.area} id={`area-${group.key.toLowerCase()}`}>
+          <div className="docs-area" key={group.area} id={`area-${group.slug}`}>
             <h3>{group.area}</h3>
             <div className="docs-table-wrap">
               <table className="a-param-table a-stack-table">

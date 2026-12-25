@@ -1,0 +1,5 @@
+- Script install only asks about turning SignalRGB off when SignalRGB is on the PC. (#951)
+- Setup leaves SignalRGB start-up files that uninstall could not put back, such as a `.cmd`, where they are and tells you about them. (#951)
+- Installing again with SignalRGB turned off now also covers start-up entries SignalRGB has added since, and uninstall puts every one of them back. (#951)
+- Setup tells you when SignalRGB still starts with Windows because its saved start-up record cannot be read. (#951)
+- Choosing to delete your canvas-rgb data during uninstall also removes your logs, diagnostics, tray preferences, window position and saved editor profile, and the question says so. (#951)

@@ -82,7 +82,7 @@ All top-level scripts share one two-second load budget. The time spent by earlie
 
 The engine is QuickJS, so ordinary JavaScript works: arrays, objects, closures, `var`, `let`, `const`, functions, `Math`, `JSON`, `String`, `Array`, `Object`, `Number`, `Date`, `RegExp`, `Promise` and the usual operators. Scripts run in sloppy mode.
 
-The host adds `window`, `document.getElementById`, `canvas.getContext("2d")`, `requestAnimationFrame`, `cancelAnimationFrame`, `setTimeout`, a seeded `Math.random()`, `performance.now()`, `Date.now()` and `console`. `setTimeout` queues a callback with a due time on the effect clock. The host runs it on the first frame at or after that time; a missing, negative or NaN delay counts as zero.
+The host adds `window`, `document.getElementById`, `canvas.getContext("2d")`, `requestAnimationFrame`, `cancelAnimationFrame`, `setTimeout`, a seeded `Math.random()`, `performance.now()`, `Date.now()` and `console`. Several `requestAnimationFrame` callbacks, up to 64, may wait for the next frame; a function that is already waiting is not queued a second time. `setTimeout` queues a callback with a due time on the effect clock. The host runs it on the first frame at or after that time; a missing, negative or NaN delay counts as zero.
 
 The 2D context has these properties:
 
@@ -126,7 +126,7 @@ It has these methods:
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Draws nothing. It writes a line to the log. |
 
-A color may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)`, `hsla(h, s%, l%, a)`, or a name: black, silver, gray, `grey`, white, maroon, red, purple, fuchsia, magenta, green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold, indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred, khaki, lavender, salmon, tan, turquoise, beige, ivory, azure. A color the runtime cannot read is drawn as black.
+A color may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)`, `hsla(h, s%, l%, a)`, or a name: black, silver, gray, `grey`, white, maroon, red, purple, fuchsia, magenta, green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold, indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred, khaki, lavender, salmon, tan, turquoise, beige, ivory, azure. `transparent` is see-through black. A color the runtime cannot read keeps the previous color, as in a browser, and so does an assignment to `globalAlpha` outside 0 to 1 or to `lineWidth` that is not above zero.
 
 A browser call the context does not have is `undefined`, so calling it throws "not a function". The runtime reports the error and keeps the last good frame. These calls and state are absent:
 

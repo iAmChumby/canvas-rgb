@@ -157,7 +157,7 @@ test("the route index stacks at phone widths and its type names carry break oppo
 
 test("code blocks wrap long URLs at a slash instead of clipping", () => {
   const code = fs.readFileSync(path.join(site, "src", "components", "docs", "HighlightedCode.tsx"), "utf8");
-  assert.match(code, /const separator = .*includes\(c\)/, "the code highlighter has no separator break opportunities");
+  assert.match(code, /const BREAK = \/\(\?<=\[\/\?:/, "the code highlighter has no separator break opportunities");
   assert.match(docsCss, /\.docs-root \.code-well pre \{[\s\S]*?overflow-wrap:\s*normal/, "code lines wrap at arbitrary characters");
   const file = path.join(site, "out", "docs", "api", "chains-device-zone-setup-commit", "index.html");
   const html = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";

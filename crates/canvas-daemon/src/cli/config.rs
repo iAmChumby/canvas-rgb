@@ -7,7 +7,7 @@ use super::*;
 pub enum ConfigCommand {
     /// Export everything as one JSON file.
     Export {
-        /// Where to write the file.
+        /// Where to write the export. The file must not exist yet; an existing file is not overwritten.
         file: String,
     },
     /// Import a file that `config export` wrote.
@@ -18,13 +18,19 @@ pub enum ConfigCommand {
 }
 
 /// `canvas-rgb config export <file>`.
-pub fn config_export(api: &dyn Api, file: &str) -> Result<Output, CliError> {
+///
+/// Writes a new file only: an existing file is never written over.
+pub fn config_export(api: &dyn Api, file: &str, json: bool) -> Result<Output, CliError> {
     let answer = api.call("GET", canvas_proto::api::routes::CONFIG_EXPORT, None)?;
     let text = serde_json::to_string_pretty(&answer)
         .map_err(|e| CliError::Other(format!("could not format the export: {e}")))?;
-    std::fs::write(file, text)
-        .map_err(|e| CliError::Other(format!("could not write {file}: {e}")))?;
-    Ok(Output::Text(format!("wrote {file}\n")))
+    let bytes = text.len();
+    write_new_file(file, text.as_bytes())?;
+    Ok(if json {
+        Output::Json(serde_json::json!({ "file": file, "bytes": bytes }))
+    } else {
+        Output::Text(format!("wrote {file}\n"))
+    })
 }
 
 /// `canvas-rgb config import <file>`.
@@ -56,7 +62,7 @@ pub fn config_import(api: &dyn Api, file: &str, json: bool) -> Result<Output, Cl
 /// Runs one `canvas-rgb config` command.
 pub fn run_config(api: &dyn Api, command: &ConfigCommand, json: bool) -> Result<Output, CliError> {
     match command {
-        ConfigCommand::Export { file } => config_export(api, file),
+        ConfigCommand::Export { file } => config_export(api, file, json),
         ConfigCommand::Import { file } => config_import(api, file, json),
     }
 }

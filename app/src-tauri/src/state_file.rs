@@ -86,6 +86,37 @@ pub fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
     ))
 }
 
+/// Reads one JSON state file the one way every tray file is read (#909, A-210). The bytes are
+/// read first, so the three cases stay apart: a missing file is the defaults, a file that
+/// cannot be read (locked, no permission) is the defaults in memory with saves refused, and a
+/// file that reads but is not text or does not parse is damaged — copied aside through
+/// [`after_parse_error`], defaults used, saves allowed again. A leading byte-order mark is
+/// stripped before parsing, so a file saved as UTF-8 with BOM reads fine.
+pub fn load_json<T>(path: &Path, what: &str) -> Loaded<T>
+where
+    T: Default + serde::de::DeserializeOwned,
+{
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::default(),
+        Err(e) => {
+            crate::log::append(&format!(
+                "{what}: {} could not be read ({e}); using the defaults and leaving it as it is",
+                path.display()
+            ));
+            return Loaded { value: T::default(), blocked: true };
+        }
+    };
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_owned(),
+        Err(e) => return after_parse_error(path, &format!("not valid text ({e})"), what),
+    };
+    match serde_json::from_str(&text) {
+        Ok(value) => Loaded::new(value),
+        Err(e) => after_parse_error(path, &e.to_string(), what),
+    }
+}
+
 /// The result of a file that read fine but does not parse: its bytes are copied aside and the
 /// defaults are used, and writes proceed. When the copy cannot be made, the file is kept and
 /// writes are refused for the run instead.

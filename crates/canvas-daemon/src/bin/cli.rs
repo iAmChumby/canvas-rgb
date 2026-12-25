@@ -35,7 +35,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
     let json = cli.json;
     let output = match &cli.command {
         Command::Effects(EffectsCommand::Check(args)) => return effects_check(cli, args),
-        Command::Diag(DiagCommand::DumpFrames(args)) => return diag_dump_frames(args),
+        Command::Diag(DiagCommand::DumpFrames(args)) => return diag_dump_frames(cli, args),
         Command::Status => cli::status(&api, json)?,
         Command::Devices(command) => cli::run_devices(&api, command, json)?,
         Command::Lights(command) => cli::run_lights(&api, command, json)?,
@@ -64,10 +64,21 @@ fn run(cli: &Cli) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Writes text to stdout, treating a closed pipe as a clean end instead of panicking.
+fn write_stdout(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        if e.kind() != std::io::ErrorKind::BrokenPipe {
+            let _ = writeln!(std::io::stderr(), "could not write to stdout: {e}");
+        }
+    }
+}
+
 /// Prints a value as JSON or as a table.
 fn print_json(_cli: &Cli, value: &serde_json::Value) {
     match serde_json::to_string_pretty(value) {
-        Ok(text) => println!("{text}"),
+        Ok(text) => write_stdout(&format!("{text}\n")),
         Err(e) => eprintln!("could not format the answer: {e}"),
     }
 }
@@ -76,7 +87,7 @@ fn print_json(_cli: &Cli, value: &serde_json::Value) {
 fn print_output(cli: &Cli, output: cli::Output) {
     match output {
         cli::Output::Json(value) => print_json(cli, &value),
-        cli::Output::Text(text) => print!("{text}"),
+        cli::Output::Text(text) => write_stdout(&text),
     }
 }
 
@@ -84,6 +95,8 @@ fn print_output(cli: &Cli, output: cli::Output) {
 ///
 /// No daemon is involved: the file is parsed and rendered here.
 fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), CliError> {
+    use std::fmt::Write as _;
+
     let report = canvas_daemon::cli::check_effect_with(&args.file, args.png.as_deref(), &args.props)
         .map_err(CliError::Other)?;
     // The library tile, scored against the quality bar. A script that already failed has no
@@ -108,68 +121,69 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
         problems.extend(tile.problems.iter().map(|p| format!("tile: {p}")));
     }
 
-    if cli.json {
-        print_json(
-            cli,
-            &serde_json::json!({
-                "name": report.name,
-                "description": report.description,
-                "properties": report.properties.iter().map(|p| serde_json::json!({
-                    "key": p.key,
-                    "type": p.kind,
-                    "default": p.default,
-                })).collect::<Vec<_>>(),
-                "frames": report.frames,
-                "mean_frame_ms": report.mean_frame_ms,
-                "max_frame_ms": report.max_frame_ms,
-                "moves": report.moves,
-                "flat": report.flat,
-                "png": report.png,
-                "tile": tile.as_ref().map(|t| serde_json::json!({
-                    "lit_first": t.score.lit_first,
-                    "lit_last": t.score.lit_last,
-                    "lit_avg": t.score.lit_avg,
-                    "rows_lit": t.score.rows_lit,
-                    "cols_lit": t.score.cols_lit,
-                    "seam": t.score.seam,
-                    "step": t.score.step,
-                    "max_step": t.score.max_step,
-                    "bar": {
-                        "lit_avg": canvas_daemon::thumbnail::BAR_LIT_AVG,
-                        "lit_lightness": canvas_daemon::thumbnail::LIT_LIGHTNESS,
-                        "seam": canvas_daemon::thumbnail::BAR_SEAM,
-                        "line_share": canvas_daemon::thumbnail::BAR_LINE_SHARE,
-                    },
-                    "dark_on_purpose": t.recipe.as_ref().and_then(|r| r.dark_on_purpose.clone()),
-                    "problems": t.problems,
-                    "gif": t.gif,
-                    "sheet": t.sheet,
-                })),
-                "errors": report.errors,
-                "problems": problems,
-            }),
-        );
-    } else {
-        println!("name        {}", report.name);
+    let report_json = serde_json::json!({
+        "name": report.name,
+        "description": report.description,
+        "properties": report.properties.iter().map(|p| serde_json::json!({
+            "key": p.key,
+            "type": p.kind,
+            "default": p.default,
+        })).collect::<Vec<_>>(),
+        "frames": report.frames,
+        "mean_frame_ms": report.mean_frame_ms,
+        "max_frame_ms": report.max_frame_ms,
+        "moves": report.moves,
+        "flat": report.flat,
+        "png": report.png,
+        "tile": tile.as_ref().map(|t| serde_json::json!({
+            "lit_first": t.score.lit_first,
+            "lit_last": t.score.lit_last,
+            "lit_avg": t.score.lit_avg,
+            "rows_lit": t.score.rows_lit,
+            "cols_lit": t.score.cols_lit,
+            "seam": t.score.seam,
+            "step": t.score.step,
+            "max_step": t.score.max_step,
+            "bar": {
+                "lit_avg": canvas_daemon::thumbnail::BAR_LIT_AVG,
+                "lit_lightness": canvas_daemon::thumbnail::LIT_LIGHTNESS,
+                "seam": canvas_daemon::thumbnail::BAR_SEAM,
+                "line_share": canvas_daemon::thumbnail::BAR_LINE_SHARE,
+            },
+            "dark_on_purpose": t.recipe.as_ref().and_then(|r| r.dark_on_purpose.clone()),
+            "problems": t.problems,
+            "gif": t.gif,
+            "sheet": t.sheet,
+        })),
+        "errors": report.errors,
+        "problems": problems,
+    });
+
+    if !cli.json {
+        let mut text = String::new();
+        let _ = writeln!(text, "name        {}", report.name);
         if !report.description.is_empty() {
-            println!("description {}", report.description);
+            let _ = writeln!(text, "description {}", report.description);
         }
         if report.properties.is_empty() {
-            println!("properties  none");
+            let _ = writeln!(text, "properties  none");
         } else {
-            println!("properties");
+            let _ = writeln!(text, "properties");
             for property in &report.properties {
-                println!(
+                let _ = writeln!(
+                    text,
                     "  {:<12} {:<8} {}",
                     property.key, property.kind, property.default
                 );
             }
         }
-        println!(
+        let _ = writeln!(
+            text,
             "frames      {} rendered, {:.3} ms mean, {:.3} ms max",
             report.frames, report.mean_frame_ms, report.max_frame_ms
         );
-        println!(
+        let _ = writeln!(
+            text,
             "picture     {}, {}",
             if report.moves {
                 "changes over time"
@@ -183,11 +197,12 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
             }
         );
         if let Some(png) = &report.png {
-            println!("png         {png}");
+            let _ = writeln!(text, "png         {png}");
         }
         if let Some(tile) = &tile {
             let s = &tile.score;
-            println!(
+            let _ = writeln!(
+                text,
                 "tile        {:.0} % lit on average ({:.0} % first frame, {:.0} % last), {} of {} rows and {} of {} columns lit at some point over the loop",
                 s.lit_avg * 100.0,
                 s.lit_first * 100.0,
@@ -197,14 +212,16 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
                 s.cols_lit,
                 canvas_daemon::thumbnail::WIDTH
             );
-            println!(
+            let _ = writeln!(
+                text,
                 "tile seam   {:.1} % where the loop restarts, {:.1} % for a normal step, {:.1} % for the biggest step, {} rows of black at the top or the bottom of a frame",
                 s.seam * 100.0,
                 s.step * 100.0,
                 s.max_step * 100.0,
                 s.band_rows
             );
-            println!(
+            let _ = writeln!(
+                text,
                 "tile bar    {:.0} % lit on average (a pixel is lit when its lightness is at least {:.0} of 100), every row and column {:.0} % lit at some point over the loop, seam under {:.0} %, no step over {:.0} %, at most {} rows of black at the top or the bottom of a frame",
                 canvas_daemon::thumbnail::BAR_LIT_AVG * 100.0,
                 canvas_daemon::thumbnail::LIT_LIGHTNESS,
@@ -214,37 +231,45 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
                 canvas_daemon::thumbnail::BAR_BAND_ROWS
             );
             if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.loop_jump_on_purpose.as_deref()) {
-                println!("tile jump   on purpose: {reason}");
+                let _ = writeln!(text, "tile jump   on purpose: {reason}");
             }
             if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.dark_on_purpose.as_deref()) {
-                println!("tile dark   on purpose: {reason}");
+                let _ = writeln!(text, "tile dark   on purpose: {reason}");
             }
             if let Some(gif) = &tile.gif {
-                println!("tile gif    {gif}");
+                let _ = writeln!(text, "tile gif    {gif}");
             }
             if let Some(sheet) = &tile.sheet {
-                println!("tile sheet  {sheet}");
+                let _ = writeln!(text, "tile sheet  {sheet}");
             }
         }
         for error in &report.errors {
-            println!("script      {error}");
+            let _ = writeln!(text, "script      {error}");
         }
         for problem in &problems {
-            println!("problem     {problem}");
+            let _ = writeln!(text, "problem     {problem}");
         }
+        write_stdout(&text);
     }
 
     if problems.is_empty() {
+        if cli.json {
+            print_json(cli, &report_json);
+        }
         Ok(())
     } else {
-        Err(CliError::Other("the effect is likely broken".to_string()))
+        // On --json, `main` prints `report_json` once through `failure_document`.
+        Err(CliError::Refused {
+            message: "the effect is likely broken".to_string(),
+            body: report_json,
+        })
     }
 }
 
 /// `canvas-rgb diag dump-frames ...`.
 ///
 /// Renders locally, with no daemon involved.
-fn diag_dump_frames(args: &canvas_daemon::cli::DumpFramesArgs) -> Result<(), CliError> {
+fn diag_dump_frames(cli: &Cli, args: &canvas_daemon::cli::DumpFramesArgs) -> Result<(), CliError> {
     let out = std::path::PathBuf::from(&args.out);
     std::fs::create_dir_all(&out).map_err(|e| CliError::Other(format!("could not create {}: {e}", out.display())))?;
 
@@ -300,7 +325,21 @@ fn diag_dump_frames(args: &canvas_daemon::cli::DumpFramesArgs) -> Result<(), Cli
     )
     .map_err(|e| CliError::Other(format!("could not write meta.json: {e}")))?;
 
-    println!("wrote {} frames to {}", args.frames, out.display());
+    if cli.json {
+        print_json(
+            cli,
+            &serde_json::json!({
+                "out": out.display().to_string(),
+                "effect": args.effect,
+                "frames": args.frames,
+                "fps": args.fps,
+                "width": args.width,
+                "height": args.height,
+            }),
+        );
+    } else {
+        write_stdout(&format!("wrote {} frames to {}\n", args.frames, out.display()));
+    }
     Ok(())
 }
 
