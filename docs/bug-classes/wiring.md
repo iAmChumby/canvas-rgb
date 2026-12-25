@@ -271,5 +271,11 @@ name, or a test file that no job runs, so the pull request is green and main goe
   the `editor` job's "Generate third-party notices" step, and `tools/font-check.mjs` and
   `tools/overflow-check.mjs` run in `editor-layout`, but none of the six notice inputs were in the
   `editor` filter and the two scripts were missing from `TESTS.editor`. All six are now in the
-  filter and in `ALSO_READS`, and both check scripts are in `TESTS.editor`.
+  filter and in `ALSO_READS`, and both check scripts are in `TESTS.editor`. In the same issue,
+  `tools/overflow-check.mjs` printed unmeasured portals as `UNKNOWN` and still exited 0,
+  `tools/rail-check.mjs` did not fail when `checks === 0`, and
+  `tools/ui-capture/capture-react.mjs` accepted empty/unmatched view or viewport lists, silently
+  skipped an unmatched `UI_CAPTURE_SCROLL_TO` selector, and did not compare saved PNGs against
+  the requested matrix. All three now fail non-zero and name what was missing or unmatched
+  (`tools/tests/overflow-check.test.mjs`, `tools/tests/capture-react.test.mjs`).
 
