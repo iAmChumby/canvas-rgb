@@ -410,6 +410,12 @@ impl ImportSeam {
     }
 }
 
+/// Whether a file that did not parse is still a backup: every one carries both names.
+fn names_a_backup(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .is_ok_and(|v| v.get("schema_version").is_some() && v.get("exported_at").is_some())
+}
+
 /// `POST /api/v1/config/import`.
 ///
 /// Validates the bundle and refuses fan values below the floors with 422. The bundle's fans go to
@@ -423,10 +429,7 @@ pub async fn config_import(
     // shape and not axum's plain text.
     let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
     let bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
-        // Every backup carries both names: a file with them is one, only unreadable here.
-        let is_backup = serde_json::from_slice::<serde_json::Value>(&bytes)
-            .is_ok_and(|v| v.get("schema_version").is_some() && v.get("exported_at").is_some());
-        let (message, hint) = if is_backup {
+        let (message, hint) = if names_a_backup(&bytes) {
             (
                 "This canvas-rgb backup is damaged, or a newer version of canvas-rgb wrote it.",
                 "Update canvas-rgb or choose another backup, then try again.",
