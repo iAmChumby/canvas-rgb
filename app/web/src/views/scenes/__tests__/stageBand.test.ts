@@ -10,9 +10,6 @@ const read = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8").repl
 const css = read("src/views/scenes/scenes.module.css");
 const tokens = read("src/styles/tokens.css");
 
-/** The rules below 720 px: the sheet is the whole window on a phone. */
-const phone = css.slice(css.lastIndexOf("@media (max-width: 720px)"));
-
 /** The exact `{ ... }` block of one selector (no surrounding rules). */
 function blockOf(source: string, selector: string): string {
   const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -68,7 +65,7 @@ describe("the stage's band and the sheet's pane (#378, #469)", () => {
     expect(blockOf(css, ".stage")).not.toMatch(/position: sticky/);
     // Only the sheet's own rules matter here: another area may pin a header and pad its scroll.
     const sheetRules = [".sheet", ".sheetHead", ".sheetBody", ".sheetScroll", ".stage"]
-      .map((selector) => blockOf(css, selector) + blockOf(phone, selector))
+      .map((selector) => blockOf(css, selector))
       .join("\n");
     expect(sheetRules).not.toMatch(/scroll-padding-top/);
   });
@@ -78,13 +75,6 @@ describe("the stage's band and the sheet's pane (#378, #469)", () => {
     // The mode control's row: one row of segments (26 + 2 x 2 + 2 x 1).
     expect(px(body, "--stage-mode-h")).toBe(32);
     expect(px(body, "--stage-h")).toBe(bandHeight(32));
-  });
-
-  it("a phone's band is taller, and says why", () => {
-    const body = blockOf(phone, ".sheetBody");
-    // Two rows of segments (26 x 2 + the gap 2 + the padding 4 + the border 2).
-    expect(px(body, "--stage-mode-h")).toBe(60);
-    expect(px(body, "--stage-h")).toBe(bandHeight(60));
   });
 
   it("the mode control's row is kept when the group has no mode", () => {

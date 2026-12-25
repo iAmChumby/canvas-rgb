@@ -597,69 +597,6 @@
   }
 }
 
-/* A phone scrolls the document, so the keys stick to the top of it instead. */
-@media (max-width: 720px) {
-  .stripFrame {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    align-items: flex-start;
-    gap: 0;
-    margin: calc(var(--s3) * -1) calc(var(--s3) * -1) 0;
-    background: var(--g1);
-  }
-
-  /* The slot sits level with the keys: the strip's own padding sets their top. */
-  .newSlot {
-    margin: var(--s3) var(--s3) 0 var(--s1);
-    width: 56px;
-  }
-
-  /* The phone has no room for the plus: the count and the word are the key. */
-  .newSlot button.newKey {
-    padding: 0 var(--s2);
-    font-size: var(--t14);
-  }
-
-  .newIcon {
-    display: none;
-  }
-
-  /* Four-pixel gaps all along the strip (keys, "+"): the three demo scenes, the "+" and the reserved
-     "N new" slot fit on a 390 px phone. The trailing padding is the pinned "+" key's own.
-     A phone wraps the keys onto a second row instead of hiding them behind a scrollbarless
-     sideways scroll (#754): every saved scene stays on screen and tappable. */
-  .strip {
-    flex-wrap: wrap;
-    gap: var(--s1);
-    margin: 0;
-    padding: var(--s3) var(--s1) var(--s2) var(--s3);
-    overflow-x: visible;
-  }
-
-  /* Nothing is hidden behind the edge any more, so the edge fades have nothing to say. */
-  .fadeStart,
-  .fadeEnd {
-    display: none;
-  }
-
-  .plusPin {
-    margin-left: calc(var(--s1) * -1);
-    padding-left: var(--s1);
-  }
-}
-
-/* A phone fits the window and the list scrolls in its pane (#593, app.css). Only a window too short
-   to leave that pane any room hands the list back to the document. */
-@media (max-width: 720px) and (max-height: 599.98px) {
-  .frame {
-    flex: 0 0 auto;
-    overflow: visible;
-    margin: 0;
-    padding: 3px 0 var(--s2);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .row,
   .row::before,
@@ -1659,54 +1596,6 @@
   margin: var(--s2) 0 0;
   color: var(--down);
   font-size: var(--t14);
-}
-
-/* ---------- a phone: the open group is the whole window ---------- */
-
-@media (max-width: 720px) {
-  .sheet {
-    left: 0;
-    width: 100%;
-    border-left: 0;
-  }
-
-  @keyframes sheet-in {
-    from {
-      transform: translateY(24px);
-      opacity: 0;
-    }
-  }
-
-  .sheetBody {
-    /* On a phone the mode control's segments take two rows (26 x 2 + the gap 2 + the padding 4
-       + the border 2 = 60), so the mode row is taller and the band with it. */
-    --stage-h: 171px;
-    --stage-mode-h: 60px;
-  }
-
-  /* The band and the pane below it take the sheet's own padding, which is smaller on a phone
-     (#378). */
-  .stage {
-    padding: var(--s3);
-  }
-
-  .sheetScroll {
-    padding: var(--s3);
-  }
-
-  .sheetRun {
-    height: 56px;
-  }
-
-  /* The picture of an effect is a strip on a phone too, but a shorter one. The PLAYING column
-     stays the same width (#367): the tag never changes the row's width, on a phone either. */
-  .pickRow {
-    grid-template-columns: 104px minmax(0, 1fr) 64px;
-  }
-
-  .pickStrip {
-    height: 38px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

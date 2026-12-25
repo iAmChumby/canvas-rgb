@@ -17,6 +17,12 @@ scroll, so the content was clipped and unreachable.
   Chromium script at 390, 720, 721, 736, 752, 760, 900, 961 and 1440 px (`.build/updates-scroll.mjs`
   in the main checkout). Left: Displays, Devices and Fans may clip long real content with no pane of
   their own (UNKNOWN, not measured).
+- **Phone fallback removed (#934):** the editor window's minimum size is 900x600, so the
+  `@media (max-width: 720px)` document-scroll fallback (and every other sub-900 viewport rule) is
+  unreachable code and is deleted. Panes keep their default scrolling; `minimumSize.test.ts` fails
+  on any editor `@media` rule that targets a viewport below the minimum again. Container queries
+  stay: a pane container is narrower than the window (788 px in a 900 px window) and can be small
+  at any window size.
 
 - A second mechanism, same cause: a control whose width comes from its content (a select that lays
   out every option, a row of `nowrap` words beside a key) meets a column whose width comes from the
