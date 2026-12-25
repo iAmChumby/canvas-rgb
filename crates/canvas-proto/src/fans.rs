@@ -31,6 +31,17 @@ pub const SENSOR_LOSS_TIMEOUT_MS: u64 = 3000;
 pub const CURVE_LOOP_HZ: u32 = 1;
 pub const CURVE_MIN_POINTS: usize = 2;
 pub const CURVE_MAX_POINTS: usize = 8;
+/// The lowest curve temperature a save may carry (issue #912): a sensor reading below this is
+/// not a temperature the app can show or evaluate meaningfully.
+pub const CURVE_TEMP_MIN_C: f32 = -40.0;
+/// The highest curve temperature a save may carry (issue #912).
+pub const CURVE_TEMP_MAX_C: f32 = 150.0;
+
+/// The one check every save path runs on a curve temperature (#912): a finite number in
+/// [`CURVE_TEMP_MIN_C`]..=[`CURVE_TEMP_MAX_C`].
+pub fn curve_temp_ok(temp_c: f32) -> bool {
+    temp_c.is_finite() && (CURVE_TEMP_MIN_C..=CURVE_TEMP_MAX_C).contains(&temp_c)
+}
 /// G4: the daemon shows a red banner and tray warning after the pipe is gone this long.
 pub const PIPE_LOST_WARN_MS: u64 = 10_000;
 
@@ -166,7 +177,7 @@ pub enum ChipProblem {
     ChipNotFound,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum FanValidationError {
     #[error("{header}: {percent}% is below the floor of {floor}%")]
     BelowFloor { header: HeaderId, percent: u8, floor: u8 },
@@ -176,13 +187,17 @@ pub enum FanValidationError {
     CurvePoints { header: HeaderId, got: usize },
     #[error("{header}: curve points must be sorted by temperature with no repeats")]
     CurveUnsorted { header: HeaderId },
+    #[error("{header}: curve temperature {temp_c} °C is outside -40 to 150 °C")]
+    CurveTemp { header: HeaderId, temp_c: f32 },
 }
 
 /// The lowest percent a header may be set to (what the API rejects below with 422).
 /// The configured floor can only raise the default: a floor below
 /// [`DEFAULT_FLOOR_PERCENT`] from an imported file, a config edit or a pipe peer is ignored.
 pub fn floor_for(header: &str, configured_floor: u8) -> u8 {
-    let floor = configured_floor.max(DEFAULT_FLOOR_PERCENT);
+    // A configured floor above 100 (a hand-edited file, #912) counts as 100 everywhere the
+    // floor is read, so manual modes stay usable at full speed instead of all being refused.
+    let floor = configured_floor.clamp(DEFAULT_FLOOR_PERCENT, 100);
     if header == CPU_FAN_HEADER {
         floor.max(CPU_FAN_MIN_PERCENT)
     } else if header.starts_with(GPU_FAN_HEADER_PREFIX) {
@@ -227,6 +242,14 @@ pub fn validate_mode(header: &str, mode: &FanMode, configured_floor: u8) -> Resu
         FanMode::Curve { points, .. } => {
             if !(CURVE_MIN_POINTS..=CURVE_MAX_POINTS).contains(&points.len()) {
                 return Err(FanValidationError::CurvePoints { header: header.into(), got: points.len() });
+            }
+            // Temperatures first: a NaN would slip past the sorted check below (every
+            // comparison with NaN is false), and an extreme one runs the fan at an
+            // unintended speed (#912).
+            for p in points {
+                if !curve_temp_ok(p.temp_c) {
+                    return Err(FanValidationError::CurveTemp { header: header.into(), temp_c: p.temp_c });
+                }
             }
             if points.windows(2).any(|w| w[0].temp_c >= w[1].temp_c) {
                 return Err(FanValidationError::CurveUnsorted { header: header.into() });
@@ -540,5 +563,30 @@ mod tests {
         assert!(validate_mode("sys_fan1", &c(&[(30.0, 30), (70.0, 100)]), 20).is_ok());
         assert!(validate_mode("sys_fan1", &c(&[(70.0, 30), (30.0, 100)]), 20).is_err());
         assert!(validate_mode("sys_fan1", &c(&[(30.0, 10), (70.0, 100)]), 20).is_err());
+    }
+
+    #[test]
+    fn curve_temperatures_must_be_finite_and_in_range() {
+        let c = |pts: &[(f32, u8)]| FanMode::Curve {
+            source: TempSource::Cpu,
+            points: pts.iter().map(|&(t, p)| CurvePoint { temp_c: t, percent: p }).collect(),
+        };
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -50.0, 200.0] {
+            let err = validate_mode("sys_fan1", &c(&[(bad, 30), (70.0, 100)]), 20).unwrap_err();
+            let words = err.to_string();
+            assert!(words.contains("sys_fan1"), "{bad}: the header is named: {words}");
+            assert!(words.contains(&bad.to_string()), "{bad}: the value is named: {words}");
+        }
+        // The bounds themselves are allowed.
+        assert!(validate_mode("sys_fan1", &c(&[(-40.0, 30), (150.0, 100)]), 20).is_ok());
+    }
+
+    #[test]
+    fn a_floor_above_100_counts_as_100() {
+        assert_eq!(floor_for("sys_fan1", 120), 100);
+        assert_eq!(floor_for(CPU_FAN_HEADER, 120), 100);
+        assert_eq!(runtime_floor("sys_fan1", 120, None), 100);
+        assert!(validate_mode("sys_fan1", &FanMode::Fixed { percent: 100 }, 120).is_ok());
+        assert!(validate_mode("sys_fan1", &FanMode::Fixed { percent: 99 }, 120).is_err());
     }
 }

@@ -211,6 +211,9 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     // Issue #225: a hand-edited hot limit outside the settable range is corrected in memory
     // (below the minimum: the minimum; above the maximum: automatic). fans.toml is left as written.
     fans.correct_hot_limits();
+    // Issue #912: a hand-edited curve temperature outside -40 to 150 °C (or not a number) is
+    // repaired the same way, in memory and towards the faster fan. fans.toml is left as written.
+    fans.correct_curve_temps();
     // Issue #128: read the board name once, and load the per-header overrides from chip.toml.
     fans.set_board_product(crate::board::RealBoardProbe.base_board_product());
     if boot.secured() {

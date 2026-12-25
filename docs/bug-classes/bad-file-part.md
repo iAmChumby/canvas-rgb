@@ -48,5 +48,16 @@ runs without it.
   default overrides are JSON, which carries no `NaN`, and every daemon caller passes an empty
   map. Left: the effect's own script numbers (`js.rs`) belong to the program, not to a property
   value.
+- Sibling (#912): a hand-edited `fans.toml` curve point whose temperature was `NaN`, infinite,
+  or outside -40 to 150 °C loaded with no warning and then broke fan reads (the NaN serialized
+  to `null` the daemon cannot parse), while the fans followed the broken curve's ends.
+  `curve_temp_ok` (`crates/canvas-proto/src/fans.rs`) is the one check every save path runs, and
+  the service repairs a loaded curve in memory toward the faster fan (clamp to the bounds, drop
+  a NaN point, a header left with too few points back to automatic), with one WARN per repaired
+  header and the file left as written (`correct_curve_temps` in `crates/canvas-svc/src/fans.rs`,
+  beside the hot-limit correction). Tests:
+  `issue912_a_saved_curve_temperature_outside_the_range_is_repaired_toward_faster` covers NaN,
+  both infinities, -50, 200 and both points bad, and
+  `curve_temperatures_must_be_finite_and_in_range` covers the save-side refusal.
 - **How to check a new part of a file:** read it into a value, and on a bad one push a
   warning and carry on. Never `?` out of the loader.

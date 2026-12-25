@@ -2890,6 +2890,50 @@ fn issue225_valid_hot_limits_are_left_alone_and_nothing_is_logged() {
     assert!(!log.contains("hot limit"), "no line for a valid file: {log}");
 }
 
+// ---- Issue #912: curve temperatures from a hand-edited file are repaired at load ----
+
+#[test]
+fn issue912_a_saved_curve_temperature_outside_the_range_is_repaired_towards_faster() {
+    let t0 = Instant::now();
+    let curve = |pts: &[(f32, u8)]| {
+        FanMode::Curve {
+            source: TempSource::Cpu,
+            points: pts.iter().map(|&(t, p)| point(t, p)).collect(),
+        }
+    };
+    let cases: Vec<(Vec<(f32, u8)>, FanMode)> = vec![
+        // A NaN point is dropped when two good points remain.
+        (vec![(f32::NAN, 30), (50.0, 45), (70.0, 70)], curve(&[(50.0, 45), (70.0, 70)])),
+        // With only one good point left the header goes back to automatic.
+        (vec![(f32::NAN, 30), (70.0, 70)], FanMode::Bios),
+        // Both points bad.
+        (vec![(f32::NAN, 30), (f32::NAN, 80)], FanMode::Bios),
+        (vec![(30.0, 30), (f32::INFINITY, 100)], curve(&[(30.0, 30), (150.0, 100)])),
+        (vec![(f32::NEG_INFINITY, 30), (70.0, 100)], curve(&[(-40.0, 30), (70.0, 100)])),
+        (vec![(-50.0, 30), (200.0, 80)], curve(&[(-40.0, 30), (150.0, 80)])),
+        // A valid curve is left alone.
+        (vec![(30.0, 30), (70.0, 100)], curve(&[(30.0, 30), (70.0, 100)])),
+    ];
+    for (pts, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut headers = BTreeMap::new();
+        headers.insert("cpu_fan".to_string(), curve(&pts));
+        let file = FansFile {
+            profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+            ..Default::default()
+        };
+        let chip = FakeChip::new(MSI_ALT1_MAP);
+        let cpu = FakeTemp::new(40.0);
+        let mut fans = controller(&dir, &chip, &cpu, file, t0);
+        let (_, log) = crate::test_logs::captured(|| fans.correct_curve_temps());
+        let got = fans.config().profiles[0].headers.get("cpu_fan").cloned();
+        assert_eq!(got, Some(want), "points {pts:?}");
+        if pts.iter().any(|&(t, _)| !canvas_proto::fans::curve_temp_ok(t)) {
+            assert!(log.contains("WARN") && log.contains("cpu_fan"), "a WARN names the header: {log}");
+        }
+    }
+}
+
 // ---- safe start's fan hold (#577 section 4) ----
 
 /// How many duty-register writes the chip has taken so far. A held header writes none more.

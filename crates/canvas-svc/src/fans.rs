@@ -19,9 +19,11 @@ use crate::temps::TempReader;
 use canvas_proto::api::SafeStartMode;
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
 use canvas_proto::fans::{
-    floor_for, hot_limit_status, rated_cpu_max_c, runtime_floor_at, validate_hot_limits, validate_mode,
+    curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, runtime_floor_at, validate_hot_limits, validate_mode,
     validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode, FanProfile, FanValidationError, FansStatus,
-    HotKind, HotLimitStatus, HotLimits, TempReading, TempSource, HOT_LIMIT_MIN_C, SENSOR_LOSS_TIMEOUT_MS,
+    HotKind, HotLimitStatus, HotLimits, TempReading, TempSource, CURVE_MIN_POINTS, CURVE_TEMP_MAX_C, CURVE_TEMP_MIN_C,
+    HOT_LIMIT_MIN_C,
+    SENSOR_LOSS_TIMEOUT_MS,
 };
 use canvas_proto::Rgb8;
 use std::collections::{BTreeMap, BTreeSet};
@@ -746,6 +748,63 @@ impl FanController {
                 HotKind::Cpu => self.config.hot_limits.cpu_c = corrected,
                 HotKind::Gpu => self.config.hot_limits.gpu_c = corrected,
                 HotKind::Board => self.config.hot_limits.board_c = corrected,
+            }
+        }
+    }
+
+    /// Issue #912: corrects curve temperatures loaded from `fans.toml`, in memory, as
+    /// [`correct_hot_limits`](Self::correct_hot_limits) corrects the hot limits. The file must
+    /// still load and the fans must still be driven, so a bad point is repaired toward the
+    /// FASTER fan, never slower, and each repaired header logs one WARN naming it:
+    ///
+    /// - A finite temperature outside [`CURVE_TEMP_MIN_C`]..=[`CURVE_TEMP_MAX_C`] (and `-inf`
+    ///   below it) is clamped to the nearer bound; `+inf` clamps to the top bound.
+    /// - A NaN point is dropped when at least [`CURVE_MIN_POINTS`] good points remain.
+    /// - Clamping two points onto one temperature keeps the higher percent (the faster fan).
+    /// - A curve left with fewer than [`CURVE_MIN_POINTS`] points goes back to automatic (BIOS).
+    ///
+    /// The file is not rewritten, as with the hot limits: the owner's edit is theirs to fix,
+    /// and the WARN repeats on every start until they do.
+    pub fn correct_curve_temps(&mut self) {
+        for profile in &mut self.config.profiles {
+            for (header, mode) in &mut profile.headers {
+                let FanMode::Curve { points, .. } = mode else { continue };
+                if points.iter().all(|p| curve_temp_ok(p.temp_c)) {
+                    continue;
+                }
+                let bad: Vec<String> = points.iter().filter(|p| !curve_temp_ok(p.temp_c)).map(|p| p.temp_c.to_string()).collect();
+                let mut repaired: Vec<CurvePoint> = points
+                    .iter()
+                    .filter(|p| !p.temp_c.is_nan())
+                    .map(|p| CurvePoint { temp_c: p.temp_c.clamp(CURVE_TEMP_MIN_C, CURVE_TEMP_MAX_C), percent: p.percent })
+                    .collect();
+                // Points the clamp lands on one temperature: keep the faster fan's percent.
+                let mut merged: Vec<CurvePoint> = Vec::with_capacity(repaired.len());
+                for p in repaired.drain(..) {
+                    match merged.last_mut() {
+                        Some(last) if last.temp_c == p.temp_c => {
+                            if p.percent > last.percent {
+                                last.percent = p.percent;
+                            }
+                        }
+                        _ => merged.push(p),
+                    }
+                }
+                merged.sort_by(|a, b| a.temp_c.total_cmp(&b.temp_c));
+                tracing::warn!(
+                    profile = %profile.name,
+                    header = %header,
+                    bad = %bad.join(", "),
+                    "fans.toml has a curve temperature outside -40 to 150 °C; the curve is repaired toward a faster fan (fans.toml is left as written)"
+                );
+                *mode = if merged.len() >= CURVE_MIN_POINTS {
+                    match mode {
+                        FanMode::Curve { source, .. } => FanMode::Curve { source: source.clone(), points: merged },
+                        _ => unreachable!(),
+                    }
+                } else {
+                    FanMode::Bios
+                };
             }
         }
     }

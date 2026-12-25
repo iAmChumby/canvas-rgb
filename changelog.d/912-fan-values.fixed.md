@@ -1,0 +1,1 @@
+- Fan curve temperatures are now refused on save outside -40 to 150 °C (a non-finite value is refused too), a lowest speed above 100 counts as 100, and curve edits by keyboard, typing, or Add point stop next to the neighboring point instead of repeating its temperature. (#912)
