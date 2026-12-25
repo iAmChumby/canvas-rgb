@@ -115,7 +115,8 @@ export function ScenesView() {
   const [renameId, setRenameId] = useState<string | null>(null);
   const [sceneName, setSceneName] = useState("");
   const [sceneMenu, setSceneMenu] = useState(false);
-  const [newSceneName, setNewSceneName] = useState(false);
+  /** The id of the scene this window's New made, once it succeeded: only it earns a rename box (#918 A-224). */
+  const [madeSceneId, setMadeSceneId] = useState<string | null>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const sceneMenuAnchor = useRef<HTMLButtonElement>(null);
   /** The last delete's toast: the undo step it belongs to, so it can go when that is not the top. */
@@ -124,8 +125,6 @@ export function ScenesView() {
   const topStep = useRef<string | null>(null);
   /** The id a group made here gets. */
   const groupSeq = useRef(0);
-  /** The active scene before this render: a new scene is the one that changed it. */
-  const lastActive = useRef<string | null>(null);
   const { scene, unassigned, error, undo, redo } = use;
   /** The groups of the scene that plays, in the order they are in. */
   const groups = scene?.groups ?? [];
@@ -226,33 +225,32 @@ export function ScenesView() {
     el.focus({ preventScroll: true });
   };
 
-  /** The scenes there were when New was pressed: only an id outside this set is the made scene. */
-  const beforeNew = useRef<Set<string> | null>(null);
-
   /** A new scene from the menu or the "+" key, empty or a copy; it plays at once. */
   const newScene = (empty: boolean) => {
     if (!scene) return;
-    beforeNew.current = new Set(use.scenes.map((s) => s.id));
-    setNewSceneName(true);
-    if (empty) use.create("New scene");
     // A scene's name is at most 40 characters; the copy keeps room for " copy".
-    else use.create(`${[...scene.name].slice(0, 35).join("")} copy`, scene.id);
+    const made = empty
+      ? use.create("New scene")
+      : use.create(`${[...scene.name].slice(0, 35).join("")} copy`, scene.id);
+    // Only a make the daemon accepted earns the rename box, and only for the scene it made
+    // (#918 A-224): a refused make earns none, and a scene that becomes active while this
+    // create is in flight is not ours.
+    void Promise.resolve(made).then((id) => {
+      if (id) setMadeSceneId(id);
+    });
   };
 
-  // The new scene is the one that became active: its name goes into edit. A switch to a scene
-  // that already existed when New was pressed is not it (#918 A-224: a refused make left the
-  // flag waiting for any later switch, and opened a rename box nobody asked for).
+  // The made scene's name goes into edit once it is the active one.
   const activeId = scene?.id ?? null;
   useEffect(() => {
-    const before = lastActive.current;
-    lastActive.current = activeId;
-    if (!newSceneName || !activeId || activeId === before) return;
-    setNewSceneName(false);
-    if (beforeNew.current?.has(activeId)) return;
+    if (!madeSceneId || activeId !== madeSceneId) return;
+    // A one-time decision when the made scene becomes active, so it is made in this effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMadeSceneId(null);
     setSceneName(scene?.name ?? "");
     setRenameId(activeId);
     setRenaming(true);
-  }, [activeId, newSceneName, scene]);
+  }, [activeId, madeSceneId, scene]);
 
   const commitSceneName = (name: string) => {
     const clean = name.trim();

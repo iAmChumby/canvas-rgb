@@ -177,7 +177,10 @@ function fake(over: Partial<UseScene> = {}): UseScene & { calls: Record<string, 
     setProps: spy("setProps"),
     setBrightness: spy("setBrightness"),
     setActive: spy("setActive"),
-    create: spy("create"),
+    create: (...args: unknown[]) => {
+      (calls.create ??= []).push(args);
+      return Promise.resolve<string | null>(null);
+    },
     remove: (...args: unknown[]) => {
       (calls.remove ??= []).push(args);
       return Promise.resolve(true);
@@ -741,11 +744,18 @@ describe("the Scenes page", () => {
 
   it("a New scene that does appear still opens its rename field", async () => {
     const use = fake();
+    use.create = (...args: unknown[]) => {
+      (use.calls.create ??= []).push(args);
+      return Promise.resolve("evening-1");
+    };
     const view = mount(use);
     fireEvent.click(screen.getByRole("button", { name: "New scene" }));
     expect(use.calls.create).toEqual([["New scene"]]);
+    await act(async () => {
+      await Promise.resolve();
+    });
 
-    // The made scene becomes active under an id the page did not have when New was pressed.
+    // The made scene becomes active under the id its create answered with.
     const made = { ...clone(DEMO_SCENES.scenes[1] as Scene), id: "evening-1", name: "New scene" };
     scene.current = {
       ...use,
@@ -754,6 +764,83 @@ describe("the Scenes page", () => {
     };
     view.rerender(tree());
     await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Scene name" }).length).toBeGreaterThan(0));
+  });
+
+  it("a refused New scene does not open a rename box on a scene made elsewhere (A-224)", async () => {
+    const use = fake();
+    use.create = (...args: unknown[]) => {
+      (use.calls.create ??= []).push(args);
+      return Promise.resolve(null);
+    };
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "New scene" }));
+    expect(use.calls.create).toEqual([["New scene"]]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Another window makes and activates scene C after our refused create: no rename box.
+    const elsewhere = { ...clone(DEMO_SCENES.scenes[1] as Scene), id: "elsewhere-1", name: "Elsewhere" };
+    scene.current = {
+      ...use,
+      scene: elsewhere,
+      scenes: [...use.scenes, elsewhere],
+      states: elsewhere.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+    };
+    view.rerender(tree());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("textbox", { name: "Scene name" })).toBeNull();
+  });
+
+  it("a scene made elsewhere during New does not take the rename box from ours (A-224)", async () => {
+    const use = fake();
+    let release!: (v: string | null) => void;
+    const held = new Promise<string | null>((resolve) => {
+      release = resolve;
+    });
+    use.create = (...args: unknown[]) => {
+      (use.calls.create ??= []).push(args);
+      return held;
+    };
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "New scene" }));
+    expect(use.calls.create).toEqual([["New scene"]]);
+
+    // Another window's scene becomes active while our create is still in flight.
+    const elsewhere = { ...clone(DEMO_SCENES.scenes[1] as Scene), id: "elsewhere-1", name: "Elsewhere" };
+    scene.current = {
+      ...use,
+      scene: elsewhere,
+      scenes: [...use.scenes, elsewhere],
+      states: elsewhere.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+    };
+    view.rerender(tree());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("textbox", { name: "Scene name" })).toBeNull();
+
+    // Our create lands: the rename box opens on ours, and names ours.
+    const ours = { ...clone(DEMO_SCENES.scenes[1] as Scene), id: "ours-1", name: "New scene" };
+    await act(async () => {
+      release("ours-1");
+      await Promise.resolve();
+    });
+    scene.current = {
+      ...use,
+      scene: ours,
+      scenes: [...use.scenes, elsewhere, ours],
+      states: ours.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+    };
+    view.rerender(tree());
+    const fields = await screen.findAllByRole("textbox", { name: "Scene name" });
+    const shown = fields.find((field) => field === document.activeElement) as HTMLInputElement;
+    expect(shown).toBeTruthy();
+    fireEvent.change(shown, { target: { value: "Ours" } });
+    fireEvent.blur(shown, { relatedTarget: document.body });
+    await waitFor(() => expect(use.calls.renameScene).toEqual([["ours-1", "Ours"]]));
   });
 
   it("Ctrl+Z calls undo and Ctrl+Shift+Z calls redo", () => {

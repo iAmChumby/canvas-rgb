@@ -344,28 +344,47 @@ export async function refreshFans(n?: number): Promise<void> {
  * OpenRGB reports; it does not make OpenRGB look at the hardware again (a real re-detect is
  * issue #290).
  */
-export async function refreshDevices(n?: number, opts?: { rescan?: boolean }): Promise<void> {
+/**
+ * One device-list read, saying how it went: its error text, `null` when it landed, or
+ * `undefined` when a newer answer already landed and this one was dropped. The snapshot only
+ * ever holds the newest outcome either way.
+ */
+async function refreshDevicesOutcome(
+  n?: number,
+  opts?: { rescan?: boolean },
+): Promise<string | null | undefined> {
   const req = n ?? beginRequest("devices");
   try {
     const devices = (await (opts?.rescan ? api.rescanDevices() : api.devices())).devices;
-    if (!isNewest("devices", req)) return;
+    if (!isNewest("devices", req)) return undefined;
     markAnswered("devices", req);
     patchSnap({ devices, devicesError: null, devicesTotal: devices.length });
+    return null;
   } catch (e) {
-    if (!isNewest("devices", req)) return;
+    const message = messageOf(e);
+    // A dropped failure still says its own text to whoever asked: a rescan press must report
+    // its own failure even when a plain poll answered first (#918 A-075).
+    if (!isNewest("devices", req)) return message;
     markAnswered("devices", req);
-    patchSnap({ devicesError: messageOf(e) });
+    patchSnap({ devicesError: message });
+    return message;
   }
 }
 
+export async function refreshDevices(n?: number, opts?: { rescan?: boolean }): Promise<void> {
+  await refreshDevicesOutcome(n, opts);
+}
+
 /**
- * Rescans the devices and says how THIS request went: its error text, `null` when it worked, or
- * `undefined` when a newer request answered first. The snapshot then holds the newer outcome, and
+ * Rescans the devices and says how THIS request went: its own failure text (even when a newer
+ * plain read answered first), `null` when it worked and landed, or `undefined` when a newer
+ * request answered first and this one worked. The snapshot then holds the newer outcome, and
  * a `devicesError` left by an earlier request is not this one's to report.
  */
 export async function rescanForDevices(): Promise<string | null | undefined> {
   const n = beginRequest("devices");
-  await refreshDevices(n, { rescan: true });
+  const own = await refreshDevicesOutcome(n, { rescan: true });
+  if (own) return own;
   return isNewest("devices", n) ? getSnap().devicesError : undefined;
 }
 
