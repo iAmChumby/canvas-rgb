@@ -3,15 +3,22 @@
 //! Security (from the security review): the first instance is created with
 //! `first_pipe_instance(true)`, so a squatter that created the name first makes the service
 //! fail loudly. The DACL grants SYSTEM full control and the interactive user (S-1-5-4)
-//! read and write only. Remote clients are rejected.
+//! the rights a client needs to open, read, write and read the owner: generic read and
+//! write without the create-pipe-instance right, so another signed-in user cannot create
+//! a second instance of the pipe (or create it first while the service is stopped).
+//! Remote clients are rejected.
 //!
 //! Per connection, in order:
 //! 1. The client must be in the active console session, and if the service launched a daemon,
 //!    the client must be that daemon's process ID. Otherwise it gets `unauthorized` and the
-//!    connection closes. See [`admit`].
+//!    connection closes. See [`admit`]. The same check runs again for every request, under
+//!    the core lock that acts on it (except `Hello` and `Heartbeat`), so a client that was
+//!    admitted at connect time is not served after the console session moves, after the
+//!    service launches a daemon that is not it, or after the daemon it was is replaced.
 //! 2. The first message must be `Hello`. Anything else gets a validation error and the
 //!    connection closes.
-//! 3. Every rejection is logged with the client's PID and session.
+//! 3. Refused connections are logged with the client's PID and session, rate-limited by
+//!    [`RefusalLog`] so a client refused every second cannot fill the service log.
 //!
 //! At most [`MAX_CLIENTS`] connections are served at once; one over the cap is refused with
 //! `service_unavailable` and closed. Every read is bounded (#629): the first frame must finish
@@ -49,8 +56,11 @@ use windows_sys::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
 
 /// Overrides the pipe name. Tests only; the service uses the spine name.
 pub const PIPE_NAME_ENV: &str = "CANVAS_RGB_PIPE_NAME";
-/// SYSTEM: full control. Interactive user (S-1-5-4): read and write only.
-pub const PIPE_SDDL: &str = "D:(A;;GA;;;SY)(A;;GRGW;;;S-1-5-4)";
+/// SYSTEM: full control. Interactive user (S-1-5-4): `0x0012019B`, generic read and write
+/// (`0x0012019F`) without `FILE_CREATE_PIPE_INSTANCE` (`0x4`), so a client can open, read,
+/// write and read the owner (that mask includes `READ_CONTROL`) but cannot create another
+/// instance of the pipe.
+pub const PIPE_SDDL: &str = "D:(A;;GA;;;SY)(A;;0x0012019B;;;S-1-5-4)";
 const SDDL_REVISION_1: u32 = 1;
 
 /// The most clients served at once (#629). The daemon keeps one heartbeat connection open
@@ -169,6 +179,115 @@ pub fn admit_install(peer: &dyn PeerProbe, launched_daemon: Option<u32>) -> Resu
     admit_daemon(peer, launched_daemon, "InstallUpdate")
 }
 
+/// How often a refusal that keeps repeating earns its next log line.
+pub const REFUSAL_SUMMARY_INTERVAL: Duration = Duration::from_secs(600);
+/// How many distinct client pids of one refusal kind (same reason, same session) are logged
+/// at once; further pids share one capped kind, so a program that restarts itself cannot
+/// fill the service log with one line per start.
+pub const REFUSAL_PID_CAP: usize = 8;
+/// How many kinds in all are logged at once before new kinds join the capped bucket.
+const REFUSAL_KIND_CAP: usize = 32;
+
+/// One refusal kind: the reason, the client session and the client pid.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct RefusalKind {
+    reason: String,
+    session: Option<u32>,
+    pid: Option<u32>,
+}
+
+struct RefusalLogState {
+    active: Option<RefusalKind>,
+    suppressed: u64,
+    last_line_at: Instant,
+    /// Pids already logged at once, per (reason, session).
+    seen_pids: std::collections::BTreeMap<(String, Option<u32>), std::collections::BTreeSet<Option<u32>>>,
+    immediate_count: usize,
+}
+
+/// Rate-limits the log lines for refused connections. The first refusal of a kind is logged
+/// at once; repeats are counted and reported in one line at [`REFUSAL_SUMMARY_INTERVAL`]
+/// while they go on, or in one line when the kind changes. A kind is the reason, the client
+/// session and the client pid; a different pid with the same reason and session is a new
+/// kind only up to [`REFUSAL_PID_CAP`] pids (and [`REFUSAL_KIND_CAP`] kinds in all), so a
+/// program that restarts itself cannot fill the log. The clock is passed in, so tests use
+/// their own.
+pub struct RefusalLog {
+    state: std::sync::Mutex<RefusalLogState>,
+}
+
+impl RefusalLog {
+    pub fn new() -> Self {
+        Self {
+            state: std::sync::Mutex::new(RefusalLogState {
+                active: None,
+                suppressed: 0,
+                last_line_at: Instant::now(),
+                seen_pids: std::collections::BTreeMap::new(),
+                immediate_count: 0,
+            }),
+        }
+    }
+
+    /// Notes one refused connection and returns the lines to log for it (none, one or two).
+    pub fn note(&self, now: Instant, pid: Option<u32>, session: Option<u32>, reason: &str) -> Vec<String> {
+        fn first_line(kind: &RefusalKind) -> String {
+            format!("rejected a pipe client (pid={:?}, session={:?}): {}", kind.pid, kind.session, kind.reason)
+        }
+        fn summary_line(kind: &RefusalKind, count: u64) -> String {
+            format!(
+                "rejected a pipe client (pid={:?}, session={:?}): {}; repeated {count} more time(s) since the last line",
+                kind.pid, kind.session, kind.reason
+            )
+        }
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let bucket = (reason.to_string(), session);
+        let seen_here = state.seen_pids.get(&bucket).map(|pids| pids.len()).unwrap_or(0);
+        let already = state
+            .seen_pids
+            .get(&bucket)
+            .map(|pids| pids.contains(&pid))
+            .unwrap_or(false);
+        let over_cap = !already && (seen_here >= REFUSAL_PID_CAP || state.immediate_count >= REFUSAL_KIND_CAP);
+        let key = if over_cap {
+            RefusalKind { reason: reason.to_string(), session, pid: None }
+        } else {
+            RefusalKind { reason: reason.to_string(), session, pid }
+        };
+        if state.active.as_ref() == Some(&key) {
+            state.suppressed += 1;
+            if now.saturating_duration_since(state.last_line_at) >= REFUSAL_SUMMARY_INTERVAL {
+                let line = summary_line(&key, state.suppressed);
+                state.suppressed = 0;
+                state.last_line_at = now;
+                return vec![line];
+            }
+            return Vec::new();
+        }
+        let mut lines = Vec::new();
+        if let Some(old) = state.active.take() {
+            if state.suppressed > 0 {
+                lines.push(summary_line(&old, state.suppressed));
+            }
+        }
+        if !over_cap && !already {
+            lines.push(first_line(&key));
+            state.seen_pids.entry(bucket).or_default().insert(pid);
+            state.immediate_count += 1;
+        }
+        state.active = Some(key);
+        state.suppressed = 0;
+        state.last_line_at = now;
+        lines
+    }
+}
+
+impl Default for RefusalLog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The production probe: the Win32 calls on one connected pipe instance.
 pub struct WinPeer {
     /// The pipe handle as a number, so the probe is `Send`. Valid while the pipe instance lives,
@@ -231,7 +350,15 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// Creates one pipe instance with the SDDL ACL. The first instance also claims the name.
 pub fn create_instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-    let sddl = wide(PIPE_SDDL);
+    create_instance_with_sddl(name, first, PIPE_SDDL)
+}
+
+/// Creates one pipe instance with the given SDDL ACL. The tests pass their own ACL (the
+/// interactive user who runs them must be able to create the follow-on instances a test
+/// server needs; the service itself runs as SYSTEM, which the production ACL gives full
+/// control). The first instance also claims the name.
+pub fn create_instance_with_sddl(name: &str, first: bool, sddl_text: &str) -> io::Result<NamedPipeServer> {
+    let sddl = wide(sddl_text);
     let mut descriptor: *mut c_void = std::ptr::null_mut();
     // SAFETY: `sddl` is NUL-terminated; `descriptor` receives a LocalAlloc'd buffer freed below.
     let ok = unsafe {
@@ -267,17 +394,32 @@ pub fn create_instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
 /// served at once; each frame read is bounded (see [`FIRST_FRAME_TIMEOUT`], [`FRAME_TIMEOUT`]
 /// and [`IDLE_TIMEOUT`]) so a client that goes quiet cannot hold an instance forever (#629).
 pub async fn serve(core: Arc<Mutex<Core>>, name: String, first: NamedPipeServer, peers: PeerFactory) -> io::Result<()> {
+    serve_with_sddl(core, name, first, peers, PIPE_SDDL).await
+}
+
+/// [`serve`] with the ACL for the follow-on instances: the tests pass their own (see
+/// [`create_instance_with_sddl`]).
+pub(crate) async fn serve_with_sddl(
+    core: Arc<Mutex<Core>>,
+    name: String,
+    first: NamedPipeServer,
+    peers: PeerFactory,
+    sddl: &str,
+) -> io::Result<()> {
     // Heartbeats are stamped on arrival, off the core lock, so a slow fan write (which holds
     // the lock) cannot age a heartbeat (#129). Grabbed once before anything can block.
     let heartbeats = core.lock().await.daemon.shared_heartbeats();
     // One permit per served connection, shared by every connection; a permit is held for
     // the connection's whole life and given back when `handle_client` returns (#629).
     let permits = Arc::new(Semaphore::new(MAX_CLIENTS));
+    // Refused connections are logged through this one limiter, shared by every connection,
+    // so a polling client that is refused every second writes a bounded number of lines.
+    let refusals = Arc::new(RefusalLog::new());
     let mut server = first;
     loop {
         server.connect().await?;
         let next = loop {
-            match create_instance(&name, false) {
+            match create_instance_with_sddl(&name, false, sddl) {
                 Ok(instance) => break instance,
                 Err(e) => {
                     tracing::error!(error = %e, "could not create the next pipe instance; retrying");
@@ -293,6 +435,7 @@ pub async fn serve(core: Arc<Mutex<Core>>, name: String, first: NamedPipeServer,
             peer,
             Arc::clone(&heartbeats),
             Arc::clone(&permits),
+            Arc::clone(&refusals),
         ));
     }
 }
@@ -307,27 +450,18 @@ async fn write_response(pipe: &mut NamedPipeServer, response: &PipeResponse) -> 
     pipe.flush().await
 }
 
-/// `InstallUpdate`: the caller admitted the client again (the console session may have changed since it
-/// connected); this refuses on that, then installs on a blocking thread. The core lock is held only to get the installer, never while
-/// the file is read or setup is started.
+/// `InstallUpdate`: the caller admitted the client again under the core lock (the console
+/// session may have changed since it connected) and took the installer and the file reader
+/// there too; this installs on a blocking thread. The core lock is never held while the
+/// file is read or setup is started, and the reader is built before any impersonation, so
+/// the probe and the reader stay in that order.
 async fn install_update(
-    core: &Arc<Mutex<Core>>,
+    updates: Option<Arc<crate::update_install::UpdateInstaller>>,
     who: Admitted,
-    readmit: Result<Admitted, Rejected>,
     reader: Box<dyn ClientFileReader>,
     installer: String,
     signature: String,
 ) -> PipeResponse {
-    if let Err(rejected) = readmit {
-        tracing::warn!(
-            pid = ?rejected.pid,
-            session = ?rejected.session,
-            reason = %rejected.reason,
-            "refused InstallUpdate: the client is not the launched daemon in the console session"
-        );
-        return error(error_codes::UNAUTHORIZED, rejected.reason);
-    }
-    let updates = core.lock().await.updates.clone();
     let Some(updates) = updates else {
         tracing::warn!(pid = who.pid, session = who.session, "refused InstallUpdate: updates are not available (the machine home is not secured)");
         return error(error_codes::SERVICE_UNAVAILABLE, "the service cannot install updates: the machine home is not secured");
@@ -368,13 +502,20 @@ fn log_frame_read(who: &Admitted, e: &io::Error) {
 /// be `Hello`. `heartbeats` is the shared clock a heartbeat stamps on arrival, off the core
 /// lock. `permits` caps the connections served at once (#629); the permit is held until this
 /// returns, and a client that cannot get one is refused after it is admitted, so the log line
-/// carries its pid and session like every other rejection.
+/// carries its pid and session like every other rejection. `refusals` rate-limits the log
+/// lines of refused connections, shared by every connection of this server.
+///
+/// Admission is checked again for every request, under the same core lock that acts on it
+/// (except `Hello` and `Heartbeat`): a client admitted at connect time — in the console
+/// session, and, while the service has launched a daemon, being that daemon — must still
+/// pass when it asks. A refused request gets `unauthorized` and the connection closes.
 pub async fn handle_client(
     mut pipe: NamedPipeServer,
     core: Arc<Mutex<Core>>,
     peer: Box<dyn PeerProbe>,
     heartbeats: Arc<std::sync::Mutex<HeartbeatClock>>,
     permits: Arc<Semaphore>,
+    refusals: Arc<RefusalLog>,
 ) {
     // A daemon that quit and exited is reaped before admission (#949): its dead pid must
     // not make the pipe refuse the tray, which connects precisely to ask for a fresh start.
@@ -386,12 +527,9 @@ pub async fn handle_client(
     let who = match admit(peer.as_ref(), launched) {
         Ok(who) => who,
         Err(rejected) => {
-            tracing::warn!(
-                pid = ?rejected.pid,
-                session = ?rejected.session,
-                reason = %rejected.reason,
-                "rejected a pipe client"
-            );
+            for line in refusals.note(Instant::now(), rejected.pid, rejected.session, &rejected.reason) {
+                tracing::warn!("{line}");
+            }
             let _ = write_response(&mut pipe, &error(error_codes::UNAUTHORIZED, rejected.reason)).await;
             return;
         }
@@ -401,20 +539,11 @@ pub async fn handle_client(
     let _permit = match permits.try_acquire() {
         Ok(permit) => permit,
         Err(_) => {
-            tracing::warn!(
-                pid = who.pid,
-                session = who.session,
-                limit = MAX_CLIENTS,
-                "refused a pipe client: the pipe server is at its client limit"
-            );
-            let _ = write_response(
-                &mut pipe,
-                &error(
-                    error_codes::SERVICE_UNAVAILABLE,
-                    format!("the pipe server is at its client limit ({MAX_CLIENTS})"),
-                ),
-            )
-            .await;
+            let reason = format!("the pipe server is at its client limit ({MAX_CLIENTS})");
+            for line in refusals.note(Instant::now(), Some(who.pid), Some(who.session), &reason) {
+                tracing::warn!("{line}");
+            }
+            let _ = write_response(&mut pipe, &error(error_codes::SERVICE_UNAVAILABLE, reason)).await;
             return;
         }
     };
@@ -492,13 +621,33 @@ pub async fn handle_client(
             }
             continue;
         }
-        let response = match request {
+        let (response, close) = match request {
             Ok(PipeRequest::InstallUpdate { installer, signature }) => {
-                // Everything that touches the probe happens before the first await: it is not `Sync`.
-                let launched = core.lock().await.daemon.daemon_pid();
-                let readmit = admit_install(peer.as_ref(), launched);
-                let reader = peer.file_reader();
-                install_update(&core, who, readmit, reader, installer, signature).await
+                // The check, the reader and the installer are all taken under the one lock
+                // that acts; the install itself runs off the lock (a blocking file read must
+                // not hold it), and the reader is built before any impersonation starts.
+                // Everything that touches the probe happens before the first await: it is
+                // not `Sync`.
+                let (readmit, reader, updates) = {
+                    let guard = core.lock().await;
+                    let launched = guard.daemon.daemon_pid();
+                    let readmit = admit_install(peer.as_ref(), launched);
+                    let reader = peer.file_reader();
+                    let updates = guard.updates.clone();
+                    (readmit, reader, updates)
+                };
+                match readmit {
+                    Ok(_) => (install_update(updates, who, reader, installer, signature).await, false),
+                    Err(rejected) => {
+                        tracing::warn!(
+                            pid = ?rejected.pid,
+                            session = ?rejected.session,
+                            reason = %rejected.reason,
+                            "refused InstallUpdate: the client is not the launched daemon in the console session"
+                        );
+                        (error(error_codes::UNAUTHORIZED, rejected.reason), true)
+                    }
+                }
             }
             Ok(PipeRequest::Heartbeat) => {
                 // Stamped on arrival and answered without the core lock: a slow fan write
@@ -510,20 +659,19 @@ pub async fn handle_client(
                     tracing::warn!(pid = who.pid, session = who.session, "ignoring a heartbeat from a pid that is not the launched daemon");
                     logged_foreign_beat = true;
                 }
-                PipeResponse::Ok
+                (PipeResponse::Ok, false)
             }
             Ok(PipeRequest::DaemonQuitting) => {
                 // Only the daemon this service launched may say it is quitting (#6). While no
                 // daemon runs (the relaunch is held after a session end), every client in the
                 // console session is admitted, and one of them saying "it is quitting" would
                 // stop the supervision for good.
-                let launched = core.lock().await.daemon.daemon_pid();
+                // One lock for the check and the act: no tick in between can swap the daemon.
+                let mut guard = core.lock().await;
+                let launched = guard.daemon.daemon_pid();
                 let readmit = admit_daemon(peer.as_ref(), launched, "DaemonQuitting");
                 match readmit {
-                    Ok(_) => core
-                        .lock()
-                        .await
-                        .handle(PipeRequest::DaemonQuitting, Instant::now()),
+                    Ok(_) => (guard.handle(PipeRequest::DaemonQuitting, Instant::now()), false),
                     Err(rejected) => {
                         tracing::warn!(
                             pid = ?rejected.pid,
@@ -531,7 +679,7 @@ pub async fn handle_client(
                             reason = %rejected.reason,
                             "refused DaemonQuitting: the client is not the launched daemon in the console session"
                         );
-                        error(error_codes::UNAUTHORIZED, rejected.reason)
+                        (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
             }
@@ -545,7 +693,7 @@ pub async fn handle_client(
                 let mut guard = core.lock().await;
                 guard.daemon.reap_exited_quitting_daemon();
                 match admit(peer.as_ref(), None) {
-                    Ok(_) => guard.handle(PipeRequest::StartDaemon, Instant::now()),
+                    Ok(_) => (guard.handle(PipeRequest::StartDaemon, Instant::now()), false),
                     Err(rejected) => {
                         tracing::warn!(
                             pid = ?rejected.pid,
@@ -553,7 +701,7 @@ pub async fn handle_client(
                             reason = %rejected.reason,
                             "refused StartDaemon: the client is not in the console session"
                         );
-                        error(error_codes::UNAUTHORIZED, rejected.reason)
+                        (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
             }
@@ -572,7 +720,7 @@ pub async fn handle_client(
                 let launched = guard.daemon.daemon_pid();
                 let readmit = admit_daemon(peer.as_ref(), launched, what);
                 match readmit {
-                    Ok(_) => guard.handle(request.unwrap(), Instant::now()),
+                    Ok(_) => (guard.handle(request.unwrap(), Instant::now()), false),
                     Err(rejected) => {
                         tracing::warn!(
                             pid = ?rejected.pid,
@@ -580,14 +728,37 @@ pub async fn handle_client(
                             reason = %rejected.reason,
                             "refused a safe-start mode change: the client is not the launched daemon"
                         );
-                        error(error_codes::UNAUTHORIZED, rejected.reason)
+                        (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
             }
-            Ok(request) => core.lock().await.handle(request, Instant::now()),
-            Err(e) => error(error_codes::VALIDATION, format!("invalid request: {e}")),
+            // `Hello` is exempt from the recheck (connect-time admission already ran); every
+            // other ordinary request is checked again under the lock that acts on it.
+            Ok(request @ PipeRequest::Hello { .. }) => (core.lock().await.handle(request, Instant::now()), false),
+            Ok(request) => {
+                let mut guard = core.lock().await;
+                let launched = guard.daemon.daemon_pid();
+                match admit(peer.as_ref(), launched) {
+                    Ok(_) => (guard.handle(request, Instant::now()), false),
+                    Err(rejected) => {
+                        tracing::warn!(
+                            pid = ?rejected.pid,
+                            session = ?rejected.session,
+                            reason = %rejected.reason,
+                            "refused a pipe request: the client is no longer admitted"
+                        );
+                        (error(error_codes::UNAUTHORIZED, rejected.reason), true)
+                    }
+                }
+            }
+            // A frame that did not decode is not a request: nothing acts on it, so it is
+            // answered as before and the connection stays usable.
+            Err(e) => (error(error_codes::VALIDATION, format!("invalid request: {e}")), false),
         };
         if write_response(&mut pipe, &response).await.is_err() {
+            return;
+        }
+        if close {
             return;
         }
     }
@@ -639,6 +810,56 @@ pub(crate) mod tests {
     /// Every connection gets the same fake probe.
     fn peers(fake: FakePeer) -> PeerFactory {
         Arc::new(move |_: &NamedPipeServer| -> Box<dyn PeerProbe> { Box::new(fake.clone()) })
+    }
+
+    /// The current user's SID as a string, for the test DACL below.
+    fn current_user_sid() -> String {
+        use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+        use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: `token` receives the process token; queried and closed below.
+        assert_ne!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }, 0);
+        let mut buffer = [0u64; 64];
+        let mut returned = 0u32;
+        // SAFETY: the buffer is large enough for a TOKEN_USER and its SID.
+        let ok = unsafe {
+            GetTokenInformation(token, TokenUser, buffer.as_mut_ptr() as *mut c_void, std::mem::size_of_val(&buffer) as u32, &mut returned)
+        };
+        assert_ne!(ok, 0, "{}", io::Error::last_os_error());
+        // SAFETY: `token` was opened above and is closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(token) };
+        // SAFETY: the buffer holds a TOKEN_USER whose SID points into the same buffer.
+        let sid = unsafe { (*(buffer.as_ptr() as *const TOKEN_USER)).User.Sid };
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `sid` is valid; `text` receives a LocalAlloc'd string freed below.
+        assert_ne!(unsafe { ConvertSidToStringSidW(sid, &mut text) }, 0);
+        let mut len = 0usize;
+        // SAFETY: the converted string is NUL-terminated.
+        let user = unsafe {
+            while *text.add(len) != 0 {
+                len += 1;
+            }
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+        };
+        // SAFETY: `text` came from ConvertSidToStringSidW and is freed once.
+        unsafe { LocalFree(text as *mut c_void) };
+        user
+    }
+
+    /// The DACL the test servers use: the production entries plus full control for the user
+    /// running the tests, who must be able to create the follow-on instances a test server
+    /// needs (production creates them as SYSTEM, which the production ACL already covers).
+    fn test_sddl() -> String {
+        format!("{PIPE_SDDL}(A;;GA;;;{})", current_user_sid())
+    }
+
+    fn create_test_instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+        create_instance_with_sddl(name, first, &test_sddl())
+    }
+
+    async fn serve_test(core: Arc<Mutex<Core>>, name: String, first: NamedPipeServer, peers: PeerFactory) -> io::Result<()> {
+        serve_with_sddl(core, name, first, peers, &test_sddl()).await
     }
 
     fn unique_name(tag: &str) -> String {
@@ -794,7 +1015,7 @@ pub(crate) mod tests {
     async fn the_pipe_round_trips_every_operation() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("every-op");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let (mut core, _processes) = test_core_with_processes(dir.path().to_path_buf());
         // The service launched a daemon: only that daemon may say it is quitting.
         core.daemon.start(Instant::now());
@@ -803,7 +1024,7 @@ pub(crate) mod tests {
             .daemon_pid()
             .expect("the launched daemon has a pid");
         let core = Arc::new(Mutex::new(core));
-        tokio::spawn(serve(
+        tokio::spawn(serve_test(
             Arc::clone(&core),
             name.clone(),
             first,
@@ -857,9 +1078,9 @@ pub(crate) mod tests {
     async fn validation_failures_come_back_as_validation_errors() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("validation");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
 
@@ -911,8 +1132,8 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_second_squatter_on_the_name_fails_loudly() {
         let name = unique_name("squatter");
-        let _first = create_instance(&name, true).unwrap();
-        let err = create_instance(&name, true).err();
+        let _first = create_test_instance(&name, true).unwrap();
+        let err = create_test_instance(&name, true).err();
         assert!(err.is_some(), "a second first-instance must fail");
     }
 
@@ -920,9 +1141,9 @@ pub(crate) mod tests {
     async fn an_oversized_frame_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("oversize");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         let huge = (canvas_proto::pipe::MAX_FRAME + 1).to_le_bytes();
@@ -935,9 +1156,9 @@ pub(crate) mod tests {
     async fn invalid_json_gets_an_error_and_the_pipe_keeps_working() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("badjson");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         let junk = b"{not json";
@@ -955,9 +1176,9 @@ pub(crate) mod tests {
     async fn a_wrong_session_client_gets_unauthorized_and_the_pipe_closes() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("wrong-session");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE + 1, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE + 1, 77))));
         let mut client = connect(&name).await;
         let response = read_response(&mut client).await;
         assert!(matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED), "{response:?}");
@@ -968,12 +1189,12 @@ pub(crate) mod tests {
     async fn a_wrong_pid_client_gets_unauthorized_when_a_daemon_was_launched() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("wrong-pid");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let mut core = test_core(dir.path().to_path_buf());
         core.daemon.start(Instant::now());
         let daemon = core.daemon.daemon_pid().expect("the launched daemon has a pid");
         let core = Arc::new(Mutex::new(core));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon + 1))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon + 1))));
         let mut client = connect(&name).await;
         let response = read_response(&mut client).await;
         assert!(matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED), "{response:?}");
@@ -984,12 +1205,12 @@ pub(crate) mod tests {
     async fn the_launched_daemon_is_admitted_and_its_hello_is_answered() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("daemon-ok");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let mut core = test_core(dir.path().to_path_buf());
         core.daemon.start(Instant::now());
         let daemon = core.daemon.daemon_pid().expect("the launched daemon has a pid");
         let core = Arc::new(Mutex::new(core));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
         let mut client = connect(&name).await;
         let response = round_trip(&mut client, &PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: 1 }).await;
         assert!(matches!(response, PipeResponse::Hello { .. }), "{response:?}");
@@ -999,9 +1220,9 @@ pub(crate) mod tests {
     async fn the_first_message_must_be_hello_or_the_pipe_closes() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("hello-first");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         let response = round_trip(
             &mut client,
@@ -1024,9 +1245,9 @@ pub(crate) mod tests {
     async fn a_client_that_sends_nothing_is_closed_at_the_first_frame_bound() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("idle-first");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         assert!(
             closed_within(&mut client, GUARD).await,
@@ -1039,9 +1260,9 @@ pub(crate) mod tests {
     async fn a_half_frame_is_closed_at_the_frame_bound() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("half-frame");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         // Two of the four length bytes: the frame has started and will never finish.
         client.write_all(&[0x40, 0x00]).await.unwrap();
@@ -1058,9 +1279,9 @@ pub(crate) mod tests {
     async fn a_client_over_the_cap_is_refused_and_a_served_client_keeps_working() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("client-cap");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
 
         // Fill every slot with a greeted connection that then sits idle.
         let mut holders = Vec::new();
@@ -1131,7 +1352,7 @@ pub(crate) mod tests {
     ) -> (String, crate::update_install_tests::Rig, Arc<std::sync::atomic::AtomicU32>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name(tag);
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let rig = crate::update_install_tests::rig("0.1.0");
         let mut core = test_core(dir.path().to_path_buf());
         core.updates = Some(Arc::clone(&rig.installer));
@@ -1144,7 +1365,7 @@ pub(crate) mod tests {
         let console = Arc::new(std::sync::atomic::AtomicU32::new(CONSOLE));
         let factory_peer = UpdatePeer { session, pid, console: Arc::clone(&console) };
         let peers: PeerFactory = Arc::new(move |_: &NamedPipeServer| -> Box<dyn PeerProbe> { Box::new(factory_peer.clone()) });
-        tokio::spawn(serve(Arc::new(Mutex::new(core)), name.clone(), first, peers));
+        tokio::spawn(serve_test(Arc::new(Mutex::new(core)), name.clone(), first, peers));
         (name, rig, console, dir)
     }
 
@@ -1208,8 +1429,8 @@ pub(crate) mod tests {
         );
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("quit-refused");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(
             Arc::clone(&core),
             name.clone(),
             first,
@@ -1245,8 +1466,8 @@ pub(crate) mod tests {
             .expect("the launched daemon has a pid");
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("quit-ok");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(
             Arc::clone(&core),
             name.clone(),
             first,
@@ -1284,8 +1505,8 @@ pub(crate) mod tests {
         // No tick: the stale child is still there when the tray connects.
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("start-after-quit");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         // Until then the pipe takes nothing else, as when the daemon that quit was still named.
@@ -1320,8 +1541,8 @@ pub(crate) mod tests {
         processes.exit_last();
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("start-wrong-session");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE + 1, 77))));
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE + 1, 77))));
         let mut client = connect(&name).await;
         let response = read_response(&mut client).await;
         assert!(
@@ -1345,8 +1566,8 @@ pub(crate) mod tests {
         assert_eq!(core.daemon.daemon_pid(), None, "the relaunch is held after the session end");
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("safe-refused");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         let response = round_trip(&mut client, &PipeRequest::LeaveSafeStart).await;
@@ -1377,8 +1598,8 @@ pub(crate) mod tests {
         let daemon = core.daemon.daemon_pid().unwrap();
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("safe-leave");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         assert_eq!(round_trip(&mut client, &PipeRequest::LeaveSafeStart).await, PipeResponse::Ok);
@@ -1417,8 +1638,8 @@ pub(crate) mod tests {
         let daemon = core.daemon.daemon_pid().unwrap();
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("safe-enter");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         assert_eq!(round_trip(&mut client, &PipeRequest::EnterSafeStart).await, PipeResponse::Ok);
@@ -1498,12 +1719,12 @@ pub(crate) mod tests {
     async fn install_update_is_unavailable_when_the_service_has_no_installer() {
         let dir = tempfile::tempdir().unwrap();
         let name = unique_name("install-none");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let mut core = test_core(dir.path().to_path_buf());
         core.daemon.start(Instant::now());
         let daemon = core.daemon.daemon_pid().expect("the launched daemon has a pid");
         let core = Arc::new(Mutex::new(core));
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         let response = round_trip(&mut client, &install_request()).await;
@@ -1551,8 +1772,8 @@ pub(crate) mod tests {
         let daemon_pid = core.daemon.daemon_pid().expect("the launched daemon has a pid");
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("slow-fan-write");
-        let first = create_instance(&name, true).unwrap();
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon_pid))));
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon_pid))));
 
         // Engage both headers while the chip behaves, so the blocking write comes after.
         let mut writer = connect(&name).await;
@@ -1656,13 +1877,13 @@ pub(crate) mod tests {
         let pid1 = core.daemon.daemon_pid().expect("the launched daemon has a pid");
         let core = Arc::new(Mutex::new(core));
         let name = unique_name("stale-beat");
-        let first = create_instance(&name, true).unwrap();
+        let first = create_test_instance(&name, true).unwrap();
         let reported = Arc::new(std::sync::atomic::AtomicU32::new(pid1));
         let factory_reported = Arc::clone(&reported);
         let peers: PeerFactory = Arc::new(move |_: &NamedPipeServer| -> Box<dyn PeerProbe> {
             Box::new(AnyPidPeer { session: CONSOLE, console: CONSOLE, reported: Arc::clone(&factory_reported) })
         });
-        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers));
 
         // The launched daemon's own connection, admitted before the restart.
         let mut stale = connect(&name).await;
@@ -1698,12 +1919,334 @@ pub(crate) mod tests {
         assert_eq!(clock_at(&core).await, at_stopped, "a beat after the supervisor stopped was counted");
     }
 
+    // ---- per-request recheck, and the pipe DACL (G1) ----
+
+    /// A probe whose answers the test can move after the client has connected.
+    #[derive(Clone)]
+    struct MutablePeer {
+        session: Arc<std::sync::atomic::AtomicU32>,
+        pid: Arc<std::sync::atomic::AtomicU32>,
+        console: Arc<std::sync::atomic::AtomicU32>,
+    }
+
+    impl MutablePeer {
+        fn new(session: u32, pid: u32, console: u32) -> Self {
+            Self {
+                session: Arc::new(std::sync::atomic::AtomicU32::new(session)),
+                pid: Arc::new(std::sync::atomic::AtomicU32::new(pid)),
+                console: Arc::new(std::sync::atomic::AtomicU32::new(console)),
+            }
+        }
+    }
+
+    impl PeerProbe for MutablePeer {
+        fn client_session_id(&self) -> io::Result<u32> {
+            Ok(self.session.load(std::sync::atomic::Ordering::SeqCst))
+        }
+        fn client_process_id(&self) -> io::Result<u32> {
+            Ok(self.pid.load(std::sync::atomic::Ordering::SeqCst))
+        }
+        fn console_session_id(&self) -> u32 {
+            self.console.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    fn peers_mutable(peer: MutablePeer) -> PeerFactory {
+        Arc::new(move |_: &NamedPipeServer| -> Box<dyn PeerProbe> { Box::new(peer.clone()) })
+    }
+
+    /// G1 item 3: a client admitted in the console session at connect time must not keep being
+    /// served after the console session moves (fast user switching): the next request is refused
+    /// with `unauthorized` and the connection closes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_after_the_console_session_moves_is_refused_and_the_pipe_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("session-moved-generic");
+        let first = create_test_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        let peer = MutablePeer::new(CONSOLE, 77, CONSOLE);
+        let console = Arc::clone(&peer.console);
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers_mutable(peer)));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        assert!(matches!(round_trip(&mut client, &PipeRequest::FanStatus).await, PipeResponse::FanStatus { .. }));
+        console.store(CONSOLE + 1, std::sync::atomic::Ordering::SeqCst);
+        let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        assert!(closed(&mut client).await, "the pipe closes after a per-request refusal");
+    }
+
+    /// G1 item 3: a client that connected while no daemon ran is refused once the service has
+    /// launched a daemon that is not it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_after_a_daemon_is_launched_is_refused_from_another_pid() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("daemon-launched-later");
+        let first = create_test_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        assert!(matches!(round_trip(&mut client, &PipeRequest::FanStatus).await, PipeResponse::FanStatus { .. }));
+        let launched = {
+            let mut guard = core.lock().await;
+            guard.daemon.start(Instant::now());
+            guard.daemon.daemon_pid().expect("the launched daemon has a pid")
+        };
+        assert_ne!(launched, 77);
+        let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        assert!(closed(&mut client).await, "the pipe closes after a per-request refusal");
+    }
+
+    /// G1 item 3, the exemptions: `Hello` and `Heartbeat` are still answered after the console
+    /// session moves (heartbeats stay off the core lock; a foreign one is not counted).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn hello_and_heartbeat_stay_answered_after_the_console_session_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("hello-beat-exempt");
+        let first = create_test_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        let peer = MutablePeer::new(CONSOLE, 77, CONSOLE);
+        let console = Arc::clone(&peer.console);
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers_mutable(peer)));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        console.store(CONSOLE + 1, std::sync::atomic::Ordering::SeqCst);
+        let hello = round_trip(&mut client, &PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: 77 }).await;
+        assert!(matches!(hello, PipeResponse::Hello { .. }), "{hello:?}");
+        assert_eq!(round_trip(&mut client, &PipeRequest::Heartbeat).await, PipeResponse::Ok);
+    }
+
+    /// G1 item 3: a refused `DaemonQuitting` (not the launched daemon) closes the connection.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_daemon_quitting_closes_the_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("quit-refused-closes");
+        let first = create_test_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        let response = round_trip(&mut client, &PipeRequest::DaemonQuitting).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        assert!(closed(&mut client).await, "the pipe closes after a per-request refusal");
+    }
+
+    /// G1 item 2a: both client shapes (tokio's and `std::fs::File`'s) still open, greet and
+    /// exchange through the served pipe (the exact-entry DACL proof is the next test).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn both_client_shapes_still_open_greet_and_exchange() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("second-instance");
+        let first = create_test_instance(&name, true).unwrap();
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+
+        // Tokio's client (the daemon's shape, impersonation QoS included).
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        assert_eq!(round_trip(&mut client, &PipeRequest::Heartbeat).await, PipeResponse::Ok);
+
+        // `std::fs::File`'s client (the tray's shape, identification QoS).
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .security_qos_flags(SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT)
+            .open(&name)
+            .expect("the std client opens");
+        let exchange_file = |file: &mut std::fs::File, request: &PipeRequest| {
+            let frame = encode(request).unwrap();
+            file.write_all(&frame).unwrap();
+            file.flush().unwrap();
+            let mut prefix = [0u8; 4];
+            file.read_exact(&mut prefix).unwrap();
+            let mut body = vec![0u8; decode_len(prefix).unwrap() as usize];
+            file.read_exact(&mut body).unwrap();
+            decode_body(&body).unwrap()
+        };
+        let hello = exchange_file(&mut file, &PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: 77 });
+        assert!(matches!(hello, PipeResponse::Hello { .. }), "{hello:?}");
+        assert_eq!(exchange_file(&mut file, &PipeRequest::Heartbeat), PipeResponse::Ok);
+    }
+
+    /// G1 item 2a, the DACL itself: when the pipe's DACL has only the production entries, a
+    /// second `CreateNamedPipe` by the same (interactive) user is refused, and both client
+    /// shapes still open, greet and exchange, each on its own exact-entry pipe.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_second_instance_is_refused_when_the_dacl_has_only_the_client_entry() {
+        use std::io::{Read, Write};
+        let name = unique_name("exact-dacl");
+        let server = create_instance_with_sddl(&name, true, PIPE_SDDL).unwrap();
+        let second = create_instance_with_sddl(&name, false, PIPE_SDDL);
+        assert!(second.is_err(), "a same-user second CreateNamedPipe was allowed: {second:?}");
+
+        // One instance, served to one client: answer Hello with a greeting, the rest with Ok.
+        async fn respond_once(mut server: NamedPipeServer) {
+            server.connect().await.unwrap();
+            loop {
+                let mut prefix = [0u8; 4];
+                if server.read_exact(&mut prefix).await.is_err() {
+                    break;
+                }
+                let len = decode_len(prefix).unwrap() as usize;
+                let mut body = vec![0u8; len];
+                server.read_exact(&mut body).await.unwrap();
+                let request: PipeRequest = decode_body(&body).unwrap();
+                let response = match request {
+                    PipeRequest::Hello { .. } => PipeResponse::Hello {
+                        protocol: PROTOCOL_VERSION,
+                        service_version: "test".into(),
+                        start_mode: canvas_proto::api::SafeStartMode::Normal,
+                        last_exit: canvas_proto::api::LastExit::Unknown,
+                        safe_start: None,
+                    },
+                    _ => PipeResponse::Ok,
+                };
+                server.write_all(&encode(&response).unwrap()).await.unwrap();
+                server.flush().await.unwrap();
+            }
+        }
+        let responder = tokio::spawn(respond_once(server));
+
+        // Tokio's client as the daemon opens it (impersonation QoS).
+        let mut client = {
+            let mut opened = None;
+            for _ in 0..500 {
+                match tokio::net::windows::named_pipe::ClientOptions::new()
+                    .security_qos_flags(0x0002_0000 | 0x0010_0000)
+                    .open(&name)
+                {
+                    Ok(client) => {
+                        opened = Some(client);
+                        break;
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+            opened.expect("the tokio client opens on the exact-entry DACL")
+        };
+        greet(&mut client).await;
+        assert_eq!(round_trip(&mut client, &PipeRequest::Heartbeat).await, PipeResponse::Ok);
+        drop(client);
+        tokio::time::timeout(Duration::from_secs(10), responder)
+            .await
+            .expect("the responder finished with the tokio client")
+            .unwrap();
+
+        // `std::fs::File`'s client as the tray opens it (identification QoS), on its own
+        // exact-entry pipe.
+        let name = unique_name("exact-dacl-std");
+        let server = create_instance_with_sddl(&name, true, PIPE_SDDL).unwrap();
+        let responder = tokio::spawn(respond_once(server));
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
+        let mut file = {
+            let mut opened = None;
+            let mut last = String::new();
+            for _ in 0..500 {
+                match std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .security_qos_flags(SECURITY_IDENTIFICATION | SECURITY_SQOS_PRESENT)
+                    .open(&name)
+                {
+                    Ok(file) => {
+                        opened = Some(file);
+                        break;
+                    }
+                    Err(e) => {
+                        last = e.to_string();
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+            }
+            opened.unwrap_or_else(|| panic!("the std client opens on the exact-entry DACL (last error: {last})"))
+        };
+        let exchange_file = |file: &mut std::fs::File, request: &PipeRequest| {
+            let frame = encode(request).unwrap();
+            file.write_all(&frame).unwrap();
+            file.flush().unwrap();
+            let mut prefix = [0u8; 4];
+            file.read_exact(&mut prefix).unwrap();
+            let mut body = vec![0u8; decode_len(prefix).unwrap() as usize];
+            file.read_exact(&mut body).unwrap();
+            decode_body(&body).unwrap()
+        };
+        let hello = exchange_file(&mut file, &PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: 77 });
+        assert!(matches!(hello, PipeResponse::Hello { .. }), "{hello:?}");
+        assert_eq!(exchange_file(&mut file, &PipeRequest::Heartbeat), PipeResponse::Ok);
+        drop(file);
+
+        tokio::time::timeout(Duration::from_secs(10), responder)
+            .await
+            .expect("the responder finished with the std client")
+            .unwrap();
+    }
+
+    // ---- G1 item 1: refusal logging is rate-limited ----
+
+    #[test]
+    fn a_refusal_is_logged_once_then_counted_until_the_interval_or_a_change_of_kind() {
+        let log = RefusalLog::new();
+        let t0 = Instant::now();
+        let first = log.note(t0, Some(10), Some(2), "reason a");
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].contains("reason a") && first[0].contains("10"), "{}", first[0]);
+        for i in 1..50 {
+            let lines = log.note(t0 + Duration::from_secs(i), Some(10), Some(2), "reason a");
+            assert!(lines.is_empty(), "repeat {i} was logged: {lines:?}");
+        }
+        let summary = log.note(t0 + REFUSAL_SUMMARY_INTERVAL, Some(10), Some(2), "reason a");
+        assert_eq!(summary.len(), 1, "{summary:?}");
+        assert!(summary[0].contains("reason a") && summary[0].contains("50"), "{}", summary[0]);
+        // One more repeat, then the kind changes: the pending count is written at the change.
+        assert!(log.note(t0 + REFUSAL_SUMMARY_INTERVAL + Duration::from_secs(1), Some(10), Some(2), "reason a").is_empty());
+        let changed = log.note(t0 + REFUSAL_SUMMARY_INTERVAL + Duration::from_secs(2), Some(10), Some(2), "reason b");
+        assert_eq!(changed.len(), 2, "{changed:?}");
+        assert!(changed[0].contains("reason a") && changed[0].contains("1 more"), "{}", changed[0]);
+        assert!(changed[1].contains("reason b"), "{}", changed[1]);
+    }
+
+    #[test]
+    fn a_restarting_program_cannot_fill_the_log_with_new_pids() {
+        let log = RefusalLog::new();
+        let t0 = Instant::now();
+        for pid in 0..8u32 {
+            let lines = log.note(t0 + Duration::from_secs(pid as u64), Some(pid), Some(2), "reason");
+            assert_eq!(lines.len(), 1, "pid {pid}: {lines:?}");
+        }
+        // Past the cap, new pids of the same kind are not logged at once, however often they repeat.
+        for pid in 8..20u32 {
+            for _ in 0..5 {
+                let lines = log.note(t0 + Duration::from_secs(60), Some(pid), Some(2), "reason");
+                assert!(lines.is_empty(), "pid {pid} past the cap was logged: {lines:?}");
+            }
+        }
+        // The capped bucket still reports at the interval, once.
+        let summary = log.note(t0 + Duration::from_secs(60) + REFUSAL_SUMMARY_INTERVAL, Some(25), Some(2), "reason");
+        assert_eq!(summary.len(), 1, "{summary:?}");
+        assert!(summary[0].contains("reason"), "{}", summary[0]);
+    }
+
     /// Real Win32, no fake: a client in this process must show this process's PID and session.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_real_probe_reads_this_processes_pid_and_session() {
         use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
         let name = unique_name("real-probe");
-        let server = create_instance(&name, true).unwrap();
+        let server = create_test_instance(&name, true).unwrap();
         let client = connect(&name).await;
         server.connect().await.unwrap();
         let probe = WinPeer::of(&server);
