@@ -999,7 +999,7 @@
     "title": "Export the config",
     "hint": "config",
     "href": "/docs/cli/config-export",
-    "keywords": "export the config config exports the configuration as one json file. /docs/cli/config-export"
+    "keywords": "export the config config exports the configuration as one json file. the file must not exist yet; an existing file is refused with an \"already exists\" error. /docs/cli/config-export"
   },
   {
     "title": "Import the config",
