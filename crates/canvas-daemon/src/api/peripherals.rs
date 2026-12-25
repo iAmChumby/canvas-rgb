@@ -138,8 +138,20 @@ pub async fn patch_peripheral(
         return Err(ApiFailure::not_found(no_longer_there("The device")));
     }
     // A write failure is told in the adapter's own words when it has them, and with the
-    // partial-change warning when the link failed mid-write (#572).
-    app.peripherals.write(&device, &props).await.map_err(write_failure)?;
+    // partial-change warning when the link failed mid-write (#572). The write and the bookkeeping
+    // that follows it run on a task of their own, so a client that leaves while the reports go out
+    // still leaves the remembered values matching the device, and a second write waits its turn.
+    let write_app = Arc::clone(&app);
+    let write_device = device.clone();
+    let write_props = props.clone();
+    crate::unit::on_its_own("writing the peripheral settings", async move {
+        write_app
+            .peripherals
+            .write(&write_device, &write_props)
+            .await
+            .map_err(write_failure)
+    })
+    .await?;
     tracing::info!(
         device = %id,
         keys = ?props.keys().collect::<Vec<_>>(),
