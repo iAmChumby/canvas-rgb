@@ -3310,3 +3310,206 @@ fn a_failed_fans_save_changes_neither_the_config_nor_the_chip() {
     assert!(!r.chip.manual(SYS_FAN1), "the header stays as the saved profile has it");
     assert_eq!(r.chip.writes(), writes);
 }
+
+// ---- Issue #923 PR 1: stuck hand-backs, partial restore, unrelated saves ----
+
+#[test]
+fn issue923_a137_failed_safety_handback_stays_not_on_bios_and_retries() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1));
+
+    // Both duty and mode writes fail: the safety hand-back cannot return sys_fan1 to BIOS.
+    r.chip.set_drop_duty_writes(true);
+    r.chip.set_drop_mode_writes(true);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 70 }, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1), "hardware still holds sys_fan1 in manual mode");
+    let status = r.fans.status();
+    let h = header(&status, "sys_fan1");
+    assert!(!h.on_bios, "status must not claim BIOS when handback failed: {h:?}");
+    let saved = store::load_bios_state(&paths::bios_state_path(r.dir.path())).unwrap();
+    assert!(saved.headers.contains_key("sys_fan1"), "bios-state.json must keep sys_fan1 until confirmed: {saved:?}");
+
+    // Once mode writes work again, the retry returns sys_fan1 to BIOS and keeps it handed back.
+    r.chip.set_drop_mode_writes(false);
+    r.chip.set_drop_duty_writes(false);
+    for s in 1..=5 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(!r.chip.manual(SYS_FAN1), "retry must hand sys_fan1 back to BIOS");
+    assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+    let saved = store::load_bios_state(&paths::bios_state_path(r.dir.path())).unwrap();
+    assert!(!saved.headers.contains_key("sys_fan1"), "bios-state.json drops sys_fan1 once confirmed");
+    // Wait another tick to ensure the safety handback stays sticky (not driven back to manual).
+    r.fans.tick(t0 + Duration::from_secs(6));
+    assert!(!r.chip.manual(SYS_FAN1), "safety handback must stay sticky after retry succeeds");
+}
+
+#[test]
+fn issue923_a137_failed_user_bios_release_keeps_state_and_retries() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1));
+
+    r.chip.set_drop_mode_writes(true);
+    r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1));
+    assert!(!header(&r.fans.status(), "sys_fan1").on_bios);
+    let saved = store::load_bios_state(&paths::bios_state_path(r.dir.path())).unwrap();
+    assert!(saved.headers.contains_key("sys_fan1"), "bios-state.json must keep sys_fan1 while release failed: {saved:?}");
+
+    r.chip.set_drop_mode_writes(false);
+    for s in 1..=5 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(!r.chip.manual(SYS_FAN1), "retry must return sys_fan1 to BIOS");
+    assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+    let saved = store::load_bios_state(&paths::bios_state_path(r.dir.path())).unwrap();
+    assert!(!saved.headers.contains_key("sys_fan1"));
+}
+
+#[test]
+fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_path = paths::bios_state_path(dir.path());
+    let mut saved = store::BiosState::default();
+    saved.headers.insert("sys_fan1".into(), store::SavedHeader { manual: false, duty_percent: Some(40) });
+    saved.headers.insert("gpu_fan1".into(), store::SavedHeader { manual: false, duty_percent: Some(30) });
+    store::save_bios_state(&state_path, &saved).unwrap();
+
+    use crate::gpu_fans::GpuFanApi;
+    let mut gpu = crate::fakes::FakeGpuFans::new(1);
+    gpu.set_speed(0, 60).unwrap();
+    let mut chip = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
+    let res = FanController::restore_from_file(dir.path(), &mut chip);
+    assert!(res.is_err(), "restore_from_file must fail when sys_fan1 was not restored: {res:?}");
+    assert!(state_path.exists(), "bios-state.json must be kept when board headers were not restored");
+    assert!(!gpu.manual_of(0), "the GPU fan that IS present must still be restored");
+
+    // Same for FanController::restore_all at startup/stop.
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone()))))),
+        Some("NCT missing".into()),
+        BTreeMap::new(),
+        FansFile::default(),
+        None,
+    );
+    fans.set_state_trusted(true);
+    assert!(!fans.restore_all("test"), "restore_all must return false when sys_fan1 is missing");
+    assert!(state_path.exists(), "bios-state.json must be kept by restore_all");
+
+    // A GPU-only machine whose state names only gpu_fan1 still restores cleanly.
+    let mut gpu_only = store::BiosState::default();
+    gpu_only.headers.insert("gpu_fan1".into(), store::SavedHeader { manual: false, duty_percent: Some(30) });
+    store::save_bios_state(&state_path, &gpu_only).unwrap();
+    let mut chip2 = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
+    assert_eq!(FanController::restore_from_file(dir.path(), &mut chip2).unwrap(), 1);
+    assert!(!state_path.exists(), "bios-state.json is removed when every saved header was restored");
+}
+
+#[test]
+fn issue923_a144_unrelated_save_does_not_retake_a_handed_back_fan() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1));
+
+    // Trigger safety handback on sys_fan1.
+    r.chip.set_drop_duty_writes(true);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 70 }, t0).unwrap();
+    assert!(!r.chip.manual(SYS_FAN1), "safety handback returned sys_fan1 to BIOS");
+    assert!(header(&r.fans.status(), "sys_fan1").override_reason.is_some());
+
+    // Hardware stops dropping writes; now save unrelated settings via put_config.
+    r.chip.set_drop_duty_writes(false);
+    let mut boot_cfg = r.fans.config().clone();
+    boot_cfg.boot_color = Some(canvas_proto::Rgb8 { r: 10, g: 20, b: 30 });
+    r.fans.put_config(boot_cfg, t0 + Duration::from_secs(1)).unwrap();
+    assert!(!r.chip.manual(SYS_FAN1), "boot color save must not re-engage a handed-back fan");
+    assert!(header(&r.fans.status(), "sys_fan1").override_reason.is_some());
+
+    // Save a non-active profile and push the whole config (what the daemon does).
+    let quiet = FanProfile {
+        name: "Quiet".into(),
+        rev: 0,
+        headers: BTreeMap::from([("cpu_fan".into(), FanMode::Fixed { percent: 40 })]),
+    };
+    r.fans.put_profile(quiet, t0 + Duration::from_secs(2)).unwrap();
+    let whole = r.fans.config().clone();
+    r.fans.put_config(whole, t0 + Duration::from_secs(2)).unwrap();
+    assert!(!r.chip.manual(SYS_FAN1), "non-active profile save must not re-engage a handed-back fan");
+    assert!(header(&r.fans.status(), "sys_fan1").override_reason.is_some());
+
+    // Explicit apply of sys_fan1 clears the handback and drives it again.
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0 + Duration::from_secs(3)).unwrap();
+    assert!(r.chip.manual(SYS_FAN1), "explicit apply re-engages sys_fan1");
+}
+
+#[test]
+fn issue923_stuck_retries_are_bounded_and_respect_explicit_bios() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    r.chip.set_drop_mode_writes(true);
+    r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0).unwrap();
+    let mode_writes_at_start = r.chip.writes_log().iter().filter(|(reg, _)| *reg == SYS_MODE_REG).count();
+
+    // Run far past STUCK_RETRY_FAST + STUCK_RETRY_SLOW windows.
+    for s in 1..=300 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    let after_cap = r.chip.writes_log().iter().filter(|(reg, _)| *reg == SYS_MODE_REG).count();
+    let retries_done = after_cap - mode_writes_at_start;
+    assert_eq!(
+        retries_done,
+        crate::fans::STUCK_RETRY_MAX as usize,
+        "retries must stop at STUCK_RETRY_MAX instead of hammering a dead chip"
+    );
+    assert!(!header(&r.fans.status(), "sys_fan1").on_bios);
+
+    // An explicit choice of BIOS resets the count and tries immediately.
+    r.chip.set_drop_mode_writes(false);
+    r.fans.set_header_mode("sys_fan1", FanMode::Bios, t0 + Duration::from_secs(301)).unwrap();
+    assert!(!r.chip.manual(SYS_FAN1));
+    assert!(header(&r.fans.status(), "sys_fan1").on_bios);
+}
+
+#[test]
+fn issue923_handback_stays_stuck_until_read_confirms_bios() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let nct = FakeChip::new(MSI_ALT1_MAP);
+    let gpu = crate::fakes::FakeGpuFans::new(1);
+    let chip = crate::gpu_fans::CompositeChip::new(
+        Some(Box::new(Nct6687::detect(nct, MSI_ALT1_MAP).unwrap())),
+        Some(Box::new(gpu.clone())),
+    );
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(chip)),
+        None,
+        BTreeMap::new(),
+        FansFile::default(),
+        confirmed(),
+    );
+    fans.startup(t0);
+    fans.set_header_mode("gpu_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
+    assert!(gpu.manual_of(0));
+
+    // Driver returns Ok(()) from set_default without leaving manual mode.
+    gpu.set_drop_set_default(true);
+    fans.set_header_mode("gpu_fan1", FanMode::Bios, t0).unwrap();
+    assert!(gpu.manual_of(0));
+    let status = fans.status();
+    let h = header(&status, "gpu_fan1");
+    assert!(!h.on_bios, "unconfirmed GPU handback must stay marked not on BIOS: {h:?}");
+
+    // Once set_default truly takes effect, the next retry confirms via read_manual and clears stuck.
+    gpu.set_drop_set_default(false);
+    fans.tick(t0 + Duration::from_secs(1));
+    assert!(!gpu.manual_of(0));
+    assert!(header(&fans.status(), "gpu_fan1").on_bios);
+}
