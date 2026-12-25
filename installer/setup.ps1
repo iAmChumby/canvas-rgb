@@ -23,8 +23,8 @@ $ErrorActionPreference = 'Stop'
 $dry = [bool]$WhatIfPreference
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $InstallDir = Trim-InstallDir $InstallDir
-if ($InstallDir -match '^[A-Za-z]:$') {
-    Write-Host "-InstallDir '$InstallDir\' is a whole drive. Choose a folder, such as D:\canvas-rgb. Nothing was changed."
+if ([System.IO.Path]::GetFullPath("$InstallDir\") -match '^[A-Za-z]:\\$') {
+    Write-Host "-InstallDir '$InstallDir\' is a whole drive. Choose a folder, such as $env:ProgramFiles\canvas-rgb. Nothing was changed."
     exit 1
 }
 $c = Get-CanvasConst

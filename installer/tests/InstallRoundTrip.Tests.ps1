@@ -187,10 +187,12 @@ try {
         $r = Invoke-Sandbox $sb 'setup.ps1' ("-InstallDir '{0}\'" -f (Escape-PsSingle $sb.Install))
         Assert-True ($r.Out -match 'SANDBOX STOP before build') "the folder is accepted:`n$($r.Out)"
         Assert-True (-not $r.Out.Contains($sb.Install + '\ ')) "the plan names the folder without the backslash:`n$($r.Out)"
-        $r = Invoke-Sandbox $sb 'setup.ps1' "-InstallDir 'C:\'"
-        Assert-True ($r.Out -match 'is a whole drive') "a drive root is refused:`n$($r.Out)"
-        Assert-True ($r.Out -notmatch 'SANDBOX STOP') 'the refusal comes before anything else'
-        Assert-True ($r.Code -eq 1) "exit code $($r.Code)"
+        foreach ($root in 'C:\', 'C:\.', 'C:\Windows\..') {
+            $r = Invoke-Sandbox $sb 'setup.ps1' "-InstallDir '$root'"
+            Assert-True ($r.Out -match 'is a whole drive') "$root is refused:`n$($r.Out)"
+            Assert-True ($r.Out -notmatch 'SANDBOX STOP') 'the refusal comes before anything else'
+            Assert-True ($r.Code -eq 1) "exit code $($r.Code)"
+        }
     }
 
     # ---- A-172: setup.ps1 only prompts about SignalRGB when it is actually detected
