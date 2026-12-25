@@ -36,6 +36,10 @@ try {
 
     # 1. Safety check first, before anything is touched.
     Assert-MachineHomeSafe -Path $programData
+    # The script install runs the same install-folder check the Inno installer runs before it
+    # copies anything (check-install-dir.ps1): a folder other users can write to is refused
+    # here, before anything is stopped, moved or copied, with the same words.
+    if (-not $InnoMode) { Assert-InstallDirProtected -Path $InstallDir -Mode Install }
     # The script install has no preflight step (Inno's asked before it copied).
     if (-not $InnoMode) {
         $busy = Get-RunningUpdateRefusal

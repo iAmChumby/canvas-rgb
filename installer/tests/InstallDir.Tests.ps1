@@ -371,6 +371,16 @@ Test-Case 'uninstall-elevated.ps1 runs the guard (Verify) before it stops the se
     Assert-True ($iGuard -ge 0 -and $iGuard -lt $iStop -and $iGuard -lt $iExe) 'guard must come first'
     Assert-True ($code -match "Assert-InstallDirProtected -Path \`$InstallDir -Mode Verify") 'in Verify mode'
 }
+Test-Case 'the script install runs the folder check in Install mode before anything is stopped, moved or copied (setup-elevated.ps1 without -InnoMode)' {
+    $guard = 'Assert-InstallDirProtected -Path $InstallDir -Mode Install'
+    $iGuard = $se.IndexOf($guard)
+    Assert-True ($iGuard -ge 0) 'setup-elevated.ps1 calls the guard in Install mode'
+    Assert-True ($se.IndexOf('if (-not $InnoMode)') -ge 0 -and $se.IndexOf('if (-not $InnoMode)') -lt $iGuard) 'the call is inside the not-InnoMode branch (Inno already ran it before copying)'
+    Assert-True ($iGuard -lt $se.IndexOf('Stop-CanvasRgbRunning')) 'before the running service is stopped'
+    Assert-True ($iGuard -lt $se.IndexOf('Install-OpenRgbTree')) 'before OpenRGB is moved in'
+    Assert-True ($iGuard -lt $se.IndexOf('Copy-Item -LiteralPath $row.From')) 'before any payload file is copied'
+    Assert-True ($iGuard -lt $se.IndexOf('New-Item -ItemType Directory -Path $InstallDir')) 'before the install folder itself is made'
+}
 Test-Case 'setup-elevated.ps1 puts the check and lib.ps1 in the protected machine home for the uninstaller' {
     Assert-True ($se -match 'Copy-InstallDirCheck') 'copies the check after the machine home is created'
     Assert-True ($se.IndexOf('Copy-InstallDirCheck') -gt $se.IndexOf('Initialize-MachineHome')) 'after the home is protected'

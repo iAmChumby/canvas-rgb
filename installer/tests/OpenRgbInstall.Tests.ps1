@@ -219,6 +219,7 @@ function Test-IsAdmin { return `$true }
 function Assert-MachineHomeSafe { param(`$Path) }
 function Initialize-MachineHome { param(`$Path, `$LogFile) New-Item -ItemType Directory -Path `$Path -Force | Out-Null }
 function Copy-InstallDirCheck { param(`$SourceDir, `$MachineHome) }
+function Assert-InstallDirProtected { param(`$Path, `$Mode) }
 function Get-Service { param(`$Name) `$s = [pscustomobject]@{ Name = 'canvas-rgb-svc'; Status = `$global:SvcStatus }; `$s | Add-Member -MemberType ScriptMethod -Name WaitForStatus -Value { param(`$S, `$T) }; `$s }
 function Stop-Service { param(`$Name, [switch]`$Force) `$global:SvcStatus = 'Stopped'; Write-Host 'CALL Stop-Service' }
 function Start-Service { param(`$Name) `$global:SvcStatus = 'Running'; Write-Host 'CALL Start-Service' }
