@@ -306,7 +306,7 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
         <h3 className={s.pickerHeading}>In other groups</h3>
         <ul className={s.addRows}>
           {others.length === 0 ? (
-            <li className={s.addEmpty}>No other groups hold a device.</li>
+            <li className={s.addEmpty}>No other group holds a device.</li>
           ) : (
             others.map((l) => row(l, `In ${groupOf(scene, l.light.id)?.name ?? ""}`, false))
           )}

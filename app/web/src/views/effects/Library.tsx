@@ -196,7 +196,7 @@ export function Library({
             <div className="rd-library-state">
               <p className="dim">The effect list could not be read</p>
               <Button size="sm" onClick={() => void retryEffects()}>
-                Retry
+                Try again
               </Button>
             </div>
           ) : effects === null ? (

@@ -91,7 +91,7 @@ describe("the builder library's three unknown states (#920 A-103)", () => {
     expect(screen.queryByText("No effect matches that.")).toBeNull();
     expect(container.querySelector(".skeleton-line")).toBeNull();
     expect(screen.getByText("The effect list could not be read")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retryEffects).toHaveBeenCalledTimes(1);
   });
 

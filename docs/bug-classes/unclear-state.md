@@ -61,7 +61,7 @@ forever, and the add-devices sections claimed every device was placed when there
   "The effect list could not be read" with a Retry, without one it shows skeleton lines, and
   "No effect matches that." is left for a list that was read and is empty. `StackStage` passes
   a failed preview to the stage's existing `feedFailed` wait end. AddDevices says "No devices
-  yet." when the lights list itself is empty and "No other groups hold a device." for an empty
+  yet." when the lights list itself is empty and "No other group holds a device." for an empty
   other-groups section. The check is the per-state tests beside each fix
   (`SelectAbsent920`, `LibraryStates920`, `StagePreviewFail920`, and the AddDevices and
   DisplaysView cases); it cannot see a caller that syncs its held value to the first option on

@@ -493,7 +493,7 @@ describe("the empty sections when there is nothing to add (#920 A-218)", () => {
     const unassigned = screen.getByRole("region", { name: "Unassigned devices" });
     const others = screen.getByRole("region", { name: "In other groups" });
     expect(within(unassigned).getByText("No devices yet.")).toBeTruthy();
-    expect(within(others).getByText("No other groups hold a device.")).toBeTruthy();
+    expect(within(others).getByText("No other group holds a device.")).toBeTruthy();
     expect(screen.queryByText("Every device is in a group.")).toBeNull();
     expect(screen.queryByText("Every other device is unassigned.")).toBeNull();
   });
@@ -506,6 +506,6 @@ describe("the empty sections when there is nothing to add (#920 A-218)", () => {
     const unassigned = screen.getByRole("region", { name: "Unassigned devices" });
     const others = screen.getByRole("region", { name: "In other groups" });
     expect(within(unassigned).getByText("Every device is in a group.")).toBeTruthy();
-    expect(within(others).getByText("No other groups hold a device.")).toBeTruthy();
+    expect(within(others).getByText("No other group holds a device.")).toBeTruthy();
   });
 });
