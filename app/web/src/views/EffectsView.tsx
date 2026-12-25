@@ -212,8 +212,20 @@ export function EffectsView() {
   const [picked, setPicked] = useState<string | null>(() =>
     effectParam && !effectParam.startsWith("stack:") ? effectParam : null,
   );
-  // The running effect is the default; a click on the list overrides it.
-  const selectedId = picked ?? activeId ?? effects?.[0]?.id ?? null;
+  // The running effect is the default; a click on the list overrides it. A running id the
+  // loaded library no longer has does not count: a forced delete leaves the scene naming the
+  // deleted id (its group is dark), and selecting that id again after the delete cleared the
+  // pick would leave `selectedId` unchanged, so the load effect would never run for an effect
+  // that exists and the panel would sit on its loading blocks.
+  const inLibrary = (id: string) => effects !== null && effects.some((e) => e.id === id);
+  const playingDefault = playedGroups
+    .flatMap((g) => (g.plays.type === "effect" ? [g.plays.effect] : []))
+    .find((id) => inLibrary(id));
+  const defaultId =
+    effects === null
+      ? activeId
+      : (playingDefault ?? activeEffects.find((id) => inLibrary(id)) ?? effects[0]?.id ?? null);
+  const selectedId = picked ?? defaultId;
   const setSelectedId = setPicked;
   const [loaded, setLoaded] = useState<{ id: string; detail: EffectDetail } | null>(null);
   const [values, setValues] = useState<Values>({});

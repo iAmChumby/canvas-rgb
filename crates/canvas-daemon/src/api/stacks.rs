@@ -328,8 +328,8 @@ pub async fn finish_stack_delete(
         note = Some(crate::api::scrub_errors::scrub_error_text(
             &app.scrubber.lock().unwrap_or_else(|e| e.into_inner()),
             &format!(
-                "{} was deleted while a group played it, so that group is dark",
-                removed.id
+                "{} was deleted, so the groups that played it are dark",
+                removed.id.strip_prefix(STACK_ID_PREFIX).unwrap_or(&removed.id)
             ),
         ));
         tracing::warn!(stack = %removed.id, "a stack a group played was deleted");

@@ -6,6 +6,8 @@ import { patchSnap } from "@/lib/store";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { ApiFailure } from "@/lib/errors";
 import type { EffectDetail } from "@/proto/EffectDetail";
+import type { EffectSummary } from "@/proto/EffectSummary";
+import type { Pattern } from "@/proto/Pattern";
 import type { Status } from "@/proto/Status";
 
 // Issue #937: A-009 a saved stack deletes from its detail pane with the same confirm, Undo and
@@ -23,6 +25,9 @@ const { api } = vi.hoisted(() => ({
     stack: vi.fn(),
     putStack: vi.fn(),
     deleteStack: vi.fn(),
+    deletePattern: vi.fn(),
+    deleteEffect: vi.fn(),
+    effectSource: vi.fn(),
     effectThumbnail: vi.fn(),
   },
 }));
@@ -91,7 +96,18 @@ function detailFor(id: string): EffectDetail {
     props: {},
     schema: {
       id,
-      name: STACK_NAME,
+      name:
+        id === "aurora"
+          ? "Aurora"
+          : id === STACK_ID
+            ? STACK_NAME
+            : id.startsWith("stack:")
+              ? id.slice("stack:".length)
+              : id.startsWith("pattern:")
+                ? id.slice("pattern:".length)
+                : id.startsWith("html:")
+                  ? id.slice("html:".length)
+                  : id,
       description: "2 layers: Gradient, Aurora",
       needs: { screen: false, audio: false },
       properties: [
@@ -148,8 +164,50 @@ beforeEach(() => {
   api.stack.mockResolvedValue({ stack: heldDoc, layers: [] });
   api.putStack.mockResolvedValue(heldDoc);
   api.deleteStack.mockResolvedValue({ ok: true, id: STACK_ID, presets_removed: 1, favorite_removed: true });
+  api.deletePattern.mockResolvedValue({ ok: true, id: "pattern:Intake", favorite_removed: false });
+  api.deleteEffect.mockResolvedValue({ ok: true, id: "html:Storm" });
+  api.effectSource.mockResolvedValue({ file_name: "Storm.html", source: "<html></html>" });
   snap();
 });
+
+// Rows and a snap where the active scene plays `playingId`: the library and the status say
+// what the refresh after a delete would say, while the scene still names the deleted effect.
+const AURORA_ROW: EffectSummary = { id: "aurora", name: "Aurora", description: "", needs: { screen: false, audio: false }, favorite: false, kind: "canvas" };
+const STACK_ROW: EffectSummary = { id: STACK_ID, name: STACK_NAME, description: "2 layers: Gradient, Aurora", needs: { screen: false, audio: false }, favorite: true, kind: "canvas" };
+const PATTERN_ROW: EffectSummary = { id: "pattern:Intake", name: "Intake", description: "Pattern, strip of 12", needs: { screen: false, audio: false }, favorite: false, kind: "pattern", built_on: { led_count: 12, arrangement: "strip" } };
+const PATTERN_DOC: Pattern = {
+  id: "pattern:Intake",
+  built_on: { led_count: 12, arrangement: "strip" },
+  frames: [{ colors: Array(12).fill("#ff5a40"), hold: 0 }],
+  motion: { type: "none" },
+};
+const HTML_ROW: EffectSummary = { id: "html:Storm", name: "Storm", description: "", needs: { screen: false, audio: false }, favorite: false, kind: "canvas" };
+
+function snapPlaying(playingId: string, rows: EffectSummary[], patterns: Pattern[] = []) {
+  patchSnap({
+    effects: rows,
+    effectsError: null,
+    effectsFailed: [],
+    patterns,
+    patternsError: null,
+    status: status(playingId),
+    scenes: {
+      active: "s",
+      scenes: [
+        {
+          id: "s",
+          name: "Scene",
+          rev: 1,
+          groups: [
+            { id: "g", name: "Everything", members: [], plays: { type: "effect", effect: playingId, props: {} }, mode: "flow_across", brightness: 100 },
+          ],
+        },
+      ],
+      group_states: [],
+    },
+    pending: [],
+  });
+}
 
 function page() {
   return render(
@@ -219,5 +277,74 @@ describe("A-009: deleting a saved stack from its detail pane", () => {
     expect(await screen.findByText(/plays in Evening/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Delete anyway" }));
     await waitFor(() => expect(api.deleteStack).toHaveBeenCalledWith(STACK_ID, true));
+  });
+});
+
+// The panel after the playing effect is deleted: the scene still names the deleted id, so the
+// running effect cannot be the default any more — selecting it leaves the load effect with
+// nothing to rerun and the panel on loading blocks for good.
+describe("after the playing effect is deleted", () => {
+  it("deleting the playing stack ends the panel on an effect that exists, and Undo loads the stack again", async () => {
+    snapPlaying(STACK_ID, [AURORA_ROW, STACK_ROW]);
+    api.deleteStack.mockImplementation(async () => {
+      snapPlaying(STACK_ID, [AURORA_ROW]);
+      return {
+        ok: true,
+        id: STACK_ID,
+        presets_removed: 1,
+        favorite_removed: true,
+        note: "Sunset Glow was deleted, so the groups that played it are dark",
+      };
+    });
+    await openStack();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete stack" }));
+    await screen.findByText(/Delete Sunset Glow\?/);
+    fireEvent.click(screen.getByRole("button", { name: /Delete Sunset Glow|Delete stack/ }));
+
+    expect(await screen.findByRole("heading", { name: "Aurora" })).toBeTruthy();
+
+    api.putStack.mockImplementation(async () => {
+      snapPlaying(STACK_ID, [AURORA_ROW, STACK_ROW]);
+      return heldDoc;
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("heading", { name: STACK_NAME })).toBeTruthy();
+  });
+
+  it("opening the page with a scene that names a deleted stack lands on an effect that exists", async () => {
+    snapPlaying(STACK_ID, [AURORA_ROW]);
+    page();
+    expect(await screen.findByRole("heading", { name: "Aurora" })).toBeTruthy();
+    expect(api.effect).not.toHaveBeenCalledWith(STACK_ID);
+  });
+
+  it("deleting the playing pattern ends the panel on an effect that exists", async () => {
+    snapPlaying("pattern:Intake", [AURORA_ROW, PATTERN_ROW], [PATTERN_DOC]);
+    api.deletePattern.mockImplementation(async () => {
+      snapPlaying("pattern:Intake", [AURORA_ROW]);
+      return { ok: true, id: "pattern:Intake", favorite_removed: false };
+    });
+    page();
+    expect(await screen.findByRole("heading", { name: "Intake" })).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete pattern" }));
+    expect(await screen.findByRole("heading", { name: "Aurora" })).toBeTruthy();
+  });
+
+  it("deleting the playing HTML effect ends the panel on an effect that exists", async () => {
+    snapPlaying("html:Storm", [AURORA_ROW, HTML_ROW]);
+    api.deleteEffect.mockImplementation(async () => {
+      snapPlaying("html:Storm", [AURORA_ROW]);
+      return { ok: true, id: "html:Storm" };
+    });
+    page();
+    expect(await screen.findByRole("heading", { name: "Storm" })).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
+    await screen.findByText(/Delete Storm\?/);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete with presets" }));
+
+    expect(await screen.findByRole("heading", { name: "Aurora" })).toBeTruthy();
   });
 });

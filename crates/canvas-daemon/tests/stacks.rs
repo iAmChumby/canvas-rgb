@@ -1855,7 +1855,11 @@ async fn the_props_guard_and_the_two_delete_routes() {
     let answer = json(forced).await;
     assert_eq!(answer["presets_removed"], 1);
     assert_eq!(answer["favorite_removed"], true);
-    assert!(answer["note"].as_str().is_some(), "the lights went black and it says so");
+    assert_eq!(
+        answer["note"],
+        "Guarded was deleted, so the groups that played it are dark",
+        "the lights went black and it says so, naming the stack (not its id)"
+    );
     assert!(harness.app.stacks.get("stack:Guarded").is_none());
     let store = harness.app.store.read().await;
     assert!(!store.effects.presets.contains_key("stack:Guarded"));
