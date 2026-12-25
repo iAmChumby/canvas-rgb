@@ -31,9 +31,15 @@ $lockPath = Join-Path $PSScriptRoot 'openrgb.lock.json'
 # Read-only facts.
 $freeGb = [math]::Round(([System.IO.DriveInfo]'C').AvailableFreeSpace / 1GB, 1)
 $lock = Test-OpenRgbLock -Path $lockPath
+$runValues = Get-RunValueTable
+$startupFiles = Get-UserStartupFiles
 $sgSvc = Get-SignalRgbServiceInfo
-$found = Find-SignalRgbAutostart -RunValues (Get-RunValueTable) -StartupFiles (Get-UserStartupFiles) `
+$found = Find-SignalRgbAutostart -RunValues $runValues -StartupFiles $startupFiles `
     -ServiceStartType $(if ($sgSvc) { $sgSvc.StartType } else { '' }) -ServiceName $(if ($sgSvc) { $sgSvc.Name } else { '' })
+$sgStatus = Get-SignalRgbStatus -ServiceInfo $sgSvc `
+    -UninstallEntries @(Get-UninstallEntries -Roots (Get-DefaultUninstallRoots) -NameLike '*SignalRgb*') `
+    -LocalAppData $env:LOCALAPPDATA -RunValues $runValues -StartupFiles $startupFiles
+$sgPresent = $sgStatus.Installed -or (@($found.RunValues).Count -gt 0) -or (@($found.StartupFiles).Count -gt 0)
 
 # Whether canvas-rgb was already installed, read before the elevated child copies the new files: an
 # existing tray exe means this run is an update (the tray restarts quietly), its absence a fresh
@@ -41,8 +47,9 @@ $found = Find-SignalRgbAutostart -RunValues (Get-RunValueTable) -StartupFiles (G
 $trayPath = Join-Path $InstallDir $c.TrayExe
 $wasInstalled = Test-Path -LiteralPath $trayPath
 
-# The SignalRGB question: asked in a real run when -SignalRgb was not given. Never asked under -WhatIf.
-if (-not $dry -and -not $PSBoundParameters.ContainsKey('SignalRgb')) {
+# The SignalRGB question: asked in a real run when -SignalRgb was not given and SignalRGB is detected.
+# Never asked under -WhatIf.
+if (-not $dry -and -not $PSBoundParameters.ContainsKey('SignalRgb') -and $sgPresent) {
     Write-Host ''
     Write-Host 'SignalRGB is installed here and both apps drive the same lights and fans.'
     Write-Host "Disable SignalRGB's autostart and the SignalRGB service ($(if ($found.ServiceName) { $found.ServiceName } else { $c.SignalRgbService }))? (the uninstaller can restore them; this does not uninstall SignalRGB)"
@@ -113,7 +120,7 @@ Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 
 # Per-user steps, unelevated (setup-user.ps1 is shared with the Inno installer).
 & (Join-Path $PSScriptRoot 'setup-user.ps1') -InstallDir $InstallDir -SignalRgb $SignalRgb
-if (-not $?) { Fail 'The per-user step failed.' }
+if (-not $? -and $LASTEXITCODE -ne 3) { Fail 'The per-user step failed.' }
 
 # The tray starts, as the person who ran setup and never elevated: the elevated child above stopped
 # any running canvas-rgb, and without this the tray stays gone until the next sign-in (#555). Like

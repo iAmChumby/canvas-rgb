@@ -4,6 +4,7 @@
 
 $script:CanvasConst = @{
     AppName            = 'canvas-rgb'
+    AppIdentifier      = 'com.chumby.canvas-rgb'
     ServiceName        = 'canvas-rgb-svc'
     ServiceDisplayName = 'canvas-rgb fan and lighting service'
     DaemonExe          = 'canvas-rgbd.exe'
@@ -350,10 +351,16 @@ function Find-SignalRgbAutostart {
         }
     }
     # An empty Startup folder reaches here as $null, which still runs the filter once: skip empty entries.
-    $startupHits = @($StartupFiles | Where-Object { $_ -and ((Split-Path -Leaf $_) -match '(?i)SignalRgb') })
+    # Match only .lnk shortcuts, the only Startup items uninstall (Test-StartupRestoreEntry) restores.
+    $startupHits = @($StartupFiles | Where-Object {
+        $_ -and ((Split-Path -Leaf $_) -match '(?i)SignalRgb') -and ([System.IO.Path]::GetExtension($_) -ieq '.lnk')
+    })
+    # Anything else there with its name stays where it is, and the person is told.
+    $left = @($StartupFiles | Where-Object { $_ -and ((Split-Path -Leaf $_) -match '(?i)SignalRgb') -and ($_ -notin $startupHits) })
     return [pscustomobject]@{
         RunValues        = @($runHits)
         StartupFiles     = $startupHits
+        LeftFiles        = $left
         ServiceStartType = $ServiceStartType
         ServiceName      = $ServiceName
     }
@@ -537,8 +544,20 @@ function Assert-InstallDirSafe {
     }
 }
 
-# The per-user config folder (%APPDATA%\canvas-rgb) is deleted by -PurgeConfig. A junction or
-# symbolic link in its place is refused, never followed.
+# The per-user folders under %LOCALAPPDATA% that canvas-rgb creates: logs, tray state and diagnostics
+# (%LOCALAPPDATA%\canvas-rgb), and the WebView2 editor profile (%LOCALAPPDATA%\com.chumby.canvas-rgb).
+function Get-UserLocalDataDirs {
+    param([string]$LocalAppData = $env:LOCALAPPDATA)
+    if ([string]::IsNullOrWhiteSpace($LocalAppData)) { return @() }
+    $c = $script:CanvasConst
+    return @(
+        (Join-Path $LocalAppData $c.AppName),
+        (Join-Path $LocalAppData $c.AppIdentifier)
+    )
+}
+
+# A per-user data folder deleted by -PurgeConfig. A junction or symbolic link in its place is
+# refused before anything is uninstalled. One further up is refused by the delete itself.
 function Assert-UserHomeSafe {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return }
@@ -597,7 +616,12 @@ function Get-UninstallPlan {
     $L.Add('canvas-rgb uninstall plan')
     $L.Add("  install dir : $($E.InstallDir)")
     $L.Add("  machine data: $($E.ProgramDataDir)")
-    $L.Add("  user config : $($E.AppDataDir)  ($(if ($E.PurgeConfig) { 'deleted: -PurgeConfig' } else { 'kept' }))")
+    $localDirs = @(if ($E.ContainsKey('LocalAppDataDirs') -and $E.LocalAppDataDirs) { $E.LocalAppDataDirs })
+    $userState = if ($E.PurgeConfig) { 'deleted: -PurgeConfig' } else { 'kept' }
+    $L.Add("  user config : $($E.AppDataDir)  ($userState)")
+    foreach ($d in $localDirs) {
+        $L.Add("  user data   : $d  ($userState)")
+    }
     $L.Add('')
     $L.Add('ONE UAC prompt: installer/uninstall-elevated.ps1 (Start-Process -Verb RunAs -Wait):')
     $L.Add("  0. check first, change nothing: $($E.InstallDir) is a canvas-rgb install (not a drive root, junction or other folder); $($E.ProgramDataDir) is not a junction and is owned by SYSTEM or Administrators")
@@ -625,7 +649,8 @@ function Get-UninstallPlan {
         $L.Add('  8. no user SignalRGB restore record: SignalRGB autostart left as is')
     }
     $L.Add("  9. remove $($E.InstallDir)\bin from the user PATH")
-    $L.Add($(if ($E.PurgeConfig) { "  10. delete $($E.AppDataDir) (-PurgeConfig)" } else { "  10. keep $($E.AppDataDir)" }))
+    $purgeTargets = (@($E.AppDataDir) + $localDirs) -join ', '
+    $L.Add($(if ($E.PurgeConfig) { "  10. delete $purgeTargets (-PurgeConfig)" } else { "  10. keep $purgeTargets" }))
     return $L.ToArray()
 }
 
@@ -1463,6 +1488,7 @@ function Test-SignalRgbProcessName {
 #   Installed   its Windows service exists, or an Uninstall entry named SignalRgb, or %LOCALAPPDATA%\VortxEngine exists
 #   AutoStarts  the service is set to Automatic, or a Run value / Startup shortcut of it exists (Find-SignalRgbAutostart)
 #   Running     a process named SignalRgb* is running
+#   LeftFiles   other files in the Startup folder with its name, which setup leaves alone
 function Get-SignalRgbStatus {
     param($ServiceInfo, [object[]]$UninstallEntries = @(), [string]$LocalAppData = '',
           [hashtable]$RunValues = @{}, [string[]]$StartupFiles = @(), [string[]]$ProcessNames = @())
@@ -1472,7 +1498,7 @@ function Get-SignalRgbStatus {
     $installed = [bool]$ServiceInfo -or (@($UninstallEntries).Count -gt 0) -or $vortx
     $auto = ($st -eq 'Automatic') -or (@($found.RunValues).Count -gt 0) -or (@($found.StartupFiles).Count -gt 0)
     $running = @($ProcessNames | Where-Object { Test-SignalRgbProcessName -Name $_ }).Count -gt 0
-    [pscustomobject]@{ Installed = $installed; AutoStarts = ($installed -and $auto); Running = $running }
+    [pscustomobject]@{ Installed = $installed; AutoStarts = ($installed -and $auto); Running = $running; LeftFiles = $found.LeftFiles }
 }
 
 function Get-SignalRgbStatusNow {
