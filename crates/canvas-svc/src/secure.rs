@@ -125,27 +125,47 @@ pub(crate) fn offending(path: &Path, what: &str) -> io::Error {
 
 /// Read-only check of everything under `dir`. Fails on the first junction, symlink, or entry whose
 /// owner is not trusted. A junction is never followed: it is refused before its children are read.
+///
+/// An entry deleted between being listed and being asked about is skipped: there is nothing left to
+/// distrust, and setup deletes its temp files under the home while the new service starts (#950).
+/// Any other failure, and `dir` itself being gone, still fails the check.
 pub(crate) fn check_tree(fs: &dyn FsAcl, dir: &Path) -> io::Result<()> {
     for child in fs.list(dir)? {
-        if fs.is_reparse(&child)? {
-            return Err(offending(&child, "a junction or symlink is in the home"));
+        match fs.is_reparse(&child) {
+            Ok(true) => return Err(offending(&child, "a junction or symlink is in the home")),
+            Ok(false) => {}
+            Err(e) if vanished(fs, &child, &e) => continue,
+            Err(e) => return Err(e),
         }
         match fs.owner_trusted(&child) {
             Ok(true) => {}
             Ok(false) => return Err(offending(&child, "an entry is owned by someone other than SYSTEM or Administrators")),
+            Err(e) if vanished(fs, &child, &e) => continue,
             Err(e) => return Err(offending(&child, &format!("its owner cannot be read ({e})"))),
         }
         // Check for non-admin write permissions
         match fs.has_nonadmin_write(&child) {
             Ok(true) => return Err(offending(&child, "an entry has write access granted to a non-admin principal")),
             Ok(false) => {}
+            Err(e) if vanished(fs, &child, &e) => continue,
             Err(e) => return Err(offending(&child, &format!("cannot check write permissions ({e})"))),
         }
-        if fs.is_dir(&child)? {
-            check_tree(fs, &child)?;
+        // Only the child's own `list` can leave `NotFound` here: deeper entries skip their own.
+        match fs.is_dir(&child).and_then(|folder| if folder { check_tree(fs, &child) } else { Ok(()) }) {
+            Err(e) if vanished(fs, &child, &e) => {}
+            other => other?,
         }
     }
     Ok(())
+}
+
+/// True when the question about `path` failed because it is no longer there: its folder, listed
+/// again, no longer holds that exact name. "Not found" alone does not prove it: a name can be
+/// listed and still not open (Windows trims a trailing dot or space from an ordinary path), and
+/// that entry stays a failure.
+fn vanished(fs: &dyn FsAcl, path: &Path, error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound
+        && path.parent().is_some_and(|parent| fs.list(parent).is_ok_and(|now| !now.iter().any(|p| p == path)))
 }
 
 /// Names the install-folder failure: logs it at ERROR with the path and returns it. Nothing is deleted,
@@ -934,6 +954,14 @@ mod tests {
         nonadmin_delete_on: Vec<PathBuf>,
         /// Paths owned by TrustedInstaller: a parent may be, an entry in the install folder may not.
         installer_owned: Vec<PathBuf>,
+        /// The path disappears just before the named question about it is answered, as a temp file
+        /// deleted under the walk does (#950).
+        vanish_at: Option<(PathBuf, &'static str)>,
+        vanished: Mutex<Vec<PathBuf>>,
+        /// Every question about this path is refused with "access denied".
+        denied: Vec<PathBuf>,
+        /// Listed, but every question about it says "not found".
+        unanswered: Vec<PathBuf>,
     }
 
     impl FakeFs {
@@ -945,6 +973,23 @@ mod tests {
         fn fresh_id(&mut self) -> u64 {
             self.next_id += 1;
             self.next_id
+        }
+
+        /// What the real file system answers before the question `op` about `p`.
+        fn ask(&self, p: &Path, op: &str) -> io::Result<()> {
+            if self.vanish_at.as_ref().is_some_and(|(v, at)| v == p && *at == op) {
+                self.vanished.lock().unwrap().push(p.to_path_buf());
+            }
+            if self.vanished.lock().unwrap().iter().any(|v| v == p) {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            }
+            if self.unanswered.iter().any(|u| u == p) {
+                return Err(io::Error::from(io::ErrorKind::NotFound));
+            }
+            if self.denied.iter().any(|d| d == p) {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            Ok(())
         }
 
         fn snapshot(&self) -> BTreeMap<PathBuf, Node> {
@@ -970,21 +1015,29 @@ mod tests {
 
     impl FsAcl for FakeFs {
         fn exists(&self, p: &Path) -> io::Result<bool> {
-            Ok(self.nodes.contains_key(p))
+            Ok(self.nodes.contains_key(p)
+                && !self.vanished.lock().unwrap().iter().any(|v| v == p)
+                && !self.unanswered.iter().any(|u| u == p))
         }
         fn is_dir(&self, p: &Path) -> io::Result<bool> {
+            self.ask(p, "is_dir")?;
             Ok(self.nodes.get(p).is_some_and(|n| n.dir))
         }
         fn is_reparse(&self, p: &Path) -> io::Result<bool> {
+            self.ask(p, "is_reparse")?;
             Ok(self.nodes.get(p).is_some_and(|n| n.reparse))
         }
         fn list(&self, p: &Path) -> io::Result<Vec<PathBuf>> {
+            self.ask(p, "list")?;
             self.listed.lock().unwrap().push(p.to_path_buf());
-            let mut out: Vec<PathBuf> = self.nodes.keys().filter(|k| k.parent() == Some(p)).cloned().collect();
+            let gone = self.vanished.lock().unwrap().clone();
+            let mut out: Vec<PathBuf> =
+                self.nodes.keys().filter(|k| k.parent() == Some(p) && !gone.contains(k)).cloned().collect();
             out.sort();
             Ok(out)
         }
         fn owner_trusted(&self, p: &Path) -> io::Result<bool> {
+            self.ask(p, "owner_trusted")?;
             self.nodes.get(p).map(|n| n.trusted).ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
         }
         fn file_id(&self, p: &Path) -> io::Result<FileId> {
@@ -1018,6 +1071,7 @@ mod tests {
         }
 
         fn has_nonadmin_write(&self, p: &Path) -> io::Result<bool> {
+            self.ask(p, "has_nonadmin_write")?;
             // Check if this path has non-admin write permissions (for testing)
             if self.nonadmin_write_on.contains(&p.to_path_buf()) {
                 Ok(true)
@@ -1411,5 +1465,81 @@ mod tests {
         under.nonadmin_delete_on.push(PathBuf::from(r"D:\Apps"));
         let err = check_install_folder(&under, Path::new(r"D:\Apps\canvas-rgb")).unwrap_err().to_string();
         assert!(err.contains(r"D:\Apps") && err.contains("rename it"), "{err}");
+    }
+
+    /// The home with a folder two deep and a file at each depth.
+    fn deep_home() -> (FakeFs, [PathBuf; 4]) {
+        let entries = [
+            format!("{HOME}\\a.tmp"),
+            format!("{HOME}\\updates"),
+            format!("{HOME}\\updates\\tmp-1"),
+            format!("{HOME}\\updates\\tmp-1\\b.tmp"),
+        ];
+        let fs = FakeFs::default()
+            .with(HOME, dir(true))
+            .with(&entries[0], file(true))
+            .with(&entries[1], dir(true))
+            .with(&entries[2], dir(true))
+            .with(&entries[3], file(true));
+        (fs, entries.map(PathBuf::from))
+    }
+
+    #[test]
+    fn an_entry_that_vanished_under_the_walk_is_skipped_at_every_depth_and_question() {
+        let (_, entries) = deep_home();
+        for (n, path) in entries.iter().enumerate() {
+            let folder = n == 1 || n == 2;
+            let ops: &[&str] = if folder {
+                &["is_reparse", "owner_trusted", "has_nonadmin_write", "is_dir", "list"]
+            } else {
+                &["is_reparse", "owner_trusted", "has_nonadmin_write", "is_dir"]
+            };
+            for op in ops {
+                let (mut fs, _) = deep_home();
+                fs.vanish_at = Some((path.clone(), op));
+                let result = check_tree(&fs, Path::new(HOME));
+                assert!(result.is_ok(), "{} gone at {op}: {result:?}", path.display());
+                assert!(secure_home(&mut fs, Path::new(HOME)).is_ok(), "{} gone at {op}", path.display());
+            }
+        }
+    }
+
+    #[test]
+    fn anything_but_a_vanished_entry_still_refuses_at_every_depth() {
+        let (_, entries) = deep_home();
+        for path in &entries {
+            let (mut fs, _) = deep_home();
+            fs.denied.push(path.clone());
+            assert!(check_tree(&fs, Path::new(HOME)).is_err(), "access denied: {}", path.display());
+
+            let (mut fs, _) = deep_home();
+            fs.nodes.get_mut(path).unwrap().reparse = true;
+            assert!(check_tree(&fs, Path::new(HOME)).is_err(), "junction: {}", path.display());
+
+            let (mut fs, _) = deep_home();
+            fs.nodes.get_mut(path).unwrap().trusted = false;
+            assert!(check_tree(&fs, Path::new(HOME)).is_err(), "wrong owner: {}", path.display());
+
+            let (mut fs, _) = deep_home();
+            fs.nonadmin_write_on.push(path.clone());
+            assert!(check_tree(&fs, Path::new(HOME)).is_err(), "writable: {}", path.display());
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_still_listed_is_never_taken_for_vanished() {
+        let (_, entries) = deep_home();
+        for path in &entries {
+            let (mut fs, _) = deep_home();
+            fs.unanswered.push(path.clone());
+            assert!(check_tree(&fs, Path::new(HOME)).is_err(), "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn a_vanished_root_still_fails() {
+        let (mut fs, _) = deep_home();
+        fs.vanish_at = Some((PathBuf::from(HOME), "list"));
+        assert!(check_tree(&fs, Path::new(HOME)).is_err());
     }
 }

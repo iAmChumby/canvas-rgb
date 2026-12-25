@@ -229,7 +229,9 @@ the installer's release URL. The tray reads
 `https://github.com/iAmChumby/canvas-rgb/releases/latest/download/latest.json`. GitHub's `latest`
 never points at a pre-release, and the tray ignores a pre-release version anyway.
 
-**What the tray refuses.** A version that is not strictly newer than the running one; a download
+**What the tray refuses.** A version that is not strictly newer than the running one (one exception:
+while `update-result.json` says the running version's setup did not finish, that same version is offered
+again, and the tray starts setup itself because the service refuses it); a download
 that is not `https` on `github.com`, `objects.githubusercontent.com` or
 `release-assets.githubusercontent.com`; a redirect to any other host; a file whose signature fails,
 checked once after the download and again right before the installer starts.
@@ -238,7 +240,8 @@ checked once after the download and again right before the installer starts.
 daemon (`POST /api/v1/update/install`, with the installer's path and the release's signature text) and the
 daemon passes the request to the service on its pipe. The service stages its own copy, checks it against
 `UPDATE_PUBKEY` again, refuses a signed version that is not strictly newer than its own, and runs setup as
-SYSTEM, so no permission prompt appears and the tray comes back as the user. When the daemon or the service
+SYSTEM, so no permission prompt appears and the tray comes back as the user. While setup runs it holds
+`update-running.lock` beside `update-result.json`; until it lets go, a report that is not ok is not settled. When the daemon or the service
 is down (503 or no connection), the tray starts setup itself and setup raises its own permission prompt, as
 before. The tray falls back only when the request certainly never reached the service (no connection, a 503 from the
 daemon for an absent service pipe, an untrusted listener, no token). A refusal (422 invalid file, signature or
