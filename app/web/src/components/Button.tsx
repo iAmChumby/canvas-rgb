@@ -245,11 +245,25 @@ export function ButtonLink({
       prefetch={prefetch}
       aria-label={label}
       onClick={(e) => {
-        onClick?.();
+        // A modified click opens a new tab, not this page's leaving: the browser takes it,
+        // the unsaved-work question is not asked, and the link's own action belongs to the
+        // page that opens, so it runs (#928).
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+          onClick?.();
+          return;
+        }
         // An editor with unsaved code asks before any link leaves the page, like the rail.
-        if (!hasNavigationGuard()) return;
+        // The link's action belongs to the leave, so it runs only after the question says
+        // yes: a person who stays keeps the world as it was (#928).
+        if (!hasNavigationGuard()) {
+          onClick?.();
+          return;
+        }
         e.preventDefault();
-        requestNavigation(() => router.push(href));
+        requestNavigation(() => {
+          onClick?.();
+          router.push(href);
+        });
       }}
     >
       {icon}

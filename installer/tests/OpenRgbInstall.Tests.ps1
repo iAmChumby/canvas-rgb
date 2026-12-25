@@ -192,7 +192,7 @@ function Get-CimInstance { param(`$ClassName, `$Filter) [pscustomobject]@{ Proce
 # -ServiceStatus is what the service reports before the run ('Running' or 'Stopped').
 # Nothing real is touched: the service, the processes, the registry and the machine home are all
 # fakes in a temp folder.
-function Invoke-InnoUpdateSandbox([string]$Name, [string]$ServiceStatus) {
+function Invoke-InnoUpdateSandbox([string]$Name, [string]$ServiceStatus, [switch]$HeldStartType, [switch]$OwnManual, [switch]$ScriptMode, [switch]$BadHash, [string]$MissingExe = '', [switch]$Killed) {
     $root = Join-Path $dir $Name
     $scripts = Join-Path $root 'scripts'
     $inst = Join-Path $root 'install'
@@ -228,7 +228,22 @@ function Get-OpenRgbProcessList { param([string]`$State = '', [string]`$Retry = 
 function Test-OpenRgbLock { param(`$Path) @{ Ok = `$true; Sha256 = 'deadbeef' } }
 function Get-FileSha256Hex { param(`$Path) 'deadbeef' }
 function Test-PawnIoInstallerFile { param(`$Path) [pscustomobject]@{ Ok = `$false; Reason = 'the publisher is not the official one' } }
+function Set-Service { param(`$Name, `$StartupType) Write-Host "CALL Set-Service `$StartupType"; `$global:SvcStartType = [string]`$StartupType }
+function Invoke-ServiceDemandStart { param(`$Name) Write-Host 'CALL sc demand'; `$false }
 "@
+    $stubs += "`r`n`$global:SvcStartType = '$(if ($HeldStartType -or $OwnManual) { 'Manual' } else { 'Automatic' })'"
+    $stubs = $stubs.Replace("Status = `$global:SvcStatus }", "Status = `$global:SvcStatus; StartType = `$global:SvcStartType }")
+    if ($HeldStartType) { [System.IO.File]::WriteAllText((Join-Path $machineHome 'service-hold.marker'), 'held') }
+    if ($BadHash) { $stubs += "`r`nfunction Get-FileSha256Hex { param(`$Path) 'not-it' }" }
+    $payload = $inst
+    if ($ScriptMode) {
+        $payload = Join-Path $root 'payload'
+        New-Item -ItemType Directory -Path $payload -Force | Out-Null
+        foreach ($e in 'canvas-rgbd.exe', 'canvas-rgb.exe', 'canvas-rgb-svc.exe', 'canvas-rgb-cli.exe') { [System.IO.File]::WriteAllText((Join-Path $payload $e), 'new') }
+    }
+    if ($MissingExe) { Remove-Item -LiteralPath (Join-Path $payload $MissingExe) }
+    # The elevated step ended where no catch runs: a power cut, or an ended process.
+    if ($Killed) { $stubs += "`r`nfunction Test-OpenRgbLock { param(`$Path) exit 9 }" }
     $libText = [System.IO.File]::ReadAllText((Join-Path $scripts 'lib.ps1'))
     function Write-Lib([string]$Status) {
         [System.IO.File]::WriteAllText((Join-Path $scripts 'lib.ps1'), $libText + "`r`n" + $stubs.Replace('__STATUS__', $Status))
@@ -254,7 +269,7 @@ function Test-PawnIoInstallerFile { param(`$Path) [pscustomobject]@{ Ok = `$fals
     Write-Lib 'Stopped'
     $log2 = Join-Path $root 'elevated.log'
     $sw = if ($marked) { '-StoppedRunningService' } else { '' }
-    $cmd2 = '$env:ProgramData=''{0}''; & ''{1}'' -PayloadDir ''{2}'' -InstallDir ''{2}'' -InnoMode {3} -OpenRgbZip ''{4}'' -PawnIoInstaller ''{5}'' -LogFile ''{6}''; exit $LASTEXITCODE' -f $pd, (Join-Path $scripts 'setup-elevated.ps1'), $inst, $sw, $zip, $pawn, $log2
+    $cmd2 = '$env:ProgramData=''{0}''; & ''{1}'' -PayloadDir ''{8}'' -InstallDir ''{2}'' {7} {3} -OpenRgbZip ''{4}'' -PawnIoInstaller ''{5}'' -LogFile ''{6}''; exit $LASTEXITCODE' -f $pd, (Join-Path $scripts 'setup-elevated.ps1'), $inst, $sw, $zip, $pawn, $log2, $(if ($ScriptMode) { '' } else { '-InnoMode' }), $payload
     $out2 = & powershell.exe -NoProfile -Command $cmd2 2>&1 | Out-String
     $code2 = $LASTEXITCODE
 
@@ -262,6 +277,7 @@ function Test-PawnIoInstallerFile { param(`$Path) [pscustomobject]@{ Ok = `$fals
         Out1 = $out1; Code1 = $code1; Marked = $marked; Marker = $marker
         Out2 = $out2; Code2 = $code2
         Starts = @([regex]::Matches($out2, 'CALL Start-Service')).Count
+        HoldMarker = (Test-Path -LiteralPath (Join-Path $machineHome 'service-hold.marker'))
     }
 }
 
@@ -753,18 +769,12 @@ try {
         Assert-True (Test-Path -LiteralPath (Join-Path $r.Install 'canvas-rgbd.exe')) 'nothing was removed'
         Assert-Equal $r.Code 1 'the uninstall refuses'
     }
-    Test-Case 'the Inno installer deletes the result file last, so a refusal leaves the install folder as it was' {
-        $iss = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\inno\canvas-rgb.iss'))
-        $p = $iss.IndexOf('function PrepareToInstall')
-        $q = $iss.IndexOf('procedure CurStepChanged')
-        $prep = $iss.Substring($p, $q - $p)
-        # The delete of the result file itself, not the delete of the marker.
-        $iDel = $prep.IndexOf("DeleteFile(ExpandConstant('{app}\update-result.json'))")
-        # The RunPs call that runs stop-canvas.ps1, not the line that extracts it.
-        $iStop = $prep.IndexOf("RunPs(ExpandConstant('{tmp}\stop-canvas.ps1')")
-        Assert-True ($iDel -gt 0 -and $iStop -gt 0) 'the delete and the last check are both in PrepareToInstall'
-        Assert-True ($iDel -gt $iStop) 'the result file is deleted after the last check, not before it'
+    Test-Case 'the Inno installer keeps the earlier result file until it has its own, and a finished run by hand ends it (#950)' {
+        $prep = Get-IssFunction 'function PrepareToInstall'
+        Assert-True ($prep -notmatch 'update-result\.json') "a refusal or a killed run leaves the report: $prep"
         Assert-True ($prep -match 'Nothing was copied') 'the refusal says that nothing was copied'
+        $deinit = Get-IssFunction 'procedure DeinitializeSetup'
+        Assert-True ($deinit -match 'if Ok and \(not IsUpdateRun\) then DeleteFile\(ExpandConstant\(''\{app\}\\update-result\.json''\)\)') $deinit
     }
 
     # ---- round 5: the hand-off between the two Inno steps ----
@@ -846,7 +856,7 @@ try {
     # The PowerShell the installer runs to start canvas-rgb again: the real script, against a
     # stubbed lib.ps1 (no real service, no real process). Every Start-Service it makes is printed
     # as a CALL line, and its exit code says what happened.
-    function Invoke-RestartCanvasSandbox([string]$Name, [switch]$StoppedRunningService, [switch]$ElevatedStepRan, [switch]$CopyStarted, [switch]$StartFails, [switch]$NoService) {
+    function Invoke-RestartCanvasSandbox([string]$Name, [switch]$StoppedRunningService, [switch]$ElevatedStepRan, [switch]$CopyStarted, [switch]$StartFails, [switch]$NoService, [switch]$ServiceUpdate, [switch]$HoldOnly, [switch]$Held, [string]$StartType = 'Automatic', [switch]$SetServiceFails, [switch]$ScFails) {
         $root = Join-Path $dir $Name
         $scripts = Join-Path $root 'scripts'
         New-Item -ItemType Directory -Path $scripts -Force | Out-Null
@@ -855,9 +865,18 @@ try {
         $stubs = @"
 function Test-IsAdmin { return `$true }
 `$global:SvcStatus = 'Stopped'
-function Get-Service { param(`$Name) `$s = [pscustomobject]@{ Name = 'canvas-rgb-svc'; Status = `$global:SvcStatus }; `$s | Add-Member -MemberType ScriptMethod -Name WaitForStatus -Value { param(`$S, `$T) }; `$s }
+function Get-Service { param(`$Name) `$s = [pscustomobject]@{ Name = 'canvas-rgb-svc'; Status = `$global:SvcStatus; StartType = `$global:SvcStartType }; `$s | Add-Member -MemberType ScriptMethod -Name WaitForStatus -Value { param(`$S, `$T) }; `$s }
 function Start-Service { param(`$Name) `$global:SvcStatus = 'Running'; Write-Host 'CALL Start-Service' }
+function Set-Service { param(`$Name, `$StartupType) Write-Host "CALL Set-Service `$StartupType"; `$global:SvcStartType = [string]`$StartupType }
+function Invoke-ServiceDemandStart { param(`$Name) Write-Host 'CALL sc demand'; `$$(-not $ScFails) }
+function Assert-MachineHomeSafe { param(`$Path) }
+`$global:SvcStartType = '$StartType'
 "@
+        if ($SetServiceFails) { $stubs += "`r`nfunction Set-Service { param(`$Name, `$StartupType) throw 'access denied' }`r`n" }
+        $pd = Join-Path $root 'PD'
+        New-Item -ItemType Directory -Path (Join-Path $pd 'canvas-rgb') -Force | Out-Null
+        $marker = Join-Path $pd 'canvas-rgb\service-hold.marker'
+        if ($Held) { [System.IO.File]::WriteAllText($marker, 'held') }
         if ($StartFails) {
             # The service refuses to start again.
             $stubs += "`r`nfunction Start-Service { param(`$Name) Write-Host 'CALL Start-Service'; throw 'the service could not be started' }`r`n"
@@ -872,16 +891,195 @@ function Start-Service { param(`$Name) `$global:SvcStatus = 'Running'; Write-Hos
         if ($StoppedRunningService) { $sw += '-StoppedRunningService' }
         if ($ElevatedStepRan) { $sw += '-ElevatedStepRan' }
         if ($CopyStarted) { $sw += '-CopyStarted' }
-        $cmd = '& ''{0}'' {1} -LogFile ''{2}''; exit $LASTEXITCODE' -f (Join-Path $scripts 'restart-canvas.ps1'), ($sw -join ' '), $log
+        if ($ServiceUpdate) { $sw += '-ServiceUpdate' }
+        if ($HoldOnly) { $sw += '-HoldOnly' }
+        # The machine home is a fake too: the record of a hold goes there.
+        $cmd = '$env:ProgramData=''{3}''; & ''{0}'' {1} -LogFile ''{2}''; exit $LASTEXITCODE' -f (Join-Path $scripts 'restart-canvas.ps1'), ($sw -join ' '), $log, $pd
         $out = & powershell.exe -NoProfile -Command $cmd 2>&1 | Out-String
-        return @{ Out = $out; Code = $LASTEXITCODE; Log = $(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }) }
+        return @{ Out = $out; Code = $LASTEXITCODE; Log = $(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '' }); HoldMarker = (Test-Path -LiteralPath $marker) }
     }
+    # ---- #950: every point where a service update can fail ----
+    # Facts as the .iss hands them over. The service may run only when the folder's files are all
+    # old or all new; a mix is left stopped and must not start with Windows either.
+    $script:ServiceFailurePoints = @(
+        @{ Point = 'preflight, folder check or download failed';   Stopped = $false; Elevated = $false; Copy = $false; Start = $true }
+        @{ Point = 'the stop step failed';                         Stopped = $false; Elevated = $false; Copy = $false; Start = $true }
+        @{ Point = 'after the stop, before the copy';              Stopped = $true;  Elevated = $false; Copy = $false; Start = $true }
+        @{ Point = 'in the middle of the copy';                    Stopped = $true;  Elevated = $false; Copy = $true;  Start = $false }
+        @{ Point = 'copied, the elevated step never ran';          Stopped = $true;  Elevated = $false; Copy = $true;  Start = $false }
+        @{ Point = 'the elevated step ran and failed';             Stopped = $true;  Elevated = $true;  Copy = $true;  Start = $true }
+    )
+    Test-Case 'a failed service update starts the service only from a whole set of files (#950)' {
+        $n = 0
+        foreach ($p in $script:ServiceFailurePoints) {
+            $n++
+            $r = Invoke-RestartCanvasSandbox "svc950-$n" -ServiceUpdate -StoppedRunningService:$p.Stopped -ElevatedStepRan:$p.Elevated -CopyStarted:$p.Copy
+            $starts = @([regex]::Matches($r.Out, 'CALL Start-Service')).Count
+            $held = $r.Out -match 'CALL Set-Service Manual'
+            if ($p.Start) {
+                Assert-Equal $starts 1 "$($p.Point): started: $($r.Out)"
+                Assert-Equal $r.Code 0 "$($p.Point): $($r.Out)"
+                Assert-True (-not $held) "$($p.Point): start type untouched: $($r.Out)"
+            } else {
+                Assert-Equal $starts 0 "$($p.Point): not started: $($r.Out)"
+                Assert-Equal $r.Code 2 "$($p.Point): $($r.Out)"
+                Assert-True $held "$($p.Point): does not start with Windows either: $($r.Out)"
+            }
+        }
+    }
+    Test-Case 'a by-hand update that copied half never leaves the service to start with Windows (#950)' {
+        foreach ($stopped in $true, $false) {
+            $r = Invoke-RestartCanvasSandbox "hand950-$stopped" -StoppedRunningService:$stopped -CopyStarted
+            Assert-Equal $r.Code 2 "$($r.Out)"
+            Assert-True ($r.Out -match 'CALL Set-Service Manual') "held: $($r.Out)"
+            Assert-Equal (@([regex]::Matches($r.Out, 'CALL Start-Service')).Count) 0 "not started: $($r.Out)"
+        }
+    }
+    Test-Case 'a first install that ends in the middle of the copy stopped nothing and says so (#950)' {
+        $r = Invoke-RestartCanvasSandbox 'first950' -CopyStarted -NoService
+        Assert-Equal $r.Code 3 "no message about a stopped canvas-rgb or old files: $($r.Out)"
+        Assert-True ($r.Out -notmatch 'CALL') "nothing touched: $($r.Out)"
+    }
+    Test-Case 'the installer asks the one decision for a service update too, and starts nothing itself (#950)' {
+        $deinit = Get-IssFunction 'procedure DeinitializeSetup'
+        Assert-True ($deinit -notmatch 'start canvas-rgb-svc') 'no direct sc.exe start that skips the decision'
+        $restart = Get-IssFunction 'function RestartCanvasRgb'
+        Assert-True ($restart -match 'if IsServiceUpdateRun then Args := Args \+ '' -ServiceUpdate''') 'the service update is named'
+        Assert-True ($deinit.IndexOf('RestartCanvasRgb') -lt $deinit.IndexOf('WriteUpdateResult')) 'the message knows what became of the restart'
+    }
+    Test-Case 'the elevated step of the next install lets a held service start with Windows again (#950)' {
+        $r = Invoke-InnoUpdateSandbox 'release950' -ServiceStatus 'Stopped' -HeldStartType
+        Assert-True ($r.Out2 -match 'CALL Set-Service Automatic') "released even though this run failed later: $($r.Out2)"
+        $other = Invoke-InnoUpdateSandbox 'release950-auto' -ServiceStatus 'Stopped'
+        Assert-True ($other.Out2 -notmatch 'CALL Set-Service') "a service nobody held is not touched: $($other.Out2)"
+    }
+
+    Test-Case 'the hold is set before the first file is copied, and recorded (#950)' {
+        $r = Invoke-RestartCanvasSandbox 'hold950' -HoldOnly
+        Assert-True ($r.Out -match 'CALL Set-Service Manual') "held: $($r.Out)"
+        Assert-True $r.HoldMarker 'and recorded, so only this hold is released later'
+        Assert-Equal $r.Code 0 "$($r.Out)"
+        Assert-True ($r.Out -notmatch 'CALL Start-Service') 'nothing is started'
+        $own = Invoke-RestartCanvasSandbox 'hold950-own' -HoldOnly -StartType 'Manual'
+        Assert-True ($own.Out -notmatch 'CALL' -and -not $own.HoldMarker) "a person's own Manual is not taken over: $($own.Out)"
+        $body = Get-IssFunction 'procedure CurStepChanged'
+        $atCopy = Get-GuardedStatement $body 'if CurStep = ssInstall'
+        Assert-True ($atCopy -match 'HoldService') "at ssInstall: $atCopy"
+        Assert-True ($atCopy -match '(?s)if IsUpdateRun then.*WriteUpdateResult\(False') "a killed update is reported as not finished: $atCopy"
+        Assert-True ((Get-IssFunction 'procedure HoldService') -match '-HoldOnly') 'through the one script'
+    }
+    Test-Case 'a whole set of files releases only the hold this setup made (#950)' {
+        $held = Invoke-RestartCanvasSandbox 'rel950' -StoppedRunningService -ElevatedStepRan -CopyStarted -StartType 'Manual' -Held
+        Assert-True ($held.Out -match 'CALL Set-Service Automatic' -and -not $held.HoldMarker) "released: $($held.Out)"
+        $own = Invoke-RestartCanvasSandbox 'rel950-own' -StoppedRunningService -ElevatedStepRan -CopyStarted -StartType 'Manual'
+        Assert-True ($own.Out -notmatch 'CALL Set-Service') "the person's Manual stays: $($own.Out)"
+        $r = Invoke-InnoUpdateSandbox 'rel950-elev' -ServiceStatus 'Stopped' -OwnManual
+        Assert-True ($r.Out2 -notmatch 'CALL Set-Service') "also in the elevated step: $($r.Out2)"
+    }
+    Test-Case 'a script install releases a hold only once its own copy finished (#950)' {
+        $early = Invoke-InnoUpdateSandbox 'script950-hash' -ServiceStatus 'Stopped' -HeldStartType -ScriptMode -BadHash
+        Assert-True ($early.Code2 -ne 0 -and $early.Out2 -notmatch 'CALL Set-Service' -and $early.HoldMarker) "failed before its copy: the hold stays: $($early.Out2)"
+        $half = Invoke-InnoUpdateSandbox 'script950-half' -ServiceStatus 'Running' -ScriptMode -MissingExe 'canvas-rgb-cli.exe'
+        Assert-True ($half.Out2 -match 'CALL Set-Service Manual' -and $half.HoldMarker) "failed in its copy: held: $($half.Out2)"
+        Assert-Equal $half.Starts 0 "and not started: $($half.Out2)"
+        $held = $half.Out2.IndexOf('CALL Set-Service Manual')
+        Assert-True ($held -ge 0 -and $held -lt $half.Out2.IndexOf('copied canvas-rgb.exe')) "held before the first file it copies: $($half.Out2)"
+        $first = Invoke-InnoUpdateSandbox 'script950-first' -ServiceStatus 'Running' -ScriptMode -MissingExe 'canvas-rgbd.exe'
+        Assert-True ($first.Out2 -notmatch 'CALL Set-Service' -and -not $first.HoldMarker) "nothing was copied, so nothing is held: $($first.Out2)"
+        Assert-True ($first.Out2 -notmatch 'mix of the old') "and nothing is called a mix: $($first.Out2)"
+        Assert-Equal $first.Starts 1 "the service that ran is started again: $($first.Out2)"
+    }
+    Test-Case 'the elevated step releases the hold as soon as it runs over a whole set (#950)' {
+        $r = Invoke-InnoUpdateSandbox 'killed950' -ServiceStatus 'Stopped' -HeldStartType -Killed
+        Assert-Equal $r.Code2 9 "ended where no catch runs: $($r.Out2)"
+        Assert-True ($r.Out2 -match 'CALL Set-Service Automatic' -and -not $r.HoldMarker) "released first: $($r.Out2)"
+    }
+    Test-Case 'setup holds its running lock from the first copied file to its final report (#950)' {
+        $copy = Get-GuardedStatement (Get-IssFunction 'procedure CurStepChanged') 'if CurStep = ssInstall'
+        Assert-True ($copy.IndexOf('HoldRunningLock') -ge 0 -and $copy.IndexOf('HoldRunningLock') -lt $copy.IndexOf('WriteUpdateResult(False')) "before the report that is not final: $copy"
+        Assert-True ((Get-IssFunction 'procedure HoldRunningLock') -match 'TFileStream\.Create\(ExpandConstant\(''\{app\}\\update-running\.lock''\), fmCreate or fmShareExclusive\)') 'an exclusive handle, gone when setup ends however it ends'
+        $deinit = Get-IssFunction 'procedure DeinitializeSetup'
+        Assert-True ($deinit.IndexOf('WriteUpdateResult(Ok, Msg)') -lt $deinit.IndexOf('FRunningLock.Free')) "released after the final report: $deinit"
+    }
+    Test-Case 'a restart script that was never extracted does not make a run that took nothing down say stopped (#950)' {
+        # Every way out after "could not be started" is assumed must pass the line that takes it back.
+        $restart = Get-IssFunction 'function RestartCanvasRgb'
+        $from = $restart.IndexOf('Result := 1;')
+        $to = $restart.IndexOf('then Result := 3')
+        Assert-True ($from -gt 0 -and $to -gt $from) "both are there: $restart"
+        Assert-True ($restart.Substring($from, $to - $from) -notmatch '\bExit\b') "no way out in between: $restart"
+    }
+    Test-Case 'a finished update says so before its tray starts (#950)' {
+        $body = Get-IssFunction 'procedure CurStepChanged'
+        $ok = $body.IndexOf('if IsUpdateRun then WriteUpdateResult(True')
+        Assert-True ($ok -gt $body.IndexOf('FScriptsOk := True') -and $ok -lt $body.IndexOf("'--after-update'")) "written between: $body"
+    }
+    Test-Case 'a hold that cannot be set is tried with sc.exe, and said plainly when that fails too (#950)' {
+        $sc = Invoke-RestartCanvasSandbox 'k950' -StoppedRunningService -CopyStarted -SetServiceFails
+        Assert-True ($sc.Out -match 'CALL sc demand') "sc.exe is the second try: $($sc.Out)"
+        Assert-Equal $sc.Code 2 "$($sc.Out)"
+        $no = Invoke-RestartCanvasSandbox 'k950-no' -StoppedRunningService -CopyStarted -SetServiceFails -ScFails
+        Assert-Equal $no.Code 4 "$($no.Out)"
+        Assert-True ($no.Log -match 'may still start it') "the log is true: $($no.Log)"
+        $deinit = Get-IssFunction 'procedure DeinitializeSetup'
+        Assert-True ($deinit -match 'RestartCode = 4 then\s+Note := ''[^;]*before you restart your PC') "the message is true: $deinit"
+    }
+    Test-Case 'canvas-rgb is called stopped only by a run that took something down (#950)' {
+        $restart = Get-IssFunction 'function RestartCanvasRgb'
+        Assert-True ($restart -match 'if \(Result = 1\) and not \(FStoppedRunningService or FCopyStarted\) then Result := 3') $restart
+    }
+
+    # ---- #950: a by-hand setup never runs beside a hung one ----
+    function Invoke-PreflightSandbox([string]$Name, [string]$MarkerText, [switch]$ServiceUpdate) {
+        $root = Join-Path $dir $Name
+        $scripts = Join-Path $root 'scripts'; $updates = Join-Path $root 'PD\canvas-rgb\updates'
+        New-Item -ItemType Directory -Path $scripts, $updates -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\preflight.ps1'), (Join-Path $PSScriptRoot '..\lib.ps1') -Destination $scripts
+        Add-Content -LiteralPath (Join-Path $scripts 'lib.ps1') -Value @'
+function Test-IsAdmin { return $true }
+function Assert-MachineHomeSafe { param($Path) }
+function Test-OpenRgbLock { param($Path) @{ Ok = $true } }
+'@
+        if ($MarkerText) { [System.IO.File]::WriteAllText((Join-Path $updates 'update-pending.json'), $MarkerText) }
+        $sw = if ($ServiceUpdate) { '-ServiceUpdate' } else { '' }
+        $cmd = '$env:ProgramData=''{0}''; & ''{1}'' {2}; exit $LASTEXITCODE' -f (Join-Path $root 'PD'), (Join-Path $scripts 'preflight.ps1'), $sw
+        $out = & powershell.exe -NoProfile -Command $cmd 2>&1 | Out-String
+        return @{ Out = $out; Code = $LASTEXITCODE }
+    }
+    Test-Case 'a by-hand setup refuses while an earlier update still runs (#950)' {
+        # This test's own process stands in for the running setup.
+        $born = (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+        $running = '{"setup_pid":' + $PID + ',"setup_created":' + $born + '}'
+        $survivor = '{"setup_pid":0,"setup_created":0,"survivors":[[' + $PID + ',' + $born + ']]}'
+        $unknown = '{"setup_pid":0,"setup_created":0,"survivors":[[' + $PID + ',0]]}'
+        $n = 0
+        foreach ($m in $running, $survivor, $unknown) {
+            $n++
+            $r = Invoke-PreflightSandbox "pre950-$n" $m
+            Assert-Equal $r.Code 1 "$m : $($r.Out)"
+            Assert-True ($r.Out -match 'earlier update is still running.*restart') "plain words: $($r.Out)"
+        }
+        $r = Invoke-PreflightSandbox 'pre950-svc' $running -ServiceUpdate
+        Assert-Equal $r.Code 0 "the marker names a service update itself: $($r.Out)"
+        $reused = '{"setup_pid":' + $PID + ',"setup_created":' + ($born + 1) + '}'
+        $n = 0
+        foreach ($m in $reused, '{"setup_pid":999999999,"setup_created":1}', 'not json', '') {
+            $n++
+            $r = Invoke-PreflightSandbox "pre950-ok$n" $m
+            Assert-Equal $r.Code 0 "does not block: [$m] $($r.Out)"
+        }
+        $prep = Get-IssFunction 'function PrepareToInstall'
+        Assert-True ($prep -match 'if IsServiceUpdateRun then Args := Args \+ '' -ServiceUpdate''') 'the installer says which kind of run it is'
+        $src = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\setup-elevated.ps1'))
+        Assert-True ($src -match '(?s)if \(-not \$InnoMode\) \{\s+\$busy = Get-RunningUpdateRefusal') 'the script install asks too'
+    }
+
     Test-Case 'the decision to start canvas-rgb again is made on the three facts, either way' {
         Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $true) 'restart'
         Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $true -CopyStarted $true) 'leave-stopped'
         Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $true -ElevatedStepRan $true) 'already-handled'
         Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $false) 'not-stopped'
-        Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $false -CopyStarted $true) 'not-stopped'
+        Assert-Equal (Get-InstallRestartDecision -StoppedRunningService $false -CopyStarted $true) 'leave-stopped'
         Assert-Equal (Get-InstallRestartDecision) 'not-stopped'
     }
     Test-Case 'the installer starts canvas-rgb again when the update stopped it and no file was copied' {
@@ -936,9 +1134,10 @@ function Start-Service { param(`$Name) `$global:SvcStatus = 'Running'; Write-Hos
 function Test-IsAdmin { return $true }
 function Get-Service { param($Name) $s = [pscustomobject]@{ Name = 'canvas-rgb-svc'; Status = 'Running' }; $s | Add-Member -MemberType ScriptMethod -Name WaitForStatus -Value { param($S, $T) }; $s }
 function Start-Service { param($Name) Write-Host 'CALL Start-Service' }
+function Set-Service { param($Name, $StartupType) Write-Host "CALL Set-Service $StartupType" }
 '@
         $log = Join-Path $root 'restart.log'
-        $cmd = '& ''{0}'' -StoppedRunningService -LogFile ''{1}''; exit $LASTEXITCODE' -f (Join-Path $scripts 'restart-canvas.ps1'), $log
+        $cmd = '$env:ProgramData=''{2}''; & ''{0}'' -StoppedRunningService -LogFile ''{1}''; exit $LASTEXITCODE' -f (Join-Path $scripts 'restart-canvas.ps1'), $log, (Join-Path $root 'PD')
         $out = & powershell.exe -NoProfile -Command $cmd 2>&1 | Out-String
         $r = @{ Out = $out; Code = $LASTEXITCODE; Log = (Get-Content -LiteralPath $log -Raw) }
         Assert-Equal $r.Code 0 "the service runs: $($r.Out)"
@@ -959,7 +1158,7 @@ function Start-Service { param($Name) Write-Host 'CALL Start-Service' }
     }
     # Whether the restart is inside the guard that says the install did not finish: the statement
     # the guard controls, not the branch after an else.
-    $script:RestartGuard = '(not Ok) and (not IsServiceUpdateRun)'
+    $script:RestartGuard = 'if not Ok'
     function Test-RestartGuarded([string]$Body) {
         return ((Get-GuardedStatement $Body $script:RestartGuard) -match 'RestartCanvasRgb')
     }
@@ -970,25 +1169,23 @@ function Start-Service { param($Name) Write-Host 'CALL Start-Service' }
     # no range or inequality operator that could take in 3.
     function Test-IssNoteOnlyForCodes12([string]$Body) {
         $comparisons = @([regex]::Matches($Body, 'RestartCode\s*(<>|>=|<=|=|>|<)\s*(\d+)') | ForEach-Object { $_.Value })
-        if ($comparisons.Count -ne 2) { return $false }
-        if (@($comparisons | Where-Object { $_ -match 'RestartCode\s*=\s*1' }).Count -ne 1) { return $false }
-        if (@($comparisons | Where-Object { $_ -match 'RestartCode\s*=\s*2' }).Count -ne 1) { return $false }
+        if ($comparisons.Count -ne 4) { return $false }
+        foreach ($code in 0, 1, 2, 4) {
+            if (@($comparisons | Where-Object { $_ -match "RestartCode\s*=\s*$code" }).Count -ne 1) { return $false }
+        }
         return $true
     }
     Test-Case 'a restart in the else branch of the guard is not inside the guard' {
-        # Two mutants of the real DeinitializeSetup: the restart moved into the else branch, as a
-        # block and as a single statement. Both used to pass because the guarded statement ran on
-        # through the else.
+        # Two mutants: the restart moved into the else branch, as a block and as a single
+        # statement. Both used to pass because the guarded statement ran on through the else.
         $body = Get-IssFunction 'procedure DeinitializeSetup'
         Assert-True (Test-RestartGuarded $body) 'the real routine has the restart inside the guard'
-        $m1 = [regex]::Replace($body, '(?s)(if \(not Ok\) and \(not IsServiceUpdateRun\) then)\s*begin', '$1 Note := '''' else begin')
-        Assert-True ($m1 -ne $body) 'mutant 1 was built'
-        Assert-True ($m1 -match 'then Note := '''' else begin') 'mutant 1 has the restart in an else block'
+        $m1 = '  if not Ok then begin Note := ''''; end else begin RestartCode := RestartCanvasRgb; end;'
         Assert-True (-not (Test-RestartGuarded $m1)) 'mutant 1 (the restart in an else block) must fail the wiring test'
-        $m2 = '  if (not Ok) and (not IsServiceUpdateRun) then Note := ''x'' else RestartCode := RestartCanvasRgb;'
+        $m2 = '  if not Ok then Note := ''x'' else RestartCode := RestartCanvasRgb;'
         Assert-True (-not (Test-RestartGuarded $m2)) 'mutant 2 (the restart as the else statement) must fail the wiring test'
         # And a restart in the then branch, with an else after it, still passes.
-        $ok = '  if (not Ok) and (not IsServiceUpdateRun) then RestartCode := RestartCanvasRgb else Note := ''x'';'
+        $ok = '  if not Ok then RestartCode := RestartCanvasRgb else Note := ''x'';'
         Assert-True (Test-RestartGuarded $ok) 'a restart in the then branch is inside the guard'
     }
     Test-Case 'the restart sits inside the guard that says the install did not finish' {
@@ -1030,7 +1227,7 @@ function Start-Service { param($Name) Write-Host 'CALL Start-Service' }
         # script is missing then. "Missing" must not be read as "could not start": when this run
         # stopped no running service, RestartCanvasRgb leaves before it looks for the script (#65).
         $restart = Get-IssFunction 'function RestartCanvasRgb'
-        $iNotStopped = $restart.IndexOf('if not FStoppedRunningService then Exit')
+        $iNotStopped = $restart.IndexOf('if not (FStoppedRunningService or IsServiceUpdateRun or FCopyStarted) then Exit')
         $iExists = $restart.IndexOf('FileExists')
         Assert-True ($iNotStopped -gt 0) "the not-stopped exit is there: $restart"
         Assert-True ($iExists -gt 0) 'the script is looked for'
@@ -1067,7 +1264,7 @@ function Start-Service { param($Name) Write-Host 'CALL Start-Service' }
         # 3. with the flag false the helper leaves before it looks for the script (no start, no
         #    note), and DeinitializeSetup writes a note for the codes 1 and 2 only.
         $restart = Get-IssFunction 'function RestartCanvasRgb'
-        Assert-True ($restart.IndexOf('if not FStoppedRunningService then Exit') -gt 0) 'the helper leaves early'
+        Assert-True ($restart.IndexOf('if not (FStoppedRunningService or IsServiceUpdateRun or FCopyStarted) then Exit') -gt 0) 'the helper leaves early'
         $deinit = Get-IssFunction 'procedure DeinitializeSetup'
         Assert-True (Test-IssNoteOnlyForCodes12 $deinit) 'a note for exactly 1 and 2, never for code 3'
         # 4. the decision and the script, for the facts of that cancel (nothing stopped).

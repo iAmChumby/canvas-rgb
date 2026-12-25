@@ -1,0 +1,1 @@
+- Small labels that were hard to read (rail values, the playing-scene caption, the website's light-mode code colors, and the docs route filter's focus ring) now meet the contrast rules, the area picker's light positions are marked, and a latched toggle button looks latched. (#935)

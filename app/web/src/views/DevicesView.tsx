@@ -847,7 +847,9 @@ export function DevicesView() {
               const own = row.depth === 0;
               const open = openKey === row.key;
               const ring = view?.light.arrangement === "ring";
-              const Glyph = !own && header ? Plugs : ring ? Fan : KIND_ICON[d.kind];
+              // A whole device keeps its own icon at any layout (#936 A-303): the fan mark is for a
+              // header part laid out as a ring, so a keyboard set to Ring still reads as a keyboard.
+              const Glyph = !own && header ? Plugs : isPart && ring ? Fan : KIND_ICON[d.kind];
               const tone = isPart ? (ring ? "--a3" : "--a1") : !own && header ? "--a2" : KIND_TONE[d.kind];
               const drawn: ZoneInfo | null =
                 isPart && view && zone

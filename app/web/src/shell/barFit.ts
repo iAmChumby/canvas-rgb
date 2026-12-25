@@ -48,6 +48,9 @@ export type BarFit = {
   context: "bar" | "body";
   /** Where the page's secondary keys are drawn. */
   secondary: "bar" | "menu";
+  /** The fan profile switch: the segmented strip, or its dropdown when the names do not fit
+   * at any window width (#933 A-050). Absent where the page has no profile switch. */
+  profiles?: "segments" | "dropdown";
   rows: "1" | "2";
   /** Where the name of what is playing is drawn: beside the title, on the keys' line, or only its
    *  swatch (the page body then says the name). */
@@ -56,7 +59,8 @@ export type BarFit = {
 
 /**
  * One rule for everything that can leave the row (#586 B9, B10, B12), in priority order: the
- * context leaves first, then the secondary keys go to the overflow, then a name a person typed is
+ * context leaves first, then the secondary keys go to the overflow, then the fan profile switch
+ * becomes its dropdown (#933 A-050), then a name a person typed is
  * cut, and only then does a primary key that still cannot fit take a second row. Where the first
  * line is still short, now playing moves to the second line, and a name that fits on neither line
  * leaves only its swatch. Each step is taken only when the row does not fit without it, so a thing
@@ -76,6 +80,7 @@ export function fitBar(strip: HTMLElement, row: HTMLElement, pageActions = false
   const apply = () => {
     root.dataset.barContext = answer.context;
     root.dataset.barSecondary = answer.secondary;
+    root.dataset.barProfiles = answer.profiles ?? "segments";
     strip.dataset.barRows = answer.rows;
     strip.dataset.barNow = answer.now;
   };
@@ -123,6 +128,12 @@ export function fitBar(strip: HTMLElement, row: HTMLElement, pageActions = false
       answer.secondary = "menu";
       apply();
     }
+    // The fan profile switch becomes its dropdown when the names still do not fit (#933
+    // A-050): the stylesheet's 900 px rule only knows the strip's width, not the names.
+    if (row.querySelector(".rd-profile-segments") && !fits(all)) {
+      answer.profiles = "dropdown";
+      apply();
+    }
     if (!primary || fits(all, floor)) return oneLine();
     answer.rows = "2";
     apply();
@@ -157,6 +168,11 @@ export function fitBar(strip: HTMLElement, row: HTMLElement, pageActions = false
   // room to words that need it (`data-phone-menu`).
   if (actions && (actions.querySelector("[data-phone-menu]") || secondLine() > row.clientWidth + 0.5)) {
     answer.secondary = "menu";
+    apply();
+  }
+  // The same profile swap on the keys' own line (#933 A-050).
+  if (actions?.querySelector(".rd-profile-segments") && secondLine() > row.clientWidth + 0.5) {
+    answer.profiles = "dropdown";
     apply();
   }
   if (now && (!fits(first, floor) || (answer.now === "second" && secondLine() > row.clientWidth + 0.5))) {

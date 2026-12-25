@@ -36,7 +36,7 @@ import { kindWords } from "@/lib/patternFit";
 import { draftDocument, timingKey } from "@/lib/patternDraft";
 import { isStill, timelineOf } from "@/lib/patternPlay";
 import { spinOf } from "@/lib/spin";
-import { getSnap, useSnap } from "@/lib/store";
+import { getSnap, useServiceReturn, useSnap } from "@/lib/store";
 import { STAYED_OPEN, cameFromApp, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { notify } from "@/components/Notify";
 import { DotCanvas } from "@/views/patterns/DotCanvas";
@@ -214,6 +214,12 @@ export function PatternEditor({
     },
     [send],
   );
+
+  // The service answering again resends the current document at once (#928), instead of leaving
+  // the failed heartbeat's error on screen until the next beat: the first success clears it.
+  useServiceReturn(() => {
+    void send(latest.current);
+  });
 
   // The lights and devices the daemon lists: which light a shape or LED-order change writes, and
   // the state of that light before an undo tries to write it again (#491).
@@ -859,6 +865,40 @@ export function PatternEditor({
                 dots={dots}
                 disabled={orderLocked}
                 onFirstLed={(led) => void setFirstLed(led)}
+                barClassName={s.orderStepper}
+                barLabel="LED order, applied to the light at once"
+                barStart={
+                  <>
+                    {/* The two LED-order keys and the stepper, one group at the right end of the
+                        stage's top band (`.orderStepper`): the notch says where the run starts,
+                        these say which way it goes and light that LED on the device. They write
+                        the light at once, as the note row says (#740). In the band above the
+                        surface no key lies over a dot, and the thumb keeps clear of the keys —
+                        inside the ring on a ring, on the surface beside its LED on a line. */}
+                    <Chip
+                      icon={<Crosshair size={14} weight="bold" aria-hidden="true" />}
+                      label={`Find LED ${firstLed + 1}`}
+                      title="Light the first LED on the device"
+                      testId="led-order-identify"
+                      disabled={orderLocked || noFind !== null}
+                      onClick={() => identifyFirst(firstLed)}
+                    >
+                      <span className={s.keyWord}>Find LED {firstLed + 1}</span>
+                    </Chip>
+                    <Chip
+                      icon={<ArrowsLeftRight size={14} weight="bold" aria-hidden="true" />}
+                      label="Reverse"
+                      title="Run the LEDs the other way round"
+                      testId="led-order-direction"
+                      pressed={reversed}
+                      disabled={orderLocked}
+                      onClick={() => void setReversed(!reversed)}
+                    >
+                      <span className={s.keyWord}>Reverse</span>
+                    </Chip>
+                    {noFind && <span className="mute">{noFind}</span>}
+                  </>
+                }
               />
             </div>
           )}
@@ -875,33 +915,6 @@ export function PatternEditor({
             ) : null
           }
         />
-        {/* The two LED-order keys, worded and in the stage's own top band: the notch says where the
-            run starts, these say which way it goes and light that LED on the device. They write
-            the light at once, as the note row says (#740). */}
-        <div className={s.orderKeys} role="group" aria-label="LED order, applied to the light at once">
-          <Chip
-            icon={<Crosshair size={14} weight="bold" aria-hidden="true" />}
-            label={`Find LED ${firstLed + 1}`}
-            title="Light the first LED on the device"
-            testId="led-order-identify"
-            disabled={orderLocked || noFind !== null}
-            onClick={() => identifyFirst(firstLed)}
-          >
-            <span className={s.keyWord}>Find LED {firstLed + 1}</span>
-          </Chip>
-          <Chip
-            icon={<ArrowsLeftRight size={14} weight="bold" aria-hidden="true" />}
-            label="Reverse"
-            title="Run the LEDs the other way round"
-            testId="led-order-direction"
-            pressed={reversed}
-            disabled={orderLocked}
-            onClick={() => void setReversed(!reversed)}
-          >
-            <span className={s.keyWord}>Reverse</span>
-          </Chip>
-          {noFind && <span className="mute">{noFind}</span>}
-        </div>
       </div>
 
       <MotionControl

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowSquareOut,
   BookOpen,
@@ -413,7 +413,17 @@ function KeyRow({
       <Glyph size={18} className="help-key-icon" aria-hidden="true" />
       <span className="help-key-text">
         <span className="help-key-label">{label}</span>
-        <span className="help-key-address fig" data-tip={href} data-tip-cut="">{address}</span>
+        <span className="help-key-address fig" data-tip={href} data-tip-cut="">
+          {/* A break opportunity after each slash, and none at a hyphen or inside a segment
+              (the stylesheet's keep-all), so a short address wraps at a slash with its segments
+              whole instead of filling the line and splitting canvas-rgb (#933 A-049). */}
+          {address.split("/").map((part, i, parts) => (
+            <Fragment key={i}>
+              {part}
+              {i < parts.length - 1 && <>/<wbr /></>}
+            </Fragment>
+          ))}
+        </span>
       </span>
       {external && <ArrowSquareOut size={14} className="help-key-arrow" aria-hidden="true" />}
     </ButtonLink>

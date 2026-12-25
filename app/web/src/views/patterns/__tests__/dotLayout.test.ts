@@ -140,6 +140,33 @@ describe("the dots of a device", () => {
     expect(dotsBetween(dots, { x: 0, y: 0 }, { x: 900, y: 0 })).toEqual([]);
   });
 
+  it("dots fill the full height of the shallow 900x600 surface, at their pre-#933 sizes", () => {
+    // Regression for A-015/A-106 (#933 redo): the surface on a 900x600 window is 714x62, and an
+    // inset for keys over its foot shrank the dots to a third of their size. The keys now sit in
+    // the band above the surface, so the dots use the whole box — at the sizes the full height
+    // always gave: grid 21x6 radius 3.31 (diameter 6.6), strip 300 radius 4.95 (diameter 9.9).
+    const cases: { one: BuiltOn; r: number }[] = [
+      { one: builtOn(126, "grid", { width: 21, height: 6 }), r: 3.31 },
+      { one: builtOn(300, "strip"), r: 4.95 },
+      { one: builtOn(48, "ring"), r: 3 },
+    ];
+    for (const { one, r } of cases) {
+      const dots = layoutDots(one, 714, 62);
+      expect(dots).toHaveLength(one.led_count);
+      for (const dot of dots) {
+        expect(dot.r).toBeCloseTo(r, 1);
+        expect(dot.x - dot.r).toBeGreaterThanOrEqual(0);
+        expect(dot.x + dot.r).toBeLessThanOrEqual(714);
+        expect(dot.y - dot.r).toBeGreaterThanOrEqual(0);
+        expect(dot.y + dot.r).toBeLessThanOrEqual(62);
+        expect(dotAt(dots, dot.x, dot.y)).toBe(dot.index);
+      }
+    }
+    // And the foot of the box is used, not left empty for keys.
+    const grid = layoutDots(builtOn(126, "grid", { width: 21, height: 6 }), 714, 62);
+    expect(Math.max(...grid.map((dot) => dot.y + dot.r))).toBeGreaterThan(62 - 36);
+  });
+
   it("every dot stays in the box on the densest devices", () => {
     // The sizes the editor is looked at on, and the ones the spine's cap allows: a strip of 300 and
     // of 4096 in the well a phone gives, a ring of 4096, and a 5 by 4 grid.
