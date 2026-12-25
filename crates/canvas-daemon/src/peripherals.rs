@@ -1256,6 +1256,15 @@ impl PeripheralHub {
         let mut adapters = self.adapters.lock().await;
         let (index, _) = owner_of(&mut adapters, device).await?;
         let adapter = adapters[index].as_mut();
+        // Open or close the device first: when it fails, the toggle, the writes gate and the
+        // kept readings stay exactly as they were.
+        if access.reads {
+            if !adapter.is_connected() {
+                adapter.connect().await?;
+            }
+        } else if adapter.is_connected() {
+            adapter.disconnect().await?;
+        }
         // Only a change of `reads` makes the kept values stale: the device is opened or closed.
         // A repeat of the same access, or a change of `writes` alone, keeps them. The first
         // apply after a start is not a change: it is what opens the device the values in the
@@ -1272,13 +1281,6 @@ impl PeripheralHub {
         // The gate follows the access, whatever the access is. Writes need reads, so an
         // access that says otherwise keeps the writes off.
         adapter.set_config_writes(access.writes && access.reads);
-        if access.reads {
-            if !adapter.is_connected() {
-                adapter.connect().await?;
-            }
-        } else if adapter.is_connected() {
-            adapter.disconnect().await?;
-        }
         Ok(())
     }
 }

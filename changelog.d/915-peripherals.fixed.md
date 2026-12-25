@@ -1,0 +1,2 @@
+- A device access toggle the device refuses leaves its saved readings and the toggle as they were. (#915)
+- Closing the page while a mouse setting is saving still remembers the value the mouse took, and a second change waits for the first. (#915)
