@@ -108,7 +108,9 @@ fn daemon(home: &Path) -> Daemon {
     app.user_effects = Arc::new(canvas_daemon::user_effects::UserEffects::new(Arc::new(
         move |id: &str, source: &str| {
             counted.fetch_add(1, Ordering::SeqCst);
-            if failing.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) == Ok(1) {
+            let left = failing.load(Ordering::SeqCst);
+            failing.store(left.saturating_sub(1), Ordering::SeqCst);
+            if left == 1 {
                 return Err("the load ran out of time".to_string());
             }
             if source.contains("breaks-when-bad") {
