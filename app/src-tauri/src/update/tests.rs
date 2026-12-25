@@ -2792,8 +2792,8 @@ fn every_pair_of_feed_answers_decides_the_check() {
 
 /// After a restart, an offer the last check found is found again at once (A-004), without
 /// waiting for the daily automatic check. People who are up to date are not checked again,
-/// and a feed that is down is not hammered: one failed automatic check at the start is the
-/// day's check, and no second one follows in the same run.
+/// and a feed that is down is not hammered: one failed look at the start, and no second one
+/// in the same run.
 #[test]
 fn a_restart_rediscovers_the_offer_once_and_people_up_to_date_are_left_alone() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
@@ -2829,7 +2829,7 @@ fn a_restart_rediscovers_the_offer_once_and_people_up_to_date_are_left_alone() {
     let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.1"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
     assert!(!ctl.auto_due(OffsetDateTime::now_utc()), "0.1.1 is not newer than the running 0.1.1");
 
-    // The feed is down at the restart: one automatic check, failed, and the day has started.
+    // The feed is down at the restart: one failed look; the day's check stays where it was.
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
     good_release(&h);
     h.check(true);
@@ -2840,7 +2840,50 @@ fn a_restart_rediscovers_the_offer_once_and_people_up_to_date_are_left_alone() {
     assert!(matches!(s.phase, UpdatePhase::CheckFailed { .. }));
     assert!(!ctl.auto_due(OffsetDateTime::now_utc()), "no hammering a down feed");
     assert!(!ctl.auto_due(OffsetDateTime::now_utc() + time::Duration::hours(23)), "not within the day either");
+    assert!(ctl.auto_due(OffsetDateTime::now_utc() + time::Duration::hours(25)), "the day's check still comes");
+    assert_eq!(h.stored().last_result, Some(LastResult::Available { version: "0.1.1".into() }), "the offer is not forgotten");
+    let next = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+    assert!(next.auto_due(OffsetDateTime::now_utc()), "the next start looks again");
     assert_eq!(h.server.hits("/latest.json"), 3, "the found offer, the one failed restart check and its single probe");
+}
+
+/// The restart's look for a remembered offer never takes away what the start has to say: a
+/// failed install keeps its message.
+#[test]
+fn a_restart_that_settled_a_failed_install_keeps_its_message() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    assert_eq!(h.check(true).phase, UpdatePhase::Available);
+    let mut stored = h.stored();
+    stored.pending = Some(info("0.1.1"));
+    stored.pending_since_ms = Some(now_ms() - 60_000);
+    state::save(&h.dir.path().join("update.json"), &state::Loaded::new(stored)).unwrap();
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":false,"message":"no disk space"}"#).unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.settle_unrecorded_update();
+    ctl.reconcile_after_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "no disk space".into() });
+    assert!(!ctl.auto_due(OffsetDateTime::now_utc()), "no check replaces the message right away");
+    assert!(ctl.auto_due(OffsetDateTime::now_utc() + time::Duration::hours(25)), "the daily check still comes");
+}
+
+/// Later holds across a restart; a version the person has not seen ends it.
+#[test]
+fn later_holds_across_a_restart_until_a_newer_version_is_found() {
+    for (remembered, snoozed) in [("0.1.1", true), ("0.1.0-dev.9", false)] {
+        let h = harness_on("0.1.0-dev.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+        good_release(&h);
+        assert_eq!(h.check(true).phase, UpdatePhase::Available);
+        h.ctl.later();
+        let mut stored = h.stored();
+        stored.last_result = Some(LastResult::Available { version: remembered.into() });
+        state::save(&h.dir.path().join("update.json"), &state::Loaded::new(stored)).unwrap();
+        let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0-dev.1"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+        assert!(ctl.auto_due(OffsetDateTime::now_utc()));
+        let s = tauri::async_runtime::block_on(ctl.check(&h.handle, false));
+        assert_eq!(s.phase, UpdatePhase::Available);
+        assert_eq!(h.stored().snoozed_at.is_some(), snoozed, "remembered {remembered}");
+    }
 }
 
 /// The remembered offer is read on the channel chosen now (A-004 with A-164): a dev build on
