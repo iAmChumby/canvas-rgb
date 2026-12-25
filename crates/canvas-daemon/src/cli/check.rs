@@ -109,9 +109,38 @@ pub fn check_source(source: &str, png: Option<&str>) -> Result<CheckReport, Stri
     check_source_with(source, png, &[])
 }
 
+/// Runs a check on a spawned thread, the way the daemon plays effects on its render
+/// thread, and returns what the check returned. The CLI's main thread is the wrong
+/// place for a script: a script that recurses into itself overflows the main thread's
+/// stack and aborts the process before the engine can report its own error, while on a
+/// spawned thread the same script stops with "Maximum call stack size exceeded" and
+/// the check reports it (#927). If the thread cannot be started, the check is an
+/// error naming why.
+fn run_on_check_thread<T>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+{
+    match std::thread::Builder::new().name("effects-check".into()).spawn(work) {
+        Ok(handle) => match handle.join() {
+            Ok(result) => result,
+            Err(_) => Err("the check stopped unexpectedly".to_string()),
+        },
+        Err(error) => Err(format!("the check could not start: {error}")),
+    }
+}
+
 /// [`check_source`] with `--prop key=value` arguments laid over the effect's defaults (#377). A
 /// key the effect does not have, or a value its kind refuses, is an error and nothing is drawn.
 pub fn check_source_with(source: &str, png: Option<&str>, prop_args: &[String]) -> Result<CheckReport, String> {
+    let source = source.to_owned();
+    let png = png.map(str::to_owned);
+    let prop_args = prop_args.to_vec();
+    run_on_check_thread(move || check_source_inner(&source, png.as_deref(), &prop_args))
+}
+
+fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> Result<CheckReport, String> {
     let pairs = parse_prop_args(prop_args)?;
     let mut effect = canvas_html::HtmlEffect::from_source("check", source, &canvas_proto::props::Props::new())
         .map_err(|e| crate::user_effects::load_error_sentence(&e.to_string()))?;
@@ -299,11 +328,19 @@ pub(super) const PREVIEW_SHEET_GAP: usize = 4;
 /// frames, so the picture can be looked at and not only measured.
 pub fn check_tile(path: &str, preview_dir: Option<&str>) -> Result<TileCheck, String> {
     let source = read_effect_source_file(path)?;
+    // The tile render runs on a spawned thread like the source check, so a script that
+    // recurses into itself is reported instead of aborting the process (#927).
+    let path = path.to_owned();
+    let preview_dir = preview_dir.map(str::to_owned);
+    run_on_check_thread(move || check_tile_inner(&source, &path, preview_dir.as_deref()))
+}
+
+fn check_tile_inner(source: &str, path: &str, preview_dir: Option<&str>) -> Result<TileCheck, String> {
     // The tile is rendered with the fixed tile seed, so the check scores the same picture
     // every time it is run.
     let mut effect = canvas_html::HtmlEffect::from_source_seeded(
         "check",
-        &source,
+        source,
         &canvas_proto::props::Props::new(),
         crate::thumbnail::TILE_SEED,
     )
