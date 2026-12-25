@@ -97,7 +97,7 @@ const DESCRIPTIONS = {
   "FANS:GET": "Reports the fan headers, the temperatures and the active profile.",
   "FAN_HEADER:PATCH": "Changes the mode and settings of one fan header. A percent below the configured floor answers 422: the floor is 20 percent, or 30 for the CPU and GPU headers, and a higher value can be configured. `fixed` needs `percent`, `source` needs its fields, and `curve` needs 2 to 8 `points` sorted by temperature.",
   "FAN_HEADER_AVAILABILITY:PUT": "Chooses whether the fan service shows one fan header; null leaves the choice to the board's own table.",
-  "FAN_HOT:PUT": "Sets the temperatures at which fans are driven at full duty.",
+  "FAN_HOT:PUT": "Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.",
   "FAN_PROFILE:GET": "Returns the name of the active fan profile.",
   "FAN_PROFILE:PATCH": "Changes the active fan profile.",
   "FAN_PROFILES:GET": "Returns one saved fan profile with its `rev`, as the fan service holds it. An unknown name answers 404.",
@@ -407,6 +407,14 @@ const RESPONSE_OVERRIDES = {
 const REQUEST_TYPE_OVERRIDES = {
   "SETTINGS:PUT": "Settings",
   "FAN_HEADER_AVAILABILITY:PUT": "PutFanHeaderAvailability",
+  // The fan-hot handler validates the limits inside a block, so its type is named here.
+  "FAN_HOT:PUT": "HotLimits",
+};
+
+// Fields a route requires even though their type's fields are all optional in Rust: the route
+// refuses a body that leaves one out. PUT /fans/hot refuses anything but all three limits named.
+const REQUEST_REQUIRED_FIELDS = {
+  "FAN_HOT:PUT": ["cpu_c", "gpu_c", "board_c"],
 };
 
 // One handler lives with the scenes but its route belongs with the lights.
@@ -1670,13 +1678,18 @@ function parseHandlers(structFields, aliases) {
         else break;
       }
 
-      // Request body: a Json<T> extractor, or a raw body parsed in the handler.
+      // Request body: a Json<T> extractor, or a raw body parsed in the handler. A handler that
+      // reads a plain value and validates it into a named type names that type here (#913):
+      // `let request: T = serde_json::from_value(...)`, from bytes or from a Json<Value>.
       let request = "";
       const jm = /Json\s*<\s*([^>]+)\s*>/.exec(args);
-      if (jm) request = typeName(jm[1]);
+      if (jm && typeName(jm[1]) !== "serde_json::Value") request = typeName(jm[1]);
       else {
-        const bm = /serde_json::from_slice\s*::<\s*([^>]+)\s*>/.exec(body)
-          || /(?:let\s+(?:mut\s+)?\w+\s*:\s*)([A-Za-z0-9_:]+)\s*=\s*serde_json::from_slice/.exec(body);
+        let bm = null;
+        for (const m of body.matchAll(/(?:let\s+(?:mut\s+)?\w+\s*:\s*)([A-Za-z0-9_:]+)\s*=\s*serde_json::from_(?:slice|value)/g)) {
+          if (typeName(m[1]) !== "serde_json::Value") { bm = m; break; }
+        }
+        if (!bm) bm = /serde_json::from_(?:slice|value)\s*::<\s*([^>]+)\s*>/.exec(body);
         if (bm) request = typeName(bm[1]);
         else if (/axum::body::Bytes/.test(args)) request = "Bytes";
         else request = "none";
@@ -2583,9 +2596,10 @@ function generateInternal() {
         // A request may leave out a field with a serde default, an `Option` field, or any field
         // of a struct that carries `#[serde(default)]`. An answer carries the fields it sends.
         const optionalFields = requestOptional.get(type) || requestOptional.get(/^array of ([A-Z]\w*)$/.exec(type)?.[1] || "") || new Set();
+        const requiredHere = direction === "request" ? new Set(REQUEST_REQUIRED_FIELDS[`${entry.route}:${method}`] || []) : new Set();
         const fields = (shape.fields || []).map((field) => {
           const out = { name: field.name, type: field.type, meaning: field.meaning };
-          const optional = field.optional || (direction === "request" && optionalFields.has(field.name));
+          const optional = !requiredHere.has(field.name) && (field.optional || (direction === "request" && optionalFields.has(field.name)));
           if (optional) out.optional = true;
           return out;
         });

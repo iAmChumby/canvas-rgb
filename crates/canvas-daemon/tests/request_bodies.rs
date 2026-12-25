@@ -300,3 +300,166 @@ async fn a_group_takes_a_presets_values_with_one_outdated_key() {
     assert_eq!(props["speed"], serde_json::json!({"type": "number", "value": 1.5}), "the known key applied");
     assert!(props.get("outdated913").is_none(), "the outdated key was dropped: {props}");
 }
+
+/// #913 review: every route that checks a body against a hand-written field list accepts a
+/// body carrying every field of its type, serialized from the type itself. A field added to
+/// one of those types and forgotten from its list would refuse a real client; this fails
+/// first. The answer may still refuse the body for another reason (no fan service, a stale
+/// rev), so the assertion is only that no field is named unknown.
+#[tokio::test]
+async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
+    use canvas_proto::api::{LightPatch, SceneWrite, ScenesWrite};
+    use canvas_proto::audio::{AudioFlow, AudioSource, AudioTestRequest};
+    use canvas_proto::color::WhiteBalance;
+    use canvas_proto::config::Settings;
+    use canvas_proto::device::DeviceId;
+    use canvas_proto::display::{DisplayConfig, DisplaySource, DisplayUnit};
+    use canvas_proto::fans::{CurvePoint, FanMode, FanProfile, HotLimits, TempSource};
+    use canvas_proto::peripheral::PeripheralAccess;
+    use canvas_proto::scene::{Arrangement, ChainPartKind, Group, Plays, Scene};
+    use canvas_proto::stack::{BlendMode, LayerArea, Stack, StackLayer};
+
+    let scene = Scene {
+        id: "main".into(),
+        name: "Main".into(),
+        rev: 1,
+        groups: vec![Group {
+            id: "left".into(),
+            name: "Left".into(),
+            members: vec!["light1".into()],
+            plays: Plays::Effect { effect: "aurora".into(), props: Default::default() },
+            mode: Default::default(),
+            brightness: 100,
+            sequence: None,
+        }],
+    };
+    let mut settings = Settings::default();
+    settings.rev = 3;
+    let cases: Vec<(&str, &str, String)> = vec![
+        ("PUT", "/api/v1/settings", serde_json::to_string(&settings).unwrap()),
+        (
+            "PUT",
+            "/api/v1/devices/dev/white-balance",
+            serde_json::to_string(&WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 }).unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/displays/dev1",
+            serde_json::to_string(&DisplayConfig {
+                device: DeviceId("dev1".into()),
+                source: DisplaySource::Fixed { value: 12.5 },
+                unit: DisplayUnit::Celsius,
+                decimals: 1,
+                blink_above: Some(80.0),
+            })
+            .unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/fans/profiles/Default",
+            serde_json::to_string(&FanProfile {
+                name: "Default".into(),
+                rev: 1,
+                headers: Default::default(),
+            })
+            .unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/fans/hot",
+            serde_json::to_string(&HotLimits { cpu_c: Some(75.0), gpu_c: None, board_c: None }).unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/peripherals/fake:pad/access",
+            serde_json::to_string(&PeripheralAccess { reads: true, writes: true }).unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/audio/source",
+            serde_json::to_string(&AudioSource::Endpoint {
+                id: "endpoint-1".into(),
+                flow: AudioFlow::Render,
+                name_hint: "Speakers".into(),
+            })
+            .unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/audio/test",
+            serde_json::to_string(&AudioTestRequest { listen: false }).unwrap(),
+        ),
+        (
+            "PATCH",
+            "/api/v1/fans/headers/cpu_fan",
+            serde_json::to_string(&FanMode::Fixed { percent: 50 }).unwrap(),
+        ),
+        (
+            "PATCH",
+            "/api/v1/fans/headers/cpu_fan",
+            serde_json::to_string(&FanMode::Curve {
+                source: TempSource::Cpu,
+                points: vec![
+                    CurvePoint { temp_c: 40.0, percent: 30 },
+                    CurvePoint { temp_c: 70.0, percent: 90 },
+                ],
+            })
+            .unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/stacks/stack:full",
+            serde_json::to_string(&Stack {
+                id: "stack:full".into(),
+                rev: 1,
+                layers: vec![StackLayer {
+                    id: "l1".into(),
+                    name: "Base".into(),
+                    effect: "solid".into(),
+                    props: Default::default(),
+                    area: LayerArea::Canvas,
+                    blend: BlendMode::Normal,
+                    opacity: 100,
+                    visible: true,
+                    mask: None,
+                }],
+            })
+            .unwrap(),
+        ),
+        (
+            "PUT",
+            "/api/v1/scenes",
+            serde_json::to_string(&ScenesWrite {
+                scenes: vec![SceneWrite { scene: scene.clone(), expected_rev: 1 }],
+                order: Some(vec!["main".into()]),
+                expected_order: Some(vec!["main".into()]),
+            })
+            .unwrap(),
+        ),
+        (
+            "PATCH",
+            "/api/v1/lights/light1",
+            serde_json::to_string(&LightPatch {
+                name: Some(Some("Desk".into())),
+                arrangement: Some(Arrangement::Ring),
+                reversed: Some(true),
+                kind: Some(ChainPartKind::Fan),
+                first_led: Some(0),
+            })
+            .unwrap(),
+        ),
+    ];
+    for (method, path, body) in cases {
+        let (router, _home) = build_seeded(seed_a_scene);
+        let response = router
+            .oneshot(request_with_body(method, path, &body))
+            .await
+            .expect("the router answers");
+        let status = response.status();
+        let body_text = text(response).await;
+        assert!(
+            !(status == StatusCode::UNPROCESSABLE_ENTITY && body_text.contains("unknown field")),
+            "{method} {path} refused a field of its own type as unknown: {body_text} (body: {body})"
+        );
+    }
+}

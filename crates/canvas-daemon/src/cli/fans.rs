@@ -349,8 +349,8 @@ pub fn fans_set(api: &dyn Api, args: &FanSetArgs, json: bool) -> Result<Output, 
 
 /// `canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`.
 ///
-/// The route takes all three limits and reads a missing one as automatic, so the limits the
-/// person set are read first and sent back for every kind that was not named.
+/// The route refuses a body that leaves a limit out, so the limits the person set are read
+/// first and all three are sent back, with null for automatic on every kind that was not named.
 pub fn fans_hot(api: &dyn Api, args: &FanHotArgs, json: bool) -> Result<Output, CliError> {
     if args.cpu.is_none() && args.gpu.is_none() && args.board.is_none() {
         return Err(CliError::Other("give --cpu, --gpu or --board; nothing was changed".to_string()));

@@ -52,6 +52,7 @@ onboarding_complete: boolean,
  */
 safe_start?: SafeStart | null, 
 /**
- * Hardware notes (#580), dismissed ones included. Empty from an older daemon.
+ * Active notes (#580, #909): fan chip, OpenRGB, or saved files set aside at load, dismissed
+ * ones included. Empty from an older daemon.
  */
 faults: Array<Fault>, };

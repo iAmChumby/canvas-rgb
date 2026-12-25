@@ -3026,20 +3026,17 @@
             {
               "name": "cpu_c",
               "type": "number or null",
-              "meaning": "The CPU temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The CPU temperature for the hot limit, in degrees Celsius."
             },
             {
               "name": "gpu_c",
               "type": "number or null",
-              "meaning": "The GPU temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The GPU temperature for the hot limit, in degrees Celsius."
             },
             {
               "name": "board_c",
               "type": "number or null",
-              "meaning": "The board temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The board temperature for the hot limit, in degrees Celsius."
             }
           ]
         }

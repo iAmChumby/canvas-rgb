@@ -8,7 +8,7 @@ Area: Fans.
 
 **PUT /api/v1/fans/hot**
 
-Sets the temperatures at which fans are driven at full duty.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -35,9 +35,9 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `cpu_c` | `number or null` | The CPU temperature for the hot limit, in degrees Celsius. Optional. |
-| `gpu_c` | `number or null` | The GPU temperature for the hot limit, in degrees Celsius. Optional. |
-| `board_c` | `number or null` | The board temperature for the hot limit, in degrees Celsius. Optional. |
+| `cpu_c` | `number or null` | The CPU temperature for the hot limit, in degrees Celsius. |
+| `gpu_c` | `number or null` | The GPU temperature for the hot limit, in degrees Celsius. |
+| `board_c` | `number or null` | The board temperature for the hot limit, in degrees Celsius. |
 
 **Answer body**: `FansStatus`.
 
@@ -73,7 +73,7 @@ const data = await response.json();
 
 **PUT**
 
-Sets the temperatures at which fans are driven at full duty.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
 
 ```json
 {

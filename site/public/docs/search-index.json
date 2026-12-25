@@ -219,7 +219,7 @@
     "title": "Fan hot temperatures",
     "hint": "Fans",
     "href": "/docs/api/fans-hot",
-    "keywords": "fan hot temperatures fans sets the temperatures at which fans are driven at full duty. /docs/api/fans-hot"
+    "keywords": "fan hot temperatures fans sets the temperatures at which fans are driven at full duty. the body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. all three nulls puts every limit back to automatic. /docs/api/fans-hot"
   },
   {
     "title": "Fan profile",
