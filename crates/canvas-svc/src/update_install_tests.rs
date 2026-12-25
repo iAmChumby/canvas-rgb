@@ -1498,6 +1498,18 @@ fn a_process_list_that_cannot_be_had_reports_the_setup_as_still_running() {
 }
 
 #[test]
+fn an_empty_or_cut_short_process_list_is_no_list() {
+    use crate::update_install::win::whole_list;
+    const NO_MORE_FILES: i32 = 18;
+    let some = vec![(4, 0), (8, 4)];
+    assert_eq!(whole_list(some.clone(), Some(NO_MORE_FILES)).unwrap(), some);
+    // Every PC runs processes: none listed means the walk never began.
+    assert!(whole_list(Vec::new(), Some(NO_MORE_FILES)).is_err());
+    assert!(whole_list(some.clone(), Some(5)).is_err(), "stopped part way");
+    assert!(whole_list(some, None).is_err());
+}
+
+#[test]
 fn a_survivor_with_no_creation_time_is_running_to_both_questions() {
     use crate::update_install::win::WinProbe;
     let (mut child, _) = sleeper();

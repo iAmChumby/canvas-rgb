@@ -1626,7 +1626,7 @@ pub mod win {
         }
     }
 
-    /// `(pid, parent pid)` of every running process. Empty when the list cannot be had.
+    /// `(pid, parent pid)` of every running process. An error when the list cannot be had, or not all of it.
     fn process_parents() -> io::Result<Vec<(u32, u32)>> {
         let mut all = Vec::new();
         // SAFETY: the snapshot handle is closed here; `entry` is sized as the calls require.
@@ -1642,7 +1642,18 @@ pub mod win {
                 all.push((entry.th32ProcessID, entry.th32ParentProcessID));
                 more = Process32NextW(snapshot, &mut entry) != 0;
             }
+            // Read before anything else can set it: why the walk stopped.
+            let ended_with = io::Error::last_os_error().raw_os_error();
             CloseHandle(snapshot);
+            whole_list(all, ended_with)
+        }
+    }
+
+    /// The list a walk of the snapshot gave, when the walk stopped for `ended_with`.
+    pub fn whole_list(all: Vec<(u32, u32)>, ended_with: Option<i32>) -> io::Result<Vec<(u32, u32)>> {
+        const ERROR_NO_MORE_FILES: i32 = 18;
+        if all.is_empty() || ended_with != Some(ERROR_NO_MORE_FILES) {
+            return Err(io::Error::other(format!("the process list is not whole: {} listed, stopped with {ended_with:?}", all.len())));
         }
         Ok(all)
     }
