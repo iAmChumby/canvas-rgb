@@ -260,7 +260,18 @@ scroll, so the content was clipped and unreachable.
   Source trigger drew over the Unit field; each `.display-panel` is now its own named container
   (`display-card`) and the rule reads the card. The first-setup takeover zeroed `.content`'s
   padding for every page behind it, sliding the dimmed page into the corner; only the onboarding
-  page gives up the padding now (`.content:has(.onboarding-page)`). The Help addresses used
+  page gives up the padding now (`.content:has(.onboarding-page)`). The light-setup card itself
+  took its stage height from a fixed 440px (`.chainStage`) instead of the window: at 900x600 the
+  whole card (bar, steps, reason, stage, foot) stood 636px tall, centered, so `LIGHT SETUP` lost
+  its top half above the window and the foot's Start key its bottom edge below it. `.root` now
+  has a definite height (`height: 100%` of the takeover), `.frame` is capped at it
+  (`max-height: 100%`), and the stage is the one part that shrinks (`flex: 1 1 440px;
+  min-height: 0`; bar, steps, reason and foot are `flex: none`), scrolling inside its own box.
+  The basis keeps it exactly 440px wherever the window has room, so at 1440x900 the card does
+  not move by a pixel (every rect identical, step by step). At 900x600 the card is 552px tall
+  with a 24px margin above and below at every step (intro, lit, length, count, check, done) in
+  both themes, and the length step scrolls inside the stage (426px of content in a 356px stage).
+  The Help addresses used
   `overflow-wrap: anywhere`, then `break-word`, and both let the line fill and split `canvas-rgb`
   mid-word; `word-break: keep-all` gives no break inside a segment and the markup offers a break
   after each slash only (`<wbr>`), so the address wraps at a slash with its segments whole. In

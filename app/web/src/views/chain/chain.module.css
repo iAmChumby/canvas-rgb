@@ -1,7 +1,8 @@
 /*
  * The header setup flow: one instrument. A printed bar names the header; a row of labelled steps
  * says how far along the owner is; the reason the flow exists sits in a recess under it; one stage
- * of fixed height holds the screen; the foot keeps its slots (Later and the primary key) on every
+ * holds the screen (440px where the window has room for it, shrinking and scrolling inside where
+ * it does not, so the whole card always fits the window); the foot keeps its slots on every
  * screen, and Back stays in the bar's upper-left. Every colour is a token except the devices' own
  * colours, which come from PART_COLOURS because they are the colours the LEDs show.
  *
@@ -15,7 +16,9 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 100%;
+  /* A definite height (the takeover is the window): the frame's cap below reads it, so a short
+     window caps the card instead of the card pushing past the window's top and foot (#933). */
+  height: 100%;
   padding: var(--s6);
 }
 
@@ -24,6 +27,8 @@
   display: flex;
   flex-direction: column;
   width: min(600px, 100%);
+  /* Never taller than the root's own box: the stage gives up the difference (below). */
+  max-height: 100%;
   overflow: hidden;
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
@@ -34,6 +39,7 @@
 
 .bar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--s3);
   padding: var(--s3) var(--s5);
@@ -78,6 +84,7 @@
 
 .steps {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: var(--s5);
@@ -159,6 +166,7 @@
 /* ---------- why the flow exists: a line in the case ---------- */
 
 .why {
+  flex: none;
   margin: 0;
   padding: var(--s2) var(--s5);
   border-bottom: 1px solid var(--line);
@@ -169,12 +177,15 @@
   line-height: 1.45;
 }
 
-/* ---------- the stage: one screen's height, whatever the screen holds ---------- */
+/* ---------- the stage: 440px where the window has room, shrinking (and scrolling inside)
+   where it does not, so the card's bar, steps, reason and foot always stay in the window.
+   The basis keeps it pixel-identical at tall windows; `min-height: 0` lets it give up the
+   height a short window does not have (#933). ---------- */
 
 .chainStage {
   position: relative;
-  flex: none;
-  height: 440px;
+  flex: 1 1 440px;
+  min-height: 0;
   padding: var(--s5);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -608,6 +619,7 @@
 
 .foot {
   display: grid;
+  flex: none;
   grid-template-columns: minmax(0, 1fr) 96px 232px;
   grid-template-areas: ". later primary";
   grid-template-rows: var(--control-h);

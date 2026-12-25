@@ -25,6 +25,25 @@ describe("layout contracts (#933)", () => {
     expect(block(css, ".bar")).toContain("border-bottom");
   });
 
+  it("chain: the stage gives up height in a short window so the whole card fits (A-047)", () => {
+    // The stage was a fixed 440px inside a card centred in the window: at 900x600 the card
+    // (bar, steps, reason, stage, foot) was taller than the window and its top and foot were
+    // cut off. The frame is capped at the root's height and the stage is the one part that
+    // shrinks (its basis keeps the full 440px wherever there is room); the stage's own scroll
+    // takes the overflow, so no step moves the card.
+    const css = read("views/chain/chain.module.css");
+    expect(block(css, ".root")).toContain("height: 100%");
+    expect(block(css, ".frame")).toContain("max-height: 100%");
+    const stage = block(css, ".chainStage");
+    expect(stage).toContain("flex: 1 1 440px");
+    expect(stage).toContain("min-height: 0");
+    expect(stage).not.toContain("height: 440px");
+    expect(block(css, ".bar")).toContain("flex: none");
+    expect(block(css, ".steps")).toContain("flex: none");
+    expect(block(css, ".why")).toContain("flex: none");
+    expect(block(css, ".foot")).toContain("flex: none");
+  });
+
   it("chain: the colour chip takes its 12px size (A-219)", () => {
     expect(block(read("views/chain/chain.module.css"), ".chip")).toContain("display: block");
   });
