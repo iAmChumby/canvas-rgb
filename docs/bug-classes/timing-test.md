@@ -215,7 +215,7 @@ line. Three mechanisms, and one bug the timing only exposed.
   fresh port when the daemon ends before its API answers. Safe as they stand, and why: the tests that need a
   port to stay *closed* (`app/src-tauri/src/api.rs`, `app/src-tauri/src/update/tests.rs`) only have to keep
   one free for a connect, and nothing is asked to bind it later; the ones that keep their listener bound for
-  the whole check (`crates/canvas-daemon/src/cli/`, both `peer.rs` copies, `tests/exit_lines.rs`,
+  the whole check (`crates/canvas-daemon/src/cli/`, `crates/canvas-client/src/peer.rs`, `tests/exit_lines.rs`,
   `tests/quit.rs`'s `free_port` for OpenRGB) hold the socket while they read it.
 - [#242](https://github.com/iAmChumby/canvas-rgb/issues/242): one full `cargo test -p canvas-rgb-tray`
   run failed four update tests and hung on the service-report test. Four shapes, all in the tray's

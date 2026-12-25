@@ -23,7 +23,6 @@ test = true
 [dependencies]
 canvas-proto.workspace = true
 canvas-adapters.workspace = true
-async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

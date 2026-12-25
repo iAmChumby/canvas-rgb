@@ -25,8 +25,8 @@ use canvas_daemon::scenes::Held;
 use canvas_daemon::state::App;
 use canvas_daemon::storage::{snapshot, Store};
 use canvas_proto::api::{
-    routes, ChainSetupState, ChainsResponse, LightView, SetupCommit, SetupCommitted, SetupEmpty,
-    SetupPart, SetupStarted,
+    routes, ChainSetupState, ChainsResponse, LightsResponse, LightView, SetupCommit,
+    SetupCommitted, SetupEmpty, SetupPart, SetupStarted,
 };
 use canvas_proto::config::{ZonesFile, ZONES_FILE};
 use canvas_proto::device::{DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
@@ -503,6 +503,137 @@ async fn list_marks_a_first_run_sized_header_as_not_set_up() {
         answer.chains.iter().all(|chain| chain.device_id.0 != RAM),
         "a zone that cannot be resized is not a chain"
     );
+}
+
+/// #953 (A-182): a rig whose first header is longer than the engine's 4096-LED cap (5000 LEDs)
+/// and whose second header is short (4 LEDs) while its stored light still names LED 5 as first.
+async fn rig_extreme_zones(name: &str) -> Rig {
+    let home = temp_home(name);
+    let mut store = Store::at(&home);
+    store.config.first_run_done = true;
+    let mut lights = rig_lights();
+    lights.lights[1].first_led = Some(5);
+    store.lights = lights;
+    store.scenes = rig_scenes(&store.lights.lights);
+    let mut board = board(4);
+    board.zones[0] = header(0, "JARGB1", 5000);
+    board.zones[0].max_leds = 5000;
+    board.zones[1] = header(1, "JARGB2", 4);
+    board.zones[1].max_leds = 8;
+    let server = FakeOpenRgbServer::start(vec![board, ram()]).await.expect("fake server");
+    let rig = build_rig(home, store, server).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    rig
+}
+
+async fn lights_list(rig: &Rig) -> LightsResponse {
+    let (status, body) = send(rig, "GET", routes::LIGHTS, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_value(body).expect("a lights answer")
+}
+
+/// The one part of a header in the chains list, with the light it shows.
+fn one_part(chains: &ChainsResponse, zone: u32) -> &LightView {
+    let chain = chains.chains.iter().find(|chain| chain.zone_index == zone).expect("a chain view");
+    assert_eq!(chain.parts.len(), 1, "one whole-zone part on zone {zone}");
+    &chain.parts[0]
+}
+
+/// #953 (A-182): a stored first LED past its zone's length is dropped in both the lights list
+/// and the chains list, and the setup's light and empty paths still work on that light.
+#[tokio::test]
+async fn chains_list_shows_the_same_first_led_as_the_lights_list_on_a_shrunk_zone() {
+    let rig = rig_extreme_zones("list-first-led").await;
+    let listed = lights_list(&rig).await;
+    let listed_chains = chains(&rig).await;
+    let from_lights = listed
+        .lights
+        .iter()
+        .find(|view| view.light.id == "openrgb:mb#z1")
+        .expect("the zone 1 light in the lights list");
+    let part = one_part(&listed_chains, 1);
+    assert_eq!(part.light.id, "openrgb:mb#z1");
+    assert_eq!(part.led_count, 4, "the zone's current LED count");
+    assert_eq!(part.light.first_led, None, "a first LED past the zone's end is dropped");
+    assert_eq!(
+        part.light.first_led, from_lights.light.first_led,
+        "both lists show the same first LED"
+    );
+    assert_eq!(part.led_count, from_lights.led_count, "both lists count the same LEDs");
+    assert_eq!(part.label, from_lights.label, "both lists name the light the same");
+    assert_eq!(part.connected, from_lights.connected, "both lists agree on connected");
+
+    // The setup's light and empty paths work on the shrank zone's light; empty removes it.
+    let short = started(&rig, 1).await;
+    let shown = serde_json::json!({
+        "session": &short.session,
+        "runs": [{ "start": 0, "count": 2, "color": "#ff0000" }],
+    })
+    .to_string();
+    let (status, answer) = send(&rig, "POST", &light_path(1), Some(&shown)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let empty = SetupEmpty { session: short.session.clone() };
+    let (status, answer) = send(
+        &rig,
+        "POST",
+        &empty_path(1),
+        Some(&serde_json::to_string(&empty).expect("an empty body")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["ok"], serde_json::json!(true));
+    assert_eq!(answer["leds"], serde_json::json!(4), "the header goes back to its earlier length");
+    let after_empty = chains(&rig).await;
+    let empty_zone = after_empty.chains.iter().find(|chain| chain.zone_index == 1).expect("zone 1");
+    assert_eq!(empty_zone.state, ChainSetupState::Empty);
+    assert!(empty_zone.parts.is_empty(), "the empty header has no parts");
+}
+
+/// #953 (A-182): a zone past the engine's 4096-LED cap counts the capped LEDs in both the
+/// lights list and the chains list, and the commit answer uses the same capped view.
+#[tokio::test]
+async fn chains_list_shows_the_same_capped_count_as_the_lights_list_on_a_huge_zone() {
+    let rig = rig_extreme_zones("list-capped-count").await;
+    let listed = lights_list(&rig).await;
+    let listed_chains = chains(&rig).await;
+    let from_lights = listed
+        .lights
+        .iter()
+        .find(|view| view.light.id == "openrgb:mb#z0")
+        .expect("the zone 0 light in the lights list");
+    let part = one_part(&listed_chains, 0);
+    assert_eq!(part.light.id, "openrgb:mb#z0");
+    assert_eq!(part.led_count, 4096, "the engine caps a light at 4096 LEDs");
+    assert_eq!(part.led_count, from_lights.led_count, "both lists count the same LEDs");
+    assert_eq!(part.light.first_led, from_lights.light.first_led, "both lists show the same first LED");
+    assert_eq!(part.label, from_lights.label, "both lists name the light the same");
+    assert_eq!(part.connected, from_lights.connected, "both lists agree on connected");
+
+    // The commit answer on the huge zone uses the same capped view as the lists.
+    let huge = started(&rig, 0).await;
+    let (status, answer) = light(&rig, 0, &huge.session).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let one = SetupPart {
+        name: "Long strip".into(),
+        kind: ChainPartKind::Strip,
+        leds: 5000,
+        copies: None,
+    };
+    let answer = committed(&rig, 0, &huge.session, &[one]).await;
+    assert_eq!(answer.final_leds, 5000);
+    assert_eq!(answer.lights.len(), 1);
+    assert_eq!(answer.lights[0].led_count, 4096, "the commit answer counts the capped LEDs");
+    let after_lights = lights_list(&rig).await;
+    let after_chains = chains(&rig).await;
+    let made = one_part(&after_chains, 0);
+    assert_eq!(made.led_count, 4096, "the chains list counts the capped LEDs");
+    let in_lights = after_lights
+        .lights
+        .iter()
+        .find(|view| view.light.id == made.light.id)
+        .expect("the committed part is in the lights list");
+    assert_eq!(made.led_count, in_lights.led_count, "both lists agree after the commit");
+    assert_eq!(made.light.first_led, in_lights.light.first_led, "both lists agree on the first LED");
 }
 
 /// #470: walk every path the UI offers on a four-header board. The used header is answered with

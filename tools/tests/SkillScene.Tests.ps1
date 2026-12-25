@@ -436,7 +436,7 @@ try {
         # TEXT/CODE MISMATCH, reported and not fixed: refusals.md:19 lists
         # `the daemon is not running (nothing answers on {url})` and refusals.md:20 lists
         # `canvas-rgb daemon not running (port {port} is held by {name})`; on a free port the CLI
-        # prints the bare peer sentence (crates/canvas-daemon/src/peer.rs:192), which is no row.
+        # prints the bare peer sentence (crates/canvas-client/src/peer.rs:196), which is no row.
         Assert-Equal $r.Err.Trim() 'error: canvas-rgb daemon not running' 'the sentence the CLI prints on a free port'
     }
 } catch {
