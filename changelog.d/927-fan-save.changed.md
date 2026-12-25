@@ -1,0 +1,1 @@
+- When saving a fan profile fails, the message under the strip now says why it failed, not only that it was not saved. (#927)

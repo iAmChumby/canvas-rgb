@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost, dismissNotifications } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
@@ -137,7 +137,7 @@ describe("the fan profile Save and a profile another window saved (#473)", () =>
     // The message is the menu's own error, where every profile failure is said.
     fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
     const menu = await screen.findByRole("dialog", { name: "The fan profiles" });
-    expect(await screen.findByText("the fan service is busy")).toBeTruthy();
+    expect(await within(menu).findByText("the fan service is busy")).toBeTruthy();
     expect(menu.textContent).toContain("the fan service is busy");
     expect(screen.queryByText(CONFLICT_MESSAGE)).toBeNull();
   });

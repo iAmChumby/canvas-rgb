@@ -1038,9 +1038,10 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
       </Popover>
     </PageActions>
     {/* The Save key's refusal stands where the key is, under the strip, and stays until the next
-        save clears it; the popover's copy keeps the refusal's own words. */}
+        save clears it. The card carries the caught error (`err`), so the reason is visible here
+        and not only in the popover's copy (#927, A-147). */}
     {saveErr && (
-      <ErrorState compact message={saveErr} />
+      <ErrorState message={saveErr} error={err ?? undefined} />
     )}
     </>
   );
