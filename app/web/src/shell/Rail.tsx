@@ -235,6 +235,9 @@ function RailLink({ item, current, children, className }: { item: NavItem; curre
       data-label={item.label}
       aria-current={current ? "page" : undefined}
       onClick={(e) => {
+        // A modified click opens a new tab: this page and its unsaved work stay, and the
+        // question is not asked (#928).
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         // An editor with unsaved code asks before the page goes. Without a guard the link
         // navigates as it always did.
         if (!hasNavigationGuard()) return;

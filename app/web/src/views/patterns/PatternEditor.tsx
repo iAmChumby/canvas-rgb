@@ -36,7 +36,7 @@ import { kindWords } from "@/lib/patternFit";
 import { draftDocument, timingKey } from "@/lib/patternDraft";
 import { isStill, timelineOf } from "@/lib/patternPlay";
 import { spinOf } from "@/lib/spin";
-import { getSnap, useSnap } from "@/lib/store";
+import { getSnap, useServiceReturn, useSnap } from "@/lib/store";
 import { STAYED_OPEN, cameFromApp, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { notify } from "@/components/Notify";
 import { DotCanvas } from "@/views/patterns/DotCanvas";
@@ -214,6 +214,12 @@ export function PatternEditor({
     },
     [send],
   );
+
+  // The service answering again resends the current document at once (#928), instead of leaving
+  // the failed heartbeat's error on screen until the next beat: the first success clears it.
+  useServiceReturn(() => {
+    void send(latest.current);
+  });
 
   // The lights and devices the daemon lists: which light a shape or LED-order change writes, and
   // the state of that light before an undo tries to write it again (#491).
