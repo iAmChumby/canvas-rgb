@@ -1081,9 +1081,10 @@ pub async fn import_effect(
     if !followed.is_empty() {
         let scene_lock = app.scene.lock().await;
         let _gate = app.draft.gate().lock().await;
-        // It now reads the screen or the audio and did not: the engine is told that only when a
-        // scene goes on.
-        if followed.iter().any(|stack| stack.needs_grew) && !app.scene.is_taken_over() {
+        // It now reads the screen or the audio and did not (the engine is told that only when a
+        // scene goes on), or the scene is over its HTML limit, which only an apply enforces.
+        let again = followed.iter().any(|stack| stack.needs_grew) || crate::scenes::over_html_limit(&app).await;
+        if again && !app.scene.is_taken_over() {
             crate::scenes::apply_with(&app, &scene_lock, false).await;
         } else {
             crate::scenes::refresh_needs(&app).await;

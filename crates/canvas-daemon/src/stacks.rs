@@ -1100,7 +1100,7 @@ fn layer_sources(stack: &Stack, user: &Arc<UserEffects>) -> Vec<LayerSources> {
     let source = |effect: &str| {
         let id = layer_effect_id(&known, effect)?;
         Some(
-            user.source_and_file_name(&id)
+            user.source_and_file_name(id)
                 .map(|(source, _)| crate::user_effects::source_hash(&source))
                 .unwrap_or_default(),
         )

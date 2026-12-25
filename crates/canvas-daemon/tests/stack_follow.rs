@@ -14,7 +14,7 @@ use canvas_daemon::state::App;
 use canvas_proto::api::{routes, StackLayerState};
 use canvas_proto::geometry::LedSample;
 use canvas_proto::props::{InputNeeds, PropertySchema, Props};
-use canvas_proto::scene::Arrangement;
+use canvas_proto::scene::{Arrangement, Plays};
 use canvas_proto::stack::{BlendMode, LayerArea, LayerMask, MaskSource, Stack, StackLayer};
 use canvas_proto::traits::{Canvas, Effect, Inputs, LightLeds, StripRead};
 use common::{FakeAdapter, FakeEngine};
@@ -455,6 +455,43 @@ async fn capture_follows_the_layers_that_can_appear() {
 
     daemon.delete("under").await;
     assert!(!daemon.app.inputs.audio_needed());
+}
+
+/// A mask whose file is missing takes no HTML runtime. One that comes back to a scene that has
+/// since filled up leaves a group dark, as applying that scene would.
+#[tokio::test]
+async fn an_effect_that_comes_back_stays_inside_the_scenes_html_limit() {
+    let home = Home::new("limit");
+    let daemon = daemon(&home.0);
+    for name in ["mask.html", "one.html", "two.html"] {
+        daemon.import(name, &counter(0)).await;
+    }
+    let stack = Stack {
+        rev: 0,
+        id: "stack:Masked".to_string(),
+        layers: vec![masked(layer("l1", "solid"), "html:mask")],
+    };
+    daemon.save(&stack).await;
+    daemon.delete("mask").await;
+    {
+        let mut store = daemon.app.store.write().await;
+        let scene = &mut store.scenes.scenes[0];
+        let first = scene.groups[0].clone();
+        scene.groups = [("a", "stack:Masked"), ("b", "html:one"), ("c", "html:two")]
+            .map(|(id, effect)| {
+                let mut group = first.clone();
+                group.id = id.to_string();
+                group.name = id.to_string();
+                group.plays = Plays::Effect { effect: effect.to_string(), props: Props::new() };
+                group
+            })
+            .into();
+    }
+    canvas_daemon::scenes::apply_active(&daemon.app, false).await;
+    assert!(daemon.app.scene.failures().is_empty());
+
+    daemon.import("mask.html", &counter(0)).await;
+    assert_eq!(daemon.app.scene.failures().len(), 1, "one group is over the limit");
 }
 
 // ---------------------------------------------------------------- A-090, A-092

@@ -583,6 +583,14 @@ pub async fn refresh_needs(app: &App) {
     app.inputs.apply_needs(needs_of(app, &scene));
 }
 
+/// True when the active scene now starts more HTML runtimes than a scene may: an effect that came
+/// back to a stack counts again. Applying the scene leaves the groups past the limit dark.
+pub async fn over_html_limit(app: &App) -> bool {
+    let known = crate::stacks::KnownEffects::from_user(&app.user_effects);
+    let scene = active_scene(&app.store.read().await.scenes).clone();
+    html_runtime_count(&scene, &|id| saved_stack_slots(app, id, &known)) > SCENE_HTML_MAX
+}
+
 /// The effect that is running in a scene, and the props it runs with.
 ///
 /// The first group that plays an effect is the one that is running, and the props of that group

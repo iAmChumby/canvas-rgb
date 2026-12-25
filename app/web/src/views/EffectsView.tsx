@@ -143,6 +143,28 @@ function AppliedValues({
   );
 }
 
+/** The names of the saved stacks that use the effect, as a layer or as a layer's mask. */
+async function stacksUsing(effect: string): Promise<string[]> {
+  const id = effect.toLowerCase();
+  const { stacks } = await api.stacks();
+  const details = await Promise.all(stacks.map((stack) => api.stack(stack.id)));
+  return details.flatMap(({ stack }) =>
+    stack.layers.some((layer) => layer.effect.toLowerCase() === id || layer.mask?.effect.toLowerCase() === id)
+      ? [stack.id.replace(/^stack:/, "")]
+      : [],
+  );
+}
+
+/** What the delete question says about those stacks. */
+function stackUse(names: string[] | null): string {
+  if (names === null) return "Which stacks use it could not be checked. ";
+  if (names.length === 0) return "";
+  if (names.length === 1) return `The stack ${names[0]} uses it and will play without it. `;
+  const list = `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `The stacks ${list} use it and will play without it. `;
+}
+
+
 export function EffectsView() {
   const effects = useSnap((s) => s.effects);
   const effectsError = useSnap((s) => s.effectsError);
@@ -263,7 +285,9 @@ export function EffectsView() {
   // A file is over the page: the drop overlay shows.
   const [dragging, setDragging] = useState(false);
   // The user effect that is about to be deleted.
-  const [deleting, setDeleting] = useState<string | null>(null);
+  /** The effect whose delete is being asked about, and the stacks that use it (`null`: not known). */
+  const [deleting, setDeleting] = useState<{ id: string; stacks: string[] | null } | null>(null);
+  const [asking, setAsking] = useState(false);
   // The starting-values autosave: what the last write is doing, shown beside the controls (#740).
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   // The write that failed, kept so "Try again" sends the same values (#740).
@@ -634,6 +658,19 @@ export function EffectsView() {
     } finally {
       setImporting(false);
     }
+  };
+
+  /** Opens the delete question, which names the stacks that will be drawn without the effect. */
+  const askDelete = async (id: string) => {
+    setAsking(true);
+    let stacks: string[] | null = null;
+    try {
+      stacks = await stacksUsing(id);
+    } catch {
+      // The question says the stacks could not be checked; the delete is still the person's.
+    }
+    setAsking(false);
+    setDeleting({ id, stacks });
   };
 
   /** Removes a user effect. The one that is playing asks first. */
@@ -1401,13 +1438,14 @@ export function EffectsView() {
             )}
             {selectedId?.startsWith("html:") && (
                 <div className="effect-delete">
-                  {deleting === selectedId ? (
+                  {deleting?.id === selectedId ? (
                     <>
                       <span>
                         {running ? `${detail.schema.name} is playing. ` : ""}
+                        {`Delete ${detail.schema.name}? ${stackUse(deleting.stacks)}`}
                         {detail.user_presets.length > 0
-                          ? `Delete ${detail.schema.name}? It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
-                          : `Delete ${detail.schema.name}? Its file is removed from the effects folder; the message after it offers Undo.`}
+                          ? `It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
+                          : "Its file is removed from the effects folder; the message after it offers Undo."}
                       </span>
                       <AccessKeyRow className="row-wrap">
                         <Button
@@ -1457,7 +1495,8 @@ export function EffectsView() {
                           variant="danger"
                           size="sm"
                           icon={<Trash size={16} />}
-                          onClick={() => setDeleting(selectedId)}
+                          busy={asking}
+                          onClick={() => void askDelete(selectedId)}
                         >
                           Delete effect
                         </Button>
