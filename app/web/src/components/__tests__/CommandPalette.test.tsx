@@ -282,4 +282,47 @@ describe("the command palette", () => {
     fireEvent.keyDown(document.body, { key: "Enter" });
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
+
+  it("finds a row by its keywords and ranks a label match above a keywords-only match", async () => {
+    const docsCommands: Command[] = [
+      {
+        id: "desc-only",
+        group: "Documentation",
+        label: "Effects guide",
+        keywords: "effects guide guides painting with light and color",
+        run: () => ran.push("desc"),
+      },
+      {
+        id: "title-match",
+        group: "Documentation",
+        label: "Painting reference",
+        keywords: "painting reference reference",
+        run: () => ran.push("title"),
+      },
+    ];
+    render(<CommandPalette commands={docsCommands} onClose={() => {}} />);
+    const field = screen.getByRole("combobox", { name: "Search commands" });
+    fireEvent.change(field, { target: { value: "painting" } });
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]?.textContent).toContain("Painting reference");
+    expect(options[1]?.textContent).toContain("Effects guide");
+  });
+
+  it("names each group once when a row matched by its keywords only", async () => {
+    const mixed: Command[] = [
+      { id: "a", group: "Go to", label: "Lights", keywords: "missing device", run: () => {} },
+      { id: "b", group: "Go to", label: "Missing parts", run: () => {} },
+      { id: "c", group: "Actions", label: "Find missing lights", run: () => {} },
+    ];
+    render(<CommandPalette commands={mixed} onClose={() => {}} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Search commands" }), { target: { value: "missing" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Missing parts",
+      "Lights",
+      "Find missing lights",
+    ]);
+    expect(screen.getAllByText("Go to")).toHaveLength(1);
+    expect(screen.getAllByText("Actions")).toHaveLength(1);
+  });
 });
