@@ -276,6 +276,17 @@ the routes disagreed about which preset the name meant.
   **Sibling search:** fan profiles compare exactly on create as well as on lookup
   (`crates/canvas-svc/src/fans.rs`, `put_profile`), so they have no create-versus-lookup
   mismatch; every other name lookup in `crates/canvas-daemon/src/api` already ignored case.
+- [#946](https://github.com/iAmChumby/canvas-rgb/issues/946) (A-211): the daemon minted scene
+  ids its own slug kept outside ASCII (`Café lights` → `café-lights`, `日本` → itself), but a
+  run's safety copy demanded the id be a run id (ASCII only), so `scenes edit` and `scenes
+  delete` under `--run` refused exactly the scenes the daemon had named. The copy's file name
+  now works for every id: plain lower-case run ids keep the released `<id>.rev<rev>.json`, and
+  any other id gets `<hash>.<stem>.rev<rev>.json` (`scene_copy_path` in
+  `crates/canvas-daemon/src/agent_run.rs`), unique per id and never a device name. Tests:
+  `a_scene_copy_name_works_for_the_ids_the_daemon_mints` and
+  `a_run_edits_a_scene_whose_id_has_letters_outside_ascii`. **The rule:** a name minted
+  elsewhere must be usable everywhere it is needed; where a place needs its own naming rule,
+  translate the name there, never refuse it.
 - **The rule:** a name comparison that decides whether two names are the same thing is one
   function, used by the create route, the lookup routes and the rename and delete routes.
   When a route compares a name exactly, check that the route that creates the thing does too.
