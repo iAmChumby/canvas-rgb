@@ -307,8 +307,12 @@ A color may be:
   green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold,
   indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred,
   khaki, lavender, salmon, tan, turquoise, beige, ivory, azure.
+- `transparent`: fully see-through black.
 
-A color the runtime cannot read is drawn as black.
+A color the runtime cannot read keeps the previous color, as in a browser, and so does
+an assignment to `globalAlpha` outside 0 to 1 or to `lineWidth` that is not above zero:
+the value already in force stays. Gradient stops may be added in any order; they are
+painted in offset order.
 
 ### What is not supported
 

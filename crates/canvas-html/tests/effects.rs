@@ -1599,3 +1599,155 @@ fn a_tile_frame_is_never_dropped_for_being_slow_and_a_live_frame_is() {
     assert!(tile_errors.is_empty(), "a slow tile frame is not an error: {tile_errors:?}");
     assert!(tile_pixel[1] > 0.9 && tile_pixel[0] < 0.1, "the slow tile frame completed: {tile_pixel:?}");
 }
+
+// ---------------------------------------------------------------- #940 canvas state
+//
+// Each test runs one small script on a 100x100 canvas and compares pixels with the
+// values headless Chromium reports for the same script (re-take with
+// `node C:/t/a940/browser_ref.mjs`, Playwright from the main checkout's
+// `tools/poison-compare/js`). The values are recorded in each test.
+
+/// Runs `body` once, inside a requestAnimationFrame callback, on a 100x100 canvas.
+fn run_body(body: &str) -> Canvas {
+    let html = format!(
+        r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {{ {body} }}
+  window.requestAnimationFrame(draw);
+</script>"##
+    );
+    let mut effect = HtmlEffect::from_source("t", &html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    effect.update(DT, &mut canvas, &Inputs::default());
+    assert!(effect.errors().is_empty(), "the probe reported: {:?}", effect.errors());
+    canvas
+}
+
+/// One pixel as 0..255 channels.
+fn px8(canvas: &Canvas, x: u32, y: u32) -> [i32; 3] {
+    canvas.get(x, y).map(|v| (v * 255.0).round() as i32)
+}
+
+#[test]
+fn save_and_restore_restore_fill_style() {
+    // A-014 / #940: Chromium paints the rect after restore() red again ([255, 0, 0]
+    // at 75,25), the rect inside save/restore green.
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 50, 50); \
+         ctx.save(); ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 50, 50, 50); \
+         ctx.restore(); ctx.fillRect(50, 0, 50, 50);",
+    );
+    assert_eq!(px8(&canvas, 75, 25), [255, 0, 0], "second rect is not red again");
+    assert_eq!(px8(&canvas, 25, 75), [0, 255, 0], "the saved rect is not green");
+    assert_eq!(px8(&canvas, 25, 25), [255, 0, 0], "the first rect is not red");
+}
+
+#[test]
+fn save_and_restore_restore_the_js_visible_state() {
+    // A-014 / #940: Chromium reads globalAlpha 0.25 after restore(), and 0.5 after a
+    // restore() on an empty stack. Each read picks the paint colour, so the pixels
+    // carry the values the script saw.
+    let canvas = run_body(
+        "ctx.globalAlpha = 0.25; ctx.save(); ctx.globalAlpha = 1.0; ctx.restore(); \
+         var a_ok = ctx.globalAlpha === 0.25; \
+         ctx.globalAlpha = 1.0; \
+         ctx.fillStyle = a_ok ? '#ff0000' : '#0000ff'; ctx.fillRect(0, 0, 50, 100); \
+         ctx.globalAlpha = 0.5; ctx.restore(); \
+         var b_ok = ctx.globalAlpha === 0.5; \
+         ctx.fillStyle = b_ok ? '#ff0000' : '#0000ff'; ctx.globalAlpha = 1.0; ctx.fillRect(50, 0, 50, 100);",
+    );
+    assert_eq!(px8(&canvas, 25, 50), [255, 0, 0], "save/restore did not restore the JS-visible state");
+    assert_eq!(px8(&canvas, 75, 50), [255, 0, 0], "an empty restore changed the JS-visible state");
+}
+
+#[test]
+fn transparent_fill_paints_nothing() {
+    // A-101 / #940: Chromium leaves the red under a `transparent` fill untouched
+    // ([255, 0, 0, 255] at 25,50), and a gradient fading to transparent ends at red
+    // (x=99 reads about [254, 0, 0]).
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 100, 100); \
+         ctx.fillStyle = 'transparent'; ctx.fillRect(0, 0, 50, 100); \
+         var g = ctx.createLinearGradient(50, 0, 100, 0); \
+         g.addColorStop(0, '#0000ff'); g.addColorStop(1, 'transparent'); \
+         ctx.fillStyle = g; ctx.fillRect(50, 0, 50, 100);",
+    );
+    assert_eq!(px8(&canvas, 25, 50), [255, 0, 0], "transparent drew over the red");
+    let end = px8(&canvas, 99, 50);
+    assert!(end[0] >= 240 && end[1] <= 15 && end[2] <= 15, "the gradient to transparent ends at {end:?}, not red");
+}
+
+#[test]
+fn a_colour_with_a_non_finite_number_keeps_the_previous_colour() {
+    // A-274 / #940: Chromium ignores each of these assignments and keeps the red
+    // ([255, 0, 0] at the centre of every strip).
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; \
+         ctx.fillStyle = 'rgb(NaN, 0, 0)'; ctx.fillRect(0, 0, 25, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.fillStyle = 'rgba(0, 255, 0, NaN)'; ctx.fillRect(25, 0, 25, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.fillStyle = 'hsl(NaN, 50%, 50%)'; ctx.fillRect(50, 0, 25, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.fillStyle = 'hsl(inf, 50%, 50%)'; ctx.fillRect(75, 0, 25, 100);",
+    );
+    for x in [12, 37, 62, 87] {
+        assert_eq!(px8(&canvas, x, 50), [255, 0, 0], "an invalid colour replaced the previous one at x={x}");
+    }
+}
+
+#[test]
+fn an_invalid_global_alpha_keeps_the_previous_alpha() {
+    // A-275 / #940: Chromium keeps alpha 0.5 through NaN, 1.5 and -1 assignments.
+    // Over black that is about [128, 0, 0] in every strip.
+    let canvas = run_body(
+        "ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, 100, 100); \
+         ctx.fillStyle = '#ff0000'; ctx.globalAlpha = 0.5; \
+         ctx.fillRect(0, 0, 25, 100); \
+         ctx.globalAlpha = NaN; ctx.fillRect(25, 0, 25, 100); \
+         ctx.globalAlpha = 1.5; ctx.fillRect(50, 0, 25, 100); \
+         ctx.globalAlpha = -1; ctx.fillRect(75, 0, 25, 100);",
+    );
+    for x in [12, 37, 62, 87] {
+        let p = px8(&canvas, x, 50);
+        assert!(
+            (p[0] - 128).abs() <= 3 && p[1] <= 3 && p[2] <= 3,
+            "an invalid alpha replaced the previous one at x={x}: {p:?}"
+        );
+    }
+}
+
+#[test]
+fn gradient_stops_listed_out_of_order_are_sorted_by_offset() {
+    // A-099 / #940: Chromium sorts the stops, so the midpoint is mid-grey
+    // ([128, 128, 128] at 50,50) and both ends are present.
+    let canvas = run_body(
+        "var g = ctx.createLinearGradient(0, 0, 100, 0); \
+         g.addColorStop(1, '#ffffff'); g.addColorStop(0, '#000000'); \
+         ctx.fillStyle = g; ctx.fillRect(0, 0, 100, 100);",
+    );
+    let near_black = pixels_near(&canvas, [0, 0, 0], 12);
+    let mid = px8(&canvas, 50, 50);
+    assert!(near_black >= 400, "the black end of the gradient is missing ({near_black} pixels)");
+    assert!(
+        (mid[0] - 128).abs() <= 6 && (mid[1] - 128).abs() <= 6 && (mid[2] - 128).abs() <= 6,
+        "the midpoint is not mid-grey: {mid:?}"
+    );
+}
+
+#[test]
+fn a_radial_gradient_keeps_its_solid_inner_disc() {
+    // A-098 / #940: with r0=30, Chromium keeps the first stop solid inside r0
+    // ([255, 0, 0] at the centre and at 65,50) and blends past it
+    // (95,50 reads about [124, 0, 132]).
+    let canvas = run_body(
+        "var g = ctx.createRadialGradient(50, 50, 30, 50, 50, 60); \
+         g.addColorStop(0, '#ff0000'); g.addColorStop(1, '#0000ff'); \
+         ctx.fillStyle = g; ctx.fillRect(0, 0, 100, 100);",
+    );
+    assert_eq!(px8(&canvas, 50, 50), [255, 0, 0], "inside r0 at (50,50): {:?}", canvas.get(50, 50));
+    assert_eq!(px8(&canvas, 65, 50), [255, 0, 0], "inside r0 at (65,50): {:?}", canvas.get(65, 50));
+    let outer = px8(&canvas, 95, 50);
+    assert!(
+        (95..=155).contains(&outer[0]) && outer[1] <= 20 && (105..=160).contains(&outer[2]),
+        "past r0 at (95,50) is not a red-blue blend: {outer:?}"
+    );
+}
