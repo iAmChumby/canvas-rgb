@@ -201,7 +201,7 @@
     "title": "Fans",
     "hint": "Fans",
     "href": "/docs/api/fans",
-    "keywords": "fans fans reports the fan headers, the temperatures and the active profile. /docs/api/fans"
+    "keywords": "fans fans reports the fan headers, the temperatures and the active profile. when the fan service is down answers 503 instead of the last readings. /docs/api/fans"
   },
   {
     "title": "Graphics fans alone",
@@ -225,13 +225,13 @@
     "title": "Fan hot temperatures",
     "hint": "Fans",
     "href": "/docs/api/fans-hot",
-    "keywords": "fan hot temperatures fans sets the temperatures at which fans are driven at full duty. /docs/api/fans-hot"
+    "keywords": "fan hot temperatures fans sets the temperatures at which fans are driven at full duty. the body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. all three nulls puts every limit back to automatic. /docs/api/fans-hot"
   },
   {
     "title": "Fan profile",
     "hint": "Fans",
     "href": "/docs/api/fans-profile",
-    "keywords": "fan profile fans returns the name of the active fan profile. /docs/api/fans-profile"
+    "keywords": "fan profile fans returns the name of the active fan profile. when the fan service is down answers 503. /docs/api/fans-profile"
   },
   {
     "title": "Fan profiles",

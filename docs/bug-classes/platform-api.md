@@ -45,6 +45,18 @@ APIs, so the tests pass.
   applied only when `debug_assertions` is off, and a debug build keeps its devtools door.
   Whether the switch covers the first page load, and whether the page still receives a
   `keydown` for a key the switch turns off, are UNKNOWN until one real press in the window.
+- [#931](https://github.com/iAmChumby/canvas-rgb/issues/931) (A-296): the editor window left
+  WebView2's general autofill at its default (on), so typing in a name or search field could
+  bring up the browser's own list of earlier entries. Fixed by turning it off where the window
+  policy is wired (`.general_autofill_enabled(false)` in `with_editor_policy`,
+  `app/src-tauri/src/editor.rs`, guarded by the same source-scan test as the #641 policy). The
+  pinned tauri 2.12.5 / wry 0.57.1 exposes the switch and, on Windows, forwards it to WebView2's
+  `SetIsGeneralAutofillEnabled`; wry documents that WebView2's "Suggestions" may not honor
+  `autocomplete="off"`, which is why the window switch is the layer that counts. It does not
+  affect password or credit-card autofill (the editor has no such fields). Whether WebView2
+  actually showed suggestions in these fields, and whether the switch covers the first page
+  load, are UNKNOWN until tested in the installed app: type a name, save it, reopen the field
+  and type the first letter.
 - [#659](https://github.com/iAmChumby/canvas-rgb/issues/659): the service opened `PawnIOLib.dll`
   with `Library::new`, which applies the default load flags, so the DLL's own dependencies
   resolved through the standard search order (the program folder, System32, then PATH) in a

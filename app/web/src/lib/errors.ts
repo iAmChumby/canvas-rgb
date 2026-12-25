@@ -64,9 +64,10 @@ export type DaemonFault = "down" | "engine";
 /**
  * The fault a failed status read is.
  *
- * The status route's only 503 is the render engine not answering
- * (`crates/canvas-daemon/src/api/status.rs`), so a 503 there says the engine is the
- * problem and not that canvas-rgb is gone. Every other failure is canvas-rgb being
+ * The status route's lasting 503 is the render engine not answering
+ * (`crates/canvas-daemon/src/api/status.rs`; the other one, a daemon that is stopping, is
+ * gone within two seconds), so a 503 there says the engine is the problem and not that
+ * canvas-rgb is gone. Every other failure is canvas-rgb being
  * gone, which is what the editor said before this.
  */
 export function daemonFault(e: unknown): DaemonFault {

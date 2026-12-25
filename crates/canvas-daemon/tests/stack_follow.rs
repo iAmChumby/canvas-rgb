@@ -388,12 +388,14 @@ async fn a_layer_whose_effect_does_not_load_joins_when_it_is_saved_right() {
 async fn a_stack_previewed_and_on_the_lights_takes_the_change_without_building_again() {
     let (_home, daemon) = two_playing("both").await;
     let stack = two();
-    let beat = |seq: u64| serde_json::json!({ "stack": stack, "epoch": "0123456789abcdef", "seq": seq, "props": {} });
+    // The preview body names no `props`; the draft body does (#913: an unnamed field is refused).
+    let beat = |seq: u64| serde_json::json!({ "stack": stack, "epoch": "0123456789abcdef", "seq": seq });
+    let draft = |seq: u64| serde_json::json!({ "stack": stack, "epoch": "0123456789abcdef", "seq": seq, "props": {} });
     daemon
         .send("PUT", routes::STACK_PREVIEW, Some(beat(1)))
         .await;
     daemon
-        .send("PUT", routes::EFFECT_DRAFT, Some(beat(1)))
+        .send("PUT", routes::EFFECT_DRAFT, Some(draft(1)))
         .await;
     for engine in [&daemon.preview, &daemon.engine] {
         assert_eq!(frames(engine), [([10, 0, 0], [0, 0, 10])]);
@@ -413,7 +415,7 @@ async fn a_stack_previewed_and_on_the_lights_takes_the_change_without_building_a
         "the preview built no layer again"
     );
     daemon
-        .send("PUT", routes::EFFECT_DRAFT, Some(beat(2)))
+        .send("PUT", routes::EFFECT_DRAFT, Some(draft(2)))
         .await;
     assert_eq!(
         daemon.builds.load(Ordering::SeqCst),

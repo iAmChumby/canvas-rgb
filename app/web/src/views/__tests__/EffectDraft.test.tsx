@@ -266,6 +266,12 @@ describe("the draft on the lights", () => {
       expect(draftReads).toBeGreaterThanOrEqual(1);
       const readsWhileRestoring = draftReads;
 
+      // The beats go on failing meanwhile, and none of them takes the banner back to a count
+      // that has run out.
+      const beats = putSpy.mock.calls.length;
+      await waitFor(() => expect(putSpy.mock.calls.length).toBeGreaterThan(beats + 1), { timeout: 4000 });
+      expect(screen.getByText("Restoring the previous effect")).toBeTruthy();
+
       // While restoring, a preset PUT lands: the draft runs again and the poll is cancelled.
       down = false;
       fireEvent.click(screen.getByRole("button", { name: "Try Calm on the draft" }));

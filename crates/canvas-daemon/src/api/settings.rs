@@ -32,6 +32,22 @@ pub async fn put_settings(
     Query(query): Query<WriteQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<Settings>, WriteFailure> {
+    // `Settings` is also the shape saved in `config.toml`, so it stays lenient for
+    // files; the route refuses an unknown field by name (#913 A-256).
+    crate::api::strict_object_keys(
+        &body,
+        "settings",
+        &[
+            "fps",
+            "black_on_lock",
+            "on_quit",
+            "boot_color",
+            "brightness",
+            "power",
+            "warmth",
+            "rev",
+        ],
+    )?;
     let has_warmth = body.get("warmth").is_some();
     let mut settings: Settings = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the settings do not parse: {e}")))?;

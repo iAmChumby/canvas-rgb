@@ -6,6 +6,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{FanProfileName, PutFanHot, PutGpuFansWithoutBoard};
 use canvas_proto::config::FansFile;
 use canvas_proto::fans::{
@@ -38,8 +39,12 @@ async fn configured_floor(app: &Arc<App>) -> u8 {
 
 /// `GET /api/v1/fans`.
 ///
-/// 503 `service_unavailable` when the service is down.
+/// 503 `service_unavailable` when the service is down (even when a status is kept for writes) or
+/// when none has been read yet.
 pub async fn get_fans(State(app): State<Arc<App>>) -> ApiResult<Json<FansStatus>> {
+    if app.service_down_ms.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        return Err(ApiFailure::service_unavailable("the fan service is not reachable"));
+    }
     let status = app
         .fans
         .read()
@@ -58,8 +63,18 @@ pub async fn get_fans(State(app): State<Arc<App>>) -> ApiResult<Json<FansStatus>
 pub async fn patch_header(
     State(app): State<Arc<App>>,
     Path(header): Path<String>,
-    Json(mode): Json<FanMode>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // `FanMode` is also the shape saved in a fan profile, so it stays lenient for
+    // files; the route refuses an unknown field by name, by mode (#913 A-256).
+    let allowed: &[&str] = match body.get("mode").and_then(|mode| mode.as_str()) {
+        Some("fixed") => &["mode", "percent"],
+        Some("curve") => &["mode", "source", "points"],
+        _ => &["mode"],
+    };
+    crate::api::strict_object_keys(&body, "fan header mode", allowed)?;
+    let mode: FanMode = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the fan header mode does not parse: {e}")))?;
     let floor = configured_floor(&app).await;
     validate_mode(&header, &mode, floor)
         .map_err(|e| ApiFailure::validation(e.to_string()))?;
@@ -122,6 +137,7 @@ pub async fn put_header_availability(
     }
     // The body is strict: exactly `available`, a bool or null. A missing field, an
     // unknown field, or any other shape is a 422 before anything reaches the service.
+    crate::api::strict_object_keys(&body, "fan header availability", &["available"])?;
     let available = match body {
         serde_json::Value::Object(ref map) if map.len() == 1 => match map.get("available") {
             Some(serde_json::Value::Bool(v)) => Some(*v),
@@ -186,7 +202,9 @@ pub async fn put_gpu_without_board(
     State(app): State<Arc<App>>,
     Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<FansStatus>> {
-    // A value first, as the other fans owner-word route does: the body is strict.
+    // A value first, as the other fans owner-word route does: the body is strict, and an
+    // unknown field is refused by name (#913 A-256).
+    crate::api::strict_object_keys(&body, "gpu fans without board", &["enabled"])?;
     let body: PutGpuFansWithoutBoard = serde_json::from_value(body)
         .map_err(|_| ApiFailure::validation("the body must be {\"enabled\": true or false}".to_string()))?;
     let request = canvas_proto::pipe::PipeRequest::SetGpuFansWithoutBoard { enabled: body.enabled };
@@ -200,7 +218,12 @@ pub async fn put_gpu_without_board(
 }
 
 /// `GET /api/v1/fans/profile`.
+///
+/// 503 `service_unavailable` when the service is down or no status has been read yet.
 pub async fn get_profile(State(app): State<Arc<App>>) -> ApiResult<Json<FanProfileName>> {
+    if app.service_down_ms.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        return Err(ApiFailure::service_unavailable("the fan service is not reachable"));
+    }
     let status = app
         .fans
         .read()
@@ -216,7 +239,7 @@ pub async fn get_profile(State(app): State<Arc<App>>) -> ApiResult<Json<FanProfi
 /// Switches to another profile. This is what `agentmode on` and `off` use.
 pub async fn patch_profile(
     State(app): State<Arc<App>>,
-    Json(request): Json<FanProfileName>,
+    ObjectJson(request): ObjectJson<FanProfileName>,
 ) -> ApiResult<Json<FanProfileName>> {
     // The switch runs on its own task (F7): a client that goes away while the copy is written
     // drops only the wait, and the write and the memory update still finish together.
@@ -680,8 +703,13 @@ pub async fn put_profile(
     State(app): State<Arc<App>>,
     Path(name): Path<String>,
     Query(query): Query<WriteQuery>,
-    Json(profile): Json<FanProfile>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<FanProfile>, WriteFailure> {
+    // `FanProfile` is also the shape saved for a profile, so it stays lenient for
+    // files; the route refuses an unknown top-level field by name (#913 A-256).
+    crate::api::strict_object_keys(&body, "fan profile", &["name", "rev", "headers"])?;
+    let profile: FanProfile = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the fan profile does not parse: {e}")))?;
     // The save runs on its own task (F7): a client that goes away while the copy is written
     // drops only the wait, and the write and the memory update still finish together.
     crate::unit::on_its_own("saving the fan profile", put_the_profile(app, name, query, profile)).await
@@ -833,10 +861,32 @@ async fn put_the_profile(
 /// against the rated maxima in the last status the service reported, so a value past
 /// the ceiling gap is refused with 422 before anything reaches the service. The
 /// service validates again on receipt.
+///
+/// The body is exactly the object the editor and the command line send: all three
+/// kinds named, `null` for automatic (#913 A-084). `HotLimits` itself stays lenient
+/// (it is the shape saved in the fans file, where a missing kind is automatic), so
+/// this route refuses by name anything else — an empty object, a partial object, a
+/// misspelled key — instead of reading it as all-automatic and clearing the limits.
+/// The all-null object is the way back to automatic, and keeps working.
 pub async fn put_fan_hot(
     State(app): State<Arc<App>>,
-    Json(limits): Json<PutFanHot>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<FansStatus>> {
+    crate::api::strict_object_keys(&body, "fan hot limits", &["cpu_c", "gpu_c", "board_c"])?;
+    let limits: PutFanHot = {
+        let serde_json::Value::Object(map) = &body else {
+            return Err(ApiFailure::validation("the fan hot limits body must be a JSON object"));
+        };
+        for kind in ["cpu_c", "gpu_c", "board_c"] {
+            if !map.contains_key(kind) {
+                return Err(ApiFailure::validation(format!(
+                    "the fan hot limits body must name all three limits (`cpu_c`, `gpu_c`, `board_c`); `{kind}` is missing"
+                )));
+            }
+        }
+        serde_json::from_value(body)
+            .map_err(|e| ApiFailure::validation(format!("the fan hot limits do not parse: {e}")))?
+    };
     // The save runs on its own task (F7): a client that goes away while the copy is written
     // drops only the wait, and the write and the memory update still finish together.
     crate::unit::on_its_own("saving the fan hot limits", put_the_hot_limits(app, limits)).await

@@ -761,6 +761,17 @@ or acts as if a step worked without checking that it did.
   check's failure (the stable feed's reason first); the one empty feed is the experimental feed's
   404, read in `fetch_feed`. Test: `every_pair_of_feed_answers_decides_the_check` over the fake
   server, all sixteen pairings. **The rule:** "could not look" is never "nothing there".
+- [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): the OpenRGB server the daemon started
+  was started once and trusted from then on. If it exited, the supervisor retried connecting to a
+  dead port for ever, and the restart budget that was meant to bound a relaunch had no caller.
+  Fixed: a watchdog (`watch_own_openrgb` in `crates/canvas-daemon/src/main.rs`) asks the child it
+  owns whether it still runs and, when it has exited, starts it again within that budget
+  (`ChildRestart` in `crates/canvas-daemon/src/openrgb_supervisor.rs`), by the same rule as at
+  first start (`restart_decision`): never while the service looks after OpenRGB, while another
+  server answers on the port, while quitting or in safe start. Each of those only delays the
+  restart, and so does a spent budget or a program that cannot be started: giving up for good on
+  a state that passes would leave the lights off until the app restarts.
+  **The rule:** a child the daemon owns is checked, not trusted.
 - [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): a failure that may pass was stored
   like a permanent one, the editor-side twin of the read error taken for a missing file. A draft
   whose load timed out once replayed its error for the rest of the session; a garbled thumbnail

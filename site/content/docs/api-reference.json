@@ -2732,7 +2732,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "GET": "Reports the fan headers, the temperatures and the active profile."
+        "GET": "Reports the fan headers, the temperatures and the active profile. When the fan service is down answers 503 instead of the last readings."
       },
       "examples": {
         "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/fans\""
@@ -3130,7 +3130,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "PUT": "Sets the temperatures at which fans are driven at full duty."
+        "PUT": "Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic."
       },
       "examples": {
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"cpu_c\":75,\"gpu_c\":null,\"board_c\":null}' \"http://127.0.0.1:9430/api/v1/fans/hot\""
@@ -3148,20 +3148,17 @@
             {
               "name": "cpu_c",
               "type": "number or null",
-              "meaning": "The CPU temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The CPU temperature for the hot limit, in degrees Celsius."
             },
             {
               "name": "gpu_c",
               "type": "number or null",
-              "meaning": "The GPU temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The GPU temperature for the hot limit, in degrees Celsius."
             },
             {
               "name": "board_c",
               "type": "number or null",
-              "meaning": "The board temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The board temperature for the hot limit, in degrees Celsius."
             }
           ]
         }
@@ -3250,7 +3247,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "GET": "Returns the name of the active fan profile.",
+        "GET": "Returns the name of the active fan profile. When the fan service is down answers 503.",
         "PATCH": "Changes the active fan profile."
       },
       "examples": {

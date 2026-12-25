@@ -840,6 +840,60 @@ impl DaemonSupervisor {
         self.quitting = true;
     }
 
+    /// The quitting daemon has exited: forget it (#949). A quit otherwise leaves the dead
+    /// process in `child`, and `daemon_pid` would keep reporting it, so the pipe server
+    /// would refuse every client but that pid — including the tray asking for a fresh start.
+    /// Returns whether the daemon was reaped. A daemon still on its way out is left alone:
+    /// [`DaemonSupervisor::forget_quitting_daemon`] ends it when a start supersedes the quit.
+    pub fn reap_exited_quitting_daemon(&mut self) -> bool {
+        if !self.quitting {
+            return false;
+        }
+        let exited = matches!(self.child.as_mut().map(|c| c.try_wait()), Some(Ok(Some(_))));
+        if exited {
+            self.child = None;
+            self.clear_heartbeat_clock();
+            tracing::info!("the daemon that quit has exited");
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Starts the daemon again because the person opened the app after quitting it (#949):
+    /// opening the app means they want it running. Ends the quit and launches through the
+    /// usual bounded relaunch, so a still-exiting daemon is ended first and the start rate
+    /// limit still applies. Without a quit to end it is a no-op. A crash stop is *not*
+    /// cleared: that decision belongs to a new console session, as today, so a tray ask
+    /// cannot resurrect a daemon the crash limit stopped. A wake from sleep, a service
+    /// restart and the start with Windows never call this, so a Quit still stays ended
+    /// through all three, exactly as before.
+    pub fn start_daemon_again(&mut self, now: Instant) -> Result<(), &'static str> {
+        if self.service_stopped {
+            return Err("the service is stopping");
+        }
+        if self.crash_stopped {
+            return Err("the daemon stopped after too many crashes; it starts again at the next sign-in");
+        }
+        if !self.quitting {
+            // It runs, or its start is already planned: after a crash, or once a session that
+            // ended is settled. Those keep their own times.
+            tracing::info!("nobody quit the daemon; the ask to start it changed nothing");
+            return Ok(());
+        }
+        self.quitting = false;
+        self.forget_quitting_daemon();
+        tracing::info!("the app was opened after a quit; starting the daemon again");
+        self.relaunch(now);
+        Ok(())
+    }
+
+    /// Whether the person quit the daemon and it is gone. A client that connects then may ask for
+    /// a start and nothing else (#949).
+    pub fn quit_and_gone(&self) -> bool {
+        self.quitting && self.child.is_none()
+    }
+
     /// The PID of the daemon this service launched, while that process is running. `None` when
     /// no daemon is running, so the pipe server then admits any client in the console session.
     pub fn daemon_pid(&self) -> Option<u32> {
@@ -1024,6 +1078,10 @@ impl DaemonSupervisor {
             return DaemonAction::None;
         }
         if self.quitting {
+            // The daemon that quit is on its way out or gone: reap it once it has exited so
+            // no dead pid is reported (#949). Starting it again stays the tray's ask or a
+            // new console session's business, never this tick's.
+            self.reap_exited_quitting_daemon();
             return DaemonAction::None;
         }
         if self.crash_stopped {
@@ -1890,6 +1948,100 @@ mod tests {
         processes.exit_last();
         assert_eq!(sup.tick(t0 + Duration::from_secs(1)), DaemonAction::None);
         assert_eq!(processes.spawns().len(), 1);
+    }
+
+    /// After a quit the exited daemon is reaped on the next tick (#949): the supervisor no
+    /// longer reports the dead pid as its daemon, so the pipe has no launched daemon and a
+    /// console client (the tray, reopened) is admitted to ask for a fresh start.
+    #[test]
+    fn an_exited_quitting_daemon_is_reaped_by_the_next_tick() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        sup.start(t0);
+        assert!(sup.daemon_pid().is_some());
+        sup.on_quitting();
+        processes.exit_last();
+        assert_eq!(sup.tick(t0 + Duration::from_secs(1)), DaemonAction::None);
+        assert_eq!(sup.daemon_pid(), None, "the dead pid is still reported as the daemon");
+        assert_eq!(processes.spawns().len(), 1, "reaping a quit starts nothing");
+    }
+
+    /// The person opens the app after quitting it: the ask starts the daemon again (#949),
+    /// and the new daemon is supervised normally — a crash of it restarts it, so the quit
+    /// really ended.
+    #[test]
+    fn an_ask_after_a_quit_starts_the_daemon_again_and_supervises_it() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        sup.start(t0);
+        sup.on_quitting();
+        processes.exit_last();
+        let now = t0 + Duration::from_secs(1);
+        assert_eq!(sup.tick(now), DaemonAction::None);
+        assert_eq!(sup.daemon_pid(), None);
+        let text = logged(|| {
+            sup.start_daemon_again(now).expect("the ask is accepted");
+        });
+        assert!(text.contains("starting the daemon again"), "{text}");
+        assert_eq!(processes.spawns().len(), 2, "the ask did not start a daemon");
+        assert!(sup.daemon_pid().is_some());
+        // Supervised normally: a crash of the new daemon restarts it.
+        processes.exit_last_with(5);
+        assert_eq!(sup.tick(now + Duration::from_secs(1)), DaemonAction::None);
+        assert_eq!(processes.spawns().len(), 3, "a crash after the ask was not restarted");
+    }
+
+    /// The ask while the daemon runs changes nothing (#949): opening the app while it runs
+    /// is the ordinary path and must not spawn a second daemon.
+    #[test]
+    fn an_ask_while_the_daemon_runs_starts_nothing() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        sup.start(t0);
+        sup.start_daemon_again(t0).expect("the ask is accepted");
+        assert_eq!(processes.spawns().len(), 1);
+        assert!(sup.daemon_pid().is_some());
+    }
+
+    /// The ask while a start is already waiting its turn changes nothing (#949): opening the app
+    /// must not push that start further out.
+    #[test]
+    fn an_ask_during_a_start_wait_does_not_delay_the_start() {
+        let (mut sup, processes) = supervisor();
+        let mut now = Instant::now();
+        sup.start(now);
+        // Quit and opened until the start has to wait.
+        for _ in 0..START_BURST {
+            sup.on_quitting();
+            processes.exit_last_with(0);
+            now += Duration::from_secs(1);
+            sup.start_daemon_again(now).expect("the ask is accepted");
+        }
+        assert!(sup.retry_at.is_some(), "the start did not have to wait");
+        now += Duration::from_millis(500);
+        let (planned, level, spawned) = (sup.retry_at, sup.backoff_level, processes.spawns().len());
+        sup.start_daemon_again(now).expect("the ask is accepted");
+        assert_eq!((sup.retry_at, sup.backoff_level), (planned, level), "the ask moved the planned start");
+        assert_eq!(processes.spawns().len(), spawned);
+    }
+
+    /// The ask does not clear a crash stop (#949): the daemon that crashed too often stays
+    /// stopped until a new console session, as today. The tray opening must not resurrect it.
+    #[test]
+    fn an_ask_does_not_clear_a_crash_stop() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.fail_spawns(100);
+        sup.start(t0);
+        let mut now = t0;
+        for _ in 0..4 {
+            now += Duration::from_secs(1);
+            sup.tick(now);
+        }
+        assert!(sup.stopped(), "the crash limit stopped the supervisor");
+        let refused = sup.start_daemon_again(now).expect_err("the ask must be refused");
+        assert!(refused.contains("too many crashes"), "{refused}");
+        assert!(processes.spawns().is_empty(), "the refused ask started something");
     }
 
     #[test]
