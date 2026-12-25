@@ -1678,12 +1678,11 @@ impl FanController {
         for ch in 0..self.slots.len() {
             let slot = &self.slots[ch];
             if slot.manual_since.is_some() && !slot.handed_back {
-                // Why it is still manual stays on screen, unless the drive has more to say.
-                let stuck = (!self.writes_allowed).then(|| slot.override_reason.clone()).flatten();
                 self.drive(ch, now);
+                // Why it is still manual stays on screen, unless the drive has more to say.
                 let slot = &mut self.slots[ch];
-                if slot.override_reason.is_none() {
-                    slot.override_reason = stuck;
+                if !self.writes_allowed && slot.override_reason.is_none() {
+                    slot.override_reason = Some("could not return to BIOS yet; trying again".into());
                 }
             }
         }
@@ -1701,7 +1700,13 @@ impl FanController {
 
     /// Computes this header's target, clamps it, writes it and reads it back.
     fn drive(&mut self, ch: usize, now: Instant) {
-        let mode = self.desired(ch);
+        // A fan driven only until it is confirmed back on automatic (issue #925) keeps the mode it
+        // had: a mode or profile picked meanwhile is for later, and a colder source or a lower
+        // duty would take away the heat protection this fan still needs.
+        let mode = match &self.slots[ch].mode {
+            Some(kept) if !self.writes_allowed => kept.clone(),
+            _ => self.desired(ch),
+        };
         let Some(spec) = self.chip.as_ref().and_then(|c| c.channels().get(ch).copied()) else { return };
         // Issue #128: never drive a header the board does not route.
         if !self.header_available(spec.id) {
