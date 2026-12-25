@@ -33,6 +33,36 @@ describe("layout contracts (#933)", () => {
     expect(block(read("views/scenes/scenes.module.css"), ".sheetRun")).toContain("flex: none");
   });
 
+  it("fans: the profile dropdown is capped, and the strip swaps to it by measurement (A-050)", () => {
+    const css = read("styles/app.css");
+    expect(css).toContain('[data-bar-profiles="dropdown"]');
+    expect(block(css, ".rd-profile-dropdown .select-trigger")).toContain("max-width: 220px");
+  });
+
+  it("displays: the two-column controls key off the card width, not the page (A-052)", () => {
+    const css = read("styles/app.css");
+    expect(css).toContain("container: display-card / inline-size");
+    expect(css).toContain("@container display-card (min-width: 900px)");
+  });
+
+  it("setup: only the onboarding page gives up the content padding (A-047)", () => {
+    const css = read("styles/app.css");
+    expect(block(css, '.app[data-takeover="on"] .content')).not.toContain("padding: 0");
+    expect(css).toContain(".content:has(.onboarding-page)");
+  });
+
+  it("help: a web address wraps at separators, never mid-word (A-049)", () => {
+    const address = block(read("styles/app.css"), ".help-key-address");
+    expect(address).toContain("overflow-wrap: normal");
+    expect(address).toContain("word-break: keep-all");
+    expect(address).not.toContain("anywhere");
+    expect(address).not.toContain("break-word");
+    // The only break opportunities the markup offers are after slashes.
+    const help = read("views/HelpView.tsx");
+    expect(help).toContain("<wbr />");
+    expect(help).toContain('address.split("/")');
+  });
+
   it("scenes: the where line truncates before the device name does (A-216)", () => {
     const where = block(read("views/scenes/scenes.module.css"), ".addWhere");
     expect(where).toContain("min-width: 0");

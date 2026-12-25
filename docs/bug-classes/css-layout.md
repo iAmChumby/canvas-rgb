@@ -251,6 +251,27 @@ scroll, so the content was clipped and unreachable.
   a `SettingsShape` shape case, a scene-strip renaming case, the LED 1 thumb case and a
   `dotLayout` inset case. Measured in headless Chromium at 900x600 and 1440x900 in both themes,
   long and short names.
+- **#933 continued (Fans, Displays, Help, first setup):** three more instances of a width or a
+  place taken from the wrong box, plus two chart rules. The fan profile switch swapped to its
+  dropdown only under a 900 px strip rule, so long profile names pushed Save past the window at
+  1440 px; the strip fit (`shell/barFit.ts`) now measures the row and swaps to the dropdown —
+  capped at 220 px — when the names still do not fit. The Displays two-column controls keyed off
+  the page width (`@container page (min-width: 1000px)`) while each card is far narrower, so the
+  Source trigger drew over the Unit field; each `.display-panel` is now its own named container
+  (`display-card`) and the rule reads the card. The first-setup takeover zeroed `.content`'s
+  padding for every page behind it, sliding the dimmed page into the corner; only the onboarding
+  page gives up the padding now (`.content:has(.onboarding-page)`). The Help addresses used
+  `overflow-wrap: anywhere`, then `break-word`, and both let the line fill and split `canvas-rgb`
+  mid-word; `word-break: keep-all` gives no break inside a segment and the markup offers a break
+  after each slash only (`<wbr>`), so the address wraps at a slash with its segments whole. In
+  the fan curve, the hot-limit figure was placed on an assumed-clear side of its line and
+  overlapped the curve's end point; it now tries left, right, then a row lower, keeping the first
+  spot whose box (point halos and line segments checked) hits neither. The chart height was a
+  pure aspect of the column width with no floor (a 90 px plot at 1024x768, 67 px at 900x600); it
+  keeps a 240 px minimum and the pane scrolls instead. Guarded by `layout933.test.ts` (the CSS and
+  markup contracts), `FansHot.test.tsx` (figure side and minimum height) and `barFit.test.tsx`
+  (the measured profile swap). Measured in headless Chromium at 900x600, 1024x768 and 1440x900 in
+  both themes, with eleven fan profiles including a 57-character name.
 
 - Website frame (#957): `.site-section` lacked `scroll-margin-top: var(--header-h)` so sticky
   header jumps hid section headings; `.site-code pre` wrapped the 64-character SHA-256 hash;
