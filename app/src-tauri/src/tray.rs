@@ -1111,17 +1111,15 @@ mod tests {
         assert!(!handle.is_invalid());
         // SAFETY: `handle` was created above and nothing else closes it.
         let mut server = unsafe { std::fs::File::from_raw_handle(handle.0) };
-        let refused = match ask_over_pipe_named(&name, PIPE_NAME) {
-            Err(refused) => refused,
-            Ok(answer) => panic!("a pipe nobody answers on gave {answer:?}"),
-        };
-        let mut sent = Vec::new();
-        let _ = server.read_to_end(&mut sent);
         // An elevated run (CI) owns its pipes as Administrators, which the rule accepts.
-        if !refused.contains("refusing to talk to it") {
-            eprintln!("skipped: {refused}");
+        if check_pipe_owner(&server, PIPE_NAME).is_ok() {
+            eprintln!("skipped: an elevated run owns its pipes as Administrators");
             return;
         }
+        let refused = ask_over_pipe_named(&name, PIPE_NAME).expect_err("nobody answers on this pipe");
+        assert!(refused.contains("refusing to talk to it"), "{refused}");
+        let mut sent = Vec::new();
+        let _ = server.read_to_end(&mut sent);
         assert!(sent.is_empty(), "the tray sent {} bytes", sent.len());
     }
 

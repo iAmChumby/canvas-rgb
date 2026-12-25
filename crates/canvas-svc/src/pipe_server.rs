@@ -404,10 +404,16 @@ fn error(code: &str, message: impl Into<String>) -> PipeResponse {
     PipeResponse::Error { code: code.into(), message: message.into() }
 }
 
+/// Bounded like a read: a client that takes no answers must not hold its slot for good.
 async fn write_response(pipe: &mut NamedPipeServer, response: &PipeResponse) -> io::Result<()> {
     let frame = encode(response).map_err(|e| io::Error::other(e.to_string()))?;
-    pipe.write_all(&frame).await?;
-    pipe.flush().await
+    let write = async {
+        pipe.write_all(&frame).await?;
+        pipe.flush().await
+    };
+    tokio::time::timeout(FRAME_TIMEOUT, write)
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "the client did not take the answer"))?
 }
 
 /// `InstallUpdate`: the caller admitted the client again under the core lock (the console
@@ -576,11 +582,8 @@ pub async fn handle_client(
         if after_a_quit && !asks_for_a_start {
             let reason = "the daemon was quit; only a start is taken";
             refusals.warn(Some(who.pid), Some(who.session), reason);
-            let refusal = error(error_codes::UNAUTHORIZED, reason);
-            if write_response(&mut pipe, &refusal).await.is_err() {
-                return;
-            }
-            continue;
+            let _ = write_response(&mut pipe, &error(error_codes::UNAUTHORIZED, reason)).await;
+            return;
         }
         let (response, close) = match request {
             Ok(PipeRequest::InstallUpdate { installer, signature }) => {
@@ -1443,14 +1446,19 @@ pub(crate) mod tests {
         let name = unique_name("start-after-quit");
         let first = create_test_instance(&name, true).unwrap();
         tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        // Until then the pipe takes nothing else, as when the daemon that quit was still named.
+        for request in [PipeRequest::FanStatus, PipeRequest::Heartbeat] {
+            let mut other = connect(&name).await;
+            greet(&mut other).await;
+            let response = round_trip(&mut other, &request).await;
+            assert!(
+                matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+                "{response:?}"
+            );
+            assert!(closed(&mut other).await, "a refused client keeps its slot");
+        }
         let mut client = connect(&name).await;
         greet(&mut client).await;
-        // Until then the pipe takes nothing else, as when the daemon that quit was still named.
-        let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
-        assert!(
-            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
-            "{response:?}"
-        );
         let response = round_trip(&mut client, &PipeRequest::StartDaemon).await;
         assert_eq!(response, PipeResponse::Ok, "{response:?}");
         assert_eq!(processes.spawns().len(), 2, "the ask did not start a daemon");
@@ -2231,14 +2239,16 @@ pub(crate) mod tests {
         let log = RefusalLog::default();
         let t0 = Instant::now();
         let mut lines = 0;
+        let mut named_the_latest = false;
         for second in 0..3600u32 {
             let now = t0 + Duration::from_secs(second.into());
-            lines += log.note(now, Some(second), Some(2), &format!("reason {second}")).len();
+            let new = log.note(now, Some(second), Some(2), &format!("reason {second}"));
+            named_the_latest |= new.iter().any(|l| l.contains(&format!("the latest: rejected a pipe client (pid=Some({second}), session=Some(2))")));
+            lines += new.len();
         }
         assert!(lines <= 7 * (REFUSAL_KIND_CAP + 1), "{lines} lines in an hour");
-        // What does not fit is still named, and a quiet interval frees the entries.
-        let last = log.note(t0 + Duration::from_secs(4200), Some(9999), Some(3), "the last one");
-        assert!(last.iter().any(|l| l.contains("pid=Some(9999), session=Some(3)")), "{last:?}");
+        assert!(named_the_latest, "the shared entry names nobody");
+        // A quiet interval frees the entries.
         let later = log.note(t0 + Duration::from_secs(9000), Some(1), Some(3), "later");
         assert!(later.contains(&"rejected a pipe client (pid=Some(1), session=Some(3)): later".to_string()), "{later:?}");
     }
