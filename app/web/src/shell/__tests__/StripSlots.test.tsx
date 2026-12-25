@@ -3,6 +3,11 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageActions, PageTitle, StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { routePageName } from "@/shell/pagePaths";
+import PageError from "@/app/error";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/devices/",
+}));
 
 // The strip's two slots (R2): a page draws its title and its own actions into the status strip.
 // The page's title and actions leave with the page, never stand twice, and the buttons in the
@@ -90,34 +95,37 @@ describe("the strip's slots", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
-  // #936 A-263: a page that throws before writing its title leaves the strip with the route's
-  // name, so the crashed page can still be told apart from the top bar. The fallback stands
-  // only while no page has written the slot.
-  it("shows the fallback title while no page writes the slot, and takes it away when one does (#936 A-263)", async () => {
-    function Crashed() {
-      return <div data-testid="crashed" />;
-    }
-    function ShellWithFallback({ crashed }: { crashed: boolean }) {
-      return (
-        <StripSlotsProvider>
-          <header data-testid="strip">
-            <StripSlot kind="title" fallback={routePageName("/devices/")} />
-            <StripSlot kind="actions" />
-          </header>
-          {crashed ? <Crashed /> : <PageB />}
-        </StripSlotsProvider>
-      );
-    }
-    const { rerender } = render(<ShellWithFallback crashed />);
+  // #936 A-263 (review fix): the strip slot holds nothing of its own. A page that threw is
+  // unmounted, so the error page itself writes the route's name as the one title; an ordinary
+  // page keeps exactly one title at every step, with no second heading standing in for it.
+  it("a crashed page leaves one h1 with the route's name in the strip (#936 A-263)", async () => {
+    render(
+      <StripSlotsProvider>
+        <header data-testid="strip">
+          <StripSlot kind="title" />
+          <StripSlot kind="actions" />
+        </header>
+        <PageError error={new Error("boom")} />
+      </StripSlotsProvider>,
+    );
     expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
-
-    rerender(<ShellWithFallback crashed={false} />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Beta" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Devices" })).toBeNull();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByTestId("strip").contains(screen.getByRole("heading", { level: 1, name: "Devices" }))).toBe(true);
   });
 
-  it("names every route for the fallback, with or without the trailing slash (#936 A-263)", () => {
+  it("an ordinary page change has one title at every step, and the empty slot holds none (#936 A-263)", async () => {
+    render(
+      <StripSlotsProvider>
+        <header data-testid="strip">
+          <StripSlot kind="title" />
+        </header>
+        <div data-testid="no-title-yet" />
+      </StripSlotsProvider>,
+    );
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+
+  it("names every route for the error page and the window title, with or without the trailing slash (#936 A-263)", () => {
     expect(routePageName("/")).toBe("Scenes");
     expect(routePageName("/effects/")).toBe("Effects");
     expect(routePageName("/devices")).toBe("Devices");

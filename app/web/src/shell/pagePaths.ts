@@ -34,8 +34,8 @@ export function pageHasBarActions(pathname: string): boolean {
 
 /**
  * Every page's own name, by route: the rail pages, Settings and Help, and the pages outside the
- * rail. The strip falls back to this name when a page writes no title of its own (#936 A-263),
- * and the window title is built from it.
+ * rail. The error page writes this name into the strip when a page threw before writing its own
+ * (#936 A-263), and the window title is built from it.
  */
 export const ROUTE_PAGE_NAMES: Record<string, string> = {
   "/": "Scenes",
