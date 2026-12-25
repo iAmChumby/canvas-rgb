@@ -1,6 +1,6 @@
 [package]
 name = "canvas-adapters"
-description = "canvas-rgb device adapters: OpenRGB SDK client, zone persistence, fake OpenRGB server."
+description = "canvas-rgb device adapters: OpenRGB SDK client, fake OpenRGB server."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

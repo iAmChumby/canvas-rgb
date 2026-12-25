@@ -572,12 +572,12 @@ dependencies = [
 name = "canvas-daemon"
 version = "0.24.0"
 dependencies = [
- "anyhow",
  "async-trait",
  "axum",
  "base64 0.23.1",
  "bytes",
  "canvas-adapters",
+ "canvas-client",
  "canvas-core",
  "canvas-diag",
  "canvas-effects",
@@ -623,10 +623,6 @@ name = "canvas-effects"
 version = "0.24.0"
 dependencies = [
  "canvas-proto",
- "rand 0.10.5",
- "serde",
- "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -678,7 +674,6 @@ dependencies = [
 name = "canvas-svc"
 version = "0.24.0"
 dependencies = [
- "async-trait",
  "base64 0.23.1",
  "canvas-adapters",
  "canvas-proto",
