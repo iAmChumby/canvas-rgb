@@ -1898,3 +1898,17 @@ fn a_survivor_noted_by_number_alone_is_dropped_once_settled() {
     drop_settled(&mut unseen, &[10], None);
     assert_eq!(unseen, vec![(11, 0), (12, 0), (13, 7)], "no list, nothing is known to be gone");
 }
+
+/// #941 review: the watcher frees the slot before its retry check, and its guard is dropped later.
+/// That drop must leave a slot alone that another install has taken in between.
+#[test]
+fn a_released_slot_is_not_freed_a_second_time() {
+    let slot = Arc::new(AtomicBool::new(false));
+    let first = BusyGuard::claim(&slot).unwrap();
+    first.release();
+    let second = BusyGuard::claim(&slot).expect("a released slot is free");
+    drop(first);
+    assert!(BusyGuard::claim(&slot).is_none(), "the old guard's drop freed the newer install's slot");
+    drop(second);
+    assert!(BusyGuard::claim(&slot).is_some());
+}

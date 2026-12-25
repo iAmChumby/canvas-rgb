@@ -275,8 +275,27 @@ mod tests {
     /// The hook and its DIRECT_TARGET are process-wide: only one test at a time may install the
     /// real hook, or one test's target would decide another's verdict.
     static REAL_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    fn real_hook_lock() -> std::sync::MutexGuard<'static, ()> {
-        REAL_HOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    /// The hook that was there before comes back at the end: hooks left behind would chain, and
+    /// each one writes its own copy of the next test's panic line.
+    fn real_hook_lock() -> RealHook {
+        let lock = REAL_HOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        RealHook { before: Some(std::panic::take_hook()), _lock: lock }
+    }
+
+    type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+    struct RealHook {
+        before: Option<PanicHook>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for RealHook {
+        fn drop(&mut self) {
+            // Changing the hook while this thread unwinds from a failed assertion would abort.
+            if let Some(before) = self.before.take().filter(|_| !std::thread::panicking()) {
+                std::panic::set_hook(before);
+            }
+        }
     }
 
     /// Puts the direct writer's target back when the test ends, even on a failed assertion.
@@ -327,6 +346,7 @@ mod tests {
     /// `cause:timing-test`, #72).
     #[test]
     fn the_panic_hook_leaves_its_line_in_the_file_while_the_queue_is_stuck() {
+        let _serial = real_hook_lock();
         let dir = std::env::temp_dir().join(format!("canvas-rgb-hook-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -432,11 +452,6 @@ mod tests {
         crate::logging::set_direct_target_for_test(dir.clone(), name.clone());
         let _restore = RestoreDirectTarget;
 
-        // The hook this test installs replaces the current one for the test's
-        // duration and is put back after, so installs do not stack up across
-        // tests in this process (a stacked chain would write one panic line
-        // per level). Production installs the hook once, in `main`.
-        let saved_hook = std::panic::take_hook();
         install_panic_hook();
         // An ordinary line, through the capped writer seeded at the cap.
         {
@@ -455,8 +470,7 @@ mod tests {
         assert!(!text.contains("an ordinary line past the cap"), "the ordinary line was written past the cap");
         assert_eq!(text.matches("canvas-rgbd is exiting").count(), 1, "the closing line landed once: …");
         assert_eq!(text.matches("the daemon was asked to stop").count(), 1, "the stop line landed once: …");
-        assert!(text.contains("another thread lost its sink at the cap"), "the panic line never landed: …");
-        std::panic::set_hook(saved_hook);
+        assert_eq!(text.matches("another thread lost its sink at the cap").count(), 1, "the panic line landed once: …");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

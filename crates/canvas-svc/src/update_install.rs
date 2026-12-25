@@ -321,27 +321,32 @@ fn validate_request(installer: &str, signature: &str) -> Result<PathBuf, Refusal
 
 // ---- state ----
 
-/// One install at a time. Cleared when dropped.
-struct BusyGuard(Arc<AtomicBool>);
+/// One install at a time. The slot is freed once: by `release`, or by the drop when nothing
+/// released it. A second free would open a slot that a newer install has taken since.
+pub(crate) struct BusyGuard {
+    slot: Arc<AtomicBool>,
+    held: AtomicBool,
+}
 
 impl BusyGuard {
-    fn claim(flag: &Arc<AtomicBool>) -> Option<Self> {
+    pub(crate) fn claim(flag: &Arc<AtomicBool>) -> Option<Self> {
         flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
-            .map(|_| Self(Arc::clone(flag)))
+            .map(|_| Self { slot: Arc::clone(flag), held: AtomicBool::new(true) })
     }
 
     /// Frees the slot now, ahead of the drop. The watcher releases before its
-    /// retry check, so a new install is not locked out while nobody is logged
-    /// on; the drop does the same when the last holder lets go.
-    fn release(&self) {
-        self.0.store(false, Ordering::SeqCst);
+    /// retry check, so a new install is not locked out while nobody is logged on.
+    pub(crate) fn release(&self) {
+        if self.held.swap(false, Ordering::SeqCst) {
+            self.slot.store(false, Ordering::SeqCst);
+        }
     }
 }
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.release();
     }
 }
 
@@ -574,9 +579,8 @@ impl UpdateInstaller {
         let source = validate_request(installer, signature)?;
         // The slot is taken before anything is read, so concurrent requests cannot each hold a buffer
         // of up to 256 MiB. Shared with the watcher (and held here until this
-        // call returns): the slot stays taken until the last holder lets go,
-        // so on the watcher-failure path below it is still held while the
-        // staged file and the marker are taken back (#941 review).
+        // call returns), so on the watcher-failure path below it is still held
+        // while the staged file and the marker are taken back (#941 review).
         let guard = Arc::new(BusyGuard::claim(&self.busy).ok_or_else(|| Refusal::conflict("an update is already being installed"))?);
 
         self.check_app_dir()
