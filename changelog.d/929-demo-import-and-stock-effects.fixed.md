@@ -1,1 +1,1 @@
-- The website demo import no longer breaks, and its effects library shows the same three built-in effects the app ships (Ink Drop, Wet Smear, Palette Knife) with their real settings. (#929)\n
+- The website demo: importing a file works again, and the effects library shows the same three built-in effects as the app (Ink Drop, Wet Smear, Palette Knife) with their real settings. (#929)
