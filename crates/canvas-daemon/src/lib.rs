@@ -133,15 +133,12 @@ pub fn create_effect(
             user.source_and_file_name(id).map(|(source, _)| source.to_string())
         }));
         let live = stacks.live_for(&stack, &structure);
-        let mut effect = crate::stack::StackEffect::new(
-            &stack,
-            leaf_builder(user),
-            Arc::clone(&live),
-            stacks.areas(),
-        )
-        .with_clock(stacks.clock())
-        .with_fps(stacks.fps_handle())
-        .with_status_sink(stacks.status_sink());
+        let mut effect = stacks.build_following(&stack, user, || {
+            crate::stack::StackEffect::new(&stack, leaf_builder(user), Arc::clone(&live), stacks.areas())
+                .with_clock(stacks.clock())
+                .with_fps(stacks.fps_handle())
+                .with_status_sink(stacks.status_sink())
+        });
         if let Some(group) = group {
             effect = effect.with_group(group);
         }

@@ -98,7 +98,10 @@ export function useRovingList({
     const box = container.current;
     if (!box) return;
     const onFocus = (event: FocusEvent) => {
-      const at = itemsOf(box, item).indexOf(event.target as HTMLElement);
+      // The focused element may be a descendant of the item (a tile's own button), as it may
+      // be in onKeyDown below: remember the item that contains it.
+      const target = event.target as HTMLElement;
+      const at = itemsOf(box, item).findIndex((el) => el === target || el.contains(target));
       if (at >= 0) setMoved(at);
     };
     box.addEventListener("focusin", onFocus);

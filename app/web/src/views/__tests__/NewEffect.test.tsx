@@ -144,6 +144,31 @@ describe("a new effect", () => {
     expect(await screen.findByRole("button", { name: "My effect" })).toBeTruthy();
   });
 
+  it("Escape in the untouched name field closes without asking to save (#928)", async () => {
+    await mount();
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    const field = screen.getByLabelText("Name");
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull();
+    expect(screen.queryByTestId("effect-code")).toBeNull();
+  });
+
+  it("Escape in the name field after typing asks, and Keep editing keeps the typed name (#928)", async () => {
+    await mount();
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Half typed" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Half typed");
+  });
+
   it("writes a new file without replace, asks on the route's clash, then replaces", async () => {
     await mount();
     // Another window saved the name after this one read the list: the list does not have it,

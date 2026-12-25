@@ -274,8 +274,14 @@ export function LedOrderControl({
             disabled={disabled}
             onClick={() => step(-1)}
           />
-          <span className={s.readout} aria-live="polite">
+          {/* The on-screen number follows a drag; the announced one waits for the settled
+              value (firstLed, which a release, a key, or a step has just set), so a screen
+              reader hears one announcement per settled change, not every LED crossed. */}
+          <span className={s.readout} aria-hidden="true">
             LED {shown + 1}
+          </span>
+          <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            LED {firstLed + 1} of {ledCount}
           </span>
           <IconButton
             size="sm"

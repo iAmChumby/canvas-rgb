@@ -232,7 +232,7 @@ pub(crate) enum SnapshotState {
     /// The folder is there but holds none of the three committed files, with no skip record
     /// naming one.
     Empty,
-    /// `snapshot-skips.json` is there but cannot be read.
+    /// `snapshot-skips.json` is there but damaged (it does not parse, or is over the read cap).
     SkipsUnreadable,
 }
 
@@ -248,6 +248,9 @@ pub(crate) fn snapshot_state(home: &Path, snapshot: &str) -> SnapshotState {
     }
     let skips = match snapshot_skips(&from) {
         Ok(skips) => skips,
+        // Another program holding the file is no damage: the rollback then fails with that error
+        // and both records stay for the next start.
+        Err(error) if error.kind() != io::ErrorKind::InvalidData => return SnapshotState::Recoverable,
         Err(error) => {
             tracing::warn!(
                 path = %from.join(storage::SNAPSHOT_SKIPS_FILE).display(),
@@ -889,6 +892,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snapshot_state(&home, &name), SnapshotState::Recoverable);
+
+        // One that another program holds for a moment is retried at the next start, not given up.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(dir.join(storage::SNAPSHOT_SKIPS_FILE))
+                .unwrap();
+            assert_eq!(snapshot_state(&home, &name), SnapshotState::Recoverable);
+            assert!(restore_files_from_snapshot(&home, &name).is_err(), "nothing is restored while it is held");
+            drop(held);
+        }
 
         // A damaged skip record is no good.
         std::fs::write(dir.join(storage::SNAPSHOT_SKIPS_FILE), b"{ not json").unwrap();
