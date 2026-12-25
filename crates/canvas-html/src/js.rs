@@ -3,9 +3,8 @@
 //!
 //! The host API an effect sees:
 //! - `window` (the global object), `document.getElementById(id)`, `canvas.getContext("2d")`
-//! - `requestAnimationFrame(cb)` / `cancelAnimationFrame(id)` — the callback is stored
-//!   and called once per frame, exactly as the browser (and `tools/poison-compare`'s
-//!   Chromium harness) drives it.
+//! - `requestAnimationFrame(cb)` / `cancelAnimationFrame(id)` — the callbacks are queued
+//!   and each runs once, in order, on the next frame, as in a browser
 //! - `Math.random` (seedable, so a run is reproducible)
 //! - `performance.now()` / `Date.now()` — driven by the effect's clock
 //! - `console.log` — forwarded to `tracing`
@@ -18,7 +17,7 @@
 //! # Threading and lifetimes
 //!
 //! `Effect` requires `Send`, so the host state is behind an `Arc<Mutex<..>>`. The
-//! animation-frame callback and the queued timers live in JavaScript globals, so
+//! queued animation-frame callbacks and timers live in JavaScript globals, so
 //! QuickJS owns them and their lifetime matches the runtime's.
 //!
 //! **No JavaScript closure may capture a [`Ctx`]**. `Ctx::clone` calls
@@ -113,37 +112,33 @@ impl Rng {
 /// the JS object only carries the gradient's id, so the painter can find them again.
 pub type SharedStops = std::sync::Arc<std::sync::Mutex<Vec<(f32, CssColor)>>>;
 
-/// The host's JavaScript-side bookkeeping.
-///
-/// The animation-frame callback and the queued timers live in JavaScript globals
-/// (`__rafCb` and `__timeouts`), so QuickJS owns them and their lifetime matches the
-/// runtime's. Only the counter of handed-out ids lives here.
-#[derive(Default)]
-pub struct JsHandles {
-    /// The id handed out to the next `requestAnimationFrame`.
-    pub next_raf_id: u32,
-    /// The id of the registered callback, so `cancelAnimationFrame(id)` only clears the
-    /// callback it names.
-    pub pending_raf_id: Option<u32>,
-}
-
-/// The handles, shared with the JS closures.
-pub type SharedHandles = Shared<JsHandles>;
-
-/// The global the animation-frame callback is stored in.
-pub const RAF_SLOT: &str = "__rafCb";
+/// The global the queued animation-frame callbacks are stored in, oldest first.
+/// Each entry is `[id, callback]` (#940).
+pub const RAF_SLOT: &str = "__rafCbs";
+/// The callbacks of the frame in progress, in the same form. A callback canceled by an
+/// earlier one of the same frame has `null` in its entry.
+pub const RAF_RUNNING_SLOT: &str = "__rafRunning";
+/// The most callbacks one frame may queue. A browser has no limit, but a script that queues
+/// several new functions in each callback multiplies its own work every frame.
+pub const MAX_QUEUED_FRAMES: usize = 64;
 /// The global the queued zero-delay timers are stored in.
 pub const TIMEOUT_SLOT: &str = "__timeouts";
+/// The global holding the context's save/restore snapshot stack (#940). Each entry is
+/// a plain object with the context's JS-visible properties, so a gradient style keeps
+/// its identity across a restore.
+pub const STATE_STACK_SLOT: &str = "__ctxStateStack";
+
+/// The values behind the context's state accessors. `save` and `restore` copy them directly:
+/// what is in them was checked when the script assigned it.
+const STATE_FIELDS: [&str; 5] = ["__fillStyle", "__strokeStyle", "__globalAlpha", "__lineWidth", "__globalCompositeOperation"];
 
 /// Sets up the whole JS environment: `window`, `document`, `console`, `Math.random`,
 /// `performance`, `requestAnimationFrame` and `setTimeout`.
 ///
-/// `host` is shared with the drawing methods; `handles` holds the id counter;
-/// `canvas_id` is the id the effect looks the canvas up with.
+/// `host` is shared with the drawing methods; `canvas_id` is the id the effect looks the canvas up with.
 pub fn setup<'js>(
     ctx: Ctx<'js>,
     host: Shared<Host>,
-    handles: SharedHandles,
     canvas_id: &str,
     width: u32,
     height: u32,
@@ -156,10 +151,12 @@ pub fn setup<'js>(
         host.rng = Rng::new(seed);
     }
 
-    // The slot the animation-frame callback lives in, and the queue of zero-delay
-    // timers. Both are JavaScript values, so QuickJS owns their lifetime.
-    globals.set(RAF_SLOT, Value::new_null(ctx.clone()))?;
+    // The queues of animation-frame callbacks and zero-delay timers. Both are
+    // JavaScript values, so QuickJS owns their lifetime.
+    globals.set(RAF_SLOT, Array::new(ctx.clone()))?;
+    globals.set(RAF_RUNNING_SLOT, Array::new(ctx.clone()))?;
     globals.set(TIMEOUT_SLOT, Array::new(ctx.clone()))?;
+    globals.set(STATE_STACK_SLOT, Array::new(ctx.clone()))?;
     // `window` is the global object.
     globals.set("window", globals.clone())?;
 
@@ -207,7 +204,14 @@ pub fn setup<'js>(
     // to be cloned (cloning one leaks a context reference in rquickjs).
     let gradient_host = host.clone();
     let add_color_stop = Function::new(ctx.clone(), move |id: u32, offset: f64, color: String| {
-        let css = crate::color::parse(&color).unwrap_or(CssColor::BLACK);
+        // A colour that does not parse, or a non-finite offset, adds no stop (#940):
+        // the gradient a browser builds keeps its other stops untouched.
+        let Some(css) = crate::color::parse(&color) else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        if !offset.is_finite() {
+            return Ok::<(), rquickjs::Error>(());
+        }
         if let Ok(state) = gradient_host.lock() {
             if let Some(spec) = state.gradients.get(id as usize) {
                 spec.push_stop(offset as f32, css);
@@ -221,8 +225,54 @@ pub fn setup<'js>(
     ctx.eval::<(), _>(
         "function __makeGradient() { return { addColorStop: function (offset, color) { __addColorStop(this.__gradient, offset, color); } }; }",
     )?;
+    // Whether a style value may be assigned to fillStyle/strokeStyle: a colour string
+    // the parser accepts, or one of this runtime's gradient objects (#940).
+    let valid_style = Function::new(ctx.clone(), |value: Value<'js>| -> bool {
+        if let Some(text) = value.as_string() {
+            let text = text.to_string().unwrap_or_default();
+            return crate::color::parse(&text).is_some();
+        }
+        value
+            .as_object()
+            .and_then(|object| object.get::<_, u32>("__gradient").ok())
+            .is_some()
+    })?;
+    globals.set("__validStyle", valid_style)?;
     let context_2d = make_context_2d(ctx.clone(), host.clone())?;
     globals.set("__canvasContext", context_2d)?;
+    // The state properties are accessors, as in a browser (#940): an assignment the
+    // browser would ignore (an unparseable colour, an alpha outside 0..1 or not finite,
+    // a line width that is not above zero, an unknown composite operation) leaves the
+    // previous value in place, and the property reads back what is in force. The backing
+    // values live in ordinary properties beside them.
+    ctx.eval::<(), _>(
+        "__canvasContext.__fillStyle = __canvasContext.fillStyle; \
+         __canvasContext.__strokeStyle = __canvasContext.strokeStyle; \
+         __canvasContext.__globalAlpha = __canvasContext.globalAlpha; \
+         __canvasContext.__lineWidth = __canvasContext.lineWidth; \
+         __canvasContext.__globalCompositeOperation = __canvasContext.globalCompositeOperation; \
+         (function () { \
+         var composites = ['source-over','lighter','copy','source','destination','destination-over',\
+                           'source-in','destination-in','source-out','destination-out',\
+                           'source-atop','destination-atop','xor']; \
+         Object.defineProperties(__canvasContext, { \
+           fillStyle: { enumerable: true, configurable: true, \
+             get: function () { return this.__fillStyle; }, \
+             set: function (v) { if (__validStyle(v)) { this.__fillStyle = v; } } }, \
+           strokeStyle: { enumerable: true, configurable: true, \
+             get: function () { return this.__strokeStyle; }, \
+             set: function (v) { if (__validStyle(v)) { this.__strokeStyle = v; } } }, \
+           globalAlpha: { enumerable: true, configurable: true, \
+             get: function () { return this.__globalAlpha; }, \
+             set: function (v) { var n = +v; if (Number.isFinite(n) && n >= 0 && n <= 1) { this.__globalAlpha = n; } } }, \
+           lineWidth: { enumerable: true, configurable: true, \
+             get: function () { return this.__lineWidth; }, \
+             set: function (v) { var n = +v; if (Number.isFinite(n) && n > 0) { this.__lineWidth = n; } } }, \
+           globalCompositeOperation: { enumerable: true, configurable: true, \
+             get: function () { return this.__globalCompositeOperation; }, \
+             set: function (v) { if (composites.indexOf(v) >= 0) { this.__globalCompositeOperation = v; } } } \
+         }); })();",
+    )?;
     let element = Object::new(ctx.clone())?;
     element.set("id", canvas_id)?;
     element.set("width", width)?;
@@ -249,49 +299,31 @@ pub fn setup<'js>(
     document.set("getElementById", get_element_by_id)?;
     globals.set("document", document)?;
 
-    // `requestAnimationFrame` stores the callback in a global; the host calls it once
-    // per frame. The callback lives in JavaScript, so QuickJS owns it.
+    // `requestAnimationFrame` appends the callback to a queue in a global; the host runs the
+    // whole queue, in order, once per frame (#940). Both functions are JavaScript, so QuickJS
+    // owns everything they hold. The window is the global object, so they are defined there.
     //
-    // The public names are thin JavaScript wrappers around the Rust functions, so no
-    // function object has to be cloned (cloning one leaks a context reference in
-    // rquickjs).
-    let raf_handles = handles.clone();
-    let raf = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cb: Function<'js>| -> rquickjs::Result<u32> {
-        let mut handles = raf_handles.lock().map_err(|_| {
-            rquickjs::Error::new_from_js_message(
-                "canvas-html",
-                "canvas-html",
-                "the host lock was poisoned",
-            )
-        })?;
-        let id = handles.next_raf_id;
-        handles.next_raf_id = handles.next_raf_id.wrapping_add(1);
-        handles.pending_raf_id = Some(id);
-        // The callback goes into the global object of the calling context.
-        let globals = this.0.ctx().globals();
-        globals.set(RAF_SLOT, cb)?;
-        Ok(id)
-    })?;
-
-    // `cancelAnimationFrame(id)` clears the slot when `id` names the pending callback.
-    let cancel_handles = handles.clone();
-    let cancel_raf = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, id: u32| {
-        let Ok(mut handles) = cancel_handles.lock() else { return };
-        if handles.pending_raf_id != Some(id) {
-            return;
-        }
-        handles.pending_raf_id = None;
-        let globals = this.0.ctx().globals();
-        let _ = globals.set(RAF_SLOT, Value::new_null(this.0.ctx().clone()));
-    })?;
-
-    globals.set("__requestAnimationFrame", raf)?;
-    globals.set("__cancelAnimationFrame", cancel_raf)?;
-    // The window is the global object, so the public names are defined there.
-    ctx.eval::<(), _>(
-        "this.requestAnimationFrame = function (cb) { return __requestAnimationFrame(cb); }; \
-         this.cancelAnimationFrame = function (id) { return __cancelAnimationFrame(id); };",
-    )?;
+    // One difference from a browser: a function that is already waiting for the next frame is
+    // not queued again. A draw function that asks for its next frame twice would otherwise
+    // double its work every frame.
+    ctx.eval::<(), _>(format!(
+        "(function (window) {{ \
+           var nextId = 1; \
+           window.requestAnimationFrame = function (cb) {{ \
+             if (typeof cb !== 'function') {{ throw new TypeError('requestAnimationFrame needs a function'); }} \
+             var queue = window.{RAF_SLOT}; \
+             for (var i = 0; i < queue.length; i++) {{ if (queue[i][1] === cb) {{ return queue[i][0]; }} }} \
+             var id = nextId++; \
+             if (queue.length < {MAX_QUEUED_FRAMES}) {{ queue.push([id, cb]); }} \
+             return id; }}; \
+           window.cancelAnimationFrame = function (id) {{ \
+             id = +id; \
+             var queue = window.{RAF_SLOT}; \
+             for (var i = 0; i < queue.length; i++) {{ if (queue[i][0] === id) {{ queue.splice(i, 1); return; }} }} \
+             var running = window.{RAF_RUNNING_SLOT}; \
+             for (var j = 0; j < running.length; j++) {{ if (running[j][0] === id) {{ running[j][1] = null; return; }} }} }}; \
+         }})(this);"
+    ).as_str())?;
 
     // `performance.now()` returns the effect clock.
     let clock_host = host.clone();
@@ -336,32 +368,31 @@ pub fn setup<'js>(
 /// Reads the fill style off the context object. It is either a color string or a
 /// gradient object; anything else keeps the previous style, as a browser does.
 fn fill_style_of(obj: &Object<'_>, state: &Host) -> FillStyle {
-    style_of(obj, "fillStyle", state)
+    style_of(obj, "fillStyle", state, state.raster.fill_style())
 }
 
 /// Reads the stroke style off the context object.
 fn stroke_style_of(obj: &Object<'_>, state: &Host) -> FillStyle {
-    style_of(obj, "strokeStyle", state)
+    style_of(obj, "strokeStyle", state, state.raster.stroke_style())
 }
 
-/// Reads a style property, which may be a color string or a gradient object.
-fn style_of(obj: &Object<'_>, name: &str, state: &Host) -> FillStyle {
+/// Reads a style property, which may be a color string or a gradient object. A value
+/// that does not parse keeps `previous`, as a browser keeps the old style (#940).
+fn style_of(obj: &Object<'_>, name: &str, state: &Host, previous: FillStyle) -> FillStyle {
     match obj.get::<_, Value<'_>>(name) {
         Ok(value) => {
             if let Some(text) = value.as_string() {
                 let text = text.to_string().unwrap_or_default();
-                return crate::color::parse(&text)
-                    .map(FillStyle::Solid)
-                    .unwrap_or(FillStyle::Solid(CssColor::BLACK));
+                return crate::color::parse(&text).map(FillStyle::Solid).unwrap_or(previous);
             }
             if let Some(object) = value.as_object() {
                 if let Some(style) = gradient_style(object, state) {
                     return style;
                 }
             }
-            FillStyle::Solid(CssColor::BLACK)
+            previous
         }
-        Err(_) => FillStyle::Solid(CssColor::BLACK),
+        Err(_) => previous,
     }
 }
 
@@ -369,14 +400,32 @@ fn style_of(obj: &Object<'_>, name: &str, state: &Host) -> FillStyle {
 /// writes them as plain properties (`ctx.globalAlpha = 0.5`), so they are read back
 /// before every drawing operation.
 fn sync_state(obj: &Object<'_>, raster: &mut RasterContext) {
+    // An invalid assignment keeps the previous value, as in a browser (#940), and the
+    // kept value is written back so the script reads what is actually in force.
     if let Ok(alpha) = obj.get::<_, f64>("globalAlpha") {
-        raster.set_global_alpha(alpha as f32);
+        let alpha = alpha as f32;
+        if alpha.is_finite() && (0.0..=1.0).contains(&alpha) {
+            raster.set_global_alpha(alpha);
+        } else {
+            let _ = obj.set("globalAlpha", raster.global_alpha() as f64);
+        }
     }
     if let Ok(width) = obj.get::<_, f64>("lineWidth") {
-        raster.set_line_width(width as f32);
+        let width = width as f32;
+        if width.is_finite() && width > 0.0 {
+            raster.set_line_width(width);
+        } else {
+            let _ = obj.set("lineWidth", raster.line_width() as f64);
+        }
     }
     if let Ok(op) = obj.get::<_, String>("globalCompositeOperation") {
-        raster.set_composite(crate::raster::Composite::parse(&op));
+        match crate::raster::Composite::parse_known(&op) {
+            Some(composite) => raster.set_composite(composite),
+            None => {
+                let kept = raster.composite().to_string();
+                let _ = obj.set("globalCompositeOperation", kept);
+            }
+        }
     }
 }
 
@@ -584,29 +633,65 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
     // The script writes the state properties on the context object, so `save` and
     // `restore` snapshot them there.
 
-    let state = host.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>| {
-        if let Ok(mut state) = state.lock() {
-            state.raster.save();
-        }
-        Ok::<(), rquickjs::Error>(())
-    });
-    method!("save", f);
-
+    // `save` first syncs the JS-visible state into the raster context, then pushes both
+    // stacks: the raster state (transform and all) and a snapshot of the JS properties,
+    // fillStyle and strokeStyle included (#940). Without the sync, a style changed since
+    // the last draw would be lost, and without the snapshot the next draw would read the
+    // changed JS property straight back over the restored raster state.
     let state = host.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        sync_state(this, &mut state.raster);
+        let fill = fill_style_of(this, &state);
+        state.raster.set_fill_style(fill);
+        let stroke = stroke_style_of(this, &state);
+        state.raster.set_stroke_style(stroke);
+        state.raster.save();
+        // Snapshot the JS-visible properties beside the raster state.
+        let ctx = this.ctx().clone();
+        let globals = ctx.globals();
+        if let Ok(stack) = globals.get::<_, Array<'js>>(STATE_STACK_SLOT) {
+            if let Ok(entry) = Object::new(ctx.clone()) {
+                for name in STATE_FIELDS {
+                    if let Ok(value) = this.get::<_, Value<'js>>(name) {
+                        let _ = entry.set(name, value);
+                    }
+                }
+                let _ = stack.set(stack.len(), entry);
+            }
+        }
+        Ok::<(), rquickjs::Error>(())
+    });
+    method!("save", f);
+
+    // `restore` pops both stacks and writes the snapshotted properties back onto the JS
+    // object. On an empty stack it changes nothing (#940).
+    let state = host.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
+        let Some(this) = this.0.as_object() else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let ctx = this.ctx().clone();
+        let Ok(stack) = ctx.globals().get::<_, Array<'js>>(STATE_STACK_SLOT) else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let Some(top) = stack.len().checked_sub(1) else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let Ok(entry) = stack.get::<Object<'js>>(top) else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let _ = stack.as_object().set("length", top);
+        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
         state.raster.restore();
-        // Write the restored values back onto the JS object.
-        let alpha = state.raster.global_alpha();
-        let width = state.raster.line_width();
-        let composite = state.raster.composite();
-        let _ = this.set("globalAlpha", alpha as f64);
-        let _ = this.set("lineWidth", width as f64);
-        let _ = this.set("globalCompositeOperation", composite);
+        for name in STATE_FIELDS {
+            if let Ok(value) = entry.get::<_, Value<'js>>(name) {
+                let _ = this.set(name, value);
+            }
+        }
         Ok::<(), rquickjs::Error>(())
     });
     method!("restore", f);
@@ -812,8 +897,6 @@ pub struct JsRuntime {
     pub runtime: Runtime,
     /// The host's Rust state.
     pub host: Shared<Host>,
-    /// The host's JavaScript-side bookkeeping.
-    pub handles: SharedHandles,
     /// The deadline of the script call in progress.
     pub deadline: Deadline,
 }
@@ -833,12 +916,11 @@ impl JsRuntime {
         let host = std::sync::Arc::new(std::sync::Mutex::new(Host::new(RasterContext::new(
             width, height,
         ))));
-        let handles = std::sync::Arc::new(std::sync::Mutex::new(JsHandles::default()));
         // The script runs with a deadline: a runaway script is stopped instead of
         // hanging the thread it runs on.
         let deadline = Deadline::new();
         runtime.set_interrupt_handler(Some(deadline.handler()));
-        Ok(Self { context, runtime, host, handles, deadline })
+        Ok(Self { context, runtime, host, deadline })
     }
 }
 
@@ -930,7 +1012,6 @@ mod tests {
                 setup(
                     ctx.clone(),
                     runtime.host.clone(),
-                    runtime.handles.clone(),
                     "c",
                     64,
                     64,
@@ -953,7 +1034,6 @@ mod tests {
                 setup(
                     ctx.clone(),
                     runtime.host.clone(),
-                    runtime.handles.clone(),
                     "c",
                     64,
                     64,

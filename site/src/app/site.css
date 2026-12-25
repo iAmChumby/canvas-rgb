@@ -24,6 +24,7 @@
   max-width: 1160px;
   margin: 0 auto;
   padding: var(--s8) var(--s6);
+  scroll-margin-top: var(--header-h);
 }
 
 .site-section + .site-section {
@@ -554,6 +555,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s3);
+  min-width: 0;
   padding: var(--s4);
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
@@ -569,6 +571,12 @@
   /* A phone is narrower than the command, so the line wraps instead of running off. */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.site-code pre.site-code-hash {
+  white-space: pre;
+  overflow-x: auto;
+  overflow-wrap: normal;
 }
 
 .site-code-actions {
@@ -641,6 +649,19 @@
 
 .site-thanks-more a {
   color: var(--dim);
+}
+
+.site-not-found {
+  min-height: calc(100vh - var(--header-h) - 65px);
+  min-height: calc(100svh - var(--header-h) - 65px);
+  justify-content: center;
+}
+
+.site-not-found-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
 }
 
 /* ---------- the footer ---------- */

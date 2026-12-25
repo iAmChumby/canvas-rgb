@@ -44,8 +44,8 @@ pub struct RadialGradientSpec {
     pub stops: Vec<(f32, CssColor)>,
 }
 
-/// The composite operations this runtime supports. Anything else falls back to
-/// source-over, which is what a browser does for an unsupported value.
+/// The composite operations this runtime supports. Assigning anything else keeps the one in
+/// force, as in a browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Composite {
     SourceOver,
@@ -64,22 +64,24 @@ pub enum Composite {
 }
 
 impl Composite {
-    /// Parses a `globalCompositeOperation` value. Unknown values keep source-over.
-    pub fn parse(value: &str) -> Self {
+    /// Parses a `globalCompositeOperation` value, or `None` when the browser would
+    /// ignore the assignment and keep the previous operation (#940).
+    pub fn parse_known(value: &str) -> Option<Self> {
         match value {
-            "lighter" => Self::Lighter,
-            "copy" => Self::Copy,
-            "source" => Self::Source,
-            "destination" => Self::Destination,
-            "destination-over" => Self::DestinationOver,
-            "source-in" => Self::SourceIn,
-            "destination-in" => Self::DestinationIn,
-            "source-out" => Self::SourceOut,
-            "destination-out" => Self::DestinationOut,
-            "source-atop" => Self::SourceAtop,
-            "destination-atop" => Self::DestinationAtop,
-            "xor" => Self::Xor,
-            _ => Self::SourceOver,
+            "source-over" => Some(Self::SourceOver),
+            "lighter" => Some(Self::Lighter),
+            "copy" => Some(Self::Copy),
+            "source" => Some(Self::Source),
+            "destination" => Some(Self::Destination),
+            "destination-over" => Some(Self::DestinationOver),
+            "source-in" => Some(Self::SourceIn),
+            "destination-in" => Some(Self::DestinationIn),
+            "source-out" => Some(Self::SourceOut),
+            "destination-out" => Some(Self::DestinationOut),
+            "source-atop" => Some(Self::SourceAtop),
+            "destination-atop" => Some(Self::DestinationAtop),
+            "xor" => Some(Self::Xor),
+            _ => None,
         }
     }
 
@@ -262,10 +264,26 @@ impl Context {
         self.stack.push(self.state.clone());
     }
 
-    pub fn restore(&mut self) {
-        if let Some(state) = self.stack.pop() {
-            self.state = state;
+    /// Pops the saved state. Returns whether there was one: a `restore()` on an empty
+    /// stack changes nothing, as in a browser (#940).
+    pub fn restore(&mut self) -> bool {
+        match self.stack.pop() {
+            Some(state) => {
+                self.state = state;
+                true
+            }
+            None => false,
         }
+    }
+
+    /// The current fill style.
+    pub fn fill_style(&self) -> FillStyle {
+        self.state.fill_style.clone()
+    }
+
+    /// The current stroke style.
+    pub fn stroke_style(&self) -> FillStyle {
+        self.state.stroke_style.clone()
     }
 
     pub fn set_fill_style(&mut self, style: FillStyle) {
@@ -277,12 +295,16 @@ impl Context {
     }
 
     pub fn set_global_alpha(&mut self, alpha: f32) {
-        self.state.global_alpha = alpha.clamp(0.0, 1.0);
+        // An alpha outside 0..1, or not finite, is ignored, as in a browser (#940):
+        // `NaN` clamped stays NaN and would paint transparent, and 1.5 would jump to full.
+        if alpha.is_finite() && (0.0..=1.0).contains(&alpha) {
+            self.state.global_alpha = alpha;
+        }
     }
 
     pub fn set_line_width(&mut self, width: f32) {
-        // A negative or non-finite width is ignored, as in a browser.
-        if width.is_finite() && width >= 0.0 {
+        // A zero, negative or non-finite width is ignored, as in a browser (#940).
+        if width.is_finite() && width > 0.0 {
             self.state.line_width = width;
         }
     }
@@ -424,7 +446,8 @@ impl Context {
         // The arc starts at its start point: a line joins it to the current point when the
         // path has one (as a browser does), otherwise the path starts there.
         let start_point = Point::from_xy(x + radius * start.cos(), y + radius * start.sin());
-        if !self.path_has_content {
+        let starts_subpath = !self.path_has_content;
+        if starts_subpath {
             self.path.move_to(start_point.x, start_point.y);
         } else {
             self.path.line_to(start_point.x, start_point.y);
@@ -449,7 +472,10 @@ impl Context {
                 self.path.cubic_to(c1x, c1y, c2x, c2y, ex, ey);
                 angle = next;
             }
-            self.path.close();
+            // Closing a circle that continues a path would draw a line back to the path's start.
+            if starts_subpath {
+                self.path.close();
+            }
             return;
         }
 
@@ -508,8 +534,12 @@ impl Context {
             sweep += std::f32::consts::TAU;
         }
         let full = sweep.abs() >= std::f32::consts::TAU - 1e-6;
+        // A sweep past one full turn is one full turn (#940): unclamped, an 8*PI
+        // sweep makes each segment a half-turn-plus and the cubic factor explodes.
+        let sweep = sweep.clamp(-std::f32::consts::TAU, std::f32::consts::TAU);
         let segments = if full { 4 } else { arc_segment_count(sweep.abs()) };
         let delta = sweep / segments as f32;
+        let starts_subpath = !self.path_has_content;
 
         for i in 0..segments {
             let a0 = start + delta * i as f32;
@@ -522,13 +552,20 @@ impl Context {
             let c1 = map(cos_a - alpha * sin_a, sin_a + alpha * cos_a);
             let c2 = map(cos_b + alpha * sin_b, sin_b - alpha * cos_b);
             let p1 = map(cos_b, sin_b);
-            if i == 0 && !self.path_has_content {
-                self.path.move_to(p0.0, p0.1);
+            if i == 0 {
+                // The arc starts at its start point: a straight line joins it to the
+                // current point when the path has one (as a browser does, and as
+                // `arc` does above), otherwise the path starts there (#940).
+                if starts_subpath {
+                    self.path.move_to(p0.0, p0.1);
+                } else {
+                    self.path.line_to(p0.0, p0.1);
+                }
             }
             self.path.cubic_to(c1.0, c1.1, c2.0, c2.1, p1.0, p1.1);
         }
         self.path_has_content = true;
-        if full {
+        if full && starts_subpath {
             self.path.close();
         }
     }
@@ -536,11 +573,9 @@ impl Context {
     /// Adds a rectangle as a closed subpath.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.circle = None;
-        if !self.path_has_content {
-            self.path.move_to(x, y);
-        } else {
-            self.path.line_to(x, y);
-        }
+        // Each rectangle starts fresh (#940): joining it to the previous subpath
+        // would stroke a stray line between two rectangles in one path.
+        self.path.move_to(x, y);
         self.path.line_to(x + w, y);
         self.path.line_to(x + w, y + h);
         self.path.line_to(x, y + h);
@@ -740,11 +775,16 @@ impl Context {
                     None => Shader::SolidColor(tiny_skia::Color::TRANSPARENT),
                 }
             }
+            // Two equal circles paint nothing, as in a browser.
+            FillStyle::Radial(spec) if spec.x0 == spec.x1 && spec.y0 == spec.y1 && spec.r0 == spec.r1 => {
+                Shader::SolidColor(tiny_skia::Color::TRANSPARENT)
+            }
             FillStyle::Radial(spec) => {
                 let stops = gradient_stops(&spec.stops, alpha);
                 match RadialGradient::new(
                     Point::from_xy(spec.x0, spec.y0),
-                    0.0,
+                    // The inner radius: inside r0 the first stop's colour is solid (#940).
+                    spec.r0.max(0.0),
                     Point::from_xy(spec.x1, spec.y1),
                     spec.r1,
                     stops,
@@ -1044,7 +1084,19 @@ fn to_skia_color(c: CssColor, alpha: f32) -> tiny_skia::Color {
 }
 
 /// Gradient stops in `tiny-skia` form, with the global alpha folded into each color.
+/// Stops are sorted by offset first (#940): a script may add them in any order, and
+/// tiny-skia clamps each stop up to the previous stop's position, which would flatten
+/// an out-of-order gradient to one colour. A stop with a non-finite offset or colour
+/// channel never reaches the painter.
 fn gradient_stops(stops: &[(f32, CssColor)], alpha: f32) -> Vec<GradientStop> {
+    let mut stops: Vec<(f32, CssColor)> = stops
+        .iter()
+        .copied()
+        .filter(|&(pos, c)| {
+            pos.is_finite() && c.r.is_finite() && c.g.is_finite() && c.b.is_finite() && c.a.is_finite()
+        })
+        .collect();
+    stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     stops
         .iter()
         .map(|&(pos, c)| {
@@ -1079,6 +1131,27 @@ mod tests {
         let px = ctx.pixels();
         assert_eq!(px[0], 255);
         assert_eq!(px[1], 0);
+    }
+
+    #[test]
+    fn an_invalid_global_alpha_or_line_width_keeps_the_previous_value() {
+        // A-275 / #940: Chromium keeps 0.5 after NaN, 1.5 and -1 alpha assignments,
+        // and keeps lineWidth 5 after 0, NaN and negative assignments.
+        let mut ctx = Context::new(4, 4);
+        ctx.set_global_alpha(0.5);
+        for bad in [f32::NAN, f32::INFINITY, 1.5, -1.0] {
+            ctx.set_global_alpha(bad);
+            assert_eq!(ctx.global_alpha(), 0.5, "alpha assignment {bad} must be ignored");
+        }
+        ctx.set_line_width(5.0);
+        for bad in [0.0, f32::NAN, f32::INFINITY, -2.0] {
+            ctx.set_line_width(bad);
+            assert_eq!(ctx.line_width(), 5.0, "line-width assignment {bad} must be ignored");
+        }
+        // The kept alpha still paints at half strength.
+        ctx.set_fill_style(FillStyle::Solid(CssColor::from_rgba8(255, 0, 0, 1.0)));
+        ctx.fill_rect(0.0, 0.0, 4.0, 4.0);
+        assert!((ctx.pixels()[3] as i32 - 128).abs() <= 1, "alpha byte {}", ctx.pixels()[3]);
     }
 
     #[test]

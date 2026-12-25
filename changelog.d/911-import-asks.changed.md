@@ -1,0 +1,1 @@
+- Settings: Import everything now asks before replacing your setup, says what will be replaced and what stays, and copies your current files to the backups folder first. (#911)

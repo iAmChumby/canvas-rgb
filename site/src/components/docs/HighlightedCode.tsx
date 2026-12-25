@@ -21,36 +21,36 @@ function cls(token: string): string | undefined {
   return undefined;
 }
 
+/** A word with a hyphen in it, such as canvas-rgb or -ErrorAction. */
+const HYPHENATED = /([A-Za-z0-9]*(?:-+[A-Za-z0-9]+)+)/;
+/** After a separator, or before the capital that starts the next word of a PascalCase name. */
+const BREAK = /(?<=[/?:_.,>{}[\];])|(?<=[a-z0-9])(?=[A-Z])/;
+
 /**
  * A code line breaks only at a boundary the reader can see in the text: after a path or namespace
  * separator, or between the words of a PascalCase name. Every other character stays with its
  * token, so no word is cut in the middle. The break is an explicit <wbr>, never a CSS fallback.
+ * The browser breaks after a hyphen by itself, so a hyphenated word gets a no-break span.
  */
 export function breakable(text: string, key: string): ReactNode[] {
-  const out: ReactNode[] = [];
-  let buffer = "";
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charAt(i);
-    const prev = i > 0 ? text.charAt(i - 1) : "";
-    buffer += c;
-    const separator = "/?:-_.,>{}[];".includes(c);
-    const camel = /[A-Z]/.test(c) && /[a-z0-9]/.test(prev);
-    if (separator || camel) {
-      out.push(
-        <Fragment key={`${key}-${i}`}>
-          {buffer}
-          <wbr />
-        </Fragment>,
-      );
-      buffer = "";
-    }
-  }
-  if (buffer) out.push(<Fragment key={`${key}-end`}>{buffer}</Fragment>);
-  return out;
+  return text.split(HYPHENATED).flatMap((part, at) =>
+    at % 2 === 1
+      ? [
+          <span className="token-nowrap" key={`${key}-${at}`}>
+            {part}
+          </span>,
+        ]
+      : part.split(BREAK).map((piece, i, pieces) => (
+          <Fragment key={`${key}-${at}-${i}`}>
+            {piece}
+            {i < pieces.length - 1 || /[/?:_.,>{}[\];]$/.test(piece) ? <wbr /> : null}
+          </Fragment>
+        )),
+  );
 }
 
 /** Applies the editor's token colours, then the break opportunities, to one piece of text. */
-function highlight(text: string, key: string): ReactNode[] {
+function highlight(text: string, key: string, allowBreak = true): ReactNode[] {
   const parts: Array<{ text: string; className?: string }> = [];
   let cursor = 0;
   TOKEN.lastIndex = 0;
@@ -63,7 +63,7 @@ function highlight(text: string, key: string): ReactNode[] {
   if (cursor < text.length) parts.push({ text: text.slice(cursor) });
   return parts.map((part, at) => (
     <span className={part.className} key={`${key}-${at}`}>
-      {breakable(part.text, `${key}-${at}`)}
+      {allowBreak ? breakable(part.text, `${key}-${at}`) : part.text}
     </span>
   ));
 }
@@ -81,7 +81,7 @@ export function HighlightedCode({ code }: { code: string }) {
           if (at > cursor) nodes.push(<Fragment key={`t${cursor}`}>{highlight(line.slice(cursor, at), `t${cursor}`)}</Fragment>);
           nodes.push(
             <span className="token-nowrap" key={`f${at}`}>
-              {highlight(match[0], `f${at}`)}
+              {highlight(match[0], `f${at}`, false)}
             </span>,
           );
           cursor = at + match[0].length;

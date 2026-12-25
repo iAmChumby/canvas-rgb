@@ -262,6 +262,9 @@ pub fn stacks_save(api: &dyn Api, args: &StackSaveArgs, json: bool) -> Result<Ou
         Err(e) if is_not_found(&e) => None,
         Err(e) => return Err(e),
     };
+    if current.is_none() {
+        refuse_rev_on_missing(&format!("the stack {id}"), stack_document_rev(&document))?;
+    }
     let expected = stack_document_rev(&document)
         .or_else(|| current.as_ref().and_then(|answer| answer.pointer("/stack/rev")).and_then(|v| v.as_u64()));
 
@@ -319,7 +322,7 @@ pub fn stacks_save(api: &dyn Api, args: &StackSaveArgs, json: bool) -> Result<Ou
         record.note_named("stack", &id, stack_name(&id), rev, Some(fingerprint_of(saved_stack)));
         record.finish("stack-save", &id);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the stack {id} was saved, but its run record could not be written: {e}"
             ))
         })?;
@@ -417,7 +420,7 @@ pub fn stacks_delete(api: &dyn Api, args: &StackDeleteArgs, json: bool) -> Resul
         record.forget_named("stack", &id);
         record.finish("stack-delete", &id);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the stack {id} was deleted, but its run record could not be written: {e}"
             ))
         })?;
@@ -501,10 +504,16 @@ pub fn stacks_preview_stop(api: &dyn Api, epoch: Option<&str>, json: bool) -> Re
         None => canvas_proto::api::routes::STACK_PREVIEW.to_string(),
     };
     let answer = api.call("DELETE", &path, None)?;
+    let applied = answer.get("applied").and_then(|v| v.as_bool()).unwrap_or(true);
+    if epoch.is_some() && !applied {
+        return Err(CliError::Refused {
+            message: "the preview belongs to another page; nothing was stopped".to_string(),
+            body: answer,
+        });
+    }
     Ok(if json {
         Output::Json(answer)
     } else {
-        let applied = answer.get("applied").and_then(|v| v.as_bool()).unwrap_or(true);
         let running = answer.get("running").and_then(|v| v.as_bool()).unwrap_or(false);
         Output::Text(
             if !applied {

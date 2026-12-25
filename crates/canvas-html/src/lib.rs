@@ -40,6 +40,20 @@ pub enum HtmlError {
 const EFFECT_FPS: f32 = 60.0;
 /// The most whole frames one `update` may run.
 const MAX_FRAMES_PER_UPDATE: u32 = 4;
+/// Takes the thrown value off the context and turns it into a message. A script may throw a
+/// plain string (`throw 'no canvas'`) as well as an `Error`. Reading an `Error` can run the
+/// script's own code (a getter), so call this before the deadline is cleared.
+fn thrown_message(ctx: &rquickjs::Ctx<'_>, error: &rquickjs::Error) -> String {
+    let thrown = ctx.catch();
+    if let Some(exception) = thrown.as_exception() {
+        let message = exception.to_string();
+        // A getter that failed leaves an exception of its own.
+        let _ = ctx.catch();
+        return message;
+    }
+    thrown.as_string().and_then(|text| text.to_string().ok()).unwrap_or_else(|| error.to_string())
+}
+
 /// The most distinct error messages an instance keeps.
 const MAX_REPORTED: usize = 32;
 /// The largest canvas edge an effect file may declare. A bigger canvas is a parse error,
@@ -266,7 +280,6 @@ impl HtmlEffect {
                 js::setup(
                     ctx,
                     runtime.host.clone(),
-                    runtime.handles.clone(),
                     &canvas_id,
                     width,
                     height,
@@ -428,33 +441,25 @@ impl HtmlEffect {
             let result = self.runtime.context.with(|ctx| {
                 let mut options = rquickjs::context::EvalOptions::default();
                 options.strict = false;
-                ctx.eval_with_options::<(), _>(body.as_bytes(), options)
+                ctx.eval_with_options::<(), _>(body.as_bytes(), options).map_err(|e| thrown_message(&ctx, &e))
             });
             let timed_out = self.runtime.deadline.timed_out();
             self.runtime.deadline.clear();
 
-            if let Err(e) = result {
+            if let Err(message) = result {
                 if timed_out {
                     return Err(HtmlError::Timeout(format!(
                         "the effect's script ran longer than {load_budget_ms} ms"
                     )));
                 }
-                // The exception message is on the context; turn it into a message.
-                let message = self
-                    .runtime
-                    .context
-                    .with(|ctx| ctx.catch().as_exception().map(|ex| ex.to_string()));
-                return Err(HtmlError::Script(match message {
-                    Some(m) => format!("script {i}: {m}"),
-                    None => format!("script {i}: {e}"),
-                }));
+                return Err(HtmlError::Script(format!("script {i}: {message}")));
             }
         }
         Ok(())
     }
 
-    /// Runs one animation frame: calls the stored `requestAnimationFrame` callback once
-    /// and drains the zero-delay timer queue.
+    /// Runs one animation frame: calls every queued `requestAnimationFrame` callback
+    /// in registration order and drains the zero-delay timer queue (#940).
     fn run_frame(&mut self) -> Result<(), HtmlError> {
         // The callback and the queued timers live in JavaScript globals, so QuickJS
         // owns them and their lifetime matches the runtime's.
@@ -472,16 +477,43 @@ impl HtmlEffect {
             }
         }
         self.runtime.deadline.start(budget_ms);
-        let result = self.runtime.context.with(|ctx| -> rquickjs::Result<()> {
+        let result = self.runtime.context.with(|ctx| (|| -> rquickjs::Result<Option<String>> {
             let globals = ctx.globals();
 
-            // Take the callback out of its slot: it is called once per frame, and the
-            // script re-registers it.
-            let callback = globals.get::<_, Value<'_>>(js::RAF_SLOT)?;
-            globals.set(js::RAF_SLOT, Value::new_null(ctx.clone()))?;
-            if let Some(func) = callback.as_function() {
-                // The callback receives the frame timestamp in milliseconds.
-                func.call::<_, Value<'_>>((timestamp,))?;
+            // Take the queued callbacks out of their queue: each runs once this
+            // frame, in registration order, and one registered during the frame
+            // waits for the next. The script re-registers the ones it wants again.
+            let callbacks = globals.get::<_, rquickjs::Array<'_>>(js::RAF_SLOT)?;
+            globals.set(js::RAF_SLOT, rquickjs::Array::new(ctx.clone())?)?;
+            globals.set(js::RAF_RUNNING_SLOT, callbacks.clone())?;
+            let mut first_error = None;
+            for i in 0..callbacks.len() {
+                // Each entry is `[id, callback]`; one canceled during this frame holds `null`.
+                let entry = callbacks.get::<rquickjs::Array<'_>>(i)?;
+                let callback = entry.get::<Value<'_>>(1)?;
+                if let Some(func) = callback.as_function() {
+                    // The callback receives the frame timestamp in milliseconds.
+                    if let Err(e) = func.call::<_, Value<'_>>((timestamp,)) {
+                        // Out of time: the frame is over, and the callbacks behind this one wait
+                        // for the next. After any other failure they still run, as in a browser.
+                        if self.runtime.deadline.timed_out() {
+                            let waiting = rquickjs::Array::new(ctx.clone())?;
+                            let queued = globals.get::<_, rquickjs::Array<'_>>(js::RAF_SLOT)?;
+                            for (list, from) in [(&callbacks, i + 1), (&queued, 0)] {
+                                for k in from..list.len() {
+                                    if waiting.len() >= js::MAX_QUEUED_FRAMES {
+                                        break;
+                                    }
+                                    waiting.set(waiting.len(), list.get::<Value<'_>>(k)?)?;
+                                }
+                            }
+                            globals.set(js::RAF_SLOT, waiting)?;
+                            return Err(e);
+                        }
+                        let message = thrown_message(&ctx, &e);
+                        first_error.get_or_insert(message);
+                    }
+                }
             }
 
             // Drain the zero-delay timers. The queue is swapped for an empty one first, so a
@@ -490,7 +522,7 @@ impl HtmlEffect {
             let count = timers.len();
             // No queued timers (the usual case): nothing to swap, so no allocation.
             if count == 0 {
-                return Ok(());
+                return Ok(first_error);
             }
             let fresh = rquickjs::Array::new(ctx.clone())?;
             globals.set(js::TIMEOUT_SLOT, fresh.clone())?;
@@ -513,27 +545,26 @@ impl HtmlEffect {
                             let rest = timers.get::<rquickjs::Array<'_>>(k)?;
                             fresh.set(fresh.len(), rest)?;
                         }
-                        return Err(e);
+                        if self.runtime.deadline.timed_out() {
+                            return Err(e);
+                        }
+                        let message = thrown_message(&ctx, &e);
+                        return Ok(first_error.or(Some(message)));
                     }
                 }
             }
-            Ok(())
-        });
+            Ok(first_error)
+        })().map_err(|e| thrown_message(&ctx, &e)));
         let timed_out = self.runtime.deadline.timed_out();
         self.runtime.deadline.clear();
 
-        if let Err(e) = result {
-            if timed_out {
-                return Err(HtmlError::Timeout(format!("the effect's script ran longer than {budget_ms} ms")));
+        match result {
+            _ if timed_out => {
+                Err(HtmlError::Timeout(format!("the effect's script ran longer than {budget_ms} ms")))
             }
-            // The exception is already on the context; turn it into a message.
-            let message = self
-                .runtime
-                .context
-                .with(|ctx| ctx.catch().as_exception().map(|ex| ex.to_string()));
-            return Err(HtmlError::Script(message.unwrap_or_else(|| e.to_string())));
+            Ok(None) => Ok(()),
+            Ok(Some(message)) | Err(message) => Err(HtmlError::Script(message)),
         }
-        Ok(())
     }
 
     /// Reports an error once per distinct message. At most `MAX_REPORTED` distinct messages

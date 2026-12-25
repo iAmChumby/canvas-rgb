@@ -33,3 +33,14 @@ toast at the bottom right.
   `app/web/src/test/errorToastGuard.test.ts`: a `notify()` that carries an error fails unless it is
   on that file's list with its reason. Its limit: a plain sentence whose tone is held in a variable
   is not seen.
+
+## Command-line exit codes and JSON answers
+
+- [#914](https://github.com/iAmChumby/canvas-rgb/issues/914): fixed six mismatches between what
+  `canvas-rgb` did and what its exit code or `--json` output reported: `effects check --json`
+  printed a second envelope after its report (`CliError::Refused`), `effects draft clear --epoch`
+  and its sibling `stacks preview stop --epoch` exited 0 when `applied` was `false`, stdout writes
+  panicked on a closed pipe (`write_stdout`), saving a file carrying `rev` to a missing fan profile,
+  stack or pattern said it was "removed in another window" (`refuse_rev_on_missing`), `record.save()`
+  failures after a successful daemon write reported `saved: false` (`CliError::SavedWithoutRecord`
+  across all 14 sites), and `config export` and `diag dump-frames` ignored `--json`.

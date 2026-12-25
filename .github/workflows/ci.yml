@@ -82,6 +82,13 @@ jobs:
               - 'tools/overflow-check.mjs'
               - 'tools/tests/bar-check.test.mjs'
               - 'tools/poison-compare/js/**'
+              # Inputs to the editor job's "Generate third-party notices" step.
+              - 'about.toml'
+              - 'about.hbs'
+              - 'tools/fix-rust-notice-holders.mjs'
+              - 'tools/generate-credits.mjs'
+              - 'tools/rust-copyright.json'
+              - 'docs/thanks.md'
               # Editor tests read these from outside the editor (tools/tests/ci-path-filters.test.mjs).
               - 'CHANGELOG.md'
               - 'LICENSE'
@@ -176,6 +183,7 @@ jobs:
               - 'crates/canvas-daemon/src/**'
               - 'crates/canvas-proto/src/**'
               - 'docs/**'
+              - 'tools/set-version.ps1'
             ci:
               # A change to this workflow changes what runs, so every job runs.
               - '.github/workflows/ci.yml'
@@ -616,10 +624,11 @@ jobs:
       - name: Install-page hash checks
         run: node --test site/tests/install-hash.test.mjs
 
-      # Every file a job's tests read is in that job's path filter above (#693), and the tests of
-      # the byte-churn check the changelog job runs (#695). Both run on every pull request.
-      - name: CI path filters and line-ending check tests
-        run: node --test tools/tests/ci-path-filters.test.mjs tools/tests/check-line-endings.test.mjs
+      # Every file a job's tests read is in that job's path filter above (#693), the tests of
+      # the byte-churn check the changelog job runs (#695), and Cargo.toml's rust-version against
+      # the locked dependency floor (#954). All run on every pull request.
+      - name: CI path filters, line-ending check and rust-version tests
+        run: node --test tools/tests/ci-path-filters.test.mjs tools/tests/check-line-endings.test.mjs tools/tests/rust-version.test.mjs
 
       # What a person reads is spelled the US way. Here because this job runs on every pull
       # request, a docs-only one too; it reads app/web's typescript, installed above.
