@@ -22,7 +22,7 @@ use tauri::RunEvent;
 
 fn main() {
     // Done-line: the daemon and the tray never run elevated. Checked before anything else.
-    if elevation::is_elevated() {
+    if elevation::must_refuse() {
         elevation::refuse();
         return;
     }

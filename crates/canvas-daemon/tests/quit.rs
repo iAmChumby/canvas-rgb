@@ -136,7 +136,7 @@ fn start(home: &Path) -> Start {
             let stderr = std::fs::read_to_string(home.join("stderr.log")).unwrap_or_default();
             // An elevated test run (a CI runner is an elevated admin) cannot start the daemon: it
             // refuses an elevated token by design. Then the refusal itself is what is checked.
-            if canvas_daemon::elevated::is_elevated() {
+            if canvas_daemon::elevated::must_refuse() {
                 assert!(!status.success(), "an elevated daemon must exit with an error");
                 return Start::Elevated(stderr);
             }
