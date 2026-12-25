@@ -208,6 +208,27 @@ sent it, and it cannot express "none", so Clear had no path at all.
   the (re)connection, and prove it with a fake that holds its own copy: set it, change it, clear
   it, and take the fake down during the save.
 
+**A ninth mechanism, same cause: status events decoded and then dropped on the floor.**
+
+- [#937](https://github.com/iAmChumby/canvas-rgb/issues/937): the X6 adapter decoded the
+  mouse's battery and DPI-button status events and announced them as `PeripheralEvent::Notice`
+  values nothing consumed, with the battery level forced to `None` even when the report
+  carried one above 10. The mouse's battery never reached `PeripheralInfo.battery`, and its
+  charging state never reached the page, while the controller's battery did. The adapter now
+  keeps the last trusted battery (a level byte above 10 capped at 100, or 100 for the
+  fully-charged state; none until the mouse reports one), carries it in its `Battery` events,
+  and answers the hub's passive battery read from it, exactly as the controller does. A DPI
+  press seen on that read marks the cached DPI frame stale, so the next read shows the
+  mouse's own stage. Tests: `a_mouse_that_never_reported_a_battery_shows_none_not_zero`,
+  `a_fully_charged_mouse_reports_the_full_level`,
+  `a_dpi_press_seen_while_asking_the_battery_marks_the_stage_stale` (adapter) and
+  `the_list_shows_the_fake_mouses_battery` (daemon).
+- **Sibling search (#937):** every `PeripheralEvent::Notice` producer in the adapters was
+  looked up. The controller's paddle and XInput notices, like the mouse's DPI notice, still
+  have no consumer; only the mouse's battery notices became a `Battery` level, because the
+  list already has the field for it. No other adapter drops a battery level:
+  `eightbitdo_ultimate2` puts its byte in `Battery { level: Some(..) }` at the decode.
+
 The same shape with a guard instead of a control: the piece exists and a screen never connects it.
 
 - [#473](https://github.com/iAmChumby/canvas-rgb/issues/473), flow F8: Displays and Peripherals held

@@ -1,0 +1,2 @@
+- The mouse's battery and charging state now show on the Peripherals page, in the same place as the controller's. (#937)
+- Pressing the mouse's DPI button now moves the active stage the app shows to the mouse's stage. (#937)

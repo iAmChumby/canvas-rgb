@@ -241,6 +241,34 @@ async fn the_fakes_list_a_mouse_and_a_controller() {
     );
 }
 
+/// #937: the fake mouse's battery reaches the list in the same field as the controller's, and
+/// a device that reported none shows none.
+#[tokio::test]
+async fn the_list_shows_the_fake_mouses_battery() {
+    let (router, _app, _home) = build();
+    let mouse_id = id_of(&router, "mouse").await;
+    let pad_id = id_of(&router, "game_controller").await;
+
+    // Reads off: the mouse is not open, so the list asks it nothing and shows no battery.
+    let closed = json(call(&router, "GET", routes::PERIPHERALS).await).await;
+    let closed_mouse = closed
+        .get("peripherals")
+        .and_then(|v| v.as_array())
+        .and_then(|peripherals| peripherals.iter().find(|p| p.get("id").and_then(|i| i.as_str()) == Some(mouse_id.as_str())))
+        .expect("the mouse is listed");
+    assert_eq!(closed_mouse.pointer("/battery"), None, "{closed_mouse}");
+
+    give_full_access(&router, &mouse_id).await;
+    give_full_access(&router, &pad_id).await;
+    let open = json(call(&router, "GET", routes::PERIPHERALS).await).await;
+    let peripherals = open.get("peripherals").and_then(|v| v.as_array()).expect("peripherals are listed").clone();
+    let mouse = peripherals.iter().find(|p| p.get("id").and_then(|i| i.as_str()) == Some(mouse_id.as_str())).expect("the mouse is listed");
+    assert_eq!(mouse.pointer("/battery").and_then(|v| v.as_u64()), Some(83), "{mouse}");
+    assert_eq!(mouse.pointer("/charging").and_then(|v| v.as_bool()), Some(false), "{mouse}");
+    let pad = peripherals.iter().find(|p| p.get("id").and_then(|i| i.as_str()) == Some(pad_id.as_str())).expect("the controller is listed");
+    assert_eq!(pad.pointer("/battery"), None, "{pad}");
+}
+
 /// A settings write to each fake is read back, and never reaches HID: the fake holds it.
 #[tokio::test]
 async fn a_write_to_each_fake_is_read_back() {

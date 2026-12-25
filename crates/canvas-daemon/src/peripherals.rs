@@ -269,9 +269,9 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
     }
 
     /// The battery and whether it charges, from the device's own input reports, when the
-    /// device is open (#566). Passive: nothing is sent to the device. The default is `None`:
-    /// an adapter whose battery does not travel in its input reports (the X6 asks for it with a
-    /// feature request) keeps it, so listing the devices never sends anything.
+    /// device is open (#566, #937). Passive: nothing is sent to the device. The default is
+    /// `None`: an adapter whose battery travels in no input report keeps it, so listing the
+    /// devices never sends anything.
     async fn battery(&mut self) -> Option<(u8, bool)> {
         None
     }
@@ -310,6 +310,16 @@ impl Peripheral for canvas_adapters::attack_shark_x6::AttackSharkX6 {
 
     fn set_read_sink(&mut self, sink: Option<ReadSink>) {
         AttackSharkX6::set_read_sink(self, sink);
+    }
+
+    /// The battery the mouse last reported in a status event (#937), read passively from the
+    /// status collection exactly as the controller's is read from its reports: nothing is
+    /// sent. A mouse that has reported no level shows none.
+    async fn battery(&mut self) -> Option<(u8, bool)> {
+        if !self.is_connected() {
+            return None;
+        }
+        AttackSharkX6::battery(self, BATTERY_READ_MS).await
     }
 
     /// No (#567). The background read lands on an idle mouse, and the person coming back can

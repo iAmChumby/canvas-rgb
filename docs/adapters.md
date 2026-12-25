@@ -230,6 +230,12 @@ The list (`GET /peripherals`) carries the battery of an open pad: `Peripheral::b
 `crates/canvas-daemon/src/peripherals.rs` reads one gamepad report from the already-open collection
 and takes byte 14. Nothing is sent and nothing is opened for it.
 
+The X6 mouse's battery reaches the same field the same way (#937): the hub's passive battery
+read consumes the mouse's status events, the adapter keeps the last trusted level (a level
+byte above 10 capped at 100, or 100 for the fully-charged state; none until the mouse reports
+one), and a DPI-button press seen on that read marks the cached DPI frame stale so the next
+read shows the mouse's own active stage.
+
 **What Bluetooth cannot do.** Windows lists one gamepad collection and nothing on a vendor page,
 so there is no channel for the profile image. The profiles, the button map, the stick and trigger
 ranges, the vibration strengths and the paddle mapping can be read and changed only through the

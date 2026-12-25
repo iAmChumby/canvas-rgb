@@ -393,6 +393,9 @@ pub struct FakePeripheral {
     /// What the real adapter answers to `background_reads`, so fakes mode reads the fake mouse
     /// exactly when the daemon would read the real one (#567).
     background_reads: bool,
+    /// The battery the fake last reported, as the real mouse's status events carry it (#937).
+    /// The fake mouse holds one so the page can show it; the fake controller holds none.
+    battery: Option<(u8, bool)>,
 }
 
 impl FakePeripheral {
@@ -406,7 +409,16 @@ impl FakePeripheral {
         // Marked like the fake display, so a screenshot is never mistaken for the real device.
         info.name = format!("{} (fake)", info.name);
         let values = schema.properties().map(|def| (def.key.clone(), def.kind.default_value())).collect();
-        Self { name, info, schema, values, connected: false, writes_enabled: false, background_reads: true }
+        Self {
+            name,
+            info,
+            schema,
+            values,
+            connected: false,
+            writes_enabled: false,
+            background_reads: true,
+            battery: None,
+        }
     }
 
     /// The fake mouse, shaped like the Attack Shark X6.
@@ -414,6 +426,7 @@ impl FakePeripheral {
         let adapter = canvas_adapters::attack_shark_x6::AttackSharkX6::new();
         let mut fake = Self::from_adapter("fake-attack-shark-x6", adapter.info(), adapter.schema());
         fake.background_reads = crate::peripherals::Peripheral::background_reads(&adapter);
+        fake.battery = Some((83, false));
         fake
     }
 
@@ -580,6 +593,7 @@ impl canvas_proto::traits::PeripheralAdapter for FakePeripheral {
     }
 }
 
+#[async_trait::async_trait]
 impl crate::peripherals::Peripheral for FakePeripheral {
     fn set_config_writes(&mut self, on: bool) {
         self.writes_enabled = on;
@@ -587,6 +601,15 @@ impl crate::peripherals::Peripheral for FakePeripheral {
 
     fn background_reads(&self) -> bool {
         self.background_reads
+    }
+
+    /// The battery the fake holds, while it is connected: what the real mouse answers once
+    /// its status events have reported one (#937). A closed fake is never asked.
+    async fn battery(&mut self) -> Option<(u8, bool)> {
+        if !self.connected {
+            return None;
+        }
+        self.battery
     }
 }
 
