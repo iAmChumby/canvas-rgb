@@ -1797,6 +1797,72 @@ describe("useScene", () => {
     expect(before).not.toBe("Other");
   });
 
+  it("renaming the active scene while its own group edit is saving keeps both (#917 A-226)", async () => {
+    const held = clone(DEMO_SCENES.scenes);
+    let activeId = DEMO_SCENES.active;
+    const list = () => ({
+      active: activeId,
+      scenes: clone(held),
+      group_states: held.find((s) => s.id === activeId)?.groups.map((g) => ({ id: g.id, failed: null, fits: [] })) ?? [],
+    });
+    api.scenes.list.mockImplementation(async () => list());
+    api.scenes.setActive.mockImplementation(async (id: string) => {
+      activeId = id;
+      return list();
+    });
+    // The daemon enforces the revision it was sent, and the first write is held on its way.
+    let releaseFirst!: () => void;
+    let putCount = 0;
+    api.scenes.put.mockImplementation(async (id: string, put: { scene: Scene; expected_rev: number }) => {
+      putCount += 1;
+      if (putCount === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      const at = held.findIndex((s) => s.id === id);
+      const currentRev = at >= 0 ? held[at]!.rev : 0;
+      if (put.expected_rev !== currentRev) throw new ApiFailure(409, "conflict", "Changed in another window");
+      const saved: Scene = { ...clone(put.scene), rev: put.expected_rev + 1 };
+      if (at >= 0) held[at] = saved;
+      else held.push(saved);
+      return clone(saved);
+    });
+
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene).not.toBeNull());
+    const id = result.current.scene?.id ?? "";
+    const groupId = result.current.scene?.groups[0]?.id ?? "";
+
+    // A group edit whose save is still on its way.
+    act(() => {
+      result.current.edit(
+        (draft) => {
+          const g = draft.groups.find((group) => group.id === groupId);
+          if (g) g.name = "Renamed group";
+        },
+        "Rename the group",
+      );
+    });
+    await waitFor(() => expect(putCount).toBe(1));
+
+    // The rename is asked for in the same round trip.
+    act(() => {
+      result.current.renameScene(id, "Film night");
+    });
+    // Let a direct rename land its own write before the held one does, if it sends one.
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    releaseFirst();
+
+    await waitFor(() => expect(held.find((s) => s.id === id)?.name).toBe("Film night"));
+    expect(held.find((s) => s.id === id)?.groups.some((g) => g.id === groupId && g.name === "Renamed group")).toBe(true);
+    expect(result.current.scene?.name).toBe("Film night");
+    expect(result.current.scene?.groups.some((g) => g.id === groupId && g.name === "Renamed group")).toBe(true);
+    expect(words(result.current.error)).toBeNull();
+  });
+
   it("undoing Make a scene deletes nothing another window saved since (#916 review of item 2)", async () => {
     fakeDaemon();
     const { result } = renderHook(() => useScene());

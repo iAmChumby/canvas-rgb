@@ -8,13 +8,13 @@
 // or a save clears it. A field goes back only while the light still holds what this editor last
 // wrote: a light changed from another window keeps that change, and the editor says so. Writes to
 // one light run one at a time, and the restore waits for them, so a late write cannot land after
-// it (#481, docs/bug-classes/react-lifecycle.md). A closed window cannot wait: its restore goes with `keepalive`
-// and the next open offers to finish it.
+// it (#481, docs/bug-classes/react-lifecycle.md). A closed window cannot read the light before
+// putting it back, so it sends nothing: the record stays in browser storage and the next open
+// offers to finish it, or names the other window's change that stayed (#917).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
-import { patchLightAndLeave } from "@/lib/keepaliveLight";
 import { effectiveFirstLed } from "@/lib/ledOrder";
 import { removeLocal, storeLocal } from "@/lib/storage";
 import { refreshLights, useSnap } from "@/lib/store";
@@ -114,21 +114,6 @@ function restorePlan(
     }
   }
   return { patch: Object.keys(patch).length > 0 ? patch : null, changed };
-}
-
-/** Everything this editor changed on a light, for a window that is closing: one best-effort patch. */
-function closePatch(record: LightRecord): LightPatch | null {
-  const patch: LightPatch = {};
-  if (record.last.arrangement !== record.original.arrangement) {
-    patch.arrangement = record.original.arrangement;
-  }
-  if (record.last.first_led !== record.original.first_led) {
-    patch.first_led = record.original.first_led;
-  }
-  if (record.last.reversed !== record.original.reversed) {
-    patch.reversed = record.original.reversed;
-  }
-  return Object.keys(patch).length > 0 ? patch : null;
 }
 
 function readStored(): Record<string, LightRecord> {
@@ -413,17 +398,10 @@ export function useLightOrder(): {
 
   const dismiss = useCallback(() => setProblem(null), []);
 
-  // A closed window cannot wait for a write: the restore goes with the last request, keepalive.
-  useEffect(() => {
-    const leave = () => {
-      for (const [id, record] of records.current ?? new Map()) {
-        const patch = closePatch(record);
-        if (patch) void patchLightAndLeave(id, patch);
-      }
-    };
-    window.addEventListener("pagehide", leave);
-    return () => window.removeEventListener("pagehide", leave);
-  }, []);
+  // No pagehide write (#917): a closing window cannot read the light first, so a blind patch of
+  // the original values could overwrite another window's change. The records are already in
+  // browser storage (`writeStored` on every write); the next open offers to put them back, or
+  // names the change that is someone else's now.
 
   // The editor went away without a leave of its own (the panel closed, the page changed): put
   // the light back, quietly, since there is no row left to say anything in.

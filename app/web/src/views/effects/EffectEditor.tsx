@@ -27,6 +27,7 @@ import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { EffectCode } from "@/views/effects/EffectCode";
+import { StackSession, newEpoch } from "@/views/effects/stackDraft";
 import { fileNameForName, fileStem, slugOf, titleOf, withTitle } from "@/views/effects/blankEffect";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, inContext, type Failure } from "@/lib/errors";
@@ -230,6 +231,13 @@ export function EffectEditor({
   const valuesRef = useRef(values);
   const mounted = useRef(true);
   const draftOn = useRef(false);
+  // This window's draft session (#917): every beat carries its epoch and sequence, so the
+  // daemon orders two windows by who wrote last. The session is the stack builder's own.
+  const draftSession = useRef(new StackSession(newEpoch()));
+  /** This window's epoch has been sent or adopted: a Stop carries it, so it ends nothing of another window's. */
+  const draftEpochSent = useRef(false);
+  /** The person stopped this editor's draft before the opening read landed: adopt nothing after it. */
+  const adoptCancelled = useRef(false);
   const beatTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heartbeatMs = useRef(HEARTBEAT_FALLBACK_MS);
   const leaseMs = useRef(LEASE_FALLBACK_MS);
@@ -512,23 +520,53 @@ export function EffectEditor({
     beatTimer.current = setTimeout(() => void beatRef.current(), ms);
   }, []);
 
-  const applyStatus = useCallback((status: DraftStatus) => {
-    setDraft(status);
-    heartbeatMs.current = status.heartbeat_ms || HEARTBEAT_FALLBACK_MS;
-    leaseMs.current = status.lease_ms || LEASE_FALLBACK_MS;
-    lastBeatAt.current = Date.now();
+  const applyStatus = useCallback(
+    (status: DraftStatus) => {
+      draftSession.current.observe(status);
+      setDraft(status);
+      heartbeatMs.current = status.heartbeat_ms || HEARTBEAT_FALLBACK_MS;
+      leaseMs.current = status.lease_ms || LEASE_FALLBACK_MS;
+      lastBeatAt.current = Date.now();
+    },
+    [],
+  );
+
+  const beatBody = useCallback(
+    (props: Props) => {
+      const { epoch, seq } = draftSession.current.next();
+      draftEpochSent.current = true;
+      return { html: sourceRef.current, props, epoch, seq };
+    },
+    [],
+  );
+
+  /** The epoch a Stop sends, when this window has one to send; otherwise the legacy unconditional Stop. */
+  const stopEpoch = useCallback(
+    () => (draftEpochSent.current ? draftSession.current.epoch : undefined),
+    [],
+  );
+
+  /** A PUT the daemon dropped (`applied: false`): another window owns the lights now, and this window's say ends. */
+  const superseded = useCallback(() => {
+    draftOn.current = false;
+    if (beatTimer.current) clearTimeout(beatTimer.current);
+    beatTimer.current = null;
+    setDraft(null);
+    setDraftState("off");
+    setDraftNote("Another window has the lights now; this window's edit was not put on the lights.");
   }, []);
 
   const beat = useCallback(async () => {
     if (!draftOn.current) return;
     try {
-      const status = await api.putDraft({
-        html: sourceRef.current,
-        props: { ...valuesRef.current },
-      });
+      const status = await api.putDraft(beatBody({ ...valuesRef.current }));
       if (!mounted.current || !draftOn.current) return;
       applyStatus(status);
       restoreStarted.current = false;
+      if (status.applied === false) {
+        superseded();
+        return;
+      }
       setDraftState("running");
       setDraftError(null);
       scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
@@ -539,7 +577,7 @@ export function EffectEditor({
       setDraftState("expiring");
       scheduleBeat(heartbeatMs.current);
     }
-  }, [applyStatus, scheduleBeat]);
+  }, [applyStatus, beatBody, scheduleBeat, superseded]);
 
   useEffect(() => {
     beatRef.current = beat;
@@ -558,13 +596,14 @@ export function EffectEditor({
     setDraftNote(null);
     restoreStarted.current = false;
     try {
-      const status = await api.putDraft({
-        html: sourceRef.current,
-        props: { ...valuesRef.current },
-      });
+      const status = await api.putDraft(beatBody({ ...valuesRef.current }));
       if (!mounted.current) return;
-      draftOn.current = true;
       applyStatus(status);
+      if (status.applied === false) {
+        superseded();
+        return;
+      }
+      draftOn.current = true;
       setDraftState("running");
       scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
     } catch (e) {
@@ -575,17 +614,23 @@ export function EffectEditor({
   };
 
   const stopDraft = async () => {
+    // A Stop before the opening read lands ends the adopting of whatever that read finds.
+    adoptCancelled.current = true;
     draftOn.current = false;
     if (beatTimer.current) clearTimeout(beatTimer.current);
     beatTimer.current = null;
     setDraftState("restoring");
     setDraftError(null);
     try {
-      const status = await api.deleteDraft();
+      const status = await api.deleteDraft(stopEpoch());
       if (!mounted.current) return;
       setDraft(null);
       setDraftState("off");
-      if (status.note) setDraftNote(status.note);
+      if (status.applied === false) {
+        // Another page owns the lights now: this Stop ended nothing, and saying it did would
+        // be a lie, as the stack builder's Stop says it (#917).
+        setDraftNote("Another window has the lights now; this window's Stop ended nothing.");
+      } else if (status.note) setDraftNote(status.note);
       // A Save that was waiting for this stop may now finish and close.
       const saved = pendingSaved.current;
       if (saved) {
@@ -607,6 +652,18 @@ export function EffectEditor({
       .draft()
       .then((status) => {
         if (stop || !mounted.current || !status.active) return;
+        // Only this editor's own kind of draft may be adopted (#917): an HTML draft's id is
+        // `draft:` plus its 16-hex source hash. A stack's or pattern's draft on the lights is
+        // another window's work; adopting it would beat over that window and swap the lights
+        // back and forth. A Stop already pressed, or a Try already sending, also ends the say.
+        if (!status.id || !/^draft:[0-9a-f]{16}$/.test(status.id)) return;
+        if (adoptCancelled.current || draftOn.current || draftSession.current.seq > 0) return;
+        if (status.epoch !== undefined) {
+          const adopted = new StackSession(status.epoch);
+          adopted.seq = status.seq ?? 0;
+          draftSession.current = adopted;
+          draftEpochSent.current = true;
+        }
         draftOn.current = true;
         applyStatus(status);
         setDraftState("running");
@@ -627,10 +684,10 @@ export function EffectEditor({
       if (draftOn.current) {
         draftOn.current = false;
         if (beatTimer.current) clearTimeout(beatTimer.current);
-        void api.deleteDraft().catch(() => undefined);
+        void api.deleteDraft(stopEpoch()).catch(() => undefined);
       }
     },
-    [],
+    [stopEpoch],
   );
 
   // While the draft runs (or while its lease runs out), the banner counts the seconds left.
@@ -682,10 +739,14 @@ export function EffectEditor({
     // A chip inside the editor acts on the draft, never on the saved effect (D2.2).
     if (draftOn.current) {
       void api
-        .putDraft({ html: sourceRef.current, props: next })
+        .putDraft(beatBody(next))
         .then((status) => {
           if (!mounted.current) return;
           applyStatus(status);
+          if (status.applied === false) {
+            superseded();
+            return;
+          }
           setDraftState("running");
           setDraftError(null);
         })
@@ -807,11 +868,13 @@ export function EffectEditor({
         beatTimer.current = null;
         setDraftState("restoring");
         try {
-          const status = await api.deleteDraft();
+          const status = await api.deleteDraft(stopEpoch());
           if (mounted.current) {
             setDraft(null);
             setDraftState("off");
-            if (status.note) setDraftNote(status.note);
+            if (status.applied === false) {
+              setDraftNote("Another window has the lights now; this window's Stop ended nothing.");
+            } else if (status.note) setDraftNote(status.note);
           }
         } catch (e) {
           if (mounted.current) {
@@ -849,7 +912,7 @@ export function EffectEditor({
       // open so the lights and the screen still agree.
       if (replacingDraft) {
         try {
-          await api.deleteDraft();
+          await api.deleteDraft(stopEpoch());
         } catch (stopError) {
           draftOn.current = true;
           setDraftState("restore-error");

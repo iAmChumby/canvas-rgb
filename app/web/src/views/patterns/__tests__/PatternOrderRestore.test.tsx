@@ -313,31 +313,33 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
-  it("a closing window sends the restore with keepalive (guard 7)", async () => {
+  it("a closing window leaves the record for the next open instead of patching blindly (#917 A-191)", async () => {
     views = [light(0)];
     show();
     await settle();
     await arrow("ArrowRight");
+    // Another window changes the same light before this one closes.
+    views = [light(5)];
+    patchSnap({ lights: [...views], devices: [device("fake:a"), device("fake:b")] });
     const sent: { url: string; init: RequestInit }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
       sent.push({ url, init });
-      // The fake daemon takes the patch, so the light can be read back after the close.
-      const body = JSON.parse(String(init.body)) as LightPatch;
-      views = views.map((view) => (view.light.id === "fake:a#z0" ? applied(view, body) : view));
       return new Response("{}");
     }));
-    // The tray is there, so the close path takes the address from it (mocked) and fetches itself.
     (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {};
     window.dispatchEvent(new Event("pagehide"));
     await settle();
     delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
 
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.url).toBe("http://daemon/api/v1/lights/fake%3Aa%23z0");
-    expect(sent[0]!.init.keepalive).toBe(true);
-    expect(JSON.parse(String(sent[0]!.init.body))).toEqual({ first_led: 0 });
-    // Read back: the light holds the order from before the change again.
-    expect(views[0]!.light.first_led ?? 0).toBe(0);
+    // Nothing was sent on the way out: the other window's change is not overwritten. The record
+    // this editor wrote stays in browser storage, for the next open to offer or name.
+    expect(sent).toHaveLength(0);
+    const stored = JSON.parse(window.localStorage.getItem(ORDER_KEY) ?? "{}") as Record<
+      string,
+      { original: { first_led: number }; last: { first_led: number } }
+    >;
+    expect(stored["fake:a#z0"]?.original.first_led).toBe(0);
+    expect(stored["fake:a#z0"]?.last.first_led).toBe(1);
   });
 
   it("the next open offers to put back what a closed window left (guard 7)", async () => {

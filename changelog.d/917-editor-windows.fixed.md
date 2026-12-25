@@ -1,0 +1,5 @@
+- Opening the effect editor no longer takes over another window's stack or pattern preview, and a window whose edit was superseded says so in one sentence.
+- Closing the pattern editor no longer puts a light's order back blind over another window's change; the next open offers to finish it.
+- Renaming the scene on the lights while a group edit is saving now keeps both changes.
+- Removing a device from a group when another window already changed the group no longer deletes the emptied group.
+- A group preview another window took over stays stopped when this window is hidden and shown again, until it is started by hand.
