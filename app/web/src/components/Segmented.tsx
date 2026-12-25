@@ -10,6 +10,18 @@ export interface SegOption<T extends string> {
   disabled?: boolean;
 }
 
+/**
+ * The index that holds the group's one tab stop: the checked option when it is enabled,
+ * otherwise the first enabled option, otherwise none (-1). A value absent from the options
+ * must never leave the group with no tab stop at all.
+ */
+function tabStopIndex<T extends string>(options: SegOption<T>[], value: T, groupDisabled = false): number {
+  if (groupDisabled) return -1;
+  const checked = options.findIndex((o) => o.value === value);
+  if (checked >= 0 && !options[checked]?.disabled) return checked;
+  return options.findIndex((o) => !o.disabled);
+}
+
 interface ThumbBox {
   x: number;
   y: number;
@@ -88,8 +100,12 @@ export function Segmented<T extends string>({
     e.preventDefault();
     const at = options.findIndex((o) => o.value === value);
     const dir = e.key === "ArrowRight" ? 1 : -1;
-    // Arrows step over an option that cannot be picked, as a native radio group does.
-    let next = at;
+    // Arrows start from the choice holding focus (a disabled checked choice cannot hold it:
+    // the tab stop sits on the first enabled one, and the arrows move on from there). With
+    // nothing focused in the group, they start from the checked choice, or from the tab stop.
+    const focused = refs.current.findIndex((el) => el !== null && el === document.activeElement);
+    const from = focused >= 0 ? focused : at >= 0 && !options[at]?.disabled ? at : tabStopIndex(options, value);
+    let next = from;
     for (let i = 0; i < options.length; i++) {
       next = (next + dir + options.length) % options.length;
       if (!options[next]?.disabled) break;
@@ -111,6 +127,11 @@ export function Segmented<T extends string>({
       } as CSSProperties)
     : undefined;
 
+  // The one tab stop: the checked choice when it can be picked, else the first enabled
+  // choice, so the group stays reachable when the value matches nothing offered (or the
+  // checked choice is disabled), as a native radio group behaves.
+  const stop = tabStopIndex(options, value, disabled);
+
   return (
     <div role="radiogroup" aria-label={label} className="seg" data-icons={iconOnly ? "true" : undefined} data-dir={dir ?? undefined} onKeyDown={onKey} ref={wrapRef}>
       {thumb && <span className="seg-thumb" style={thumbStyle} aria-hidden="true" />}
@@ -125,7 +146,7 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={checked}
-            tabIndex={checked ? 0 : -1}
+            tabIndex={!disabled && i === stop ? 0 : -1}
             className="seg-item"
             disabled={disabled || o.disabled}
             aria-label={iconOnly ? o.label : undefined}

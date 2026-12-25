@@ -271,7 +271,12 @@ export function FrameStrip(props: FrameStripProps) {
 function thumbDots(builtOn: BuiltOn): { index: number; x: number; y: number; r: number }[] {
   const all = layoutDots(builtOn, THUMB_W, THUMB_H);
   const step = Math.max(1, Math.ceil(all.length / THUMB_DOTS));
-  return all.filter((_, i) => i % step === 0).map((d) => ({ ...d, r: Math.min(d.r, 4.4) }));
+  const sampled = all.filter((_, i) => i % step === 0);
+  // The last LED is in the sample even when its index does not divide by the step (#936 A-299):
+  // the thumbnail is how the strip's ends are checked, and the far end was never drawn.
+  const last = all[all.length - 1];
+  if (last && sampled[sampled.length - 1]?.index !== last.index) sampled.push(last);
+  return sampled.map((d) => ({ ...d, r: Math.min(d.r, 4.4) }));
 }
 
 /** A frame as a mini device: one dot per LED (a sample past 96), unlit LEDs as sockets. */

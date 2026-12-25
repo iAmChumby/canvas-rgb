@@ -165,6 +165,31 @@ describe("the command palette", () => {
     expect(ran).toEqual(["theme"]);
   });
 
+  it("does not scroll the list back on a rebuilt-but-same command list (#938 A-069)", async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    } as typeof Element.prototype.scrollIntoView;
+    try {
+      const view = render(<CommandPalette commands={commands()} onClose={() => {}} />);
+      // The opening scroll has happened by now; a status poll rebuild must not scroll again.
+      scrolled.length = 0;
+      view.rerender(<CommandPalette commands={commands()} onClose={() => {}} />);
+      view.rerender(<CommandPalette commands={commands()} onClose={() => {}} />);
+      expect(scrolled).toEqual([]);
+
+      // Moving the highlight still scrolls, and a genuinely different list scrolls too.
+      fireEvent.keyDown(document.body, { key: "ArrowDown" });
+      await waitFor(() => expect(scrolled.length).toBeGreaterThan(0));
+      scrolled.length = 0;
+      const different: Command[] = [{ id: "only", group: "Pages", label: "Only row", run: () => {} }];
+      view.rerender(<CommandPalette commands={different} onClose={() => {}} />);
+      await waitFor(() => expect(scrolled.length).toBeGreaterThan(0));
+    } finally {
+      Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
+    }
+  });
+
   it("keeps the options out of the tab order, so Tab never moves focus off the field onto a row", async () => {
     render(<CommandPalette commands={commands()} onClose={() => {}} />);
     for (const option of within(screen.getByRole("listbox")).getAllByRole("option")) {
@@ -256,5 +281,48 @@ describe("the command palette", () => {
     await screen.findByRole("combobox", { name: "Search commands" });
     fireEvent.keyDown(document.body, { key: "Enter" });
     await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("finds a row by its keywords and ranks a label match above a keywords-only match", async () => {
+    const docsCommands: Command[] = [
+      {
+        id: "desc-only",
+        group: "Documentation",
+        label: "Effects guide",
+        keywords: "effects guide guides painting with light and color",
+        run: () => ran.push("desc"),
+      },
+      {
+        id: "title-match",
+        group: "Documentation",
+        label: "Painting reference",
+        keywords: "painting reference reference",
+        run: () => ran.push("title"),
+      },
+    ];
+    render(<CommandPalette commands={docsCommands} onClose={() => {}} />);
+    const field = screen.getByRole("combobox", { name: "Search commands" });
+    fireEvent.change(field, { target: { value: "painting" } });
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]?.textContent).toContain("Painting reference");
+    expect(options[1]?.textContent).toContain("Effects guide");
+  });
+
+  it("names each group once when a row matched by its keywords only", async () => {
+    const mixed: Command[] = [
+      { id: "a", group: "Go to", label: "Lights", keywords: "missing device", run: () => {} },
+      { id: "b", group: "Go to", label: "Missing parts", run: () => {} },
+      { id: "c", group: "Actions", label: "Find missing lights", run: () => {} },
+    ];
+    render(<CommandPalette commands={mixed} onClose={() => {}} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Search commands" }), { target: { value: "missing" } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Missing parts",
+      "Lights",
+      "Find missing lights",
+    ]);
+    expect(screen.getAllByText("Go to")).toHaveLength(1);
+    expect(screen.getAllByText("Actions")).toHaveLength(1);
   });
 });

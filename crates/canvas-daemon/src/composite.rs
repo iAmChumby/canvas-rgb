@@ -150,7 +150,8 @@ impl DeviceAdapter for CompositeAdapter {
     }
 
     async fn disconnect(&mut self) -> Result<(), AdapterError> {
-        let _ = self.royuan.disconnect().await;
+        // Only OpenRGB is driven by the supervisor's reconnect/timeout path: tearing down a hung
+        // OpenRGB link must not disconnect the independent ROYUAN keyboard or charge it a drop (#922).
         self.openrgb.disconnect().await
     }
 
@@ -270,5 +271,50 @@ impl canvas_adapters::frame_lane::FrameLane for CompositeAdapter {
         // The OpenRGB link, shared with the adapter: the frame writers write on it and never
         // wait for the adapter lock the supervisor holds while it waits on OpenRGB (#233).
         Some(self.openrgb.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use canvas_adapters::royuan::{Opener, Transport, PRODUCT_ID, VENDOR_ID};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct FakeKeyboard;
+    impl Transport for FakeKeyboard {
+        fn send_feature(&mut self, _report: &[u8]) -> Result<(), String> { Ok(()) }
+        fn get_feature(&mut self, _buf: &mut [u8]) -> Result<usize, String> { Ok(0) }
+    }
+
+    struct CountingOpener(Arc<AtomicUsize>);
+    impl Opener for CountingOpener {
+        fn present(&self) -> bool { true }
+        fn open(&self) -> Result<Option<Box<dyn Transport>>, String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(Box::new(FakeKeyboard)))
+        }
+    }
+
+    #[tokio::test]
+    async fn issue922_a091_disconnect_leaves_royuan_connected_without_backoff() {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let kb = RoyuanAdapter::with_opener(Box::new(CountingOpener(opens.clone())));
+        let mut adapter = CompositeAdapter::with_keyboard(OpenRgbAdapter::new("127.0.0.1", 1), kb);
+        let key_id = DeviceId(format!("royuan:{VENDOR_ID:04x}:{PRODUCT_ID:04x}"));
+
+        // OpenRGB port 1 fails, but the independent keyboard connected cleanly.
+        let _ = adapter.connect().await;
+        assert!(adapter.royuan.is_connected(), "keyboard should be connected");
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+
+        // OpenRGB supervisor calls disconnect() when an OpenRGB attempt times out.
+        let _ = adapter.disconnect().await;
+        assert!(adapter.royuan.is_connected(), "disconnecting OpenRGB must leave the keyboard connected");
+        adapter
+            .write_frame(&key_id, &[Rgb8::new(255, 0, 0)])
+            .await
+            .expect("keyboard write must not hit drop backoff after OpenRGB disconnect");
+        assert_eq!(opens.load(Ordering::SeqCst), 1, "keyboard must not have been torn down and reopened");
     }
 }

@@ -219,7 +219,7 @@ describe("PresetStrip", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect(h.onSave).toHaveBeenCalled());
     const pending = screen.getByRole("button", { name: "Saving Gale" }) as HTMLButtonElement;
-    expect(pending.disabled).toBe(true);
+    expect(pending.getAttribute("aria-disabled")).toBe("true");
     expect(pending.getAttribute("aria-busy")).toBe("true");
     expect(field.disabled).toBe(true);
     // The Save key stays in its place and says it is busy; Cancel waits. Nothing is replaced by a word.

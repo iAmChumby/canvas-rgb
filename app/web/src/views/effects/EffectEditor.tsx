@@ -312,9 +312,11 @@ export function EffectEditor({
     if (!dirty) {
       setNavigationGuard(null);
       // A guard entry that was never used is taken back, so one Back still leaves the page.
+      // A leave that came from the browser's Back already holds that step: goAfterLeave goes
+      // back past the guard entry, so taking it back here too lands one page too far (#928).
       if (sentinelPushed.current) {
         sentinelPushed.current = false;
-        window.history.back();
+        if (!backAsked.current) window.history.back();
       }
       return;
     }
@@ -1165,7 +1167,7 @@ export function EffectEditor({
                       if (next !== source) setSource(next);
                     }}
                     onEnter={() => void save()}
-                    onEscape={() => setLeaving(true)}
+                    onEscape={askLeave}
                   />
                 </label>
                 <span
