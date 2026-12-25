@@ -235,7 +235,7 @@ pub async fn patch_profile(
     // down still shows the right profile.
     if let Some(fans) = guard.as_mut() {
         fans.active_profile = request.name.clone();
-        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
+        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, fans, fans_last_blocked).await);
     }
     refresh_fan_status(&app, |status| status.active_profile = request.name.clone()).await;
     drop(guard);
@@ -308,11 +308,11 @@ pub async fn delete_profile(
         }
         // Keep the daemon's copy of the fans file in step, as `put_profile` does.
         if let Some(held) = recovered {
-            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &held, fans_last_blocked));
+            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, &held, fans_last_blocked).await);
             *guard = Some(held);
         } else if let Some(fans) = guard.as_mut() {
             fans.profiles.retain(|p| p.name != name);
-            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
+            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, fans, fans_last_blocked).await);
         }
         refresh_fan_status(&app, |status| {
             status.profiles.retain(|p| p != &name);
@@ -440,7 +440,7 @@ async fn push_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Re
     expect_ok(response)?;
     crate::logging::warn_if_err(
         "could not save the daemon's copy of the fans file",
-        crate::storage::save_fans_last(&home, &next, fans_last_blocked),
+        write_fans_copy(&home, &next, fans_last_blocked).await,
     );
     *guard = Some(next);
     tracing::info!(boot_color = ?want, "the boot color reached the fan service");
@@ -470,7 +470,9 @@ pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> 
     Ok(())
 }
 
-/// Writes `fans.last.toml` on the blocking pool: the write syncs to disk (#241).
+/// Writes `fans.last.toml` on the blocking pool: the write syncs to disk (#241). Every save of
+/// the daemon's copy in this module goes through here, so no handler parks a runtime worker on
+/// the disk while it waits (#943).
 async fn write_fans_copy(home: &std::path::Path, fans: &FansFile, blocked: bool) -> std::io::Result<()> {
     let (home, fans) = (home.to_path_buf(), fans.clone());
     tokio::task::spawn_blocking(move || crate::storage::save_fans_last(&home, &fans, blocked))
@@ -762,7 +764,7 @@ pub async fn put_profile(
             _ => return Err(failure.into()),
         }
     }
-    crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
+    crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, &next, fans_last_blocked).await);
     *guard = Some(next);
     refresh_fan_status(&app, |status| {
         if !status.profiles.contains(&profile.name) {
@@ -812,7 +814,7 @@ pub async fn put_fan_hot(
         next.hot_limits = limits;
         let response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await?;
         expect_ok(response)?;
-        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &next, fans_last_blocked));
+        crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, &next, fans_last_blocked).await);
         *guard = Some(next.clone());
         refresh_fan_status(&app, |status| status.hot = hot_rows(&limits, rated_cpu, rated_gpu)).await
     };
