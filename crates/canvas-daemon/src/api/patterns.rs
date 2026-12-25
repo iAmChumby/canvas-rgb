@@ -67,6 +67,11 @@ pub async fn put_pattern(
         ))
         .into());
     }
+    // Kept fields inside `built_on` (and its grid), the `playback` or a frame's
+    // `transition` are kept whole as the body carries them (#913): never refused,
+    // so saving under a new name or moving a frame keeps each frame's own fields.
+    // What the body left out of `built_on`, its grid and the playback is merged back
+    // by `Patterns::put_checked`.
 
     let app_for_unit = app;
     crate::unit::on_its_own(

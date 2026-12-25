@@ -114,6 +114,7 @@ async fn rig(name: &str) -> Rig {
                 mode: GroupMode::FlowAcross,
                 brightness: 100,
                 sequence: None,
+                extra: Default::default(),
             }],
             extra: Default::default(),
         }],

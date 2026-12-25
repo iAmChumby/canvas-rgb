@@ -152,22 +152,36 @@ pub fn warmth_gains(kelvin: f32) -> [f32; 3] {
 /// A device's white balance (#50): one gain per LED channel, 0..1, multiplied into every
 /// colour the device is sent. The default changes nothing. Gains only ever cut a channel,
 /// so a balanced colour never clips.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct WhiteBalance {
     pub red: f32,
     pub green: f32,
     pub blue: f32,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for WhiteBalance {
     fn default() -> Self {
-        Self::NEUTRAL
+        Self::neutral()
     }
 }
 
 impl WhiteBalance {
-    pub const NEUTRAL: WhiteBalance = WhiteBalance { red: 1.0, green: 1.0, blue: 1.0 };
+    /// The balance that changes nothing: every gain 1, no kept fields. A function, not a
+    /// const, because the kept-field map has no const constructor (#913).
+    pub fn neutral() -> Self {
+        WhiteBalance { red: 1.0, green: 1.0, blue: 1.0, extra: serde_json::Map::new() }
+    }
+
+    /// Whether the gains change nothing, whatever kept fields ride along (#913): a neutral
+    /// entry is stored as no entry, kept fields and all.
+    pub fn is_neutral(&self) -> bool {
+        self.gains() == [1.0, 1.0, 1.0]
+    }
 
     /// Every gain is finite and in 0..=1.
     pub fn is_valid(&self) -> bool {
@@ -227,10 +241,10 @@ mod tests {
 
     #[test]
     fn white_balance_validates_its_gains() {
-        assert!(WhiteBalance::NEUTRAL.is_valid());
-        assert!(WhiteBalance { red: 0.0, green: 0.5, blue: 1.0 }.is_valid());
-        assert!(!WhiteBalance { red: 1.1, green: 1.0, blue: 1.0 }.is_valid());
-        assert!(!WhiteBalance { red: -0.1, green: 1.0, blue: 1.0 }.is_valid());
-        assert!(!WhiteBalance { red: f32::NAN, green: 1.0, blue: 1.0 }.is_valid());
+        assert!(WhiteBalance::neutral().is_valid());
+        assert!(WhiteBalance { red: 0.0, green: 0.5, blue: 1.0, extra: Default::default() }.is_valid());
+        assert!(!WhiteBalance { red: 1.1, green: 1.0, blue: 1.0, extra: Default::default() }.is_valid());
+        assert!(!WhiteBalance { red: -0.1, green: 1.0, blue: 1.0, extra: Default::default() }.is_valid());
+        assert!(!WhiteBalance { red: f32::NAN, green: 1.0, blue: 1.0, extra: Default::default() }.is_valid());
     }
 }

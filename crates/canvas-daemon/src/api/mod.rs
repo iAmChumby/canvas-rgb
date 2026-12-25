@@ -318,6 +318,16 @@ pub fn reconcile_saved_extra(
     Ok(())
 }
 
+// Nested kept fields (#913) are lenient, as a pattern's own fields already were: a
+// route never refuses a save because of a field inside a group, layer, mask, slice or
+// a pattern's `built_on`, grid, playback or transition. The body carries what it
+// carries, and the save keeps it. Only the merge stays, for records with an id or a
+// single place: a field the body left out comes back from the saved entry (a group or
+// layer by id, a layer's mask, `built_on`, its grid, the playback). A transition has
+// neither, so it gets no merge by frame order — moving a frame would otherwise lend
+// it another frame's fields. WhiteBalance stays strict: its body is flat and its
+// file is TOML.
+
 /// An API error with its HTTP status.
 #[derive(Debug)]
 pub struct ApiFailure {

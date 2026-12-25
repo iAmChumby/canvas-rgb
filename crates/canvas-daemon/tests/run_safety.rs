@@ -146,7 +146,7 @@ fn light(id: &str, zone_index: u32, first: u32) -> Light {
         id: id.to_string(),
         device_id: canvas_proto::device::DeviceId("openrgb:fake".to_string()),
         zone_index,
-        leds: Some(canvas_proto::layout::LedSlice { start: first, count: 8 }),
+        leds: Some(canvas_proto::layout::LedSlice { start: first, count: 8, extra: Default::default() }),
         name: None,
         arrangement: Arrangement::Strip,
         reversed: false,

@@ -141,11 +141,8 @@ pub async fn put_stack(
     } else {
         format!("{STACK_ID_PREFIX}{id}")
     };
-    let saved_extra = app
-        .stacks
-        .get(&canonical)
-        .map(|saved| saved.extra)
-        .unwrap_or_default();
+    let saved_stack = app.stacks.get(&canonical);
+    let saved_extra = saved_stack.as_ref().map(|saved| saved.extra.clone()).unwrap_or_default();
     crate::api::strict_object_keys_saved(&mut value, "stack", &["id", "rev", "layers"], &saved_extra)?;
     let mut stack: Stack = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
@@ -168,6 +165,10 @@ pub async fn put_stack(
             crate::stacks::StackRefusal::Invalid(message) => ApiFailure::validation(message),
         },
     )?;
+    // Fields inside a layer or its mask are kept whole, as the body carries them
+    // (#913): never refused, so duplicating a layer under a new id or saving under a
+    // new name keeps them. What the body left out is merged back by id by
+    // `Stacks::put_checked`, under its writer lock.
     crate::unit::on_its_own(
         "saving the stack",
         put_the_stack(app, stack, known, query.expected_rev),

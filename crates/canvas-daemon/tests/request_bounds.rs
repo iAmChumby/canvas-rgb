@@ -142,7 +142,7 @@ fn light(id: &str, device_id: &str, zone_index: u32, leds: Option<(u32, u32)>) -
         id: id.to_string(),
         device_id: DeviceId(device_id.to_string()),
         zone_index,
-        leds: leds.map(|(start, count)| LedSlice { start, count }),
+        leds: leds.map(|(start, count)| LedSlice { start, count, extra: Default::default() }),
         name: None,
         arrangement: Arrangement::Strip,
         reversed: false,
@@ -154,7 +154,7 @@ fn light(id: &str, device_id: &str, zone_index: u32, leds: Option<(u32, u32)>) -
 }
 
 fn lights_file(lights: Vec<Light>) -> LightsFile {
-    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights , extra: Default::default() }
+    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights, extra: Default::default() }
 }
 
 /// The saved scenes: one scene, one group holding both lights, at rev 1.

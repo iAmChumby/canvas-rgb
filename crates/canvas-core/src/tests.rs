@@ -462,7 +462,7 @@ mod scene {
             id: format!("{id}#z{zone}s{start}"),
             device_id,
             zone_index: zone,
-            leds: Some(LedSlice { start, count }),
+            leds: Some(LedSlice { start, count, extra: Default::default() }),
             name: None,
             arrangement: Arrangement::Strip,
             reversed: false,
@@ -508,7 +508,7 @@ mod scene {
         Pattern {
             rev: 0,
             id: "pattern:Test".into(),
-            built_on: BuiltOn { led_count: leds, arrangement, grid: None },
+            built_on: BuiltOn { led_count: leds, arrangement, grid: None, extra: Default::default() },
             frames: vec![PatternFrame { colors, hold: 0, transition: None, extra: Default::default() }],
             motion: Motion::none(),
             playback: None,
@@ -1897,7 +1897,7 @@ mod scene {
         assert_eq!(
             FitKind::Stretched,
             canvas_proto::pattern::fit_kind(
-                &BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None },
+                &BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
                 20,
                 Arrangement::Ring,
             )

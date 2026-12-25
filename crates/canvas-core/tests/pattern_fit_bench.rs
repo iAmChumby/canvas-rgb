@@ -97,7 +97,7 @@ fn reel(frames: usize, leds: u32) -> Pattern {
     Pattern {
         rev: 0,
         id: "pattern:Reel".into(),
-        built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Strip, grid: None },
+        built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Strip, grid: None, extra: Default::default() },
         frames: (0..frames)
             .map(|f| Frame {
                 colors: (0..leds).map(|i| Rgb8::new((i % 256) as u8, (f % 256) as u8, ((i / 256) % 256) as u8)).collect(),

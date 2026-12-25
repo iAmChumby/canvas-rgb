@@ -314,6 +314,26 @@ impl Patterns {
             )));
         }
         validate_pattern(&pattern).map_err(|error| PatternsError::Invalid(error.to_string()))?;
+        // The nested merge (#913): a kept field the body left out inside `built_on` (and
+        // its grid) or the `playback` — each has only one place — comes back from the
+        // saved pattern, under the writer lock. A frame's `transition` gets no merge:
+        // it has no id, so matching by frame order would lend a moved frame's
+        // transition another frame's fields.
+        if let Some(old) = &saved {
+            for (key, value) in &old.built_on.extra {
+                pattern.built_on.extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+            if let (Some(grid), Some(old_grid)) = (&mut pattern.built_on.grid, &old.built_on.grid) {
+                for (key, value) in &old_grid.extra {
+                    grid.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            if let (Some(playback), Some(old_playback)) = (&mut pattern.playback, &old.playback) {
+                for (key, value) in &old_playback.extra {
+                    playback.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
         let mut file = guard.clone();
         match file.patterns.iter_mut().find(|existing| existing.id == pattern.id) {
             Some(existing) => *existing = pattern.clone(),
@@ -494,7 +514,7 @@ mod tests {
         Pattern {
             rev: 0,
             id: format!("pattern:{name}"),
-            built_on: BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None },
+            built_on: BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
             frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
             motion: Motion::none(),
             playback: None,
@@ -533,7 +553,7 @@ mod tests {
         let store = Patterns::new(&dir);
         let big = |n: usize| {
             let mut big = pattern(&format!("Big{n}"));
-            big.built_on = BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None };
+            big.built_on = BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None, extra: Default::default() };
             let frame = Frame { colors: vec![Rgb8::WHITE; 300], hold: 100, transition: None, extra: serde_json::Map::new() };
             big.frames = vec![frame; 256];
             big

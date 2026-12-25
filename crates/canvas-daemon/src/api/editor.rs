@@ -248,12 +248,12 @@ pub async fn put_draft(
     // A stack echoed whole from a GET: a field the saved stack holds in `extra` takes
     // the saved value, any other unknown field is refused by name.
     if let Some(stack) = &mut request.stack {
-        let saved_extra = app
-            .stacks
-            .get(&stack.id)
-            .map(|saved| saved.extra)
-            .unwrap_or_default();
+        let saved_stack = app.stacks.get(&stack.id);
+        let saved_extra = saved_stack.as_ref().map(|saved| saved.extra.clone()).unwrap_or_default();
         crate::api::reconcile_saved_extra(&mut stack.extra, &saved_extra, "stack")?;
+        // Fields inside a layer or its mask, and inside a pattern's nested records,
+        // are kept whole as the body carries them (#913): a draft is never refused
+        // for them. The save's merge adds what a body left out.
     }
     let set = usize::from(!request.html.is_empty())
         + usize::from(request.stack.is_some())

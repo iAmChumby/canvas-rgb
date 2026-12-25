@@ -257,6 +257,7 @@ fn layer(id: &str, effect: &str) -> StackLayer {
         opacity: 100,
         visible: true,
         mask: None,
+        extra: Default::default(),
     }
 }
 
@@ -277,6 +278,7 @@ fn masked(mut layer: StackLayer, effect: &str) -> StackLayer {
         invert: false,
         amount: 100,
         props: Props::new(),
+        extra: Default::default(),
     });
     layer
 }

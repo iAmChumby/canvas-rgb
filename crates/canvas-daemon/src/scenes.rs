@@ -62,6 +62,7 @@ pub fn everything_group(lights: &[Light]) -> Option<Group> {
         mode: GroupMode::FlowAcross,
         brightness: GROUP_BRIGHTNESS_MAX,
         sequence: None,
+        extra: Default::default(),
     })
 }
 
@@ -849,6 +850,7 @@ fn safe_scene(app: &App, lights: &[Light]) -> Scene {
         mode: GroupMode::default(),
         brightness: GROUP_BRIGHTNESS_MAX,
         sequence: None,
+        extra: Default::default(),
     };
     Scene {
         id: SAFE_SCENE.into(),
@@ -2529,7 +2531,7 @@ pub(crate) mod tests {
         let d = device("d", 0, vec![zone(0, ZoneKind::Linear, 30)]);
         let mut part = whole_zone_light(&d, &d.zones[0]);
         part.id = "d#z0p1".into();
-        part.leds = Some(LedSlice { start: 0, count: 10 });
+        part.leds = Some(LedSlice { start: 0, count: 10, extra: Default::default() });
         lights.lights.push(part);
         assert!(sync_lights(&mut lights, &[d]).is_empty());
     }
@@ -2571,6 +2573,7 @@ pub(crate) mod tests {
             mode: GroupMode::FlowAcross,
             brightness: 100,
             sequence: None,
+            extra: Default::default(),
         }
     }
 
@@ -2606,7 +2609,7 @@ pub(crate) mod tests {
         assert_eq!(s.rev, 3, "repair keeps the revision");
 
         // No scene at all: the default scene, with every light in one group, playing something.
-        let mut none = ScenesFile { schema_version: SCENES_SCHEMA, active: "x".into(), scenes: vec![] , extra: Default::default() };
+        let mut none = ScenesFile { schema_version: SCENES_SCHEMA, active: "x".into(), scenes: vec![], extra: Default::default() };
         repair(&mut none, &lights);
         let d = active_scene(&none);
         assert_eq!(d.name, DEFAULT_SCENE_NAME);
@@ -2620,7 +2623,7 @@ pub(crate) mod tests {
         ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "s".into(),
-            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups , extra: Default::default() }],
+            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups, extra: Default::default() }],
             extra: Default::default(),
         }
     }
@@ -2735,6 +2738,7 @@ pub(crate) mod tests {
             mode: GroupMode::FlowAcross,
             brightness: 100,
             sequence: None,
+            extra: Default::default(),
         };
         // One group over the limit: SCENE_HTML_MAX HTML groups, a built-in one, then one more.
         let mut file = ScenesFile {
@@ -2777,7 +2781,7 @@ pub(crate) mod tests {
         };
         for round in 0..200 {
             let scene_count = 1 + next(3);
-            let mut scenes = ScenesFile { schema_version: SCENES_SCHEMA, active: "nope".into(), scenes: Vec::new() , extra: Default::default() };
+            let mut scenes = ScenesFile { schema_version: SCENES_SCHEMA, active: "nope".into(), scenes: Vec::new(), extra: Default::default() };
             for _ in 0..scene_count {
                 let mut groups = Vec::new();
                 for _ in 0..next(4) {
@@ -2813,7 +2817,7 @@ pub(crate) mod tests {
         let mut scenes = ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "s".into(),
-            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups: vec![group("a", &["x"]), group("a", &["y"])] , extra: Default::default() }],
+            scenes: vec![Scene { id: "s".into(), name: "S".into(), rev: 1, groups: vec![group("a", &["x"]), group("a", &["y"])], extra: Default::default() }],
             extra: Default::default(),
         };
         assert_eq!(repair(&mut scenes, &lights).len(), 1);
@@ -2867,6 +2871,7 @@ pub(crate) mod tests {
             device_id: DeviceId("openrgb:mb".into()),
             zone_index: 0,
             state: canvas_proto::scene::ChainState::Empty,
+            extra: Default::default(),
         });
         assert_eq!(sync_lights(&mut lights, &[board]), vec!["openrgb:mb#z1".to_string()]);
         assert!(lights.lights.iter().all(|l| l.id != "openrgb:mb#z0"));
@@ -2882,6 +2887,7 @@ pub(crate) mod tests {
             device_id: DeviceId("openrgb:mb".into()),
             zone_index: 0,
             state: canvas_proto::scene::ChainState::SetUp,
+            extra: Default::default(),
         });
         assert_eq!(
             sync_lights(&mut lights, &[board]),

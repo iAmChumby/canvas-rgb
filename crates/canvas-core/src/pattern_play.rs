@@ -69,7 +69,7 @@ impl Timeline {
         let mut easings = Vec::with_capacity(n);
         let mut at = 0.0_f64;
         for (i, frame) in pattern.frames.iter().enumerate() {
-            let (fade, easing) = match frame.transition {
+            let (fade, easing) = match &frame.transition {
                 Some(t) if t.kind == TransitionKind::Fade && (i + 1 < n || looping) => (f64::from(t.ms), t.easing),
                 Some(t) => (0.0, t.easing),
                 None => (0.0, Easing::Linear),
@@ -186,17 +186,17 @@ mod tests {
     }
 
     fn fade(ms: u32, easing: Easing) -> Option<Transition> {
-        Some(Transition { kind: TransitionKind::Fade, ms, easing })
+        Some(Transition { kind: TransitionKind::Fade, ms, easing, extra: Default::default() })
     }
 
     fn pattern(frames: Vec<Frame>, looping: bool) -> Pattern {
         Pattern {
             rev: 0,
             id: "pattern:Test".into(),
-            built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None },
+            built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None, extra: Default::default() },
             frames,
             motion: Motion::none(),
-            playback: (!looping).then_some(Playback { looping: false }),
+            playback: (!looping).then_some(Playback { looping: false, extra: Default::default() }),
             extra: Default::default(),
         }
     }

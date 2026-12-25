@@ -110,7 +110,7 @@ fn marked(name: &str, colour: Rgb8) -> Pattern {
     Pattern {
         rev: 0,
         id: format!("pattern:{name}"),
-        built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None },
+        built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
         motion: Motion::none(),
         playback: None,
@@ -137,6 +137,7 @@ fn case_scene() -> ScenesFile {
                     mode: GroupMode::FlowAcross,
                     brightness: 100,
                     sequence: None,
+                    extra: Default::default(),
                 })
                 .collect(),
             extra: Default::default(),
@@ -232,7 +233,7 @@ async fn case_rig() -> Rig {
     let lights: Vec<Light> = ROLES.iter().flat_map(|role| (1..=3).map(|n| fan_light_of(role, n))).collect();
 
     let mut store = canvas_daemon::storage::Store::at(&home.path);
-    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights , extra: Default::default() };
+    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights, extra: Default::default() };
     store.scenes = case_scene();
 
     let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {

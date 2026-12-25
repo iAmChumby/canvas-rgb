@@ -2915,7 +2915,7 @@ mod tests {
         use canvas_proto::layout::LedSlice;
         let devices = vec![device("hdr", vec![zone(0, ZoneKind::Linear, 8)])];
         let mut once = light("hdr#z0p1", "hdr", 0);
-        once.leds = Some(LedSlice { start: 0, count: 8 });
+        once.leds = Some(LedSlice { start: 0, count: 8, extra: Default::default() });
         let mut mirrored = once.clone();
         mirrored.copies = Some(8);
         let members = vec![once.id.clone()];

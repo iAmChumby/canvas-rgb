@@ -186,6 +186,7 @@ fn group(id: &str, members: &[&str], effect: &str, props: Props) -> Group {
         mode: GroupMode::FlowAcross,
         brightness: 100,
         sequence: None,
+        extra: Default::default(),
     }
 }
 
@@ -370,7 +371,7 @@ async fn rig_unstarted_with(
         std::fs::write(effects.join(name), source).expect("the effect file is written");
     }
     let mut store = canvas_daemon::storage::Store::at(&home.path);
-    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: vec![light(A), light(B)] , extra: Default::default() };
+    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: vec![light(A), light(B)], extra: Default::default() };
     store.scenes = scenes;
     rig_of(home, store, builder, &[A, B]).await
 }
@@ -3841,7 +3842,7 @@ async fn a_group_save_beside_a_scene_over_the_html_limit_builds_nothing() {
         ],
         extra: Default::default(),
     };
-    let written = ScenesFile { schema_version: SCENES_SCHEMA, active: "main".into(), scenes: vec![scene] , extra: Default::default() };
+    let written = ScenesFile { schema_version: SCENES_SCHEMA, active: "main".into(), scenes: vec![scene], extra: Default::default() };
     // The real HTML builder, so the effect's own schema keeps the property the patch names: a
     // props route that changes nothing would not exercise the path a slider or an editor takes.
     let rig = rig_unstarted_with(written, &[("spark.html", SPARK)], canvas_daemon::user_effects::html_builder()).await;
@@ -4224,7 +4225,7 @@ mod scene_ops {
     /// `spare` (rev 1): no group at all.
     fn ops_file() -> ScenesFile {
         let mut file = scenes_file();
-        file.scenes.push(Scene { id: "spare".into(), name: "Spare".into(), rev: 1, groups: Vec::new() , extra: Default::default() });
+        file.scenes.push(Scene { id: "spare".into(), name: "Spare".into(), rev: 1, groups: Vec::new(), extra: Default::default() });
         file
     }
 
@@ -4714,7 +4715,7 @@ mod scene_ops {
         let rig = ops_rig().await;
         let before = all_scenes(&rig).await;
         let bytes = file_bytes(&rig);
-        let ghost = Scene { id: "ghost".into(), name: "Ghost".into(), rev: 1, groups: Vec::new() , extra: Default::default() };
+        let ghost = Scene { id: "ghost".into(), name: "Ghost".into(), rev: 1, groups: Vec::new(), extra: Default::default() };
         let (status, answer) = send(&rig, "PUT", routes::SCENES, Some(write(vec![(ghost, 1)], None, None))).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
         assert_eq!(answer["message"], "there is no scene with the id ghost");

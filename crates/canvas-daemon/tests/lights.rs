@@ -155,7 +155,7 @@ fn light(
         id: id.to_string(),
         device_id: DeviceId(device_id.to_string()),
         zone_index,
-        leds: leds.map(|(start, count)| LedSlice { start, count }),
+        leds: leds.map(|(start, count)| LedSlice { start, count, extra: Default::default() }),
         name: name.map(str::to_string),
         arrangement: Arrangement::Strip,
         reversed: false,
@@ -167,7 +167,7 @@ fn light(
 }
 
 fn lights_file(lights: Vec<Light>) -> LightsFile {
-    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights , extra: Default::default() }
+    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights, extra: Default::default() }
 }
 
 async fn get_lights(router: axum::Router) -> (StatusCode, serde_json::Value) {

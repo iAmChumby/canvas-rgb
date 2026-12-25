@@ -179,7 +179,7 @@ fn light(id: &str, name: &str) -> Light {
         id: id.to_string(),
         device_id: DeviceId(UNDRIVEN.to_string()),
         zone_index: 0,
-        leds: Some(LedSlice { start: 0, count: 8 }),
+        leds: Some(LedSlice { start: 0, count: 8, extra: Default::default() }),
         name: Some(name.to_string()),
         arrangement: Arrangement::Strip,
         reversed: false,
@@ -517,7 +517,7 @@ fn save_pattern(app: &Arc<App>, name: &str) -> String {
     let pattern = Pattern {
         rev: 0,
         id: id.clone(),
-        built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None },
+        built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
         frames: vec![Frame {
             colors: vec![Rgb8::BLACK; 4],
             hold: 0,
@@ -548,6 +548,7 @@ fn save_stack(app: &Arc<App>, name: &str) -> String {
             opacity: 100,
             visible: true,
             mask: None,
+            extra: Default::default(),
         }],
         extra: Default::default(),
     };

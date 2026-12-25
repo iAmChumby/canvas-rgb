@@ -626,7 +626,8 @@ The file holds every pattern:
   way).
 - A frame may carry `transition`, the way its colors pass to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces them when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms (at most 60000). A frame without one cuts. An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file from a later version still plays.
 - `playback` is optional. Its `loop` value defaults to true: after the last frame the pattern goes back to the first. Set it to false to leave the last frame on the lights.
-- Fields this version does not know are kept as they are, in a pattern and in the file, so a
+- Fields this version does not know are kept as they are, in a pattern, in its `built_on`
+  (and its `grid`), its `playback` and each frame's `transition`, and in the file, so a
   file a later version wrote keeps every field when this version saves it again.
 
 ### The fit

@@ -180,8 +180,8 @@ fn the_warmth_stage_and_white_balance_scale_what_every_sink_gets() {
     shows([Rgb8::WHITE; 2], "warmth back off");
 
     // One device's white balance scales that device and leaves the other alone.
-    let balance = canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 0.25 };
-    engine.set_white_balance([(DeviceId("fans".into()), balance)].into_iter().collect());
+    let balance = canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 0.25, extra: Default::default() };
+    engine.set_white_balance([(DeviceId("fans".into()), balance.clone())].into_iter().collect());
     shows([scaled(balance.gains()), Rgb8::WHITE], "fans balanced");
 
     // Brightness, warmth and balance multiply.

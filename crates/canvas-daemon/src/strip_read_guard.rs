@@ -152,6 +152,7 @@ mod tests {
             opacity: 100,
             visible: true,
             mask: None,
+            extra: Default::default(),
         }
     }
 
@@ -217,6 +218,7 @@ mod tests {
                 led_count: 12,
                 arrangement: Arrangement::Ring,
                 grid: None,
+                extra: Default::default(),
             },
             frames: Vec::new(),
             motion: canvas_proto::pattern::Motion::none(),

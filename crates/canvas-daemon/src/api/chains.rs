@@ -59,7 +59,7 @@ pub async fn list_chains(State(app): State<Arc<App>>) -> Json<ChainsResponse> {
                 .collect();
             // Chain order: a part's run starts where it sits along the header, and the whole-zone
             // light of a chain that was never split owns it from LED 0.
-            parts.sort_by_key(|part| part.light.leds.map_or(0, |slice| slice.start));
+            parts.sort_by_key(|part| part.light.leds.as_ref().map_or(0, |slice| slice.start));
             chains.push(ChainView {
                 device_id: device.id.clone(),
                 device_name: device.name.clone(),
@@ -614,7 +614,7 @@ async fn commit_the_setup(
             .filter(|light| light.device_id == device_id && light.zone_index == zone)
             .map(|light| view(light, &devices))
             .collect();
-        parts.sort_by_key(|part| part.light.leds.map_or(0, |slice| slice.start));
+        parts.sort_by_key(|part| part.light.leds.as_ref().map_or(0, |slice| slice.start));
         parts
     };
     tracing::info!(

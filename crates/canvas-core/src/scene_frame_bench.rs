@@ -137,7 +137,7 @@ fn bench_pattern() -> Pattern {
     Pattern {
         rev: 0,
         id: "pattern:bench".into(),
-        built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Strip, grid: None },
+        built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Strip, grid: None, extra: Default::default() },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: Default::default() }],
         motion: Motion::none(),
         playback: None,
@@ -248,8 +248,8 @@ fn run_with(html: Option<(&str, &str)>, k: usize, all_pattern: bool) -> Run {
             times.lock().unwrap_or_else(|e| e.into_inner()).push(ms);
         })));
     }
-    let balance = WhiteBalance { red: 0.95, green: 1.0, blue: 0.9 };
-    engine.set_white_balance(devices.iter().map(|d| (d.id.clone(), balance)).collect());
+    let balance = WhiteBalance { red: 0.95, green: 1.0, blue: 0.9, extra: Default::default() };
+    engine.set_white_balance(devices.iter().map(|d| (d.id.clone(), balance.clone())).collect());
     let sinks: Vec<Arc<CountSink>> = devices.iter().map(|_| Arc::new(CountSink::default())).collect();
     for (device, sink) in devices.iter().zip(&sinks) {
         engine.add_sink(device.id.clone(), sink.clone());

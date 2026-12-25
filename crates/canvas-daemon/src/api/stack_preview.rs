@@ -44,12 +44,11 @@ pub async fn put_stack_preview(
         .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
     // A stack echoed whole from a GET: a field the saved stack holds in `extra` takes
     // the saved value, any other unknown field is refused by name.
-    let saved_extra = app
-        .stacks
-        .get(&request.stack.id)
-        .map(|saved| saved.extra)
-        .unwrap_or_default();
+    let saved_stack = app.stacks.get(&request.stack.id);
+    let saved_extra = saved_stack.as_ref().map(|saved| saved.extra.clone()).unwrap_or_default();
     crate::api::reconcile_saved_extra(&mut request.stack.extra, &saved_extra, "stack")?;
+    // Fields inside a layer or its mask are kept whole as the body carries them
+    // (#913): a preview is never refused for them.
     if !crate::epoch::valid_epoch(&request.epoch) {
         return Err(ApiFailure::validation(format!(
             "the epoch {:?} is not 16 hexadecimal characters, as a page makes it",

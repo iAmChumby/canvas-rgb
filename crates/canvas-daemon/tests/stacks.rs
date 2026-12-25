@@ -392,6 +392,7 @@ fn layer(id: &str, effect: &str) -> StackLayer {
         opacity: 100,
         visible: true,
         mask: None,
+        extra: Default::default(),
     }
 }
 
@@ -401,7 +402,7 @@ fn with_area(mut layer: StackLayer, area: LayerArea) -> StackLayer {
 }
 
 fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-    Stack { rev: 0, id: id.to_string(), layers , extra: Default::default() }
+    Stack { rev: 0, id: id.to_string(), layers, extra: Default::default() }
 }
 
 /// A clock the tests move by hand: `Instant` plus a millisecond offset.
@@ -1243,6 +1244,7 @@ async fn the_stacks_route_reports_a_layers_html_mask_as_a_slot() {
         source: MaskSource::Luma,
         invert: false,
         amount: 100,
+        extra: Default::default(),
     });
     assert_eq!(
         put_stack(&harness, &stack("stack:Masked", vec![masked])).await,
@@ -3935,6 +3937,7 @@ fn a_mask(effect: &str) -> canvas_proto::stack::LayerMask {
         source: canvas_proto::stack::MaskSource::Luma,
         invert: false,
         amount: 100,
+        extra: Default::default(),
     }
 }
 
@@ -7125,7 +7128,7 @@ async fn the_expected_rev_query_parses_through_the_router() {
 #[tokio::test]
 async fn a_stack_loaded_from_disk_keeps_its_rev() {
     let home = TempHome::new("rev-reload");
-    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] , extra: Default::default() };
+    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")], extra: Default::default() };
     canvas_daemon::stacks::write_file(&home.path, std::slice::from_ref(&saved))
         .expect("stacks.json is written");
     let harness = harness_at(home);

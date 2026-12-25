@@ -397,7 +397,7 @@ async fn a_dropped_pattern_entry_and_save_raise_no_set_aside_note() {
     let good = Pattern {
         rev: 0,
         id: "pattern:Good".into(),
-        built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Ring, grid: None },
+        built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
         frames: vec![Frame {
             colors: vec![Rgb8::new(255, 0, 0), Rgb8::new(0, 255, 0)],
             hold: 0,
@@ -474,6 +474,7 @@ async fn a_dropped_stack_entry_and_save_raise_no_set_aside_note() {
             opacity: 100,
             visible: true,
             mask: None,
+            extra: Default::default(),
         }],
         extra: Default::default(),
     };
@@ -483,7 +484,7 @@ async fn a_dropped_stack_entry_and_save_raise_no_set_aside_note() {
         layers: Vec::new(),
         extra: Default::default(),
     };
-    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: vec![good, bad] , extra: Default::default() };
+    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: vec![good, bad], extra: Default::default() };
     std::fs::write(home.path.join(STACKS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
 
     let schemas: Vec<_> = canvas_effects::registry().into_iter().map(|f| f().schema()).collect();

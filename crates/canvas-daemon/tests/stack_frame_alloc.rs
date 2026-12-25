@@ -124,6 +124,7 @@ fn layer(id: &str) -> StackLayer {
         opacity: 100,
         visible: true,
         mask: None,
+        extra: Default::default(),
     }
 }
 
@@ -242,7 +243,7 @@ fn cost_of_a_240_led_strip_with_eight_layers() {
         layer.effect = if i % 2 == 0 { "gradient".into() } else { "cell".into() };
         layers.push(layer);
     }
-    let stack = Stack { rev: 0, id: "stack:Cost".into(), layers , extra: Default::default() };
+    let stack = Stack { rev: 0, id: "stack:Cost".into(), layers, extra: Default::default() };
     let leaves: LeafBuilder = Arc::new(|id: &str| {
         let column = id == "gradient";
         Ok(Box::new(Gradient { column }) as Box<dyn Effect>)
@@ -309,7 +310,7 @@ fn cost_of_six_240_led_strips_with_eight_layers() {
         layer.effect = if i % 2 == 0 { "gradient".into() } else { "cell".into() };
         layers.push(layer);
     }
-    let stack = Stack { rev: 0, id: "stack:Cost6".into(), layers , extra: Default::default() };
+    let stack = Stack { rev: 0, id: "stack:Cost6".into(), layers, extra: Default::default() };
     let leaves: LeafBuilder = Arc::new(|id: &str| {
         let column = id == "gradient";
         Ok(Box::new(Gradient { column }) as Box<dyn Effect>)

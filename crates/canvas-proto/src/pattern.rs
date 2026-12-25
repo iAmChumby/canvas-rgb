@@ -86,7 +86,7 @@ impl<'de> Deserialize<'de> for Easing {
 
 /// How a frame passes to the NEXT one (#468); for the last frame of a looping pattern, the next is
 /// the first. `ms` is the time the passage takes, after the frame's `hold`; a cut ignores it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Transition {
     pub kind: TransitionKind,
@@ -94,17 +94,25 @@ pub struct Transition {
     pub ms: u32,
     #[serde(default)]
     pub easing: Easing,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// How a pattern with more than one frame plays (#468). `None` on the pattern means loop. A pattern
 /// whose [`Pattern::cycle_ms`] is 0 shows its first frame, still.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Playback {
     /// After the last frame, go back to the first (through the last frame's transition). When false,
     /// the last frame stays.
     #[serde(rename = "loop", default = "yes")]
     pub looping: bool,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn yes() -> bool {
@@ -113,7 +121,7 @@ fn yes() -> bool {
 
 impl Default for Playback {
     fn default() -> Self {
-        Self { looping: true }
+        Self { looping: true, extra: Default::default() }
     }
 }
 /// The lit group of the editor's takeover.
@@ -122,15 +130,19 @@ pub const PATTERN_EDIT_GROUP: &str = "pattern-edit";
 pub const PATTERN_EDIT_DIM_PERCENT: u8 = 20;
 
 /// The cells of a grid pattern, for a later two-dimensional fit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct GridSize {
     pub width: u32,
     pub height: u32,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The kind of device a pattern was built on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct BuiltOn {
     pub led_count: u32,
@@ -139,6 +151,10 @@ pub struct BuiltOn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub grid: Option<GridSize>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One frame: a colour per LED, in position order.
@@ -238,7 +254,7 @@ pub struct Pattern {
 impl Pattern {
     /// Whether the frames loop (#468): true unless `playback` says otherwise.
     pub fn looping(&self) -> bool {
-        self.playback.is_none_or(|p| p.looping)
+        self.playback.as_ref().is_none_or(|p| p.looping)
     }
 
     /// One pass through the frames in milliseconds (#468): every hold, plus every fade's `ms`. The
@@ -250,8 +266,8 @@ impl Pattern {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let fade = match f.transition {
-                    Some(Transition { kind: TransitionKind::Fade, ms, .. }) if i + 1 < n || self.looping() => ms,
+                let fade = match &f.transition {
+                    Some(Transition { kind: TransitionKind::Fade, ms, .. }) if i + 1 < n || self.looping() => *ms,
                     _ => 0,
                 };
                 u64::from(f.hold) + u64::from(fade)
@@ -380,7 +396,7 @@ pub fn validate_pattern(p: &Pattern) -> Result<(), PatternError> {
         if frame.hold > PATTERN_HOLD_MS_MAX {
             return Err(PatternError::HoldTooLong { frame: i, ms: frame.hold });
         }
-        if let Some(t) = frame.transition {
+        if let Some(t) = &frame.transition {
             if t.ms > TRANSITION_MS_MAX {
                 return Err(PatternError::TransitionTooLong { frame: i, ms: t.ms });
             }
@@ -435,7 +451,7 @@ mod tests {
         Pattern {
             rev: 0,
             id: "pattern:Sunrise".into(),
-            built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Ring, grid: None },
+            built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
             frames: (0..frames)
                 .map(|_| Frame {
                     colors: vec![Rgb8 { r: 255, g: 0, b: 0 }; leds as usize],
@@ -451,7 +467,7 @@ mod tests {
     }
 
     fn on(leds: u32, arrangement: Arrangement) -> BuiltOn {
-        BuiltOn { led_count: leds, arrangement, grid: None }
+        BuiltOn { led_count: leds, arrangement, grid: None, extra: Default::default() }
     }
 
     #[test]
@@ -583,7 +599,7 @@ mod tests {
 
     #[test]
     fn transitions_and_playback_round_trip_and_unknown_kinds_read_safe() {
-        let t = Transition { kind: TransitionKind::Fade, ms: 400, easing: Easing::EaseInOut };
+        let t = Transition { kind: TransitionKind::Fade, ms: 400, easing: Easing::EaseInOut, extra: Default::default() };
         let json = serde_json::to_string(&t).unwrap();
         assert_eq!(json, r#"{"kind":"fade","ms":400,"easing":"ease_in_out"}"#);
         assert_eq!(serde_json::from_str::<Transition>(&json).unwrap(), t);
@@ -596,18 +612,18 @@ mod tests {
 
     #[test]
     fn the_cycle_counts_the_last_fade_only_when_looping() {
-        let fade = |ms| Some(Transition { kind: TransitionKind::Fade, ms, easing: Easing::Linear });
+        let fade = |ms| Some(Transition { kind: TransitionKind::Fade, ms, easing: Easing::Linear, extra: Default::default() });
         let mut p = pattern_with_frames(vec![(100, fade(50)), (200, fade(70))], None);
         assert_eq!(p.cycle_ms(), 100 + 50 + 200 + 70);
-        p.playback = Some(Playback { looping: false });
+        p.playback = Some(Playback { looping: false, extra: Default::default() });
         assert_eq!(p.cycle_ms(), 100 + 50 + 200);
-        let cut = Some(Transition { kind: TransitionKind::Cut, ms: 999, easing: Easing::Linear });
+        let cut = Some(Transition { kind: TransitionKind::Cut, ms: 999, easing: Easing::Linear, extra: Default::default() });
         assert_eq!(pattern_with_frames(vec![(10, cut), (10, None)], None).cycle_ms(), 20);
     }
 
     #[test]
     fn validate_caps_holds_and_transitions() {
-        let fade = |ms| Some(Transition { kind: TransitionKind::Fade, ms, easing: Easing::Linear });
+        let fade = |ms| Some(Transition { kind: TransitionKind::Fade, ms, easing: Easing::Linear, extra: Default::default() });
         assert_eq!(validate_pattern(&pattern_with_frames(vec![(PATTERN_HOLD_MS_MAX, None)], None)), Ok(()));
         assert_eq!(
             validate_pattern(&pattern_with_frames(vec![(PATTERN_HOLD_MS_MAX + 1, None)], None)),
@@ -628,7 +644,7 @@ mod tests {
         Pattern {
             rev: 0,
             id: "pattern:Frames".into(),
-            built_on: BuiltOn { led_count: 1, arrangement: Arrangement::Single, grid: None },
+            built_on: BuiltOn { led_count: 1, arrangement: Arrangement::Single, grid: None, extra: Default::default() },
             frames: frames
                 .into_iter()
                 .map(|(hold, transition)| Frame { colors: vec![Rgb8::BLACK], hold, transition, extra: Default::default() })

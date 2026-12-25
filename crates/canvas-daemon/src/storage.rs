@@ -1870,6 +1870,17 @@ impl Store {
                         for (key, value) in std::mem::take(&mut light.extra) {
                             carried.entry(key).or_insert(value);
                         }
+                        // The slice the replacement keeps carries the held slice's kept
+                        // fields over the same way (#913 nested).
+                        if let (Some(held_slice), Some(new_slice)) =
+                            (&mut held.leds, &mut light.leds)
+                        {
+                            let mut carried_slice = std::mem::take(&mut held_slice.extra);
+                            for (key, value) in std::mem::take(&mut new_slice.extra) {
+                                carried_slice.entry(key).or_insert(value);
+                            }
+                            new_slice.extra = carried_slice;
+                        }
                         *held = light;
                         held.extra = carried;
                     }
@@ -2721,6 +2732,12 @@ pub fn import_bundle_with_saved(
     // as JSON `null` is dropped here instead of failing the whole import (#913).
     drop_unknown_nulls(&mut settings.extra);
     drop_unknown_nulls(&mut current.extra);
+    // The same guard for this machine's white-balance entries, whose kept fields also
+    // reach `config.toml` (#913 nested): they arrive only from this machine's own TOML,
+    // which has no null, so this is a belt over the route's braces.
+    for balance in current.white_balance.values_mut() {
+        drop_unknown_nulls(&mut balance.extra);
+    }
     settings.rev = current.settings.rev.saturating_add(1);
 
     let config = ConfigFile { schema_version: CONFIG_SCHEMA, settings, ..current };
@@ -3084,7 +3101,7 @@ power = "running"
         config.settings.warmth = 2700;
         config.white_balance.insert(
             canvas_proto::device::DeviceId("openrgb:kb".into()),
-            canvas_proto::color::WhiteBalance { red: 0.8, green: 1.0, blue: 1.0 },
+            canvas_proto::color::WhiteBalance { red: 0.8, green: 1.0, blue: 1.0, extra: Default::default() },
         );
         write_toml(&dir.join(CONFIG_FILE), &config).unwrap();
         let loaded = Store::load_from(&dir);
@@ -3148,7 +3165,7 @@ power = "running"
             // #50: this machine's white balance, by its own devices.
             white_balance: [(
                 canvas_proto::device::DeviceId("royuan:KB".into()),
-                canvas_proto::color::WhiteBalance { red: 0.7, green: 1.0, blue: 1.0 },
+                canvas_proto::color::WhiteBalance { red: 0.7, green: 1.0, blue: 1.0, extra: Default::default() },
             )]
             .into_iter()
             .collect(),
@@ -3330,8 +3347,8 @@ power = "running"
         copied.name = Some("Second".into());
         lights.lights.push(copied);
         let device = DeviceId("openrgb:board".into());
-        lights.chains.push(ChainRecord { device_id: device.clone(), zone_index: 0, state: ChainState::Empty });
-        lights.chains.push(ChainRecord { device_id: device, zone_index: 0, state: ChainState::SetUp });
+        lights.chains.push(ChainRecord { device_id: device.clone(), zone_index: 0, state: ChainState::Empty, extra: Default::default() });
+        lights.chains.push(ChainRecord { device_id: device, zone_index: 0, state: ChainState::SetUp, extra: Default::default() });
         let bytes = serde_json::to_vec(&lights).unwrap();
         std::fs::write(dir.join(LIGHTS_FILE), &bytes).unwrap();
 
@@ -3690,6 +3707,7 @@ power = "running"
             mode: canvas_proto::scene::GroupMode::FlowAcross,
             brightness: 100,
             sequence: None,
+            extra: Default::default(),
         }
     }
 
@@ -3761,6 +3779,7 @@ power = "running"
                         mode: GroupMode::EachItsOwn,
                         brightness: 60,
                         sequence: None,
+                        extra: Default::default(),
                     },
                     Group {
                         id: "exhaust".into(),
@@ -3770,6 +3789,7 @@ power = "running"
                         mode: GroupMode::FlowAcross,
                         brightness: 100,
                         sequence: None,
+                        extra: Default::default(),
                     },
                 ],
                 extra: Default::default(),
@@ -3947,7 +3967,7 @@ power = "running"
                     id: "openrgb:board#z0p1".into(),
                     device_id: canvas_proto::DeviceId("openrgb:board".into()),
                     zone_index: 0,
-                    leds: Some(LedSlice { start: 0, count: 10 }),
+                    leds: Some(LedSlice { start: 0, count: 10, extra: Default::default() }),
                     name: Some("Intake".into()),
                     arrangement: Arrangement::Ring,
                     reversed: true,
@@ -3960,7 +3980,7 @@ power = "running"
                     id: "openrgb:board#z0p2".into(),
                     device_id: canvas_proto::DeviceId("openrgb:board".into()),
                     zone_index: 0,
-                    leds: Some(LedSlice { start: 10, count: 20 }),
+                    leds: Some(LedSlice { start: 10, count: 20, extra: Default::default() }),
                     name: Some("Exhaust".into()),
                     arrangement: Arrangement::Strip,
                     reversed: false,
@@ -3987,7 +4007,7 @@ power = "running"
             "the bundle's split light survives the migration",
         );
         assert_eq!(intake.name.as_deref(), Some("Intake"), "its label survives");
-        assert_eq!(intake.leds, Some(LedSlice { start: 0, count: 10 }), "its slice survives");
+        assert_eq!(intake.leds, Some(LedSlice { start: 0, count: 10, extra: Default::default() }), "its slice survives");
         assert_eq!(intake.arrangement, Arrangement::Ring, "its arrangement survives");
         assert!(intake.reversed, "its reversed flag survives");
         assert!(lights.lights.iter().any(|l| l.id == "openrgb:board#z0p2"), "the second slice survives too");
@@ -4508,7 +4528,7 @@ power = "running"
             ("name", Box::new(|l: &mut Light| l.name = Some("My keyboard".into()))),
             (
                 "leds",
-                Box::new(|l: &mut Light| l.leds = Some(canvas_proto::layout::LedSlice { start: 0, count: 4 })),
+                Box::new(|l: &mut Light| l.leds = Some(canvas_proto::layout::LedSlice { start: 0, count: 4, extra: Default::default() })),
             ),
             (
                 "kind",
@@ -4845,7 +4865,7 @@ power = "running"
         ));
         store.peripherals.set(
             &canvas_proto::DeviceId("fake:pad".into()),
-            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false , extra: Default::default() },
+            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false, extra: Default::default() },
         );
     }
 

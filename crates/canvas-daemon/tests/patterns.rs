@@ -161,6 +161,7 @@ fn group(id: &str, members: &[&str], effect: &str, props: Props) -> Group {
         mode: GroupMode::FlowAcross,
         brightness: 100,
         sequence: None,
+        extra: Default::default(),
     }
 }
 
@@ -177,7 +178,7 @@ fn pattern(name: &str) -> Pattern {
     Pattern {
         rev: 0,
         id: format!("pattern:{name}"),
-        built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None },
+        built_on: BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
         motion: Motion::none(),
         playback: None,
@@ -421,7 +422,7 @@ async fn a_pattern_is_in_the_effects_list_with_its_kind_and_built_on() {
     assert_eq!(pattern.description, "Pattern, ring of 12");
     assert_eq!(
         pattern.built_on,
-        Some(BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None })
+        Some(BuiltOn { led_count: LEDS, arrangement: Arrangement::Ring, grid: None, extra: Default::default() })
     );
     assert!(!pattern.needs.screen && !pattern.needs.audio);
     // A canvas effect says so, and names no device.
@@ -1038,7 +1039,7 @@ fn pattern_with(name: &str, leds: u32, lit: Rgb8) -> Pattern {
     Pattern {
         rev: 0,
         id: format!("pattern:{name}"),
-        built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Ring, grid: None },
+        built_on: BuiltOn { led_count: leds, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
         motion: Motion::none(),
         playback: None,
@@ -1708,6 +1709,7 @@ fn fade(ms: u32) -> Option<canvas_proto::pattern::Transition> {
         kind: canvas_proto::pattern::TransitionKind::Fade,
         ms,
         easing: canvas_proto::pattern::Easing::Linear,
+        extra: Default::default(),
     })
 }
 
@@ -1809,7 +1811,7 @@ async fn frames_with_no_transition_cut() {
 #[tokio::test]
 async fn a_pattern_that_does_not_loop_stays_on_its_last_frame() {
     let mut p = red_fade_blue();
-    p.playback = Some(canvas_proto::pattern::Playback { looping: false });
+    p.playback = Some(canvas_proto::pattern::Playback { looping: false, extra: Default::default() });
     let rig = rig_with_patterns(vec![p], scenes_file()).await;
     shows(&rig.b, rgb(BLUE), "the last frame").await;
     let from = rig.b.seen();
@@ -1844,8 +1846,9 @@ async fn a_frames_pattern_saves_and_reads_back_whole() {
         kind: canvas_proto::pattern::TransitionKind::Fade,
         ms: 900,
         easing: canvas_proto::pattern::Easing::EaseInOut,
+        extra: Default::default(),
     });
-    p.playback = Some(canvas_proto::pattern::Playback { looping: false });
+    p.playback = Some(canvas_proto::pattern::Playback { looping: false, extra: Default::default() });
     p.id = "pattern:Fade".into();
     let (status, answer) = send(&rig, "PUT", &pattern_path("pattern:Fade"), Some(serde_json::to_value(&p).unwrap())).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1887,7 +1890,7 @@ fn run_pattern(motion: Motion) -> Pattern {
     Pattern {
         rev: 0,
         id: RUN.into(),
-        built_on: BuiltOn { led_count: 26, arrangement: Arrangement::Ring, grid: None },
+        built_on: BuiltOn { led_count: 26, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
         frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
         motion,
         playback: None,
@@ -1910,7 +1913,7 @@ async fn sequence_rig(
         ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "main".into(),
-            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] , extra: Default::default() }],
+            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run], extra: Default::default() }],
             extra: Default::default(),
         },
         vec![device_of(FAN1, 8), device_of(FAN2, 8), device_of(STRIP, 10)],
@@ -2060,7 +2063,7 @@ async fn a_spinning_sequence_carries_the_colour_from_fan_one_to_fan_two() {
             ScenesFile {
                 schema_version: SCENES_SCHEMA,
                 active: "main".into(),
-                scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] , extra: Default::default() }],
+                scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run], extra: Default::default() }],
                 extra: Default::default(),
             },
             vec![device_of(FAN1, 8), device_of(FAN2, 8), device_of(STRIP, 10)],
@@ -2134,7 +2137,7 @@ async fn lit_sequence_rig(pattern: Pattern) -> Rig {
         ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "main".into(),
-            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] , extra: Default::default() }],
+            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run], extra: Default::default() }],
             extra: Default::default(),
         },
         vec![device_of(FAN1, 8), device_of(FAN2, 8), device_of(STRIP, 10)],

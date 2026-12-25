@@ -288,6 +288,7 @@ fn build() -> Rig {
                 mode: GroupMode::EachItsOwn,
                 brightness: 100,
                 sequence: None,
+                extra: Default::default(),
             }],
             extra: Default::default(),
         }],

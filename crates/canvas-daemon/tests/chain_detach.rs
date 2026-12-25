@@ -126,6 +126,7 @@ fn rig_scenes(lights: &[Light]) -> ScenesFile {
                 mode: GroupMode::FlowAcross,
                 brightness: 100,
                 sequence: None,
+                extra: Default::default(),
             }],
             extra: Default::default(),
         }],

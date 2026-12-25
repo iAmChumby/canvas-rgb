@@ -912,6 +912,7 @@ pub(super) fn groups_with_ids(
             mode: group.mode,
             brightness: group.brightness,
             sequence,
+            extra: Default::default(),
         });
     }
     out
