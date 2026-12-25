@@ -582,13 +582,17 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
             let mut restart = canvas_daemon::openrgb_supervisor::ChildRestart::new(owned_server);
             let exe = canvas_daemon::openrgb_supervisor::openrgb_exe_path();
             let args = canvas_daemon::openrgb_supervisor::openrgb_args(port);
+            // How long the service has answered "not up yet / not answering" in a row:
+            // the same bounded wait `ensure_openrgb_running` gives it at first start
+            // before falling back to starting our own server.
+            let mut service_waited = std::time::Duration::ZERO;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 if watch.shutting_down.load(Ordering::SeqCst) != 0 {
                     return;
                 }
-                // Only an exited or missing owned server needs the checks for another
-                // server already answering: while ours runs, the port answering is ours.
+                // Only an exited or missing owned server needs to ask who looks after
+                // OpenRGB now: while ours runs, the port answering is ours.
                 let needs_restart = {
                     let mut slot = watch
                         .openrgb_child
@@ -599,16 +603,65 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
                         None => true,
                     }
                 };
-                let other_running = if owned_server && needs_restart {
-                    canvas_daemon::openrgb_supervisor::service_owns_openrgb().await
-                        == Some(canvas_proto::pipe::OpenRgbServerState::Running)
-                        || canvas_daemon::openrgb_supervisor::port_is_open(
-                            canvas_proto::consts::OPENRGB_HOST,
-                            port,
+                let decision = if owned_server && needs_restart {
+                    use canvas_daemon::openrgb_supervisor::{OpenRgbOwner, RestartDecision};
+                    let answer = canvas_daemon::openrgb_supervisor::service_openrgb_state(
+                        canvas_proto::pipe::PIPE_NAME,
+                    )
+                    .await;
+                    if matches!(
+                        canvas_daemon::openrgb_supervisor::openrgb_owner(answer),
+                        OpenRgbOwner::StartOwn
+                    ) {
+                        service_waited = std::time::Duration::ZERO;
+                        // Bounded: a wedged listener must not stall the watchdog tick.
+                        let port_open = tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            canvas_daemon::openrgb_supervisor::port_is_open(
+                                canvas_proto::consts::OPENRGB_HOST,
+                                port,
+                            ),
                         )
                         .await
+                        .unwrap_or(false);
+                        canvas_daemon::openrgb_supervisor::restart_decision(answer, port_open)
+                    } else {
+                        match canvas_daemon::openrgb_supervisor::restart_decision(answer, false) {
+                            RestartDecision::Wait => {
+                                service_waited += std::time::Duration::from_secs(1);
+                                if service_waited
+                                    >= canvas_daemon::openrgb_supervisor::SERVICE_START_WAIT
+                                {
+                                    service_waited = std::time::Duration::ZERO;
+                                    let port_open = tokio::time::timeout(
+                                        std::time::Duration::from_secs(2),
+                                        canvas_daemon::openrgb_supervisor::port_is_open(
+                                            canvas_proto::consts::OPENRGB_HOST,
+                                            port,
+                                        ),
+                                    )
+                                    .await
+                                    .unwrap_or(false);
+                                    // The bounded wait is over: start our own, as
+                                    // `ensure_openrgb_running` would, unless the port
+                                    // already answers.
+                                    if port_open {
+                                        RestartDecision::Disown
+                                    } else {
+                                        RestartDecision::Start
+                                    }
+                                } else {
+                                    RestartDecision::Wait
+                                }
+                            }
+                            decision => {
+                                service_waited = std::time::Duration::ZERO;
+                                decision
+                            }
+                        }
+                    }
                 } else {
-                    false
+                    canvas_daemon::openrgb_supervisor::RestartDecision::Start
                 };
                 let blocked = watch.shutting_down.load(Ordering::SeqCst) != 0
                     || watch.safe_start_status().is_some();
@@ -621,13 +674,14 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
                         &mut slot,
                         std::time::Instant::now(),
                         blocked,
-                        other_running,
+                        decision,
                         || canvas_daemon::openrgb_supervisor::start_server(&exe, &args).ok(),
                     )
                 };
                 match outcome {
-                    canvas_daemon::openrgb_supervisor::RestartOutcome::NotOurs
-                    | canvas_daemon::openrgb_supervisor::RestartOutcome::Spent => return,
+                    // Spent and Failed are not final: the window slides and a failed
+                    // spawn is retried, so the lights come back by themselves later.
+                    canvas_daemon::openrgb_supervisor::RestartOutcome::NotOurs => return,
                     _ => {}
                 }
             }

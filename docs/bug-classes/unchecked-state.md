@@ -768,7 +768,15 @@ or acts as if a step worked without checking that it did.
   it again within that budget (`ChildRestart` in `crates/canvas-daemon/src/openrgb_supervisor.rs`,
   ticked from `spawn_openrgb_supervisor` in `crates/canvas-daemon/src/main.rs`) — never a server
   the service or the person started, never while quitting or in safe start, never twice at once
-  (the slot holds the new process before the tick ends). A budget spent by repeated crashes is
-  logged once and ends the matter. The clock is passed in (`RestartBudget::record_at`), so the
-  tests on fake processes settle exit → restarted, crash loop → budget, and not-ours → never.
+  (the slot holds the new process before the tick ends). Who looks after OpenRGB is decided the
+  same way as at first start (`restart_decision` over `openrgb_owner`): only no-service /
+  disabled-for-good with a quiet port starts ours; a service that is running or starting its
+  server disowns ours, and one that is not up yet or did not answer is waited for (with the
+  same bounded wait as `ensure_openrgb_running` before falling back to ours). A budget spent
+  by repeated crashes is logged once per episode and then waited out: the window slides, so
+  the server starts again by itself once it has room, and a spawn that never produced a
+  process is not charged at all. The clock is passed in (`RestartBudget::allows_at` /
+  `record_at`), so the tests on fake processes settle exit → restarted, crash loop → window →
+  restarted, failed spawn → uncharged, Starting/Crashed/NoAnswer → never duplicated, and
+  not-ours → never.
   **The rule:** a child the daemon owns is checked, not trusted.
