@@ -442,6 +442,13 @@ pub async fn config_import(
         };
         ApiFailure::validation(message).with_hint(hint).logged(e)
     })?;
+    // The whole import runs on a task of its own, so a client that goes away while the files
+    // are written cannot stop the files from being taken into memory and applied.
+    crate::unit::on_its_own("the config import", import_config(app, bundle)).await
+}
+
+/// The import itself, on its own task: validation, the files, memory, and the lights.
+async fn import_config(app: Arc<App>, bundle: ExportBundle) -> ApiResult<Json<ConfigImported>> {
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.
@@ -570,7 +577,9 @@ pub async fn config_import(
                 tracing::warn!(error = %e.message, "a half-done import's files could not be read back");
             }
             crate::api::fans::reload_fans_copy(&app).await;
-            crate::api::fans::spawn_boot_color_sync(&app);
+            if !app.quitting() {
+                crate::api::fans::spawn_boot_color_sync(&app);
+            }
         }
         return Err(failure);
     }
@@ -596,7 +605,9 @@ pub async fn config_import(
     // The imported settings carry a boot colour of their own (#847): sync it to the service
     // on its own task, as a settings save does. The store is swapped by now, so the sync
     // reads the imported setting, not the bundle's fans copy.
-    crate::api::fans::spawn_boot_color_sync(&app);
+    if !app.quitting() {
+        crate::api::fans::spawn_boot_color_sync(&app);
+    }
 
     tracing::info!(fans_restored = fans.restored, "the config was imported");
     Ok(Json(ConfigImported { ok: true, fans }))
@@ -608,6 +619,10 @@ async fn take_the_files(
     home: &std::path::Path,
     known: &crate::stacks::KnownEffects,
 ) -> ApiResult<()> {
+    // Before the gate below: OpenRGB can take many seconds to answer, and every scene change waits
+    // for that gate.
+    take_the_header_sizes(app, home).await;
+
     // A draft on the lights holds the layout's effect from before the import as its prior,
     // and the import brings a layout of its own. The draft ends here, before the store is
     // swapped: its prior effect goes back on the lights the normal way (the layout in
@@ -655,12 +670,16 @@ async fn take_the_files(
         app.stacks.reload_with(known);
         // The patterns too: the file the import wrote is what every group builds from now.
         app.patterns.reload();
+        // The display task reads the saved configs on its next pass; wake it so it does not wait.
+        app.displays.changed();
+        // A unit running at quit still puts the files into memory; it lights nothing more.
+        if app.quitting() {
+            return Ok(());
+        }
         // The import keeps this machine's audio-source pick (B1): the daemon
         // matches the kept-on-disk pick, like a restart does.
         let audio_source = app.store.read().await.config.audio_source.clone();
         app.inputs.set_requested(audio_source);
-        // The display task reads the saved configs on its next pass; wake it so it does not wait.
-        app.displays.changed();
         let settings = app.store.read().await.config.settings.clone();
         let (power, brightness) = if crate::scenes::safe_mode(app) {
             app.raise_safe_output(&settings)
@@ -682,6 +701,34 @@ async fn take_the_files(
         crate::scenes::apply_active_ungated(app, false).await;
     }
     Ok(())
+}
+
+/// Makes the imported header sizes the live map, which the supervisor applies and a later resize
+/// saves from, and gives them to the devices now, not at the next start.
+async fn take_the_header_sizes(app: &Arc<App>, home: &std::path::Path) {
+    let home = home.to_path_buf();
+    let loaded = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&home).zones.sizes).await;
+    // A failure here is told by the caller, which reads the same files next.
+    let Ok(zones) = loaded else { return };
+    *app.zones.write().await = zones.clone();
+    if app.quitting() || zones.is_empty() {
+        return;
+    }
+    let holds = app.zone_holds.read().await.clone();
+    let apply = crate::openrgb_supervisor::effective_sizes(&zones, &holds);
+    // One re-read, bounded: waiting for the adapter lock is at most the supervisor's rescan budget
+    // (5 s), and a stalled OpenRGB reply fails at the adapter's own 5 s reply timeout. A busy link
+    // leaves the imported sizes to the next refresh.
+    let locked = tokio::time::timeout(crate::openrgb_supervisor::RESCAN_BUDGET, app.adapter.lock()).await;
+    match locked {
+        Ok(mut adapter) => match crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await {
+            Ok(list) => *app.devices.write().await = list,
+            Err(e) => tracing::warn!(error = %e, "could not re-read the devices after the config import"),
+        },
+        Err(_) => tracing::warn!(
+            "the adapter was busy after the config import; the imported sizes apply on the next refresh"
+        ),
+    }
 }
 
 /// The output state after an import, for the CLI.
