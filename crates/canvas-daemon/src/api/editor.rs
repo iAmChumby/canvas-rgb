@@ -230,7 +230,8 @@ pub async fn get_draft(State(app): State<Arc<App>>) -> Json<DraftStatus> {
 /// lights off the last good draft. Exactly one of `html`, `stack` and `pattern` is set: #2's
 /// editor sends the HTML, the stack builder sends the stack with its epoch and sequence
 /// (D95.4.5), and the pattern editor sends the pattern with the same epoch and sequence
-/// (0.16.0). A PUT whose build would be the third at once answers 503 with `Retry-After`, like
+/// (0.16.0). An HTML draft may send the same epoch and sequence (#917): both or neither, so an
+/// older editor keeps working. A PUT whose build would be the third at once answers 503 with `Retry-After`, like
 /// the preview routes: the heartbeat beats survive a missed answer and try again.
 pub async fn put_draft(
     State(app): State<Arc<App>>,
@@ -291,7 +292,25 @@ pub async fn put_draft(
                 canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES
             )));
         }
-        crate::draft::put(&app, &request.html, &request.props).await
+        // An HTML draft may carry the page's epoch and sequence, as a stack draft does
+        // (#917): both or neither, so an older editor that sends neither keeps working while
+        // no epoch owns the slot, and a newer one is ordered against every other window.
+        match (&request.epoch, request.seq) {
+            (Some(epoch), Some(seq)) => {
+                if !crate::epoch::valid_epoch(epoch) {
+                    return Err(ApiFailure::validation(format!(
+                        "the epoch {epoch:?} is not 16 hexadecimal characters, as a page makes it"
+                    )));
+                }
+                crate::draft::put(&app, &request.html, &request.props, Some(epoch), Some(seq)).await
+            }
+            (None, None) => crate::draft::put(&app, &request.html, &request.props, None, None).await,
+            _ => {
+                return Err(ApiFailure::validation(
+                    "an HTML draft's epoch and seq must be sent together",
+                ))
+            }
+        }
     }
     .map_err(|error| match error {
         crate::draft::PutError::Build(message) => {

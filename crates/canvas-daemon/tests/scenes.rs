@@ -857,6 +857,8 @@ async fn a_stack_played_by_a_group_in_an_inactive_scene_cannot_be_deleted() {
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     let message = answer["message"].as_str().unwrap_or_default();
     assert!(message.contains("Other"), "the refusal names the scene: {message}");
+    // The Effects page shows this sentence beside its Delete anyway key (#937).
+    assert!(message.starts_with("Glow plays in "), "in a person's words: {message}");
     assert!(rig.app.stacks.get("stack:Glow").is_some(), "the stack is still there");
     // With the force it goes, and the group that played it is dark.
     let (status, answer) = send(&rig, "DELETE", "/api/v1/stacks/stack:Glow?force=true", None).await;
@@ -1974,6 +1976,86 @@ async fn a_stack_with_an_html_layer_is_refused_when_another_scene_plays_it() {
         answer["message"].as_str().unwrap_or_default().contains("HTML"),
         "{answer}"
     );
+}
+
+/// #917: a beat that joined a build which then failed leaves nothing on the lights, so the
+/// command line, which sends no epoch, is not turned away by it.
+#[tokio::test]
+async fn a_failed_build_that_a_beat_joined_does_not_lock_the_command_line_out() {
+    let building = Arc::new(tokio::sync::Notify::new());
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = std::sync::Mutex::new(released);
+    let inner = fake_builder_with_panic(None);
+    let started = building.clone();
+    let builder: canvas_daemon::user_effects::Builder = Arc::new(move |id, source| {
+        if source.contains("broken") {
+            started.notify_one();
+            let _ = released.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20));
+            return Err("the effect does not load".into());
+        }
+        inner(id, source)
+    });
+    let rig = rig_unstarted_with(draft_scenes_file(), &[], builder).await;
+    canvas_daemon::scenes::restore_active(&rig.app).await;
+    let beat = |seq: u64| {
+        serde_json::json!({
+            "html": "<html><body>broken</body></html>", "props": {},
+            "epoch": "bbbbbbbbbbbbbbbb", "seq": seq,
+        })
+    };
+    let router = rig.router.clone();
+    let first_body = beat(1);
+    let first = tokio::spawn(async move {
+        send_on(&router, "PUT", routes::EFFECT_DRAFT, Some(first_body)).await
+    });
+    building.notified().await;
+    let (status, joined) = send(&rig, "PUT", routes::EFFECT_DRAFT, Some(beat(2))).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    release.send(()).unwrap();
+    let (status, failed) = first.await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{failed}");
+
+    let body = serde_json::json!({ "html": UNUSED, "props": {} });
+    let (status, answer) = send(&rig, "PUT", routes::EFFECT_DRAFT, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["applied"], true, "{answer}");
+    assert_eq!(answer["active"], true, "{answer}");
+}
+
+/// #917: an HTML draft the scene's HTML limit refuses is turned away before its file is built:
+/// the builder runs no script for it, on the first beat or a later one.
+#[tokio::test]
+async fn an_html_draft_over_the_limit_is_refused_before_it_is_built() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let builds = Arc::new(AtomicUsize::new(0));
+    let inner = fake_builder_with_panic(None);
+    let counted = builds.clone();
+    let builder: canvas_daemon::user_effects::Builder = Arc::new(move |id, source| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        inner(id, source)
+    });
+    let mut scenes = draft_scenes_file();
+    // The left group plays the saved effect the draft is of, the right one another HTML
+    // effect, and a third group a third: the draft would run three HTML runtimes.
+    scenes.scenes[0].groups[1].plays =
+        Plays::Effect { effect: "html:audio".into(), props: Props::new() };
+    let rig = rig_unstarted_with(scenes, &[], builder).await;
+    canvas_daemon::scenes::restore_active(&rig.app).await;
+    add_third_group(&rig, "main", "html:audio").await;
+    let before = builds.load(Ordering::SeqCst);
+    for _ in 0..2 {
+        let body = serde_json::json!({ "html": MINE, "props": {} });
+        let (status, answer) = send(&rig, "PUT", routes::EFFECT_DRAFT, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        let message = answer["message"].as_str().unwrap_or_default();
+        assert!(message.contains("HTML"), "the limit refusal is the answer: {message}");
+    }
+    assert_eq!(
+        builds.load(Ordering::SeqCst),
+        before,
+        "a refused draft built nothing, so no beat runs its scripts"
+    );
+    assert!(rig.app.draft.snapshot().is_none(), "no draft is on the lights");
 }
 
 /// A scene that would run more HTML groups than a scene may is refused before it is set.

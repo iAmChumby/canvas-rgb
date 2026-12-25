@@ -148,8 +148,13 @@ pub async fn get_effect(
 /// The values in force for an effect: the saved ones, with the schema defaults filled in for
 /// anything the owner never set.
 fn current_props(store: &crate::storage::Store, schema: &PropertySchema) -> Props {
-    let mut props = store.effects.saved.get(&schema.id).cloned().unwrap_or_default();
-    // Fill in the schema defaults for anything the user never set.
+    printed_props(&store.effects.saved.get(&schema.id).cloned().unwrap_or_default(), schema)
+}
+
+/// The map `GET /effects/{id}` prints (`current_props`): the saved values, with the schema
+/// defaults filled in for anything the owner never set.
+fn printed_props(saved: &Props, schema: &PropertySchema) -> Props {
+    let mut props = saved.clone();
     for (key, def) in schema.defaults() {
         props.entry(key).or_insert(def);
     }
@@ -307,18 +312,8 @@ pub async fn activate(
     answer
 }
 
-/// `PATCH /api/v1/effects/{id}/defaults`.
-///
-/// An effect's starting values (`EffectsFile.saved`): what the next group to play it starts from.
-/// A group that already plays the effect keeps its own values; no scene changes.
-pub async fn patch_defaults(
-    State(app): State<Arc<App>>,
-    Path(id): Path<String>,
-    ObjectJson(props): ObjectJson<Props>,
-) -> ApiResult<Json<serde_json::Value>> {
-    check_preset_caps(&props)?;
-    let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
-        .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
+/// Refuses patterns and stacks: their settings and presets live elsewhere.
+fn check_settings_target(schema: &PropertySchema) -> Result<(), ApiFailure> {
     if schema.id.starts_with(canvas_proto::pattern::PATTERN_ID_PREFIX) {
         return Err(ApiFailure::validation(format!(
             "{} is a pattern; a pattern has no settings, so it has no starting values",
@@ -331,6 +326,22 @@ pub async fn patch_defaults(
             schema.id
         )));
     }
+    Ok(())
+}
+
+/// `PATCH /api/v1/effects/{id}/defaults`.
+///
+/// An effect's starting values (`EffectsFile.saved`): what the next group to play it starts from.
+/// A group that already plays the effect keeps its own values; no scene changes.
+pub async fn patch_defaults(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    ObjectJson(props): ObjectJson<Props>,
+) -> ApiResult<Json<serde_json::Value>> {
+    check_preset_caps(&props)?;
+    let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
+        .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
+    check_settings_target(&schema)?;
     let fitted = fit_props_to_schema(&schema, props, "the starting values");
     let id = schema.id.clone();
     let merged = crate::store_io::store_save(
@@ -383,7 +394,10 @@ pub async fn put_favorite(
 
 /// `PUT /api/v1/effects/{id}`.
 ///
-/// Replaces the effect's saved props and presets. Used by the editor's preset editor.
+/// Replaces the effect's saved props and presets (`effects edit`). The same checks the preset and
+/// defaults routes make run here before anything is written: caps, name cleaning, clash, count and
+/// schema fitting. Entries already saved by an older version keep their standing, so the document
+/// `effects show --json` returns can always be saved back.
 pub async fn put_effect(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -400,13 +414,19 @@ pub async fn put_effect(
         .map_err(|e| ApiFailure::validation(format!("the effect does not parse: {e}")))?;
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
-    let id = schema.id.clone();
-    let props = detail.props.clone();
-    let presets = detail.user_presets.clone();
+    check_settings_target(&schema)?;
+    let request_props = detail.props;
+    let presets = detail.user_presets;
     let favorite = detail.favorite;
+    let id = schema.id.clone();
+    let checked_schema = schema.clone();
     crate::store_io::store_save(
         &app,
-        |store| {
+        move |store| {
+            let stored_saved = store.effects.saved.get(&id).cloned().unwrap_or_default();
+            let props = fit_whole_props(&checked_schema, &stored_saved, request_props)?;
+            let stored = store.effects.presets.get(&id).cloned().unwrap_or_default();
+            let presets = check_effect_presets(&checked_schema, &stored, presets)?;
             store.effects.saved.insert(id.clone(), props);
             store.effects.presets.insert(id.clone(), presets);
             store.effects.favorites.retain(|f| f != &id);
@@ -550,6 +570,28 @@ pub fn fit_props_to_schema(schema: &PropertySchema, props: Props, what: &str) ->
     fitted
 }
 
+/// The starting values a whole-document edit saves. An entry the same as the one `GET`
+/// prints now (the saved value, or the schema default filling in) passes as it is, caps
+/// and all: the printed map can hold more entries or bytes than the caps allow when the
+/// schema itself is wider, and a saved key the schema no longer knows stays saved while
+/// the request leaves it unchanged. Entries that differ take the defaults route's caps
+/// and fitting, counted on their own.
+fn fit_whole_props(schema: &PropertySchema, saved: &Props, request: Props) -> Result<Props, ApiFailure> {
+    let printed = printed_props(saved, schema);
+    let mut kept = Props::new();
+    let mut changed = Props::new();
+    for (key, value) in request {
+        if printed.get(&key) == Some(&value) {
+            kept.insert(key, value);
+        } else {
+            changed.insert(key, value);
+        }
+    }
+    check_preset_caps(&changed)?;
+    kept.extend(fit_props_to_schema(schema, changed, "the starting values"));
+    Ok(kept)
+}
+
 /// Whether a preset is the one `name` asks for, ignoring ASCII case: the one comparison every
 /// preset route makes. Create refuses a second case-variant of a name and activate matches
 /// ignoring case, so lookup, clash, rename and delete match the same way (#946).
@@ -571,6 +613,74 @@ fn preset_index(presets: &[Preset], name: &str) -> Option<usize> {
 fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<usize>) -> bool {
     schema.presets.iter().any(|p| preset_named(p, name))
         || user.iter().enumerate().any(|(i, p)| preset_named(p, name) && except != Some(i))
+}
+
+/// Applies the preset save rules to a whole preset list, without locking a person out of a file
+/// whose saved presets already break a rule (case variants, over the cap, a long name). An entry
+/// the same as one already saved passes as it is; a name or values new to the file get the same
+/// cleaning, caps, fitting, clash and count checks as `create_preset`.
+fn check_effect_presets(
+    schema: &PropertySchema,
+    stored: &[Preset],
+    request: Vec<Preset>,
+) -> Result<Vec<Preset>, ApiFailure> {
+    let mut remaining = stored.to_vec();
+    let mut out = Vec::with_capacity(request.len());
+    let mut touched = Vec::with_capacity(request.len());
+
+    for preset in request {
+        if let Some(pos) = remaining.iter().position(|p| p == &preset) {
+            remaining.remove(pos);
+            out.push(preset);
+            touched.push(false);
+            continue;
+        }
+        // A name the file already holds keeps its standing: editing the values of an old entry
+        // does not make its name break a rule it was saved before. Values are checked unless
+        // they are the values saved under that same name.
+        let name = if stored.iter().any(|p| p.name == preset.name) {
+            preset.name.clone()
+        } else {
+            clean_preset_name(&preset.name)?
+        };
+        let props = if stored
+            .iter()
+            .any(|p| p.name == preset.name && p.props == preset.props)
+        {
+            preset.props.clone()
+        } else {
+            check_preset_caps(&preset.props)?;
+            fit_props_to_schema(schema, preset.props, &name)
+        };
+        out.push(Preset { name, props });
+        touched.push(true);
+    }
+
+    // The per-effect count applies when this request grows the list; a saved list already over
+    // the cap can still be edited without growing.
+    if out.len() > PRESETS_PER_EFFECT_MAX && out.len() > stored.len() {
+        return Err(ApiFailure::validation(format!(
+            "an effect has at most {PRESETS_PER_EFFECT_MAX} presets"
+        )));
+    }
+
+    // Only what this request adds or changes takes the clash check: a name it holds more often than
+    // the file does may match no built-in preset and no other entry. Deleting and editing entries of
+    // an old file's clashing group adds no name, so it passes. Backwards, so a refusal names the later
+    // of two entries, as creating them one by one would.
+    let times = |list: &[Preset], name: &str| list.iter().filter(|p| p.name == name).count();
+    for (preset, touched) in out.iter().zip(&touched).rev() {
+        let name = &preset.name;
+        if *touched
+            && times(&out, name) > times(stored, name)
+            && (schema.presets.iter().any(|p| preset_named(p, name))
+                || out.iter().filter(|p| preset_named(p, name)).count() > 1)
+        {
+            return Err(ApiFailure::conflict(format!("{name} is already a preset of this effect")));
+        }
+    }
+
+    Ok(out)
 }
 
 /// Puts an effect's preset list back after a failed save, so the answer to the client and the

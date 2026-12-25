@@ -784,7 +784,7 @@ pub struct PeripheralLog {
     /// reach the device. The adapter's own refusal is already in words (#572).
     pub write_refusal: Option<String>,
     /// The battery the fake's input reports carry, for `Peripheral::battery` (#566).
-    pub battery: Option<(u8, bool)>,
+    pub battery: Option<(Option<u8>, bool)>,
     /// How many times the hub asked the fake for its battery.
     pub battery_reads: u32,
 }
@@ -859,6 +859,7 @@ impl Default for FakePeripheral {
         let found = vec![PeripheralInfo {
             battery: None,
             charging: None,
+            settings_rev: 0,
             id: device.clone(),
             name: "Fake Mouse".into(),
             vendor: "Fake".into(),
@@ -1106,7 +1107,7 @@ impl canvas_proto::traits::PeripheralAdapter for FakePeripheral {
 
 #[async_trait::async_trait]
 impl canvas_daemon::peripherals::Peripheral for FakePeripheral {
-    async fn battery(&mut self) -> Option<(u8, bool)> {
+    async fn battery(&mut self) -> Option<(Option<u8>, bool)> {
         let mut log = self.0.lock().unwrap();
         log.battery_reads += 1;
         log.battery

@@ -21,6 +21,7 @@ import { Panel, StateDot } from "@/components/Panel";
 import { Receipt } from "@/components/Receipt";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
+import { useClipboardCopy } from "@/lib/clipboard";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { openExternal } from "@/lib/host";
@@ -79,8 +80,7 @@ export function HelpView() {
   const [report, setReport] = useState<AboutReport | null>(null);
   // The caught failure itself, not a boolean: the card names the real cause (F20).
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
+  const clipboard = useClipboardCopy();
   const [linkFailed, setLinkFailed] = useState(false);
   const linkPlace = useInlinePlace();
   // An address outside the app is opened by the OS, never fetched by the editor.
@@ -174,13 +174,7 @@ export function HelpView() {
   const copy = async () => {
     const text = textRef.current;
     if (text === null) return;
-    setCopyFailed(false);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      setCopyFailed(true);
-    }
+    await clipboard.copy(text);
   };
 
   return (
@@ -285,12 +279,12 @@ export function HelpView() {
                       </span>
                     )}
                     <Button
-                      icon={copied ? <Check size={16} /> : <Copy size={16} />}
+                      icon={clipboard.copied ? <Check size={16} /> : <Copy size={16} />}
                       onClick={() => void copy()}
                       disabled={!receipt}
                       size="sm"
                     >
-                      {copied ? "Copied" : "Copy"}
+                      {clipboard.copied ? "Copied" : "Copy"}
                     </Button>
                   </div>
                 )
@@ -316,7 +310,7 @@ export function HelpView() {
                       This is the exact text that goes to the clipboard.
                     </span>
                   </div>
-                  {copyFailed && <ErrorState compact message="The report could not be copied: the clipboard refused it. Select the text above and copy it." />}
+                  {clipboard.refused && <ErrorState compact message="The report could not be copied: the clipboard refused it. Select the text above and copy it." />}
                 </>
               )}
             </Panel>

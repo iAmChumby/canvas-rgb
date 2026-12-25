@@ -34,17 +34,45 @@ fn counter_path(dir: &Path) -> PathBuf {
     dir.join("onboard-auto-opens")
 }
 
-/// How many times the poll has opened the window. A missing file is 0; one that cannot be read
-/// is 0 in memory (the file itself is left alone).
-pub fn auto_open_count(dir: &Path) -> u32 {
-    std::fs::read(counter_path(dir)).map_or(0, |bytes| parse_count(&bytes))
+/// What the auto-open counter file says. A missing file means zero opens so far; one that cannot
+/// be read or does not hold a number is damaged: its bytes are left alone and it does not count
+/// as zero (#638, #909, #926).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counter {
+    Missing,
+    Count(u32),
+    Damaged,
 }
 
-/// The count in a file that read fine. Bytes that are not a number, or not text at all, are 0
-/// and the next bump replaces them: only a failed read leaves the file alone (#909).
-fn parse_count(bytes: &[u8]) -> u32 {
-    let text = String::from_utf8_lossy(bytes);
-    text.trim_start_matches('\u{FEFF}').trim().parse().unwrap_or(0)
+impl Counter {
+    /// Whether the poll may still open the editor by itself.
+    pub fn allows_open(self) -> bool {
+        match self {
+            Counter::Missing => true,
+            Counter::Count(n) => n < AUTO_OPEN_LIMIT,
+            Counter::Damaged => false,
+        }
+    }
+}
+
+/// Reads the counter. A missing file is [`Counter::Missing`]; one that cannot be read, or holds
+/// bytes that are not a number, is [`Counter::Damaged`] and keeps its bytes.
+pub fn read_auto_open_count(dir: &Path) -> Counter {
+    match std::fs::read(counter_path(dir)) {
+        Ok(bytes) => match parse_count(&bytes) {
+            Some(n) => Counter::Count(n),
+            None => Counter::Damaged,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Counter::Missing,
+        Err(_) => Counter::Damaged,
+    }
+}
+
+/// The count in a file that read fine. Bytes that are not a number are damage, not zero.
+/// A byte-order mark in front of the number reads fine.
+fn parse_count(bytes: &[u8]) -> Option<u32> {
+    let text = String::from_utf8(bytes.to_vec()).ok()?;
+    text.trim_start_matches('\u{FEFF}').trim().parse().ok()
 }
 
 /// How a bump of the auto-open counter ended.
@@ -52,22 +80,20 @@ fn parse_count(bytes: &[u8]) -> u32 {
 pub enum Bumped {
     /// The counter was readable and now holds this value.
     Count(u32),
-    /// The counter exists but could not be read: it was left as it is, and the run keeps the
-    /// default count.
+    /// The counter exists but could not be read or does not hold a number: it was left as it is.
     Unreadable,
 }
 
-/// Adds one to the counter and returns the new value. A counter that exists but cannot be read
-/// is not 0: the run keeps the in-memory default (0), the write is skipped, and it is logged
-/// once (#638). `Err` when the file cannot be written.
+/// Adds one to the counter and returns the new value. A counter that exists but cannot be read or
+/// parsed is not 0: its bytes are left as they are and the write is skipped (#638, #926).
 pub fn bump_auto_open_count(dir: &Path) -> std::io::Result<Bumped> {
     let path = counter_path(dir);
-    let current: u32 = match std::fs::read(&path) {
-        Ok(bytes) => parse_count(&bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-        Err(e) => {
+    let current: u32 = match read_auto_open_count(dir) {
+        Counter::Missing => 0,
+        Counter::Count(n) => n,
+        Counter::Damaged => {
             crate::log::append(&format!(
-                "onboarding: {} could not be read ({e}); not counting this open",
+                "onboarding: {} could not be read as a number; not counting this open",
                 path.display()
             ));
             return Ok(Bumped::Unreadable);
@@ -80,14 +106,14 @@ pub fn bump_auto_open_count(dir: &Path) -> std::io::Result<Bumped> {
 }
 
 /// The poll rule: the daemon answered, onboarding is not complete, this run has not opened
-/// the window yet, and the counter is below the limit.
+/// the window yet, and the counter allows another automatic open.
 pub fn should_auto_open(
     daemon: bool,
     onboarding_complete: bool,
     opened_this_run: bool,
-    count: u32,
+    counter: Counter,
 ) -> bool {
-    daemon && !onboarding_complete && !opened_this_run && count < AUTO_OPEN_LIMIT
+    daemon && !onboarding_complete && !opened_this_run && counter.allows_open()
 }
 
 #[cfg(test)]
@@ -110,34 +136,41 @@ mod tests {
     #[test]
     fn the_counter_starts_at_zero_and_counts_up() {
         let dir = temp_dir("count");
-        assert_eq!(auto_open_count(&dir), 0);
+        assert_eq!(read_auto_open_count(&dir), Counter::Missing);
         assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(1));
         assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(2));
-        assert_eq!(auto_open_count(&dir), 2);
+        assert_eq!(read_auto_open_count(&dir), Counter::Count(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_garbled_counter_file_reads_as_zero() {
-        let dir = temp_dir("garbled");
+    fn a_damaged_or_garbled_counter_does_not_open_and_keeps_its_bytes() {
+        let dir = temp_dir("garbled-open");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(counter_path(&dir), "not a number").unwrap();
-        assert_eq!(auto_open_count(&dir), 0);
+        for damaged in [&b"not a number"[..], &[0xFF, 0xFE, 0x00][..]] {
+            std::fs::write(counter_path(&dir), damaged).unwrap();
+            assert_eq!(read_auto_open_count(&dir), Counter::Damaged);
+            assert!(
+                !should_auto_open(true, false, false, read_auto_open_count(&dir)),
+                "a damaged counter must not open the editor"
+            );
+            assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Unreadable);
+            assert_eq!(std::fs::read(counter_path(&dir)).unwrap(), damaged, "the bytes stay");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #909: non-text bytes are a damaged counter, so counting starts again and the setup window
-    /// still stops opening by itself. A byte-order mark in front of the number reads fine.
+    /// #909: a byte-order mark in front of the number reads fine; damaged bytes are not counted.
     #[test]
-    fn a_counter_with_non_text_bytes_counts_again_and_a_byte_order_mark_reads_909() {
+    fn a_byte_order_mark_reads_and_non_text_bytes_stay_damaged_909() {
         let dir = temp_dir("non-text-counter");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(counter_path(&dir), [0xFF, 0xFE, 0x00]).unwrap();
-        assert_eq!(auto_open_count(&dir), 0);
-        assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(1));
-        assert_eq!(auto_open_count(&dir), 1);
+        assert_eq!(read_auto_open_count(&dir), Counter::Damaged);
+        assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Unreadable);
+        assert_eq!(std::fs::read(counter_path(&dir)).unwrap(), [0xFF, 0xFE, 0x00]);
         std::fs::write(counter_path(&dir), b"\xEF\xBB\xBF2").unwrap();
-        assert_eq!(auto_open_count(&dir), 2);
+        assert_eq!(read_auto_open_count(&dir), Counter::Count(2));
         assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(3));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -158,6 +191,8 @@ mod tests {
             .share_mode(FILE_SHARE_WRITE)
             .open(counter_path(&dir))
             .unwrap();
+        assert_eq!(read_auto_open_count(&dir), Counter::Damaged);
+        assert!(!should_auto_open(true, false, false, read_auto_open_count(&dir)));
         let bumped = bump_auto_open_count(&dir);
         drop(held);
         assert_eq!(bumped.unwrap(), Bumped::Unreadable, "the run keeps the default count, with no write");
@@ -167,15 +202,16 @@ mod tests {
 
     #[test]
     fn the_poll_opens_only_on_the_first_three_runs() {
-        assert!(should_auto_open(true, false, false, 0));
-        assert!(should_auto_open(true, false, false, 2));
-        assert!(!should_auto_open(true, false, false, 3), "the fourth run never opens");
+        assert!(should_auto_open(true, false, false, Counter::Missing));
+        assert!(should_auto_open(true, false, false, Counter::Count(2)));
+        assert!(!should_auto_open(true, false, false, Counter::Count(3)), "the fourth run never opens");
+        assert!(!should_auto_open(true, false, false, Counter::Damaged), "damage never opens");
     }
 
     #[test]
     fn the_poll_waits_for_the_daemon_and_respects_complete_and_once_per_run() {
-        assert!(!should_auto_open(false, false, false, 0), "no daemon answer yet");
-        assert!(!should_auto_open(true, true, false, 0), "onboarding is complete");
-        assert!(!should_auto_open(true, false, true, 0), "already opened this run");
+        assert!(!should_auto_open(false, false, false, Counter::Missing), "no daemon answer yet");
+        assert!(!should_auto_open(true, true, false, Counter::Missing), "onboarding is complete");
+        assert!(!should_auto_open(true, false, true, Counter::Missing), "already opened this run");
     }
 }

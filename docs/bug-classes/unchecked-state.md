@@ -249,6 +249,25 @@ or acts as if a step worked without checking that it did.
   carries 0 to 127 in its low seven bits, and the value was shown as-is, over 100% included.
   `decode_dinput` now caps any reading at 100 at the decode, the one place a DInput percent
   enters the app. Test: `a_dinput_battery_reading_above_full_is_capped_at_100`.
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): the ROYUAN picture-mode hourly
+  budget (`may_enter_picture` in `crates/canvas-adapters/src/royuan.rs`) counted an entry in
+  memory and swallowed the save (`let _ = self.persist(now)`), so when the counter file could
+  not be written the board still entered light mode 13 and spent its flash: the entry lived
+  only in memory, a restart forgot it, and the hour's cap was beaten by restarting while the
+  picture mode wore the flash at every still scene change. `start_upload` already refused on
+  the same save failure; the entry path now does too: the stamp is popped back and the entry
+  refused, so the caller keeps the whole-board color streaming and no picture mode report
+  goes out. A failed save refuses that attempt only, not the run: `persist` records when it
+  failed, retries the save at most once a second, and logs the cause once an hour ("no picture
+  will be uploaded until it can be written"), so a disk that comes back lets the picture return.
+  The other swallowed saves are benign by
+  their own comments: `drop_picture` ("a failed save here only costs a rewrite later") and
+  the hash saves in `picture_shown` and page 6 of an upload (a failed save costs a rewrite
+  next run, never an uncounted entry). Tests:
+  `an_entry_that_cannot_be_saved_does_not_enter_the_picture_mode` and
+  `an_entry_comes_back_once_the_save_works_again`. **The rule:** a counter
+  that caps wear on a device is spent only once its save is durable; a failed save takes the
+  stamp back.
 - [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
   file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
   daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
@@ -367,8 +386,9 @@ or acts as if a step worked without checking that it did.
   restarts never use up the names), the defaults are then used, and writes proceed - in the
   tray (`state_file::set_aside`) and in the service (`store::set_aside`), so crash-loop
   protection comes back after a bad `safe-start.json`. If the copy cannot be made, the writes
-  are refused for the run instead. The onboarding counter holds no user data: a garbled value
-  is replaced by the count as before, and an unreadable one is logged and not written. Tests:
+  are refused for the run instead. The onboarding counter holds no user data and keeps its
+  bytes: a garbled value stops the automatic open instead of resetting the count, and an
+  unreadable one is logged and not written (#926). Tests:
   `an_unreadable_prefs_file_is_left_alone_by_a_save_638`,
   `an_unreadable_state_file_is_left_alone_by_a_save_638`,
   `an_unreadable_counter_is_not_written_over_638`,
@@ -389,7 +409,8 @@ or acts as if a step worked without checking that it did.
   `every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210`
   (`editor.rs`), over all three files with damaged, non-text, byte-order-mark and locked
   contents, each followed by a save; red on the old `read_to_string`, green after. The setup
-  window's open counter (`onboard.rs`) had the same read and never counted again; fixed the same way. **The rule:**
+  window's open counter (`onboard.rs`) reads bytes too: a damaged value keeps its bytes, stops
+  the automatic open and is not counted; a leading byte-order mark reads fine. **The rule:**
   reading a text file means reading its bytes and decoding them yourself, so bad text is the
   damaged case and only a real read failure is the unreadable case.
 - [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`

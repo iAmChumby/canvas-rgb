@@ -9,7 +9,7 @@
 
 import { useEffect, useRef } from "react";
 import { lintText } from "@/lib/errors";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView,
   drawSelection,
@@ -166,6 +166,10 @@ export default function CodeEditor({
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const applying = useRef(false);
+  /** The label's compartment: the name in it is read from the live-edited source, so it changes
+   *  as the person types the name line. It is reconfigured apart, never by rebuilding the view
+   *  (#938 A-007). */
+  const labelCompartment = useRef(new Compartment());
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -190,7 +194,7 @@ export default function CodeEditor({
         theme,
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" }),
+        labelCompartment.current.of(EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" })),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !applying.current) onChangeRef.current(update.state.doc.toString());
         }),
@@ -202,8 +206,18 @@ export default function CodeEditor({
       editor.destroy();
       view.current = null;
     };
-    // The view is created once; value, errors and focus arrive through the effects below.
+    // The view is created once; value, errors, focus and the label arrive through the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The label apart from the view: a rename typed in the code updates the attribute in place,
+  // so the cursor, the selection and the undo history survive it (#938 A-007).
+  useEffect(() => {
+    view.current?.dispatch({
+      effects: labelCompartment.current.reconfigure(
+        EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" }),
+      ),
+    });
   }, [label]);
 
   // The source from outside (a revert, or the first load): put it in the view when it differs.
