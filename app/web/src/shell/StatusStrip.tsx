@@ -354,9 +354,8 @@ export function StatusStrip({
           </Crossfade>
         </button>
 
-        {/* The page's keys own their slot: on a phone only a primary action that cannot fit in
-            the first row moves to the second. Pause and search stay in the same place on every
-            page (B12). */}
+        {/* The page's keys own their slot. Pause and search stay in the same place on every page
+            (B12). */}
         <span className="strip-page-actions">
           <StripSlot kind="actions" />
         </span>
@@ -533,7 +532,7 @@ function FailedKey({
       const room = Math.floor(controls.getBoundingClientRect().left - used - 24);
       el.dataset.place = room >= ROOM_PX ? "bar" : "below";
       el.style.setProperty("--room", `${room}px`);
-      // Below means under the whole strip: a phone's second row of keys stays clear.
+      // Below means under the whole strip.
       const strip = el.closest(".strip");
       if (strip) el.style.setProperty("--under", `${strip.getBoundingClientRect().bottom - controls.getBoundingClientRect().top}px`);
     };
