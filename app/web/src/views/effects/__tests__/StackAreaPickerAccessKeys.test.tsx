@@ -38,8 +38,8 @@ const LAYER: StackLayer = {
 function show() {
   const onUse = vi.fn();
   const onClose = vi.fn();
-  render(<StackAreaPicker layer={LAYER} canvas={null} devices={null} onUse={onUse} onClose={onClose} />);
-  return { onUse, onClose };
+  const view = render(<StackAreaPicker layer={LAYER} canvas={null} devices={null} onUse={onUse} onClose={onClose} />);
+  return { onUse, onClose, view };
 }
 
 describe("the area picker's access keys (#796)", () => {
@@ -65,5 +65,38 @@ describe("the area picker's access keys (#796)", () => {
     const { onUse } = show();
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Rectangle X" }), { key: "u", altKey: true });
     expect(onUse).not.toHaveBeenCalled();
+  });
+});
+
+// Restored for the desktop from the phone tests deleted with the phone layout (#934): the picker
+// is the same dialog at every size, and its focus contract is the builder's, not the sheet's.
+describe("the area picker's focus", () => {
+  const FOCUSABLE =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  it("keeps focus where the person put it across a rebuild (the builder's status poll)", () => {
+    const { onUse, onClose, view } = show();
+    const device = screen.getByRole("radio", { name: "Device" });
+    device.focus();
+    // The builder re-renders on each poll with fresh prop objects; the picker must not take the
+    // focus back to the dialog.
+    for (let i = 0; i < 2; i += 1) {
+      view.rerender(<StackAreaPicker layer={{ ...LAYER }} canvas={null} devices={null} onUse={onUse} onClose={onClose} />);
+    }
+    expect(document.activeElement).toBe(device);
+  });
+
+  it("traps Tab inside the picker, at its last control and its first", () => {
+    show();
+    const dialog = screen.getByRole("dialog", { name: "Area for Heat" });
+    const items = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    last.focus();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    first.focus();
+    fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
   });
 });

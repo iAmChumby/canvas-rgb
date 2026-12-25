@@ -3,9 +3,8 @@
 // jsdom does no layout, so this reads the stylesheet's intent, as the neighbouring
 // style tests do: the rail's rows reach the window edge, the mid-width rail draws
 // its labels, the type scale names the caption and title steps the editor already
-// used, one property-row template serves every kind (and stacks on a phone), the
-// effects library leaves the screen while editing, the peripheral keys wrap on a
-// phone, the phone stack column scrolls when its error card is present, the tray
+// used, one property-row template serves every kind, the
+// effects library leaves the screen while editing, the tray
 // library wraps in one vertical scroll, and the narrow device rows keep their gaps
 // with the header's Set up key on the row.
 
@@ -60,11 +59,6 @@ describe("one property-row template for every kind (#754, #755)", () => {
     expect(css).not.toContain("grid-template-columns: minmax(64px, 96px) minmax(0, 1fr) 64px;\n  gap: var(--s3);");
   });
 
-  it("stacks every row's label above its control on a phone", () => {
-    expect(css).not.toMatch(/\.prop-item:not\(\[data-kind="number"\]\) \{/);
-    expect(css).toMatch(/\n  \.prop-item \{\n\s*grid-template-columns: minmax\(0, 1fr\) 64px;/);
-    expect(css).toMatch(/\n  \.prop-item \.field-label \{\n\s*grid-column: 1 \/ -1;/);
-  });
 });
 
 describe("the effects library leaves the screen while editing (#755)", () => {
@@ -75,25 +69,9 @@ describe("the effects library leaves the screen while editing (#755)", () => {
   });
 });
 
-describe("peripheral keys wrap on a phone (#754)", () => {
-  it("wraps the row that actually holds the keys, inside the scrolling strip", () => {
-    // PeripheralsView renders the keys inside the LoadFrame, not as children of
-    // .rd-peri-keys: wrapping the strip alone changed nothing on screen (review of PR 774).
-    expect(css).toMatch(/\.rd-peri-keys \.load-frame\.load-col\[data-state="ready"\] \{\n\s*flex-wrap: wrap;/);
-    expect(css).not.toMatch(/\.rd-peri-keys \{\n\s*flex-wrap: wrap;\n\s*overflow-x: visible;/);
-  });
-});
-
 describe("a focused rail row shows its whole ring (#754)", () => {
   it("draws the rail row's focus ring inset, clear of the window edge it now touches", () => {
     expect(css).toMatch(/\.rail-link:focus-visible \{\n\s*outline-offset: -2px;/);
-  });
-});
-
-describe("the phone stack column scrolls for its save error (#755)", () => {
-  it("scrolls the main column while the error card is present and keeps the card whole", () => {
-    expect(css).toMatch(/\.rd-stacks-phone \.rd-stack-main:has\(> \[data-anatomy="error-state"\]\) \{\n\s*overflow-y: auto;/);
-    expect(css).toMatch(/\.rd-stacks-phone \.rd-stack-main > \[data-anatomy="error-state"\] \{\n\s*flex: 0 0 auto;/);
   });
 });
 

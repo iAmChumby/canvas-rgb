@@ -4,18 +4,15 @@ import { cutFocus } from "@/components/AppTooltip";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowCounterClockwise,
-  Check,
   CopySimple,
   DotsThree,
   PencilSimple,
   Plus,
   Trash,
-  X,
 } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { useSuccessPulse } from "@/components/Motion";
-import { useMediaQuery } from "@/components/MediaQuery";
 import { NameField } from "@/components/NameField";
 import { Panel } from "@/components/Panel";
 import { Popover } from "@/components/Popover";
@@ -81,7 +78,6 @@ export function PresetStrip({
   onDuplicate: (name: string) => Promise<void>;
   onDelete: (name: string) => Promise<void>;
 }) {
-  const narrow = useMediaQuery("(max-width: 720px)");
   const errorId = useId();
   const [naming, setNaming] = useState<Naming | null>(null);
   const [value, setValue] = useState("");
@@ -96,7 +92,7 @@ export function PresetStrip({
   const scroller = useRef<HTMLDivElement>(null);
   const busy = working !== null;
 
-  // On a phone the keys sit in one scrolling line: the lit key is brought into view.
+  // The keys sit in one scrolling line when they overflow: the lit key is brought into view.
   useEffect(() => {
     const box = scroller.current;
     const lit = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
@@ -252,21 +248,14 @@ export function PresetStrip({
         </span>
         {/* The keys stay where they are while the save is sent: Save wears the busy spinner and
             Cancel waits, so nothing under the pointer is replaced by a word. */}
-        {narrow ? (
-          <>
-            <IconButton tip={false} label={verb} busy={saveWord} icon={<Check size={16} weight="bold" />} onClick={() => void submit()} />
-            <IconButton tip={false} label="Cancel" disabled={saveWord} icon={<X size={16} />} onClick={close} />
-          </>
-        ) : (
-          <>
-            <Button variant="primary" size="sm" busy={saveWord} onClick={() => void submit()}>
-              {verb}
-            </Button>
-            <Button variant="ghost" size="sm" disabled={saveWord} onClick={close}>
-              Cancel
-            </Button>
-          </>
-        )}
+        <>
+          <Button variant="primary" size="sm" busy={saveWord} onClick={() => void submit()}>
+            {verb}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={saveWord} onClick={close}>
+            Cancel
+          </Button>
+        </>
       </>
     );
   } else if (running?.modified) {

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { notify } from "@/components/Notify";
@@ -285,7 +283,6 @@ describe("deleting a layer offers Undo where it happened (#737)", () => {
         historyMoves: { current: 0 },
         setDraft: setDraft as never,
         pick,
-        setSheetOpen: vi.fn(),
         setSchemas: vi.fn(),
       }),
     );
@@ -327,7 +324,6 @@ describe("a layer change names its undo step (#737)", () => {
         historyMoves: { current: 0 },
         setDraft: setDraft as never,
         pick: vi.fn(),
-        setSheetOpen: vi.fn(),
         setSchemas: vi.fn(),
       }),
     );
@@ -571,22 +567,6 @@ describe("the area picker rectangle by keyboard and number (#724)", () => {
   });
 });
 
-describe("the mask chip's phone hit bands (#725)", () => {
-  const css = readFileSync(resolve(process.cwd(), "src/views/effects/LayerList.module.css"), "utf8").replace(
-    /\/\*[\s\S]*?\*\//g,
-    "",
-  );
-
-  it("gives the thumb a 24px band and keeps the x's band off it at 480px and under", () => {
-    const at = css.indexOf("@media (max-width: 480px)");
-    expect(at).toBeGreaterThan(-1);
-    const block = css.slice(at);
-    expect(block).toMatch(/\.rd-mask-chip\)\s*\{[^}]*gap:\s*8px/);
-    expect(block).toMatch(/\.thumb\)\s*\{[^}]*width:\s*24px/);
-    expect(block).toMatch(/\.rd-mask-chip-x\)::before\s*\{[^}]*right:\s*-4px/);
-  });
-});
-
 describe("a refused layer (#798)", () => {
   it.each([
     [{ inspector: false, list: false }, 1],
@@ -606,7 +586,6 @@ describe("a refused layer (#798)", () => {
         historyMoves: { current: 0 },
         setDraft: vi.fn() as never,
         pick: vi.fn(),
-        setSheetOpen: vi.fn(),
         setSchemas: vi.fn(),
       }),
     );

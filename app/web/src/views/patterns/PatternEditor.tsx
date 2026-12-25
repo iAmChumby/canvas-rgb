@@ -727,7 +727,6 @@ export function PatternEditor({
             {dirty ? (
               <>
                 <span className={s.dirtyLong}>Unsaved changes</span>
-                <span className={s.dirtyShort}>Unsaved</span>
               </>
             ) : null}
           </span>

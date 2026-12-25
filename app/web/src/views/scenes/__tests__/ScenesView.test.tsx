@@ -670,25 +670,6 @@ describe("the Scenes page", () => {
     expect(notified).toHaveBeenCalledWith("Gaming was not saved: Changed in another window", "down");
   });
 
-  it("on a narrow page the sharing mode keeps a short word beside its icon", () => {
-    const mm = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: query.includes("520"),
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    })) as unknown as typeof window.matchMedia;
-    try {
-      mount(fake());
-    } finally {
-      window.matchMedia = mm;
-    }
-    const row = rows()[0] as HTMLElement;
-    expect(within(row).getByText("Across")).toBeTruthy();
-    // The full phrase is the tooltip.
-    expect(within(row).getByText((_, el) => el?.getAttribute("data-tip") === "flow across")).toBeTruthy();
-  });
-
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {
     const use = fake();
     mount(use);

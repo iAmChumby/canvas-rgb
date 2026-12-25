@@ -60,7 +60,7 @@ describe("Effects gallery pane (#132)", () => {
     expect(offenders.map((r) => r.at)).toEqual([]);
   });
 
-  it("no rule at all gives the gallery overflow: visible (a phone renders .effect-gallery-wrap instead)", () => {
+  it("no rule at all gives the gallery overflow: visible", () => {
     expect(anyGallery.filter((r) => overflow(r) === "visible").map((r) => `${r.at} ${r.selectors.join(", ")}`)).toEqual([]);
   });
 });

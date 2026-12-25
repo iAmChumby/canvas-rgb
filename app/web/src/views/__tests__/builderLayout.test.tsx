@@ -51,7 +51,7 @@ describe("the layer row's rules", () => {
       ({ id, name: id, effect: "rain", blend: "normal", opacity: 100, visible: true, area: { type: "all" }, props: {}, mask: null, ...over }) as unknown as StackLayer;
     const noop = () => undefined;
     const { container } = render(
-      <div className="rd-stacks-phone rd-layers">
+      <div className="rd-layers">
         <LayerList
           layers={[layer("a", {}), layer("b", { mask: { effect: "fire" } as unknown as StackLayer["mask"], visible: false })]}
           picked="a"
