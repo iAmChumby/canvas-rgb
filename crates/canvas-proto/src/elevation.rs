@@ -1,117 +1,71 @@
-//! Whether the tray and the daemon may run under the current token (#949, A-181).
+//! Whether the tray and the daemon may run under the current token (#949).
 //!
-//! Both refused every elevated token, because `TokenElevation.TokenIsElevated` is non-zero for
-//! an administrator's unsplit token too. With UAC off (`EnableLUA` 0) or under the built-in
-//! Administrator account (approval mode off), a *normal* launch gets that unsplit full token —
-//! the person never chose "Run as administrator", and refusing it left them no way to run the
-//! app at all. The decided rule: run there; refuse only a full token the person chose by
-//! running as administrator, which is a full token while UAC is enabled and the account is not
-//! the built-in Administrator. ("Never notify" keeps `EnableLUA` 1 and a split token: a normal
-//! launch is still limited there, and only an actual elevation request — "Run as
-//! administrator" — produces a full token, so it is still refused.)
+//! They must not run as an administrator the person chose with "Run as administrator". An elevated
+//! token alone does not say that was chosen: with UAC off, and under the built-in Administrator
+//! account, every program gets one, and refusing it there left no way to run the app at all.
 //!
-//! The Windows reads stay in the tray and daemon elevation modules; this is the one decision
-//! they share, over the three facts those reads report.
+//! Windows tells the two apart by the token's elevation type. While UAC splits an administrator's
+//! token, "Run as administrator" gives type 2 and a normal start type 3. Without a split there is
+//! only type 1: a standard user (not elevated), UAC off, the built-in Administrator, and SYSTEM
+//! (Microsoft's reference for security event 4688 lists them).
+//!
+//! The Windows reads stay in the tray's and the daemon's elevation modules; this is the decision
+//! they share.
 
-/// The token's elevation type, as `TokenElevationType` reports it. `Unknown` is a failed read.
+/// What Windows says about the token a process runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TokenElevationKind {
-    /// No linked token (UAC off, a standard user).
-    Default,
-    /// A full, elevated token.
-    Full,
-    /// A filtered, limited token (an administrator's normal launch, UAC on).
-    Limited,
-    /// The token could not be read.
-    Unknown,
+pub struct Token {
+    /// `TokenElevationType`: 1 has no linked token, 2 is the elevated half of a split one, 3 the
+    /// limited half.
+    pub kind: u32,
+    /// `TokenElevation`: the token has administrator rights.
+    pub elevated: bool,
+    /// `EnableLUA`. A failed read counts as on.
+    pub uac_on: bool,
+    /// The user is the built-in Administrator account.
+    pub built_in_administrator: bool,
+    /// The user is SYSTEM.
+    pub system: bool,
 }
 
-impl TokenElevationKind {
-    /// Maps the `TOKEN_ELEVATION_TYPE` value (1, 2, 3) to a kind; anything else is `Unknown`.
-    pub fn from_token_type(value: u32) -> Self {
-        match value {
-            1 => Self::Default,
-            2 => Self::Full,
-            3 => Self::Limited,
-            _ => Self::Unknown,
-        }
-    }
-}
-
-/// The one decision: must the app refuse to run under this token?
-///
-/// `uac_enabled` is the `EnableLUA` value (a failed read counts as enabled, the safe side);
-/// `built_in_administrator` is whether the token carries the built-in Administrator account
-/// (SID ...-500) enabled. A full token is refused only when UAC is enabled and the account is
-/// not the built-in one — the full token of a chosen "Run as administrator". An unread token
-/// refuses: never guess.
-pub fn must_refuse(kind: TokenElevationKind, uac_enabled: bool, built_in_administrator: bool) -> bool {
-    match kind {
-        TokenElevationKind::Full => uac_enabled && !built_in_administrator,
-        TokenElevationKind::Default | TokenElevationKind::Limited => false,
-        TokenElevationKind::Unknown => true,
+/// Whether the app must refuse to run. `None` is a token that could not be read: never guess.
+pub fn must_refuse(token: Option<Token>) -> bool {
+    let Some(token) = token else { return true };
+    match token.kind {
+        2 => true,
+        3 => false,
+        1 => token.elevated && (token.system || (token.uac_on && !token.built_in_administrator)),
+        _ => true,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::TokenElevationKind::{Default, Full, Limited, Unknown};
-    use super::must_refuse;
+    use super::{must_refuse, Token};
 
     #[test]
-    fn the_token_type_values_map() {
-        assert_eq!(super::TokenElevationKind::from_token_type(1), Default);
-        assert_eq!(super::TokenElevationKind::from_token_type(2), Full);
-        assert_eq!(super::TokenElevationKind::from_token_type(3), Limited);
-        assert_eq!(super::TokenElevationKind::from_token_type(0), Unknown);
-        assert_eq!(super::TokenElevationKind::from_token_type(99), Unknown);
-    }
-
-    /// The whole table: prompts on/off, administrator / standard user / the built-in
-    /// Administrator, started normally / as administrator, what the token reports, and what
-    /// the app must do.
-    #[test]
-    fn the_table() {
-        // (kind, uac_enabled, built_in_administrator, must_refuse)
+    fn only_a_chosen_administrator_and_system_are_refused() {
+        // (who and how, kind, elevated, uac_on, built in, system, refused)
         let table = [
-            // Prompts on, administrator, normal launch: a limited token runs.
-            (Limited, true, false, false),
-            // Prompts on, administrator, "Run as administrator": a chosen full token refuses.
-            (Full, true, false, true),
-            // Prompts on, standard user, normal: no elevation is available to refuse.
-            (Default, true, false, false),
-            // Prompts off ("Never notify"), administrator, normal: still a split token, limited.
-            (Limited, true, false, false),
-            // Prompts off, administrator, "Run as administrator": auto-elevated without a
-            // prompt, but chosen — EnableLUA is still 1, so it refuses.
-            (Full, true, false, true),
-            // UAC off (EnableLUA 0), administrator, normal: an unsplit full token, and no
-            // choice was offered — run.
-            (Full, false, false, false),
-            // UAC off, administrator, "Run as administrator": the same unsplit token, and
-            // there is no lesser token to run with — run (nothing distinguishes the choice).
-            (Full, false, false, false),
-            // UAC off, standard user, normal: a default token runs.
-            (Default, false, false, false),
-            // Built-in Administrator (approval mode off), normal: a full token — run.
-            (Full, true, true, false),
-            // Built-in Administrator, "Run as administrator": still a full built-in token —
-            // run (the account has no limited mode to fall back to).
-            (Full, true, true, false),
-            // Built-in Administrator with UAC off, normal: run.
-            (Full, false, true, false),
-            // The token could not be read: refuse, whichever facts were read.
-            (Unknown, true, false, true),
-            (Unknown, false, false, true),
-            (Unknown, true, true, true),
-            (Unknown, false, true, true),
+            ("administrator, normal start", 3, false, true, false, false, false),
+            ("administrator, Run as administrator", 2, true, true, false, false, true),
+            ("standard user, normal start", 1, false, true, false, false, false),
+            ("UAC off, administrator", 1, true, false, false, false, false),
+            ("UAC off, standard user", 1, false, false, false, false, false),
+            ("built-in Administrator", 1, true, true, true, false, false),
+            ("built-in Administrator with UAC off", 1, true, false, true, false, false),
+            ("built-in Administrator with UAC on for it, normal start", 3, false, true, true, false, false),
+            ("built-in Administrator with UAC on for it, Run as administrator", 2, true, true, true, false, true),
+            ("UAC switched off, before the restart, Run as administrator", 2, true, false, false, false, true),
+            ("SYSTEM", 1, true, true, false, true, true),
+            ("SYSTEM with UAC off", 1, true, false, false, true, true),
+            ("a remote administrator's unsplit token", 1, true, true, false, false, true),
+            ("a type Windows does not have", 0, false, false, false, false, true),
         ];
-        for (kind, uac_enabled, built_in, refuse) in table {
-            assert_eq!(
-                must_refuse(kind, uac_enabled, built_in),
-                refuse,
-                "kind={kind:?} uac_enabled={uac_enabled} built_in_administrator={built_in}"
-            );
+        for (who, kind, elevated, uac_on, built_in_administrator, system, refused) in table {
+            let token = Token { kind, elevated, uac_on, built_in_administrator, system };
+            assert_eq!(must_refuse(Some(token)), refused, "{who}");
         }
+        assert!(must_refuse(None), "a token that cannot be read");
     }
 }
