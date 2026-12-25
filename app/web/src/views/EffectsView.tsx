@@ -62,6 +62,7 @@ import { useRovingList } from "@/lib/useRovingList";
 import s from "@/views/EffectsSearch.module.css";
 import type { BuiltOn } from "@/proto/BuiltOn";
 import type { EffectDetail } from "@/proto/EffectDetail";
+import type { Stack } from "@/proto/Stack";
 import type { Pattern } from "@/proto/Pattern";
 import type { PropValue } from "@/proto/PropValue";
 import type { PropertyDef } from "@/proto/PropertyDef";
@@ -211,8 +212,20 @@ export function EffectsView() {
   const [picked, setPicked] = useState<string | null>(() =>
     effectParam && !effectParam.startsWith("stack:") ? effectParam : null,
   );
-  // The running effect is the default; a click on the list overrides it.
-  const selectedId = picked ?? activeId ?? effects?.[0]?.id ?? null;
+  // The running effect is the default; a click on the list overrides it. A running id the
+  // loaded library no longer has does not count: a forced delete leaves the scene naming the
+  // deleted id (its group is dark), and selecting that id again after the delete cleared the
+  // pick would leave `selectedId` unchanged, so the load effect would never run for an effect
+  // that exists and the panel would sit on its loading blocks.
+  const inLibrary = (id: string) => effects !== null && effects.some((e) => e.id === id);
+  const playingDefault = playedGroups
+    .flatMap((g) => (g.plays.type === "effect" ? [g.plays.effect] : []))
+    .find((id) => inLibrary(id));
+  const defaultId =
+    effects === null
+      ? activeId
+      : (playingDefault ?? activeEffects.find((id) => inLibrary(id)) ?? effects[0]?.id ?? null);
+  const selectedId = picked ?? defaultId;
   const setSelectedId = setPicked;
   const [loaded, setLoaded] = useState<{ id: string; detail: EffectDetail } | null>(null);
   const [values, setValues] = useState<Values>({});
@@ -304,6 +317,11 @@ export function EffectsView() {
   // The pattern whose delete the daemon refused, with its sentence (it names the scenes).
   const [patternRefusal, setPatternRefusal] = useState<{ id: string; error: Failure } | null>(null);
   const [patternDeleting, setPatternDeleting] = useState(false);
+  // The saved stack being asked about, and the one whose delete the daemon refused (#937 A-009):
+  // the same question, Undo offer and refusal sentence an effect delete gives (#737).
+  const [stackAsking, setStackAsking] = useState<string | null>(null);
+  const [stackRefusal, setStackRefusal] = useState<{ id: string; error: Failure } | null>(null);
+  const [stackDeleting, setStackDeleting] = useState(false);
   // Build mode is `?stack=<name>` on this route (D95.5.1).
   const [stackParam, goStack] = useStackParam();
   const openStack = (name: string) => goStack(name);
@@ -1177,6 +1195,110 @@ export function EffectsView() {
     }
   };
 
+  /**
+   * Removes a saved stack, as an effect delete does (#937 A-009, #737): the whole document is
+   * held before the delete so the Undo offer can put it back exactly, with its presets and its
+   * star replayed onto the restored id. The daemon refuses while a scene plays the stack and
+   * its sentence names the scenes, so the refusal is shown beside a key that forces it.
+   */
+  const deleteSavedStack = async (id: string, force = false) => {
+    // Held while the panel shows another effect than the one selected (#918 A-122).
+    if (selectedRef.current !== id) return;
+    setStackDeleting(true);
+    setStackAsking(null);
+    clearWrite(null);
+    // What is true at the delete is captured, not the detail as it loaded (#916): a star toggled
+    // or a preset saved since would otherwise be reversed on Undo.
+    let fresh: EffectDetail | null = null;
+    try {
+      fresh = await api.effect(id);
+    } catch {
+      fresh = null;
+    }
+    const name = fresh?.schema.name ?? detailRef.current?.schema.name ?? id;
+    const heldDetail = fresh
+      ? {
+          favorite: fresh.favorite,
+          user_presets: fresh.user_presets.map((p) => ({ name: p.name, props: { ...p.props } })),
+        }
+      : null;
+    // The document itself, held before the delete, as an effect's source is (#737). Without it
+    // the delete still goes, with no offer.
+    let held: Stack | null = null;
+    try {
+      held = (await api.stack(id)).stack;
+    } catch {
+      // A stack that cannot be read is not a reason to keep one the user asked to remove.
+    }
+    try {
+      const removed = await api.deleteStack(id, force);
+      setStackRefusal(null);
+      await refreshAll();
+      // The panel follows the library, as after an effect delete (#737).
+      if (selectedRef.current === id) {
+        setPicked(null);
+        setLoaded(null);
+        setValues({});
+      }
+      if (removed.note) notify(removed.note, "warn");
+      const keep = held;
+      if (keep) {
+        // One way back, in the notification lane, for the life of the offer (#737).
+        let used = false;
+        const putBack = async () => {
+          if (used) return;
+          used = true;
+          try {
+            await api.putStack(id, keep);
+            // The document is back; its presets and star left with the delete, so they are
+            // replayed. A piece that fails is named rather than failing the whole put-back.
+            const missing: string[] = [];
+            if (heldDetail) {
+              if (heldDetail.favorite) {
+                try {
+                  await api.setFavorite(id, { favorite: true });
+                } catch {
+                  missing.push("star");
+                }
+              }
+              for (const preset of heldDetail.user_presets) {
+                try {
+                  await api.createPreset(id, { name: preset.name, props: { ...preset.props } });
+                } catch {
+                  missing.push(`preset “${preset.name}”`);
+                }
+              }
+            } else {
+              // The detail could not be read before the delete, so nothing was captured to
+              // replay: named rather than silent, as an effect's Undo does (#916).
+              missing.push("presets", "star");
+            }
+            if (missing.length > 0) {
+              notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
+            }
+            setPicked(id);
+            await refreshAll();
+          } catch (e) {
+            used = false;
+            throw e;
+          }
+        };
+        notify(`Deleted ${name}`, "info", {
+          label: "Undo",
+          onClick: () => void putBack().catch((e: unknown) => notify(toastText(e), "down")),
+        }, { lifeMs: UNDO_MS });
+      }
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 409 && !force) {
+        setStackRefusal({ id, error: caught(e) });
+      } else {
+        failWrite(null, e);
+      }
+    } finally {
+      setStackDeleting(false);
+    }
+  };
+
   // The files that did not load: the key in the toolbar says how many, and the list is behind it.
   const failedRef = useRef<HTMLSpanElement>(null);
 
@@ -1516,6 +1638,70 @@ export function EffectsView() {
                       </Button>
                     </div>
                   </>
+                )}
+              </div>
+            )}
+            {isStack && (
+              <div className="effect-delete">
+                {stackRefusal?.id === selectedId ? (
+                  <>
+                    {/* The daemon's own sentence: it names the scenes that play the stack. */}
+                    <ErrorState compact error={stackRefusal.error} />
+                    <AccessKeyRow className="row-wrap">
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        busy={stackDeleting || held}
+                        data-access-key="d"
+                        aria-keyshortcuts="Alt+D"
+                        onClick={() => void deleteSavedStack(detail.schema.id, true)}
+                      >
+                        <KeyLabel text="Delete anyway" letter="d" />
+                      </Button>
+                      <Button variant="ghost" size="sm" data-access-key="k" aria-keyshortcuts="Alt+K" onClick={() => setStackRefusal(null)}>
+                        <KeyLabel text="Keep it" letter="k" />
+                      </Button>
+                    </AccessKeyRow>
+                  </>
+                ) : stackAsking === selectedId ? (
+                  <>
+                    <span>
+                      {running ? `${detail.schema.name} is playing. ` : ""}
+                      {`Delete ${detail.schema.name}? `}
+                      {detail.user_presets.length > 0
+                        ? `It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its favorite goes with it; the message after it offers Undo.`
+                        : "Its presets and favorite go with it; the message after it offers Undo."}
+                    </span>
+                    <AccessKeyRow className="row-wrap">
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        busy={stackDeleting || held}
+                        data-access-key="d"
+                        aria-keyshortcuts="Alt+D"
+                        onClick={() => void deleteSavedStack(detail.schema.id)}
+                      >
+                        <KeyLabel text={`Delete ${detail.schema.name}`} letter="d" />
+                      </Button>
+                      <Button variant="ghost" size="sm" data-access-key="k" aria-keyshortcuts="Alt+K" onClick={() => setStackAsking(null)}>
+                        <KeyLabel text="Keep it" letter="k" />
+                      </Button>
+                    </AccessKeyRow>
+                  </>
+                ) : (
+                  /* The destructive key is its own group at the foot of the panel, in the
+                      danger look: never a neighbour of Edit stack (#757, #937 A-009). */
+                  <div className={`row-wrap ${styles.effectDeleteRow}`}>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      icon={<Trash size={16} />}
+                      busy={stackDeleting || held}
+                      onClick={() => setStackAsking(selectedId)}
+                    >
+                      Delete stack
+                    </Button>
+                  </div>
                 )}
               </div>
             )}

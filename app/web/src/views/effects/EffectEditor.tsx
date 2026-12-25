@@ -25,6 +25,7 @@ import { NameField } from "@/components/NameField";
 import { Panel, StateDot } from "@/components/Panel";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { EffectCode } from "@/views/effects/EffectCode";
 import { StackSession, newEpoch } from "@/views/effects/stackDraft";
@@ -287,6 +288,16 @@ export function EffectEditor({
   useAccessKeys(toolbarRef, { enabled: !leaving && clash === null });
   useAccessKeys(leaveRef, { enabled: leaving });
   useAccessKeys(clashRef, { enabled: clash !== null });
+
+  const keepEditing = useCallback(() => {
+    setLeaving(false);
+    backAsked.current = false;
+    cancelNavigation();
+  }, []);
+  // The save prompt is a modal on every width (#930 A-118): it takes the keyboard when it opens,
+  // Tab stays inside it, Escape is Keep editing, and closing gives the keyboard back to whatever
+  // opened it. Without the trap, Tab walked into the page behind and Escape did nothing.
+  useFocusTrap({ panelRef: leaveRef, enabled: leaving, onEscape: keepEditing });
 
   useEffect(() => {
     sourceRef.current = source;
@@ -1164,11 +1175,7 @@ export function EffectEditor({
           variant="ghost"
           data-access-key="k"
           aria-keyshortcuts="Alt+K"
-          onClick={() => {
-            setLeaving(false);
-            backAsked.current = false;
-            cancelNavigation();
-          }}
+          onClick={keepEditing}
         >
           {alt ? <Mnemonic text="Keep editing" letter="k" /> : "Keep editing"}
         </Button>

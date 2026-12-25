@@ -393,7 +393,8 @@ export interface UseScene {
   setProps(groupId: string, props: Props): void;
   setBrightness(groupId: string, n: number): void;
   setActive(id: string): void;
-  create(name: string, copyOf?: string): void;
+  /** Makes a scene and plays it; resolves with its id, or null when the daemon refused it. */
+  create(name: string, copyOf?: string): Promise<string | null>;
   /** Deletes a scene; resolves false when the daemon refused, so no undo step exists (#916 A-235). */
   remove(id: string): Promise<boolean>;
   /** A scene's own name, whether or not it is the one playing. */
@@ -1747,13 +1748,13 @@ export function useScene(): UseScene {
         await api.scenes.setActive(made.id);
       };
       // #916 A-235: the step exists only once the daemon accepted the make.
-      void (async () => {
+      return (async () => {
         try {
           await make();
         } catch (e) {
           fail(caught(e));
           await refreshScenes();
-          return;
+          return null;
         }
         fail(null);
         if (saved.current && madeId && saved.current.id === madeId) saved.current = null;
@@ -1777,6 +1778,7 @@ export function useScene(): UseScene {
         };
         pushCommand(command, true);
         await refreshScenes();
+        return madeId;
       })();
     },
     [assertOurs, fail, forgetProduced, noteProduced, pushCommand, resolveId, runAsync],

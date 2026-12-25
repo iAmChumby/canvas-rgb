@@ -104,6 +104,7 @@ const mouse = {
   serial: "",
   location: "",
   connected: true,
+  settings_rev: 0,
 };
 
 const held: PeripheralDetail = {
