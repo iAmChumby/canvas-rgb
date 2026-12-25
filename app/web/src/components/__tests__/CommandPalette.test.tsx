@@ -257,4 +257,30 @@ describe("the command palette", () => {
     fireEvent.keyDown(document.body, { key: "Enter" });
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
+
+  it("finds a row by its keywords and ranks a label match above a keywords-only match", async () => {
+    const docsCommands: Command[] = [
+      {
+        id: "desc-only",
+        group: "Documentation",
+        label: "Effects guide",
+        keywords: "effects guide guides painting with light and color",
+        run: () => ran.push("desc"),
+      },
+      {
+        id: "title-match",
+        group: "Documentation",
+        label: "Painting reference",
+        keywords: "painting reference reference",
+        run: () => ran.push("title"),
+      },
+    ];
+    render(<CommandPalette commands={docsCommands} onClose={() => {}} />);
+    const field = screen.getByRole("combobox", { name: "Search commands" });
+    fireEvent.change(field, { target: { value: "painting" } });
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]?.textContent).toContain("Painting reference");
+    expect(options[1]?.textContent).toContain("Effects guide");
+  });
 });

@@ -50,7 +50,22 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
-    return commands.filter((c) => `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q));
+    const matched = commands.filter((c) =>
+      `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q),
+    );
+    // A match in hidden keywords (a docs page's description, #939) ranks below a label match.
+    // Ranking only kicks in when some row matched that way, so every other search keeps the
+    // caller's order exactly; status lines stay first, and the sort is stable within a rank.
+    const rank = (c: Command) =>
+      c.label.toLowerCase().includes(q)
+        ? 0
+        : (c.hint ?? "").toLowerCase().includes(q)
+          ? 1
+          : (c.keywords ?? "").toLowerCase().includes(q)
+            ? 2
+            : 3;
+    if (!matched.some((c) => rank(c) === 2)) return matched;
+    return matched.sort((a, b) => Number(b.status ?? false) - Number(a.status ?? false) || rank(a) - rank(b));
   }, [commands, query]);
 
   // The filtered list can shrink out from under the highlight (a search). Reset to the first
