@@ -9,13 +9,12 @@ param(
     [int] $Seconds = 60
 )
 $ErrorActionPreference = 'SilentlyContinue'
+if ($Seconds -le 0) { throw '-Seconds must be positive' }
 $Roots = @($Roots | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Names = @($Names | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $cores = [Environment]::ProcessorCount
 
-function Get-Tree {
-    $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath
-    $byId = @{}; foreach ($p in $all) { $byId[[int]$p.ProcessId] = $p }
+function Get-TreeIds($all) {
     $member = @{}
     foreach ($p in $all) {
         $hit = $false
@@ -32,35 +31,55 @@ function Get-Tree {
             if (-not $member.ContainsKey($id) -and $member.ContainsKey([int]$p.ParentProcessId)) { $member[$id] = $true; $changed = $true }
         }
     }
-    return @($member.Keys)
+    return $member
 }
 
-$ids = Get-Tree
-if ($ids.Count -eq 0) { Write-Output (@{ name = $Name; error = 'no process found' } | ConvertTo-Json -Compress); exit 1 }
-function Get-Cpu($set) { $t = 0.0; foreach ($w in (Get-CimInstance Win32_Process)) { if ($set -contains [int]$w.ProcessId) { $t += ([double]$w.KernelModeTime + [double]$w.UserModeTime) / 1e7 } }; return $t }
-$cpu0 = Get-Cpu $ids
+$cpuFirst = @{}
+$cpuLast = @{}
+$seen = @{}
+function Record-Snapshot($all) {
+    $member = Get-TreeIds $all
+    $sum = 0.0
+    foreach ($w in $all) {
+        $id = [int]$w.ProcessId
+        if (-not $member.ContainsKey($id)) { continue }
+        $key = "$id|$($w.CreationDate)"
+        $t = ([double]$w.KernelModeTime + [double]$w.UserModeTime) / 1e7
+        if (-not $cpuFirst.ContainsKey($key)) { $cpuFirst[$key] = $t }
+        $cpuLast[$key] = $t
+        $sum += [double]$w.PrivatePageCount
+        $seen[$w.Name] = 1
+    }
+    return [pscustomobject]@{ Count = $member.Count; PrivateBytes = $sum }
+}
+
+$init = Record-Snapshot @(Get-CimInstance Win32_Process)
+if ($init.Count -eq 0) { Write-Output (@{ name = $Name; error = 'no process found' } | ConvertTo-Json -Compress); exit 1 }
 $t0 = Get-Date
 $samples = @()
-$seen = @{}
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds) {
-    $sum = 0
-    $now = Get-Tree
-    foreach ($w in (Get-CimInstance Win32_Process)) { if ($now -contains [int]$w.ProcessId) { $sum += [double]$w.PrivatePageCount; $seen[$w.Name] = 1 } }
-    $samples += $sum
+    $snap = Record-Snapshot @(Get-CimInstance Win32_Process)
+    $samples += $snap.PrivateBytes
     Start-Sleep -Seconds 2
 }
 $elapsed = ((Get-Date) - $t0).TotalSeconds
-$cpu1 = Get-Cpu $ids
+[void](Record-Snapshot @(Get-CimInstance Win32_Process))
+$cpuDelta = 0.0
+foreach ($k in $cpuLast.Keys) {
+    $d = $cpuLast[$k] - $cpuFirst[$k]
+    if ($d -gt 0) { $cpuDelta += $d }
+}
+$cpuPct = if ($elapsed -gt 0 -and $cores -gt 0) { [math]::Round(100 * $cpuDelta / ($elapsed * $cores), 2) } else { 0.0 }
 $memMB = ($samples | Measure-Object -Average -Maximum)
 $disk = 0; foreach ($r in $Roots) { if (Test-Path $r) { $disk += (Get-ChildItem $r -Recurse -File | Measure-Object Length -Sum).Sum } }
 [ordered]@{
-    name          = $Name
-    processes     = $ids.Count
-    process_names = ($seen.Keys | Sort-Object) -join ','
-    private_mb_avg = [math]::Round($memMB.Average / 1MB, 1)
-    private_mb_max = [math]::Round($memMB.Maximum / 1MB, 1)
-    cpu_pct_of_machine = [math]::Round(100 * ($cpu1 - $cpu0) / ($elapsed * $cores), 2)
-    seconds       = [math]::Round($elapsed, 0)
-    samples       = $samples.Count
-    disk_mb       = [math]::Round($disk / 1MB, 1)
+    name               = $Name
+    processes          = $cpuLast.Count
+    process_names      = ($seen.Keys | Sort-Object) -join ','
+    private_mb_avg     = [math]::Round($memMB.Average / 1MB, 1)
+    private_mb_max     = [math]::Round($memMB.Maximum / 1MB, 1)
+    cpu_pct_of_machine = $cpuPct
+    seconds            = [math]::Round($elapsed, 0)
+    samples            = $samples.Count
+    disk_mb            = [math]::Round($disk / 1MB, 1)
 } | ConvertTo-Json -Compress

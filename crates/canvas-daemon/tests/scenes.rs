@@ -2929,43 +2929,106 @@ impl Ws {
         Self::open_with(server.connect(), &format!("{}{query}", routes::PREVIEW_LIGHTS), "127.0.0.1:9430", &[]).await
     }
 
+    /// The next frame within `limit`: `(opcode, payload)`. 1 is text, 2 is binary.
+    async fn frame_within(&mut self, limit: Duration) -> Result<(u8, Vec<u8>), String> {
+        use tokio::io::AsyncReadExt;
+        tokio::time::timeout(limit, async {
+            loop {
+                if self.buf.len() >= 2 {
+                    let opcode = self.buf[0] & 0x0f;
+                    let (len, head) = match self.buf[1] & 0x7f {
+                        126 if self.buf.len() >= 4 => (u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize, 4),
+                        127 if self.buf.len() >= 10 => {
+                            (u64::from_be_bytes(self.buf[2..10].try_into().unwrap()) as usize, 10)
+                        }
+                        n @ 0..=125 => (n as usize, 2),
+                        _ => (usize::MAX, 0),
+                    };
+                    if head > 0 && self.buf.len() >= head + len {
+                        let payload = self.buf[head..head + len].to_vec();
+                        self.buf.drain(..head + len);
+                        return Ok((opcode, payload));
+                    }
+                }
+                let mut chunk = [0u8; 4096];
+                let n = self.stream.read(&mut chunk).await.map_err(|e| format!("the frame read failed: {e}"))?;
+                if n == 0 {
+                    return Err("the server closed the socket".to_string());
+                }
+                self.buf.extend_from_slice(&chunk[..n]);
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err(format!("no complete frame arrived within {limit:?}")))
+    }
+
     /// The next frame: `(opcode, payload)`. 1 is text, 2 is binary.
     async fn frame(&mut self) -> (u8, Vec<u8>) {
-        use tokio::io::AsyncReadExt;
+        self.frame_within(Duration::from_secs(20)).await.unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// The next text frame within `limit` (binary frames are skipped), as JSON.
+    async fn next_index_within(&mut self, limit: Duration) -> Result<serde_json::Value, String> {
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut skipped = 0usize;
         loop {
-            if self.buf.len() >= 2 {
-                let opcode = self.buf[0] & 0x0f;
-                let (len, head) = match self.buf[1] & 0x7f {
-                    126 if self.buf.len() >= 4 => (u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize, 4),
-                    127 if self.buf.len() >= 10 => {
-                        (u64::from_be_bytes(self.buf[2..10].try_into().unwrap()) as usize, 10)
-                    }
-                    n @ 0..=125 => (n as usize, 2),
-                    _ => (usize::MAX, 0),
-                };
-                if head > 0 && self.buf.len() >= head + len {
-                    let payload = self.buf[head..head + len].to_vec();
-                    self.buf.drain(..head + len);
-                    return (opcode, payload);
-                }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!("no text index frame arrived within {limit:?} (skipped {skipped} non-text frame(s))"));
             }
-            let mut chunk = [0u8; 4096];
-            let n = tokio::time::timeout(Duration::from_secs(20), self.stream.read(&mut chunk))
-                .await
-                .expect("a frame came within 20 s")
-                .expect("the frame is read");
-            assert!(n > 0, "the server closed the socket");
-            self.buf.extend_from_slice(&chunk[..n]);
+            let (opcode, payload) = match self.frame_within(remaining).await {
+                Ok(frame) => frame,
+                Err(_) => {
+                    return Err(format!(
+                        "no text index frame arrived within {limit:?} (skipped {skipped} non-text frame(s))"
+                    ));
+                }
+            };
+            if opcode == 1 {
+                return serde_json::from_slice(&payload).map_err(|e| format!("the text frame is not valid JSON: {e}"));
+            }
+            skipped += 1;
         }
     }
 
     /// The next text frame (binary frames are skipped), as JSON.
     async fn next_index(&mut self) -> serde_json::Value {
+        self.next_index_within(Duration::from_secs(20)).await.unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Waits up to `limit` for a binary light frame satisfying `pred`.
+    async fn wait_for_lights_within(
+        &mut self,
+        limit: Duration,
+        mut pred: impl FnMut(&[(u16, Vec<Rgb8>)]) -> bool,
+    ) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut non_binary = 0usize;
+        let mut last: Option<Vec<(u16, Vec<Rgb8>)>> = None;
         loop {
-            let (opcode, payload) = self.frame().await;
-            if opcode == 1 {
-                return serde_json::from_slice(&payload).expect("the text frame is the index JSON");
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "no matching binary light frame arrived within {limit:?} (skipped {non_binary} non-binary frame(s); last {last:?})"
+                ));
             }
+            let (opcode, payload) = match self.frame_within(remaining).await {
+                Ok(frame) => frame,
+                Err(_) => {
+                    return Err(format!(
+                        "no matching binary light frame arrived within {limit:?} (skipped {non_binary} non-binary frame(s); last {last:?})"
+                    ));
+                }
+            };
+            if opcode != 2 {
+                non_binary += 1;
+                continue;
+            }
+            let lights = decode_lights(&payload);
+            if pred(&lights) {
+                return Ok(());
+            }
+            last = Some(lights);
         }
     }
 }
@@ -2996,20 +3059,65 @@ async fn the_light_feed_opens_with_only_a_query_token_and_streams_the_lights() {
     let index: serde_json::Value = serde_json::from_slice(&first).unwrap();
     assert_eq!(index, serde_json::json!({ "0": "fake:a#z0", "1": "fake:b#z0" }));
     // Then binary frames: light A (red) is index 0 and light B (blue) is index 1, 12 LEDs each.
-    let start = Instant::now();
-    loop {
-        let (opcode, payload) = ws.frame().await;
-        if opcode != 2 {
-            continue;
+    let red = vec![rgb(RED); LEDS as usize];
+    let blue = vec![rgb(BLUE); LEDS as usize];
+    ws.wait_for_lights_within(Duration::from_secs(20), |lights| {
+        lights.iter().any(|(i, c)| *i == 0 && *c == red) && lights.iter().any(|(i, c)| *i == 1 && *c == blue)
+    })
+    .await
+    .unwrap_or_else(|e| panic!("no frame showed A red and B blue: {e}"));
+}
+
+fn ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len() + 2);
+    out.push(0x80 | opcode);
+    assert!(payload.len() < 126);
+    out.push(payload.len() as u8);
+    out.extend_from_slice(payload);
+    out
+}
+
+#[tokio::test]
+async fn next_index_fails_promptly_when_only_binary_frames_arrive() {
+    use tokio::io::AsyncWriteExt;
+    let (client, mut server) = tokio::io::duplex(4096);
+    let _writer = tokio::spawn(async move {
+        let frame = ws_frame(2, &[0, 0, 0, 0]);
+        while server.write_all(&frame).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        let lights = decode_lights(&payload);
-        let red = vec![rgb(RED); LEDS as usize];
-        let blue = vec![rgb(BLUE); LEDS as usize];
-        if lights.iter().any(|(i, c)| *i == 0 && *c == red) && lights.iter().any(|(i, c)| *i == 1 && *c == blue) {
-            break;
+    });
+    let mut ws = Ws { stream: client, buf: Vec::new() };
+    let err = tokio::time::timeout(Duration::from_secs(5), ws.next_index_within(Duration::from_millis(200)))
+        .await
+        .expect("next_index_within returned within the outer hang guard")
+        .expect_err("binary-only frames must fail next_index_within");
+    assert!(err.contains("no text index frame") && err.contains("non-text frame"), "unexpected error: {err}");
+}
+
+#[tokio::test]
+async fn the_light_feed_wait_fails_promptly_when_only_text_frames_arrive() {
+    use tokio::io::AsyncWriteExt;
+    let (client, mut server) = tokio::io::duplex(4096);
+    let _writer = tokio::spawn(async move {
+        let frame = ws_frame(1, br#"{"0":"fake:a#z0"}"#);
+        while server.write_all(&frame).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert!(start.elapsed() < Duration::from_secs(20), "no frame showed A red and B blue; last {lights:?}");
-    }
+    });
+    let mut ws = Ws { stream: client, buf: Vec::new() };
+    let red = vec![rgb(RED); LEDS as usize];
+    let blue = vec![rgb(BLUE); LEDS as usize];
+    let err = tokio::time::timeout(
+        Duration::from_secs(5),
+        ws.wait_for_lights_within(Duration::from_millis(200), |lights| {
+            lights.iter().any(|(i, c)| *i == 0 && *c == red) && lights.iter().any(|(i, c)| *i == 1 && *c == blue)
+        }),
+    )
+    .await
+    .expect("wait_for_lights_within returned within the outer hang guard")
+    .expect_err("text-only frames must fail wait_for_lights_within");
+    assert!(err.contains("no matching binary light frame") && err.contains("non-binary frame"), "unexpected error: {err}");
 }
 
 #[tokio::test]
