@@ -234,3 +234,92 @@ fn fans_answers_while_a_profile_save_is_stalled_on_disk() {
     }
     assert_eq!(put_status, StatusCode::OK, "the stalled save still succeeded");
 }
+
+/// F7 (#943 review): a client that goes away while the daemon's copy of the fans file is being
+/// written must not split the write from the memory update or let go of `fans_last` early.
+///
+/// The first PUT is parked on the writer gate and its task is aborted, as a dropped request
+/// drops the handler. The write and the memory assignment must still finish as one unit on
+/// their own task: the memory ends holding the first profile. A second save then runs to
+/// completion, and both the file and the memory end at the second save.
+#[test]
+fn a_dropped_profile_save_still_lands_its_write_and_memory_update() {
+    let home = TempHome::new();
+    let (app, router) = build(&home);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("the runtime is built");
+
+    let gate = write_gate();
+    gate.hold();
+    let _release = GateRelease;
+
+    let body = r#"{"name":"quiet","headers":{"cpu_fan":{"mode":"fixed","percent":40}}}"#;
+    let put_router = router.clone();
+    let put = runtime.spawn(async move {
+        put_router
+            .oneshot(request("PUT", "/api/v1/fans/profiles/quiet", Body::from(body)))
+            .await
+            .expect("the PUT route answers")
+            .status()
+    });
+
+    assert!(
+        gate.wait_until_entered(Duration::from_secs(10)),
+        "the PUT never reached the writer gate"
+    );
+
+    // The client goes away: aborting drops the handler future while the write is parked.
+    put.abort();
+    let _ = runtime.block_on(put);
+    gate.release();
+
+    // The unit on its own task finishes the write and the assignment after the drop: the
+    // memory ends holding the first save even though nobody waited for its answer.
+    let landed = runtime.block_on(async {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(held) = app.fans_last.try_read() {
+                if held.as_ref().map_or(false, |fans| {
+                    fans.profiles.iter().any(|p| p.name == "quiet")
+                }) {
+                    break true;
+                }
+            }
+            if std::time::Instant::now() > deadline {
+                break false;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(
+        landed,
+        "the dropped save never landed its memory update: the write was split from the assignment"
+    );
+
+    // A second save then runs to completion, and file and memory both end at the second.
+    let body = r#"{"name":"night","headers":{"cpu_fan":{"mode":"fixed","percent":55}}}"#;
+    let second_router = router.clone();
+    let second = runtime.spawn(async move {
+        second_router
+            .oneshot(request("PUT", "/api/v1/fans/profiles/night", Body::from(body)))
+            .await
+            .expect("the second PUT route answers")
+            .status()
+    });
+    let second_status = runtime.block_on(second).expect("the second PUT task finished");
+    assert_eq!(second_status, StatusCode::OK, "the second save succeeded");
+
+    let held = runtime.block_on(async { app.fans_last.read().await.clone() });
+    let held = held.expect("the daemon holds a fans copy");
+    assert!(
+        held.profiles.iter().any(|p| p.name == "night"),
+        "the memory ends at the second save: {:?}",
+        held.profiles.iter().map(|p| &p.name).collect::<Vec<_>>()
+    );
+    let on_disk = std::fs::read_to_string(home.path.join("fans.last.toml"))
+        .expect("the daemon's fans copy is on disk");
+    assert!(on_disk.contains("night"), "the file ends at the second save:\n{on_disk}");
+}

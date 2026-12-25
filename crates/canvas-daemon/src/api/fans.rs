@@ -218,6 +218,13 @@ pub async fn patch_profile(
     State(app): State<Arc<App>>,
     Json(request): Json<FanProfileName>,
 ) -> ApiResult<Json<FanProfileName>> {
+    // The switch runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("switching the fan profile", switch_the_profile(app, request)).await
+}
+
+/// The switch itself, on its own task: the lock, the send, the copy and the status refresh.
+async fn switch_the_profile(app: Arc<App>, request: FanProfileName) -> ApiResult<Json<FanProfileName>> {
     // Issue #295 review: the profile lives in the service's config, and this is the lock the
     // whole-config pushes hold across their read-modify-push. Held from before the send, so a
     // push that started first cannot put the old profile back over this one. Bounded (#225).
@@ -266,6 +273,14 @@ pub async fn delete_profile(
     State(app): State<Arc<App>>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // The delete runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("deleting the fan profile", delete_the_profile(app, name)).await
+}
+
+/// The delete itself, on its own task: the lock, the send (and its read-back), the copy and
+/// the status refresh.
+async fn delete_the_profile(app: Arc<App>, name: String) -> ApiResult<Json<serde_json::Value>> {
     // The fans lock is held from before the send (#295 review): a whole-config push that read its
     // base before this delete would otherwise put the deleted profile back. Bounded (#225).
     {
@@ -425,6 +440,13 @@ pub(crate) async fn sync_boot_color(app: &Arc<App>) {
 
 /// Puts `want` in the service's config, when it holds another boot colour.
 async fn push_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Result<(), ApiFailure> {
+    // On its own task (F7): a caller that goes away while the copy is written drops only the
+    // wait, and the write and the memory update still finish together.
+    let app = app.clone();
+    crate::unit::on_its_own("pushing the boot color", async move { push_the_boot_color(&app, want).await }).await
+}
+
+async fn push_the_boot_color(app: &Arc<App>, want: Option<canvas_proto::Rgb8>) -> Result<(), ApiFailure> {
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
     let mut next = base_fans_config(app).await?;
@@ -460,6 +482,13 @@ pub(crate) fn spawn_boot_color_sync(app: &Arc<App>) {
 /// calls this before its snapshot, which carries that file: header modes never reach the copy on
 /// their own, so without this the snapshot could not bring back the fans the import replaces.
 pub(crate) async fn keep_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> {
+    // On its own task (F7): a caller that goes away while the copy is written drops only the
+    // wait, and the write and the memory update still finish together.
+    let app = app.clone();
+    crate::unit::on_its_own("backing up the fan settings in use", async move { keep_the_service_fans(&app).await }).await
+}
+
+async fn keep_the_service_fans(app: &Arc<App>) -> Result<(), ApiFailure> {
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
     let held = base_fans_config(app).await?;
@@ -489,6 +518,13 @@ async fn write_fans_copy(home: &std::path::Path, fans: &FansFile, blocked: bool)
 ///
 /// The daemon's copy ends as what the service holds, whichever way this goes.
 pub(crate) async fn restore_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFailure> {
+    // On its own task (F7): a client that goes away while a copy is written drops only the
+    // wait, and each write and its memory update still finish together.
+    let (app, bundle) = (app.clone(), bundle.clone());
+    crate::unit::on_its_own("restoring the fans", async move { restore_the_fans(&app, &bundle).await }).await
+}
+
+async fn restore_the_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFailure> {
     let (home, fans_last_blocked) = home_and_fans_copy(app).await;
     let mut guard = app.fans_last.write().await;
     let base = match base_fans_config(app).await {
@@ -645,6 +681,18 @@ pub async fn put_profile(
     Query(query): Query<WriteQuery>,
     Json(profile): Json<FanProfile>,
 ) -> Result<Json<FanProfile>, WriteFailure> {
+    // The save runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("saving the fan profile", put_the_profile(app, name, query, profile)).await
+}
+
+/// The save itself, on its own task: the lock, the sends, the copy and the status refresh.
+async fn put_the_profile(
+    app: Arc<App>,
+    name: String,
+    query: WriteQuery,
+    profile: FanProfile,
+) -> Result<Json<FanProfile>, WriteFailure> {
     if profile.name != name {
         return Err(ApiFailure::validation(format!(
             "the profile name in the body ({}) does not match the path ({name})",
@@ -788,6 +836,14 @@ pub async fn put_fan_hot(
     State(app): State<Arc<App>>,
     Json(limits): Json<PutFanHot>,
 ) -> ApiResult<Json<FansStatus>> {
+    // The save runs on its own task (F7): a client that goes away while the copy is written
+    // drops only the wait, and the write and the memory update still finish together.
+    crate::unit::on_its_own("saving the fan hot limits", put_the_hot_limits(app, limits)).await
+}
+
+/// The save itself, on its own task: the validation, the lock, the send, the copy and the
+/// status refresh.
+async fn put_the_hot_limits(app: Arc<App>, limits: PutFanHot) -> ApiResult<Json<FansStatus>> {
     let status = app.fans.read().await.clone();
     let rated_of = |s: &FansStatus, kind: HotKind| {
         s.hot.iter().find(|h| h.kind == kind).and_then(|h| h.rated_max_c)
