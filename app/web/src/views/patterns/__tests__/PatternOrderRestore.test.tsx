@@ -380,6 +380,57 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
     expect(api.lights.patch).not.toHaveBeenCalled();
   });
 
+  it("a mixed record is decided per field: our shape is offered, their LED order is named (#917 round 2)", async () => {
+    window.localStorage.setItem(
+      ORDER_KEY,
+      JSON.stringify({
+        "fake:a#z0": {
+          original: { arrangement: "ring", first_led: 0, reversed: false },
+          last: { arrangement: "strip", first_led: 3, reversed: false },
+        },
+      }),
+    );
+    // The shape still holds what the closed window wrote; another window moved the notch since.
+    const ours = light(5);
+    views = [{ ...ours, light: { ...ours.light, arrangement: "strip" as LightView["light"]["arrangement"] } }];
+    show();
+    await settle();
+    expect(screen.getByText(/LED order from before the window closed/)).toBeTruthy();
+    expect(screen.getByText(/changed elsewhere/)).toBeTruthy();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("led-order-put-back")); });
+    await settle();
+    // Only our field goes back; the LED order another window changed stays theirs.
+    expect(api.lights.patch).toHaveBeenLastCalledWith("fake:a#z0", { arrangement: "ring" });
+    expect(window.localStorage.getItem(ORDER_KEY)).toBeNull();
+  });
+
+  it("the record holds the intended value before the PATCH answers, so a close mid-write is not misread (#917 round 2)", async () => {
+    views = [light(2)];
+    let releasePatch: () => void = () => {};
+    api.lights.patch.mockImplementation(
+      (id: string, patch: LightPatch) =>
+        new Promise<LightView>((resolve) => {
+          releasePatch = () => {
+            views = views.map((w) => (w.light.id === id ? applied(w, patch) : w));
+            resolve(views.find((w) => w.light.id === id)!);
+          };
+        }),
+    );
+    show();
+    await settle();
+    await arrow("ArrowRight");
+    // The PATCH is on its way and unanswered, but the record already says what it intends: a
+    // window closed now reopens to its own change offered, not a stranger's named.
+    const stored = JSON.parse(window.localStorage.getItem(ORDER_KEY) ?? "{}") as Record<
+      string,
+      { last: { first_led: number } }
+    >;
+    expect(stored["fake:a#z0"]?.last.first_led).toBe(3);
+    await act(async () => { releasePatch(); });
+    await settle();
+  });
+
   it("one PATCH carries the shape, the first LED and the direction", async () => {
     views = [light(0)];
     show();

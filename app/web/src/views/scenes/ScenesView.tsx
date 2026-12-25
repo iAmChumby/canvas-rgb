@@ -187,7 +187,12 @@ export function ScenesView() {
     const seq = errorSeq ?? -1;
     if (announcedError.current === seq) return;
     announcedError.current = seq;
-    notify(toastText(error, `${errorScene ?? scene?.name ?? "The scene"} was not saved:`), "down");
+    // A failure whose scene is known names it (even after a switch or a deletion); one whose
+    // scene is explicitly unknown (`null`) says "The scene" rather than blaming whichever
+    // scene is active now. Only a source that carries no scene at all (`undefined`, a fake)
+    // falls back to the active scene's name.
+    const who = errorScene ?? (errorScene === undefined ? (scene?.name ?? "The scene") : "The scene");
+    notify(toastText(error, `${who} was not saved:`), "down");
   }, [error, errorSeq, errorScene, scene?.name]);
 
   // Ctrl+Z and Ctrl+Shift+Z are the undo and redo of every change on this page. A key in a text

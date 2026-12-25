@@ -633,31 +633,42 @@ export function useScene(): UseScene {
     });
   }, []);
 
+  /** The name a scene id is known by here: its pending write's, its last saved copy's, the daemon's or the snapshot's. */
+  const sceneNameOf = useCallback((id: string | null | undefined): string | null => {
+    if (!id) return null;
+    const pending = outgoing.current.get(id)?.scene;
+    if (pending) return pending.name;
+    if (saved.current?.id === id) return saved.current.name;
+    const scene =
+      known.current.server?.id === id
+        ? known.current.server
+        : (getSnap().scenes?.scenes.find((s) => s.id === id) ?? null);
+    return scene?.name ?? null;
+  }, []);
+
   /**
    * Publishes a failure as its own numbered message carrying the scene it happened on (A-225):
    * identical words from a second conflict still announce, and a later switch or rename does
-   * not put the old failure's name on the new scene. Clearing publishes no number.
+   * not put the old failure's name on the new scene. Clearing publishes no number. A writer
+   * passes its own scene (id, and the name it booked the write under) so a failure landing
+   * after a switch — or after that scene was deleted — still names the right scene.
    */
-  const noteError = useCallback((failure: Failure | null, sceneId?: string | null) => {
-    error.current = failure;
-    if (failure === null) {
-      errorScene.current = null;
-      return;
-    }
-    errorSeq.current += 1;
-    const id = sceneId ?? known.current.activeId;
-    const scene =
-      id === null || id === undefined
-        ? null
-        : known.current.server?.id === id
-          ? known.current.server
-          : (getSnap().scenes?.scenes.find((s) => s.id === id) ?? null);
-    errorScene.current = scene?.name ?? null;
-  }, []);
+  const noteError = useCallback(
+    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null) => {
+      error.current = failure;
+      if (failure === null) {
+        errorScene.current = null;
+        return;
+      }
+      errorSeq.current += 1;
+      errorScene.current = sceneName ?? sceneNameOf(sceneId ?? known.current.activeId);
+    },
+    [sceneNameOf],
+  );
 
   const fail = useCallback(
-    (failure: Failure | null) => {
-      noteError(failure);
+    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null) => {
+      noteError(failure, sceneId, sceneName);
       publish();
     },
     [publish, noteError],
@@ -1017,7 +1028,8 @@ export function useScene(): UseScene {
           past: history.current.past.filter((e) => e.changeId === undefined || !dropped.includes(e.changeId)),
         };
         await refreshScenes();
-        fail(caught(failure));
+        // The failure names the scene this write was for, even if another scene is active now.
+        fail(caught(failure), sceneId, sent.name);
         return;
       }
     } finally {
@@ -1411,6 +1423,9 @@ export function useScene(): UseScene {
       // The rev this write is sent on: the unsent draft's when there is one (the next save would
       // carry that rev), else the newest rev this window knows.
       const sentRev = outgoing.current.get(g.sceneId)?.scene.rev ?? knownRev(g.sceneId);
+      // Booked now, while the scene is still known by this name: a refusal landing after a
+      // switch, or after the scene was deleted, still names the scene this write was for.
+      const writtenSceneName = sceneNameOf(g.sceneId);
       g.sending = true;
       liveBusy.current += 1;
       let failure: unknown = null;
@@ -1494,7 +1509,7 @@ export function useScene(): UseScene {
             delete g.shown[kind];
           }
         }
-        fail(caught(failure));
+        fail(caught(failure), g.sceneId, writtenSceneName);
       }
       // The values that came while this write was out go next, one write at a time.
       kickLive();
@@ -1515,6 +1530,7 @@ export function useScene(): UseScene {
       noteError,
       publish,
       retireIfIdle,
+      sceneNameOf,
       settleLiveGroup,
     ],
   );
@@ -1671,6 +1687,14 @@ export function useScene(): UseScene {
           throw new ApiFailure(409, "conflict", NOTHING_UNDONE);
         }
         if (scene.name === name) return;
+        // The rename is bound to the scene it was made for (#917 round 2): if the active scene
+        // changed while this waited for the queue, `edit` would write the name onto the new
+        // active scene, so the rename goes to its own scene's route instead, by id.
+        if (known.current.activeId !== realId) {
+          const savedScene = await api.scenes.put(realId, { scene: { ...scene, name }, expected_rev: scene.rev });
+          if (savedScene && typeof savedScene.rev === "number") adoptScene(savedScene);
+          return;
+        }
         // The scene as it stands now is the base the rename rides on: a save of another
         // window's since our last answer is in it, with its revision.
         saved.current = scene;

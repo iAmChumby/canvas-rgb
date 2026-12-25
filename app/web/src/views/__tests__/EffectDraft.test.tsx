@@ -45,6 +45,7 @@ afterEach(cleanup);
 beforeEach(() => {
   // The kept draft and the code-pane choice belong to one open, not to the next test.
   window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 
 type DraftCall = { method: string; at: number; props?: Record<string, { type: string; value: unknown }> };
@@ -229,8 +230,74 @@ describe("the draft on the lights", () => {
     spy.mockRestore();
   });
 
+  it("after a preset recovers a restoring draft, the next lease expiry polls again (A-116)", async () => {
+    await openEditor();
+
+    // The daemon answers PUTs only while `down` is false; its draft read always says the
+    // draft is still on the lights, so the restore poll keeps asking until it is cancelled.
+    let down = false;
+    let draftReads = 0;
+    const status = () =>
+      ({
+        active: true,
+        props: {},
+        lease_remaining_ms: 900,
+        heartbeat_ms: 300,
+        lease_ms: 900,
+      }) as Awaited<ReturnType<typeof api.putDraft>>;
+    const putSpy = vi.spyOn(api, "putDraft").mockImplementation(() => {
+      if (down) return Promise.reject(new Error("canvas-rgb did not answer."));
+      return Promise.resolve(status());
+    });
+    const readSpy = vi.spyOn(api, "draft").mockImplementation(() => {
+      draftReads += 1;
+      return Promise.resolve(status());
+    });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+      await screen.findByText("Trying it on the lights.");
+
+      // A beat fails and the lease runs out: the editor polls for the draft's ending.
+      down = true;
+      expect(
+        await screen.findByText(/Trying it on the lights, expiring in \d+s\./, {}, { timeout: 4000 }),
+      ).toBeTruthy();
+      expect(await screen.findByText("Restoring the previous effect", {}, { timeout: 4000 })).toBeTruthy();
+      expect(draftReads).toBeGreaterThanOrEqual(1);
+      const readsWhileRestoring = draftReads;
+
+      // While restoring, a preset PUT lands: the draft runs again and the poll is cancelled.
+      down = false;
+      fireEvent.click(screen.getByRole("button", { name: "Try Calm on the draft" }));
+      await screen.findByText("Trying it on the lights.", {}, { timeout: 4000 });
+      const readsAtRecovery = draftReads;
+      expect(readsAtRecovery).toBeGreaterThanOrEqual(readsWhileRestoring);
+
+      // The service drops again before any beat lands: this expiry must poll again, not sit
+      // at "expiring in 0s" forever because the cancelled poll left the flag set.
+      down = true;
+      expect(await screen.findByText("Restoring the previous effect", {}, { timeout: 6000 })).toBeTruthy();
+      expect(draftReads).toBeGreaterThan(readsAtRecovery);
+    } finally {
+      putSpy.mockRestore();
+      readSpy.mockRestore();
+    }
+    // No Stop here: the draft on the demo backend was never really put, so the editor's own
+    // unmount cleanup is the ending this test leaves it to.
+  });
+
   it("shows the banner a reload opens with", async () => {
-    setState("html,draft-running,fast-draft");
+    // This tab starts the draft; a reload then reopens the editor over the same draft (#917
+    // round 2: only this tab's own draft is adopted). A reload runs no unmount cleanup, so
+    // the cleanup's DELETE is stubbed out for the unmount that stands in for it.
+    const view = await openEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+    const realDelete = api.deleteDraft;
+    api.deleteDraft = async () => ({ active: true, props: {}, lease_remaining_ms: 15_000, heartbeat_ms: 5_000, lease_ms: 15_000 });
+    view.unmount();
+    api.deleteDraft = realDelete;
+    cleanup();
     await openEditor();
     expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
     draftCalls().length = 0;

@@ -42,8 +42,10 @@ export function useDraftOnLights({
   const restoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoreGen = useRef(0);
 
+  /** Stops the restore poll and re-arms it: the next lease expiry may poll again (A-116). */
   function cancelRestorePolling() {
     restoreGen.current += 1;
+    restoreStarted.current = false;
     if (restoreTimer.current) {
       clearTimeout(restoreTimer.current);
       restoreTimer.current = null;
@@ -54,7 +56,6 @@ export function useDraftOnLights({
     heartbeatMs.current = answer.heartbeat_ms || HEARTBEAT_FALLBACK_MS;
     leaseMs.current = answer.lease_ms || LEASE_FALLBACK_MS;
     lastBeatAt.current = Date.now();
-    restoreStarted.current = false;
     cancelRestorePolling();
   }
 
@@ -68,6 +69,7 @@ export function useDraftOnLights({
       current.observe(answer);
       if (!answer.active) {
         draftOn.current = false;
+        cancelRestorePolling();
         setDraftState("off");
         return;
       }

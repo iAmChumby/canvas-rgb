@@ -5,10 +5,11 @@ import type { DraftRequest } from "@/proto/DraftRequest";
 import type { DraftStatus } from "@/proto/DraftStatus";
 import type { EffectPreviewResponse } from "@/proto/EffectPreviewResponse";
 
-// #917 (A-121, A-250): the code editor's draft on the lights. Opening the editor must not adopt
-// another window's stack or pattern draft and beat over it; an HTML draft it adopts or starts
-// carries its epoch and sequence, so the daemon can order two windows; a PUT the daemon answers
-// `applied: false` ends this window's say, and a Stop that ends nothing says so.
+// #917 (A-121, A-250), round 2: the code editor's draft on the lights. Opening the editor must
+// not adopt another window's draft of any kind, only a draft this tab started for this effect
+// (its epoch kept in session storage, which is what a reload needs); every Try is a new session;
+// answers older than the newest request or a Stop are ignored, so with one window open the
+// "Another window" sentence can never appear; a Stop that ends nothing says so.
 
 const { api } = vi.hoisted(() => ({
   api: {
@@ -67,6 +68,7 @@ function running(over: Partial<DraftStatus> = {}): DraftStatus {
 }
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   for (const fn of Object.values(api)) fn.mockReset();
   api.draft.mockResolvedValue({
     active: false,
@@ -95,11 +97,11 @@ beforeEach(() => {
   } satisfies EffectPreviewResponse);
 });
 
-function target(): EditorTarget {
+function target(fileName = "sample.html"): EditorTarget {
   return {
     id: null,
     name: "Sample",
-    fileName: "sample.html",
+    fileName,
     source: "<html><body>a draft</body></html>",
     props: {},
     schema: {
@@ -110,13 +112,13 @@ function target(): EditorTarget {
       properties: [{ key: "glow", label: "Glow", kind: { type: "bool", default: false } }],
       presets: [],
     },
-    presets: [],
+    presets: [{ name: "Warm", props: { glow: { type: "bool", value: true } } }],
     userPresets: [],
   };
 }
 
-function editor() {
-  return render(<EffectEditor target={target()} onClose={() => {}} onSaved={() => {}} />);
+function editor(fileName?: string) {
+  return render(<EffectEditor target={target(fileName)} onClose={() => {}} onSaved={() => {}} />);
 }
 
 const settle = () => act(async () => {});
@@ -135,26 +137,52 @@ describe("whose draft is on the lights (#917)", () => {
     expect(screen.queryByText("Trying it on the lights.")).toBeNull();
   });
 
-  it("adopts an HTML draft with no epoch yet, then beats with its own epoch and sequence", async () => {
-    api.draft.mockResolvedValue(running());
+  it.each([
+    ["an HTML draft with no epoch", running()],
+    ["another window's HTML draft", running({ epoch: "bbbbbbbbbbbbbbbb", seq: 3 })],
+  ])("opening the editor does not adopt %s this tab did not start", async (_label, status) => {
+    api.draft.mockResolvedValue(status);
     editor();
-    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(1));
-    const first = api.putDraft.mock.calls[0]?.[0] as DraftRequest;
-    expect(first.epoch).toMatch(/^[0-9a-f]{16}$/);
-    expect(first.seq).toBe(1);
-    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(2));
-    const second = api.putDraft.mock.calls[1]?.[0] as DraftRequest;
-    expect(second.epoch).toBe(first.epoch);
-    expect(second.seq).toBe(2);
+    await settle();
+    await wait(350);
+    expect(api.putDraft).not.toHaveBeenCalled();
+    expect(screen.queryByText("Trying it on the lights.")).toBeNull();
   });
 
-  it("adopts an HTML draft's epoch and continues its sequence", async () => {
-    api.draft.mockResolvedValue(running({ epoch: "aaaaaaaaaaaaaaaa", seq: 7 }));
+  it("a reload adopts this tab's own draft and continues its sequence", async () => {
+    // This tab starts a draft for the effect; its epoch is the tab's own from here on.
+    const first = editor();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+    const epoch = (api.putDraft.mock.calls[0]?.[0] as DraftRequest).epoch;
+    expect(epoch).toMatch(/^[0-9a-f]{16}$/);
+    first.unmount();
+    api.putDraft.mockClear();
+    // The reload: the daemon still holds the draft (seq 7 beats in the old tab's life), and the
+    // reopened editor takes exactly that session over.
+    api.draft.mockResolvedValue(running({ epoch, seq: 7 }));
     editor();
     await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(1));
-    const first = api.putDraft.mock.calls[0]?.[0] as DraftRequest;
-    expect(first.epoch).toBe("aaaaaaaaaaaaaaaa");
-    expect(first.seq).toBe(8);
+    const beat = api.putDraft.mock.calls[0]?.[0] as DraftRequest;
+    expect(beat.epoch).toBe(epoch);
+    expect(beat.seq).toBe(8);
+  });
+
+  it("opening a different effect does not adopt this tab's draft for the last one", async () => {
+    const first = editor("sample.html");
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+    const epoch = (api.putDraft.mock.calls[0]?.[0] as DraftRequest).epoch;
+    first.unmount();
+    api.putDraft.mockClear();
+    api.draft.mockResolvedValue(running({ epoch, seq: 1 }));
+    editor("other.html");
+    await settle();
+    await wait(350);
+    expect(api.putDraft).not.toHaveBeenCalled();
+    expect(screen.queryByText("Trying it on the lights.")).toBeNull();
   });
 
   it("a Stop before the first read settles is not undone by that read", async () => {
@@ -184,7 +212,11 @@ describe("whose draft is on the lights (#917)", () => {
   });
 
   it("a Stop the daemon says ended nothing says so, with this window's epoch", async () => {
-    api.draft.mockResolvedValue(running());
+    editor();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+    const epoch = (api.putDraft.mock.calls[0]?.[0] as DraftRequest).epoch;
     api.deleteDraft.mockResolvedValue({
       active: true,
       props: {},
@@ -193,13 +225,97 @@ describe("whose draft is on the lights (#917)", () => {
       lease_ms: 15_000,
       applied: false,
     });
-    editor();
-    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(
       await screen.findByText("Another window has the lights now; this window's Stop ended nothing."),
     ).toBeTruthy();
-    const epoch = (api.putDraft.mock.calls[0]?.[0] as DraftRequest | undefined)?.epoch;
-    if (epoch !== undefined) expect(api.deleteDraft).toHaveBeenCalledWith(epoch);
+    expect(api.deleteDraft).toHaveBeenCalledWith(epoch);
+  });
+
+  it("a Stop while the first PUT is still building is not answered by that PUT", async () => {
+    let resolvePut: (status: DraftStatus) => void = () => {};
+    api.putDraft.mockImplementation(
+      () => new Promise<DraftStatus>((resolve) => { resolvePut = resolve; }),
+    );
+    editor();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(api.deleteDraft).toHaveBeenCalledTimes(1));
+    // The build lands now, superseded by the Stop: it must not speak over the Stop's answer.
+    await act(async () => { resolvePut(running({ applied: false })); });
+    await wait(350);
+    expect(screen.queryByText(/Another window has the lights now/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Try on the lights" })).toBeTruthy();
+    expect(api.putDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it("a preset pressed while a beat builds wins, and the older beat's answer is ignored", async () => {
+    let resolveBeat: (status: DraftStatus) => void = () => {};
+    let call = 0;
+    api.putDraft.mockImplementation(async (req: DraftRequest) => {
+      call += 1;
+      if (call === 2) return new Promise<DraftStatus>((resolve) => { resolveBeat = resolve; });
+      return running({ epoch: req.epoch, seq: req.seq, applied: true });
+    });
+    editor();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+    // The scheduled beat (100 ms heartbeat in the mock) is on its way and held.
+    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(2));
+    // A preset chip sends a newer PUT, which lands.
+    fireEvent.click(screen.getByRole("button", { name: "Try Warm on the draft" }));
+    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(3));
+    // The older beat now answers, dropped by the daemon: it is older than the newest request,
+    // so it must not end the say, and the banner keeps beats scheduled from the preset's answer.
+    await act(async () => { resolveBeat(running({ applied: false })); });
+    await wait(250);
+    expect(screen.queryByText(/Another window has the lights now/)).toBeNull();
+    expect(screen.getByText("Trying it on the lights.")).toBeTruthy();
+    // Beats continue from the preset's answer (the 100 ms mock heartbeat may already have
+    // sent a fifth by the time this runs).
+    await waitFor(() => expect(api.putDraft.mock.calls.length).toBeGreaterThanOrEqual(4));
+  });
+
+  it("a preset that fails while a beat builds does not end the beats", async () => {
+    let resolveBeat: (status: DraftStatus) => void = () => {};
+    let call = 0;
+    api.putDraft.mockImplementation(async (req: DraftRequest) => {
+      call += 1;
+      if (call === 2) return new Promise<DraftStatus>((resolve) => { resolveBeat = resolve; });
+      if (call === 3) throw new Error("the answer was lost");
+      return running({ epoch: req.epoch, seq: req.seq, applied: true });
+    });
+    editor();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Try Warm on the draft" }));
+    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(3));
+    await act(async () => { resolveBeat(running({ applied: true })); });
+    await waitFor(() => expect(api.putDraft.mock.calls.length).toBeGreaterThanOrEqual(4));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+  });
+
+  it("a Try after losing the lights starts a new session and can take them back", async () => {
+    let applied = false;
+    api.putDraft.mockImplementation(async (req: DraftRequest) =>
+      running({ epoch: req.epoch, seq: req.seq, applied }),
+    );
+    editor();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText(/Another window has the lights now/)).toBeTruthy();
+    const lost = api.putDraft.mock.calls[0]?.[0] as DraftRequest;
+    // The other window is gone now; this window pressing Try again is a new try, not a beat.
+    applied = true;
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+    const retry = api.putDraft.mock.calls[1]?.[0] as DraftRequest;
+    expect(retry.epoch).not.toBe(lost.epoch);
+    expect(retry.seq).toBe(1);
+    expect(screen.queryByText(/Another window has the lights now/)).toBeNull();
   });
 });

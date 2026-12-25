@@ -228,12 +228,17 @@ export function Stage({
     still.current = paused;
     motionOffRef.current = motionOff;
   }, [paused, motionOff]);
-  // A change to the stack, or to the group it is drawn for, earns one repaint from the feed.
-  // With a repaint signal the preview's own answer earns it instead (A-115): arming on the
-  // stack change lets the old frames still streaming through the debounce spend it.
+  // A change to the stack earns one repaint from the feed. With a repaint signal the preview's
+  // own answer earns it instead (A-115): arming on the stack change lets the old frames still
+  // streaming through the debounce spend it. A canvas change is different: the feed draws for
+  // the new group/lights at once and no preview PUT follows it, so it always arms (and keeping
+  // it behind the signal left a paused picture on the old canvas indefinitely).
   useEffect(() => {
     if (repaintTick === undefined) repaintOnce.current = true;
-  }, [stack, canvas, repaintTick]);
+  }, [stack, repaintTick]);
+  useEffect(() => {
+    repaintOnce.current = true;
+  }, [canvas]);
   useEffect(() => {
     repaintOnce.current = true;
   }, [repaintTick]);

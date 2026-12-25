@@ -689,6 +689,14 @@ describe("the Scenes page", () => {
     expect(notified).toHaveBeenLastCalledWith("Gaming was not saved: Changed in another window", "down");
   });
 
+  it("a failure whose scene is unknown does not blame the active scene (A-225)", () => {
+    notified.mockClear();
+    const use = fake({ error: "Changed in another window", errorSeq: 1, errorScene: null });
+    use.scene = { ...use.scene!, name: "Evening" };
+    mount(use);
+    expect(notified).toHaveBeenCalledWith("The scene was not saved: Changed in another window", "down");
+  });
+
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {
     const use = fake();
     mount(use);

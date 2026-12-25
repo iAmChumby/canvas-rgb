@@ -1201,6 +1201,82 @@ describe("useScene", () => {
     expect(words(result.current.error)).toBe("the daemon said no");
   });
 
+  it("a live write refused after switching scenes names the scene it was written on (A-225)", async () => {
+    fakeDaemon();
+    const { result, unmount } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+    const groupId = result.current.scene?.groups[0]?.id ?? "";
+
+    // The live write goes out and stays out: the refusal has not landed yet.
+    const held: Array<(e: unknown) => void> = [];
+    api.scenes.patchGroupProps.mockImplementation(
+      () =>
+        new Promise<Scene>((_resolve, reject) => {
+          held.push(reject);
+        }),
+    );
+    vi.useFakeTimers();
+    act(() => {
+      result.current.setProps(groupId, number(9));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(api.scenes.patchGroupProps).toHaveBeenCalledTimes(1);
+
+    // The person switches to Evening while Gaming's write is still out.
+    await act(async () => {
+      result.current.setActive("evening");
+    });
+    expect(result.current.scene?.name).toBe("Evening");
+
+    // The refusal lands now: the failure belongs to Gaming, whatever is active.
+    await act(async () => {
+      held[0]?.(new ApiFailure(500, "http", "the daemon said no"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(words(result.current.error)).toBe("the daemon said no");
+    expect(result.current.errorScene).toBe("Gaming");
+    unmount();
+  });
+
+  it("a live write refused after its scene was deleted still names that scene (A-225)", async () => {
+    fakeDaemon();
+    const { result, unmount } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+    const groupId = result.current.scene?.groups[0]?.id ?? "";
+
+    const held: Array<(e: unknown) => void> = [];
+    api.scenes.patchGroupProps.mockImplementation(
+      () =>
+        new Promise<Scene>((_resolve, reject) => {
+          held.push(reject);
+        }),
+    );
+    vi.useFakeTimers();
+    act(() => {
+      result.current.setProps(groupId, number(9));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(api.scenes.patchGroupProps).toHaveBeenCalledTimes(1);
+
+    // Gaming is deleted in another window while its write is still out, so by the time the
+    // refusal lands it is in neither the snapshot nor the daemon's list.
+    await act(async () => {
+      await result.current.remove("gaming");
+    });
+
+    await act(async () => {
+      held[0]?.(new ApiFailure(500, "http", "the daemon said no"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(words(result.current.error)).toBe("the daemon said no");
+    expect(result.current.errorScene).toBe("Gaming");
+    unmount();
+  });
+
   it("a value of the other kind that was never tried survives a kind's third failure", async () => {
     const { result } = renderHook(() => useScene());
     await waitFor(() => expect(result.current.scene).not.toBeNull());
@@ -1943,6 +2019,69 @@ describe("useScene", () => {
     expect(result.current.scene?.name).toBe("Film night");
     expect(result.current.scene?.groups.some((g) => g.id === groupId && g.name === "Renamed group")).toBe(true);
     expect(words(result.current.error)).toBeNull();
+  });
+
+  it("a rename waiting while the active scene changes is written to the scene it was made for (#917 round 2)", async () => {
+    const held = clone(DEMO_SCENES.scenes);
+    let activeId = DEMO_SCENES.active;
+    const list = () => ({
+      active: activeId,
+      scenes: clone(held),
+      group_states: held.find((s) => s.id === activeId)?.groups.map((g) => ({ id: g.id, failed: null, fits: [] })) ?? [],
+    });
+    api.scenes.list.mockImplementation(async () => list());
+    api.scenes.setActive.mockImplementation(async (id: string) => {
+      activeId = id;
+      return list();
+    });
+    let releaseFirst!: () => void;
+    let putCount = 0;
+    api.scenes.put.mockImplementation(async (id: string, put: { scene: Scene; expected_rev: number }) => {
+      putCount += 1;
+      if (putCount === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      const at = held.findIndex((s) => s.id === id);
+      const currentRev = at >= 0 ? held[at]!.rev : 0;
+      if (put.expected_rev !== currentRev) throw new ApiFailure(409, "conflict", "Changed in another window");
+      const saved: Scene = { ...clone(put.scene), rev: put.expected_rev + 1 };
+      if (at >= 0) held[at] = saved;
+      else held.push(saved);
+      return clone(saved);
+    });
+
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene).not.toBeNull());
+    const id = result.current.scene?.id ?? "";
+    const other = held.find((s) => s.id !== id);
+    const otherName = other?.name ?? "";
+    const groupId = result.current.scene?.groups[0]?.id ?? "";
+
+    // A group edit whose save is still on its way, so the rename waits behind it.
+    act(() => {
+      result.current.edit(
+        (draft) => {
+          const g = draft.groups.find((group) => group.id === groupId);
+          if (g) g.name = "Renamed group";
+        },
+        "Rename the group",
+      );
+    });
+    await waitFor(() => expect(putCount).toBe(1));
+    act(() => {
+      result.current.renameScene(id, "Film night");
+    });
+    // While the rename waits, another scene becomes active in this window.
+    await act(async () => {
+      await result.current.setActive(other!.id);
+    });
+    await waitFor(() => expect(result.current.scene?.id).toBe(other!.id));
+    releaseFirst();
+
+    await waitFor(() => expect(held.find((s) => s.id === id)?.name).toBe("Film night"));
+    expect(held.find((s) => s.id === other!.id)?.name).toBe(otherName);
   });
 
   it("undoing Make a scene deletes nothing another window saved since (#916 review of item 2)", async () => {

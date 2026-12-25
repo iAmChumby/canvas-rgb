@@ -35,7 +35,7 @@ import { cancelNavigation, continueNavigation, setNavigationGuard } from "@/lib/
 import { STAYED_OPEN } from "@/lib/useLeaveGuard";
 import { closeAfter } from "@/lib/windowClose";
 import { notify } from "@/components/Notify";
-import { removeLocal, storeLocal } from "@/lib/storage";
+import { removeLocal, removeSession, storeLocal, storeSession } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
 import { refreshAll, useServiceReturn, useSnap } from "@/lib/store";
@@ -236,6 +236,12 @@ export function EffectEditor({
   const draftSession = useRef(new StackSession(newEpoch()));
   /** This window's epoch has been sent or adopted: a Stop carries it, so it ends nothing of another window's. */
   const draftEpochSent = useRef(false);
+  /** The newest draft request sent by this window (#917 round 2): every PUT and Stop takes the
+   * next number, and an answer carrying an older number is ignored outright, so a slow build
+   * cannot speak over a Stop or a preset pressed after it. */
+  const draftRequest = useRef(0);
+  /** The effect this editor is editing, as the key its draft epoch is kept under in session storage. */
+  const draftKeyRef = useRef(target.id ?? target.fileName);
   /** The person stopped this editor's draft before the opening read landed: adopt nothing after it. */
   const adoptCancelled = useRef(false);
   const beatTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -288,6 +294,9 @@ export function EffectEditor({
   useEffect(() => {
     valuesRef.current = values;
   }, [values]);
+  useEffect(() => {
+    draftKeyRef.current = target.id ?? target.fileName;
+  }, [target.id, target.fileName]);
 
   const setCodeVisible = useCallback((next: boolean) => {
     setCodeChoice(next);
@@ -524,13 +533,26 @@ export function EffectEditor({
     beatTimer.current = setTimeout(() => void beatRef.current(), ms);
   }, []);
 
+  /** Stops the restore poll and re-arms it: the next lease expiry may poll again (#918). */
   const cancelRestorePolling = useCallback(() => {
     restoreGen.current += 1;
+    restoreStarted.current = false;
     if (restoreTimer.current) {
       clearTimeout(restoreTimer.current);
       restoreTimer.current = null;
     }
   }, []);
+
+  /** Where this tab's draft epoch for this effect is kept, so a reload can tell its own draft from another window's (#917 round 2). */
+  const epochStorageKey = useCallback(() => `canvas-rgb.effect-draft-epoch:${draftKeyRef.current}`, []);
+
+  const forgetDraftEpoch = useCallback(() => {
+    try {
+      removeSession(epochStorageKey());
+    } catch {
+      // A refused write costs only the next open's adoption: this session still ends.
+    }
+  }, [epochStorageKey]);
 
   const applyStatus = useCallback(
     (status: DraftStatus) => {
@@ -540,18 +562,25 @@ export function EffectEditor({
       leaseMs.current = status.lease_ms || LEASE_FALLBACK_MS;
       lastBeatAt.current = Date.now();
       cancelRestorePolling();
+      // This tab now owns an epoch for this effect: keep it, so an open after a reload adopts
+      // this draft and no other window's (#917 round 2).
+      if (status.active && status.applied !== false && status.epoch) {
+        try {
+          storeSession(epochStorageKey(), status.epoch);
+        } catch {
+          // A refused write costs only the next open's adoption.
+        }
+      }
     },
-    [cancelRestorePolling],
+    [cancelRestorePolling, epochStorageKey],
   );
 
-  const beatBody = useCallback(
-    (props: Props) => {
-      const { epoch, seq } = draftSession.current.next();
-      draftEpochSent.current = true;
-      return { html: sourceRef.current, props, epoch, seq };
-    },
-    [],
-  );
+  const beatBody = useCallback((props: Props) => {
+    const { epoch, seq } = draftSession.current.next();
+    draftEpochSent.current = true;
+    const id = ++draftRequest.current;
+    return { id, body: { html: sourceRef.current, props, epoch, seq } };
+  }, []);
 
   /** The epoch a Stop sends, when this window has one to send; otherwise the legacy unconditional Stop. */
   const stopEpoch = useCallback(
@@ -565,16 +594,25 @@ export function EffectEditor({
     cancelRestorePolling();
     if (beatTimer.current) clearTimeout(beatTimer.current);
     beatTimer.current = null;
+    // The lost session is over: the next Try is a new session with a new epoch (#917 round 2),
+    // and this tab no longer claims the draft that is running.
+    draftSession.current = new StackSession(newEpoch());
+    draftEpochSent.current = false;
+    forgetDraftEpoch();
     setDraft(null);
     setDraftState("off");
     setDraftNote("Another window has the lights now; this window's edit was not put on the lights.");
-  }, [cancelRestorePolling]);
+  }, [cancelRestorePolling, forgetDraftEpoch]);
 
   const beat = useCallback(async () => {
     if (!draftOn.current) return;
+    const { id, body } = beatBody({ ...valuesRef.current });
     try {
-      const status = await api.putDraft(beatBody({ ...valuesRef.current }));
-      if (!mounted.current || !draftOn.current) return;
+      const status = await api.putDraft(body);
+      // An answer older than the newest request (a Stop, a preset, a newer beat) is ignored
+      // outright (#917 round 2): with one window open it must never say another window has
+      // the lights.
+      if (!mounted.current || !draftOn.current || id !== draftRequest.current) return;
       applyStatus(status);
       restoreStarted.current = false;
       if (status.applied === false) {
@@ -585,7 +623,7 @@ export function EffectEditor({
       setDraftError(null);
       scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
     } catch (e) {
-      if (!mounted.current || !draftOn.current) return;
+      if (!mounted.current || !draftOn.current || id !== draftRequest.current) return;
       // One missed beat is survivable: the lease has three. The banner counts what is left.
       setDraftError(caught(e));
       setDraftState("expiring");
@@ -609,9 +647,16 @@ export function EffectEditor({
     setDraftError(null);
     setDraftNote(null);
     restoreStarted.current = false;
+    // Every Try is a new session (#917 round 2): a window that lost the lights takes them back
+    // with a fresh epoch, never by beating on the epoch that was superseded. Only beats and
+    // presets reuse the session a Try (or an adoption) established.
+    draftSession.current = new StackSession(newEpoch());
+    draftEpochSent.current = false;
+    forgetDraftEpoch();
+    const { id, body } = beatBody({ ...valuesRef.current });
     try {
-      const status = await api.putDraft(beatBody({ ...valuesRef.current }));
-      if (!mounted.current) return;
+      const status = await api.putDraft(body);
+      if (!mounted.current || id !== draftRequest.current) return;
       applyStatus(status);
       if (status.applied === false) {
         superseded();
@@ -621,7 +666,7 @@ export function EffectEditor({
       setDraftState("running");
       scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
     } catch (e) {
-      if (!mounted.current) return;
+      if (!mounted.current || id !== draftRequest.current) return;
       setDraftState("off");
       setDraftError(caught(e));
     }
@@ -630,6 +675,9 @@ export function EffectEditor({
   const stopDraft = async () => {
     // A Stop before the opening read lands ends the adopting of whatever that read finds.
     adoptCancelled.current = true;
+    // A Stop is the newest request (#917 round 2): a PUT still building answers into the void,
+    // never over this Stop's answer.
+    draftRequest.current += 1;
     draftOn.current = false;
     cancelRestorePolling();
     if (beatTimer.current) clearTimeout(beatTimer.current);
@@ -645,7 +693,11 @@ export function EffectEditor({
         // Another page owns the lights now: this Stop ended nothing, and saying it did would
         // be a lie, as the stack builder's Stop says it (#917).
         setDraftNote("Another window has the lights now; this window's Stop ended nothing.");
-      } else if (status.note) setDraftNote(status.note);
+      } else {
+        // This tab's draft is gone: it claims no epoch on the next open (#917 round 2).
+        forgetDraftEpoch();
+        if (status.note) setDraftNote(status.note);
+      }
       // A Save that was waiting for this stop may now finish and close.
       const saved = pendingSaved.current;
       if (saved) {
@@ -667,18 +719,24 @@ export function EffectEditor({
       .draft()
       .then((status) => {
         if (stop || !mounted.current || !status.active) return;
-        // Only this editor's own kind of draft may be adopted (#917): an HTML draft's id is
-        // `draft:` plus its 16-hex source hash. A stack's or pattern's draft on the lights is
-        // another window's work; adopting it would beat over that window and swap the lights
-        // back and forth. A Stop already pressed, or a Try already sending, also ends the say.
+        // Only this tab's own draft for this effect may be adopted (#917 round 2): the epoch
+        // this tab kept in session storage when its PUT was applied. A stack's, pattern's or
+        // another window's HTML draft is left alone, whatever its kind; an epoch-less draft has
+        // no owner this tab can claim. The HTML id check stays as a belt. A Stop already
+        // pressed, or a Try already sending, also ends the say.
         if (!status.id || !/^draft:[0-9a-f]{16}$/.test(status.id)) return;
         if (adoptCancelled.current || draftOn.current || draftSession.current.seq > 0) return;
-        if (status.epoch !== undefined) {
-          const adopted = new StackSession(status.epoch);
-          adopted.seq = status.seq ?? 0;
-          draftSession.current = adopted;
-          draftEpochSent.current = true;
+        let ownEpoch: string | null = null;
+        try {
+          ownEpoch = window.sessionStorage.getItem(epochStorageKey());
+        } catch {
+          ownEpoch = null;
         }
+        if (!status.epoch || !ownEpoch || status.epoch !== ownEpoch) return;
+        const adopted = new StackSession(status.epoch);
+        adopted.seq = status.seq ?? 0;
+        draftSession.current = adopted;
+        draftEpochSent.current = true;
         draftOn.current = true;
         applyStatus(status);
         setDraftState("running");
@@ -691,7 +749,7 @@ export function EffectEditor({
     return () => {
       stop = true;
     };
-  }, [applyStatus, scheduleBeat]);
+  }, [applyStatus, epochStorageKey, scheduleBeat]);
 
   // Leaving the editor stops the draft, whether or not Save was pressed.
   useEffect(
@@ -757,12 +815,14 @@ export function EffectEditor({
     setValues(next);
     // A chip inside the editor acts on the draft, never on the saved effect (D2.2).
     if (draftOn.current) {
+      const { id, body } = beatBody(next);
       void api
-        .putDraft(beatBody(next))
+        .putDraft(body)
         .then((status) => {
           // A Stop pressed while this PUT was out ended the draft: its late answer must not
-          // put the banner back on a draft nothing is beating for (A-124).
-          if (!mounted.current || !draftOn.current) return;
+          // put the banner back on a draft nothing is beating for (A-124). A newer request
+          // (Stop, Save, a newer beat) likewise takes the say.
+          if (!mounted.current || !draftOn.current || id !== draftRequest.current) return;
           applyStatus(status);
           if (status.applied === false) {
             superseded();
@@ -770,11 +830,16 @@ export function EffectEditor({
           }
           setDraftState("running");
           setDraftError(null);
+          // The preset is a PUT like any other: beats continue from its answer (#917 round 2),
+          // so the banner says running only while beats are scheduled.
+          scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
         })
         .catch((e: unknown) => {
-          if (!mounted.current || !draftOn.current) return;
+          if (!mounted.current || !draftOn.current || id !== draftRequest.current) return;
           setDraftError(caught(e));
           setDraftState("expiring");
+          // It replaced any beat still on its way, so the next beat is its own to schedule.
+          scheduleBeat(heartbeatMs.current);
         });
     }
   };
@@ -885,6 +950,7 @@ export function EffectEditor({
       // a draft whose stop failed before is tried again, never left behind silently.
       if (draftOn.current || draftState === "restore-error") {
         draftOn.current = false;
+        cancelRestorePolling();
         if (beatTimer.current) clearTimeout(beatTimer.current);
         beatTimer.current = null;
         setDraftState("restoring");
@@ -918,6 +984,7 @@ export function EffectEditor({
     // The activate ends the draft on the lights without putting the old effect back; the
     // draft's own end must not be sent again.
     draftOn.current = false;
+    cancelRestorePolling();
     if (beatTimer.current) clearTimeout(beatTimer.current);
     setDraftState("off");
     let startError: Failure | null = null;
