@@ -79,15 +79,30 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
         return None;
     }
     let problem = fans.chip_problem?;
+    // Issue #925: what the graphics fans can do without the board chip, when there are any.
+    let graphics = fans.headers.iter().any(|h| h.id.starts_with(canvas_proto::fans::GPU_FAN_HEADER_PREFIX));
+    let (affected, graphics_fix) = match (graphics, fans.gpu_fans_without_board) {
+        (false, _) => ("Fan headers can't be driven.", ""),
+        (true, false) => (
+            "Fan headers can't be driven; graphics fans stay on automatic.",
+            " An advanced setting on the Fans page can control the graphics fans without it.",
+        ),
+        (true, true) => (
+            "Motherboard fan headers can't be driven.",
+            " Graphics fans are controlled by the advanced setting.",
+        ),
+    };
+    let driver_fix = format!("Install PawnIO, then restart canvas-rgb.{graphics_fix}");
+    let chip_fix = format!("Nothing to install: this board has no chip canvas-rgb supports.{graphics_fix}");
     Some(match problem {
         ChipProblem::PawnIoUnavailable => note(
             FaultKind::FanChip,
             None,
             "pawn_io_unavailable",
             NoteWords {
-                affected: "Fan headers can't be driven.",
+                affected,
                 cause: Some("The PawnIO driver, which canvas-rgb needs to reach the fan chip, is missing or did not load."),
-                fix: "Install PawnIO, then restart canvas-rgb.",
+                fix: &driver_fix,
                 ignore_if: Some("Your motherboard sets the fans and you do not need canvas-rgb to."),
             },
             dismissed,
@@ -97,10 +112,10 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
             None,
             "chip_not_found",
             NoteWords {
-                affected: "Fan headers can't be driven.",
+                affected,
                 cause: Some("canvas-rgb found no supported fan chip on this board."),
-                fix: "GPU fans can still be set from canvas-rgb.",
-                ignore_if: Some("Your motherboard has no NCT6687D chip; GPU fans are still controlled."),
+                fix: &chip_fix,
+                ignore_if: Some("Your motherboard has no NCT6687D chip."),
             },
             dismissed,
         ),
@@ -268,7 +283,24 @@ mod tests {
         let faults = build(LinkState::Connected, Some(&bad), &[]);
         assert_eq!(faults[0].affected, "Fan headers can't be driven.");
         assert!(faults[0].cause.as_deref().unwrap_or("").contains("no supported fan chip on this board"));
-        assert!(faults[0].ignore_if.as_deref().unwrap_or("").contains("GPU fans are still controlled"));
+        assert!(faults[0].fix.starts_with("Nothing to install"));
+    }
+
+    /// Issue #925: with graphics fans present the note says whether the advanced setting drives them.
+    #[test]
+    fn the_fan_note_names_the_advanced_setting_for_graphics_fans() {
+        let mut bad = crate::fakes::fake_fans_status();
+        bad.headers[0].id = "gpu_fan1".into();
+        for problem in [ChipProblem::PawnIoUnavailable, ChipProblem::ChipNotFound] {
+            bad.chip_problem = Some(problem);
+            bad.gpu_fans_without_board = false;
+            let off = build(LinkState::Connected, Some(&bad), &[]).remove(0);
+            assert!(off.affected.contains("graphics fans stay on automatic"), "{}", off.affected);
+            assert!(off.fix.contains("advanced setting"), "{}", off.fix);
+            bad.gpu_fans_without_board = true;
+            let on = build(LinkState::Connected, Some(&bad), &[]).remove(0);
+            assert!(on.fix.contains("Graphics fans are controlled"), "{}", on.fix);
+        }
     }
 
     #[test]

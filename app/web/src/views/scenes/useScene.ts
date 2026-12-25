@@ -336,6 +336,10 @@ interface View {
   /** The newest scene a write was answered with. */
   saved: Scene | null;
   error: Failure | null;
+  /** How many failures this window has published: each one is its own, even when the words repeat. */
+  errorSeq: number;
+  /** The name of the scene the current failure happened on, from when it happened. */
+  errorScene: string | null;
   canUndo: boolean;
   canRedo: boolean;
   /**
@@ -353,6 +357,8 @@ const BLANK_VIEW: View = {
   draft: null,
   saved: null,
   error: null,
+  errorSeq: 0,
+  errorScene: null,
   canUndo: false,
   canRedo: false,
   undoLabel: null,
@@ -433,6 +439,14 @@ export interface UseScene {
   /** Whether the history on screen belongs to the scene that plays (#916 A-039). */
   ownsHistory: boolean;
   error: Failure | null;
+  /**
+   * How many failures this window has published (A-225): a second identical conflict is a new
+   * failure with a new number, so the page announces it again instead of React seeing the
+   * same words. Optional only so hand-built fakes in tests need not carry it.
+   */
+  errorSeq?: number;
+  /** The scene the current failure happened on, named when it happened (A-225). */
+  errorScene?: string | null;
 }
 
 /** The scene with each group's unconfirmed live values laid over it. */
@@ -556,6 +570,9 @@ export function useScene(): UseScene {
   /** A whole-scene write is on its way, so no live write may start. */
   const writing = useRef(false);
   const error = useRef<Failure | null>(null);
+  /** Failures published so far, and the scene the current one happened on (A-225). */
+  const errorSeq = useRef(0);
+  const errorScene = useRef<string | null>(null);
   const live = useRef(new Map<string, GroupLive>());
   /** The live writes that are on their way. */
   const liveBusy = useRef(0);
@@ -607,6 +624,8 @@ export function useScene(): UseScene {
       draft: pending?.scene ?? null,
       saved: saved.current,
       error: error.current,
+      errorSeq: errorSeq.current,
+      errorScene: errorScene.current,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       undoLabel: h.past.length > 0 ? (h.past[h.past.length - 1]?.label ?? null) : null,
@@ -615,12 +634,45 @@ export function useScene(): UseScene {
     });
   }, []);
 
-  const fail = useCallback(
-    (failure: Failure | null) => {
+  /** The name a scene id is known by here: its pending write's, its last saved copy's, the daemon's or the snapshot's. */
+  const sceneNameOf = useCallback((id: string | null | undefined): string | null => {
+    if (!id) return null;
+    const pending = outgoing.current.get(id)?.scene;
+    if (pending) return pending.name;
+    if (saved.current?.id === id) return saved.current.name;
+    const scene =
+      known.current.server?.id === id
+        ? known.current.server
+        : (getSnap().scenes?.scenes.find((s) => s.id === id) ?? null);
+    return scene?.name ?? null;
+  }, []);
+
+  /**
+   * Publishes a failure as its own numbered message carrying the scene it happened on (A-225):
+   * identical words from a second conflict still announce, and a later switch or rename does
+   * not put the old failure's name on the new scene. Clearing publishes no number. A writer
+   * passes its own scene (id, and the name it booked the write under) so a failure landing
+   * after a switch — or after that scene was deleted — still names the right scene.
+   */
+  const noteError = useCallback(
+    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null) => {
       error.current = failure;
+      if (failure === null) {
+        errorScene.current = null;
+        return;
+      }
+      errorSeq.current += 1;
+      errorScene.current = sceneName ?? sceneNameOf(sceneId ?? known.current.activeId);
+    },
+    [sceneNameOf],
+  );
+
+  const fail = useCallback(
+    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null) => {
+      noteError(failure, sceneId, sceneName);
       publish();
     },
-    [publish],
+    [publish, noteError],
   );
 
   /** The newest scene known without a pending change: the daemon's, or the one a write returned. */
@@ -908,7 +960,10 @@ export function useScene(): UseScene {
         // it the answered rev, or an edit landed. The newest one goes.
         const pending = outgoing.current.get(sceneId);
         if (!pending) {
+          // A live conflict dropped this scene's pending write while the flush waited: the
+          // scene is quiet all the same, so whoever waits for that (a Move) must not hang (A-227).
           writing.current = false;
+          settleQuiet(sceneId);
           continue;
         }
         const sent = pending.scene;
@@ -933,7 +988,7 @@ export function useScene(): UseScene {
           }
           outgoing.current.delete(sceneId);
           settleQuiet(sceneId);
-          error.current = null;
+          noteError(null);
           publish();
           return;
         }
@@ -954,13 +1009,13 @@ export function useScene(): UseScene {
             // the edits made while the answer was read pushed are dropped: they start from the old
             // scene, and undoing one would take back the other window's change.
             history.current = { ...history.current, past: undoStepsFor(serverScene, later), future: [] };
-            error.current = conflictOf(later);
+            noteError(conflictOf(later), sceneId);
             publish();
             continue;
           }
           outgoing.current.delete(sceneId);
           settleQuiet(sceneId);
-          error.current = conflictOf(sentChanges);
+          noteError(conflictOf(sentChanges), sceneId);
           publish();
           return;
         }
@@ -974,7 +1029,8 @@ export function useScene(): UseScene {
           past: history.current.past.filter((e) => e.changeId === undefined || !dropped.includes(e.changeId)),
         };
         await refreshScenes();
-        fail(caught(failure));
+        // The failure names the scene this write was for, even if another scene is active now.
+        fail(caught(failure), sceneId, sent.name);
         return;
       }
     } finally {
@@ -987,7 +1043,7 @@ export function useScene(): UseScene {
         for (const resolve of waiters) resolve();
       }
     }
-  }, [adoptScene, body, fail, publish, settleQuiet, waitForLive]);
+  }, [adoptScene, body, fail, noteError, publish, settleQuiet, waitForLive]);
 
   /** Waits until no whole-scene write is on its way or waiting. */
   const awaitFlush = useCallback(async () => {
@@ -1212,6 +1268,7 @@ export function useScene(): UseScene {
   const liveConflict = useCallback(
     (answer: Scene, groupId: string, kind: LiveKind, version: number) => {
       outgoing.current.delete(answer.id);
+      settleQuiet(answer.id);
       const h = history.current;
       if (h.sceneId === answer.id) {
         history.current = { ...h, past: [], future: [] };
@@ -1219,10 +1276,10 @@ export function useScene(): UseScene {
       }
       adoptScene(answer);
       settleShown(answer.id, groupId, kind, version);
-      error.current = CONFLICT_MESSAGE;
+      noteError(CONFLICT_MESSAGE, answer.id);
       publish();
     },
-    [adoptScene, publish, settleShown],
+    [adoptScene, noteError, publish, settleQuiet, settleShown],
   );
 
   /** Takes the daemon's answer for a live write: the scene, its rev, and the group's values. */
@@ -1367,6 +1424,9 @@ export function useScene(): UseScene {
       // The rev this write is sent on: the unsent draft's when there is one (the next save would
       // carry that rev), else the newest rev this window knows.
       const sentRev = outgoing.current.get(g.sceneId)?.scene.rev ?? knownRev(g.sceneId);
+      // Booked now, while the scene is still known by this name: a refusal landing after a
+      // switch, or after the scene was deleted, still names the scene this write was for.
+      const writtenSceneName = sceneNameOf(g.sceneId);
       g.sending = true;
       liveBusy.current += 1;
       let failure: unknown = null;
@@ -1419,7 +1479,7 @@ export function useScene(): UseScene {
         g.failures[kind] = 0;
         if (g.version[kind] === version) adoptLive(lost.landed, groupId, kind, version, written);
         else adoptScene(lost.landed);
-        error.current = null;
+        noteError(null);
         publish();
       } else if (lost && "conflict" in lost) {
         liveConflict(lost.conflict, groupId, kind, version);
@@ -1450,7 +1510,7 @@ export function useScene(): UseScene {
             delete g.shown[kind];
           }
         }
-        fail(caught(failure));
+        fail(caught(failure), g.sceneId, writtenSceneName);
       }
       // The values that came while this write was out go next, one write at a time.
       kickLive();
@@ -1468,8 +1528,10 @@ export function useScene(): UseScene {
       knownRev,
       kickLive,
       liveConflict,
+      noteError,
       publish,
       retireIfIdle,
+      sceneNameOf,
       settleLiveGroup,
     ],
   );
@@ -2306,5 +2368,7 @@ export function useScene(): UseScene {
     },
     ownsHistory,
     error: view.error,
+    errorSeq: view.errorSeq,
+    errorScene: view.errorScene,
   };
 }

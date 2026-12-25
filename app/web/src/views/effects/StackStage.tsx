@@ -46,6 +46,7 @@ export function StackStage({
   draftError,
   feedProblem,
   previewTaken,
+  previewApplied,
   onRetakePreview,
   onDismissPreviewTaken,
   onRetryPreview,
@@ -87,6 +88,8 @@ export function StackStage({
   feedProblem: string | null;
   /** Another window took the preview: the picture no longer follows the edits. */
   previewTaken: boolean;
+  /** How many preview answers have applied: a paused picture repaints on each (A-115). */
+  previewApplied: number;
   onRetakePreview: () => void;
   onDismissPreviewTaken: () => void;
   onRetryPreview: () => void;
@@ -144,6 +147,7 @@ export function StackStage({
         onHandleDragStart={onHandleDragStart}
         onHandleCancel={onHandleCancel}
         paused={paused}
+        repaintTick={previewApplied}
       />
       {draftState === "off" ? (
         <div className="rd-stage-foot">
