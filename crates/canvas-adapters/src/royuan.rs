@@ -795,10 +795,11 @@ pub struct RoyuanAdapter {
     /// While this has not passed, no upload starts: the store file is there but its history is
     /// lost, so the day is treated as spent (#312 review pass 4, S-2).
     day_full_until: Option<Instant>,
-    /// While this is set, no upload starts: the store could not be written, so an attempt
-    /// cannot be made durable, and an unrecorded attempt must never reach the flash
-    /// (#312 review pass 3, B1). It latches for the rest of the run.
-    save_dead: bool,
+    /// When the store last refused a save: while it is less than a second old no save is retried
+    /// and no upload starts, so a dead disk is not hammered and an attempt that is not durable
+    /// never reaches the flash (#312 review pass 3, B1). No latch: the first attempt after the
+    /// second tries the save again, and a save that lands clears this.
+    save_failed_at: Option<Instant>,
     /// The last time a failed save was logged, so the log is one line an hour, not one a frame.
     save_logged_at: Option<Instant>,
     /// The mode the keyboard was last told to use on this connection: 21 for direct, 13 for a
@@ -991,7 +992,7 @@ impl RoyuanAdapter {
             store: None,
             hold_off_until: None,
             day_full_until: None,
-            save_dead: false,
+            save_failed_at: None,
             save_logged_at: None,
             sent_mode: None,
             mode_13s: VecDeque::new(),
@@ -1107,9 +1108,10 @@ impl RoyuanAdapter {
     ///
     /// The error is returned, not swallowed: an attempt that is not on the disk must not reach
     /// the flash, so [`Self::start_upload`] refuses to send page 0 (#312 review pass 3, B1).
-    /// One line an hour is logged, and the run stops writing the flash for good.
+    /// One line an hour is logged. A failed save refuses this attempt only: the next save is
+    /// tried again once a second has passed, so a disk that comes back lets the picture return.
     fn persist(&mut self, now: Instant) -> Result<(), ()> {
-        if self.save_dead {
+        if self.save_retry_waiting(now) {
             return Err(());
         }
         let Some(store) = self.store.as_ref() else {
@@ -1125,9 +1127,12 @@ impl RoyuanAdapter {
             modes_13_ms: self.mode_13s.iter().map(|m| m.unix_ms).collect(),
         };
         match store.save(&stored) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.save_failed_at = None;
+                Ok(())
+            }
             Err(e) => {
-                self.save_dead = true;
+                self.save_failed_at = Some(now);
                 let quiet = self
                     .save_logged_at
                     .is_some_and(|at| now.saturating_duration_since(at) < ONE_HOUR);
@@ -1136,12 +1141,19 @@ impl RoyuanAdapter {
                     tracing::warn!(
                         error = %e,
                         "the keyboard's still bookkeeping cannot be written; no picture will be \
-                         uploaded this run"
+                         uploaded until it can be written"
                     );
                 }
                 Err(())
             }
         }
+    }
+
+    /// Whether a save failed less than a second ago, so saving waits: at most one retry a
+    /// second, and no attempt goes out on a save that has not landed.
+    fn save_retry_waiting(&self, now: Instant) -> bool {
+        self.save_failed_at
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1))
     }
 
     fn check_id(&self, id: &DeviceId) -> Result<(), AdapterError> {
@@ -1340,7 +1352,7 @@ impl RoyuanAdapter {
     /// pages must never be written while the board is, or may be, showing a picture
     /// (#312 review pass 4, B-1).
     fn upload_allowed(&mut self, now: Instant) -> bool {
-        if self.save_dead
+        if self.save_retry_waiting(now)
             || self.hold_off_until.is_some_and(|until| now < until)
             || self.day_full_until.is_some_and(|until| now < until)
         {
@@ -1414,7 +1426,15 @@ impl RoyuanAdapter {
             return false;
         }
         self.mode_13s.push_back(Attempt { at: now, unix_ms: unix_ms_now() });
-        let _ = self.persist(now);
+        if self.persist(now).is_err() {
+            // The entry is not on the disk, so it must not be spent: put the stamp back and
+            // refuse, exactly as `start_upload` does for its attempt. The caller keeps the
+            // colour streaming (`show_picture`, `advance_upload`), and `persist` has already
+            // told the log once an hour that no picture will be uploaded until the bookkeeping
+            // can be written.
+            self.mode_13s.pop_back();
+            return false;
+        }
         true
     }
 
@@ -1714,8 +1734,8 @@ impl RoyuanAdapter {
     /// Starts an upload of `frame`: counts the attempt, saves it, then sends its first page.
     ///
     /// The attempt is made durable *before* any page goes out (#312 review pass 3, B1): a save
-    /// that fails means the counters cannot be trusted, so no page is sent at all and the run
-    /// stops writing the flash. The flash is marked unknown in memory and in the file first, so
+    /// that fails means the counters cannot be trusted, so no page is sent at all and the flash
+    /// gets nothing until a save lands. The flash is marked unknown in memory and in the file first, so
     /// a crash half way through the pages can never show the old picture (#312 review pass 3,
     /// S2). A failed page, page 0 included, leaves the flash unknown ([`Self::upload_failed`]).
     fn start_upload(&mut self, frame: &[Rgb8], now: Instant) {
@@ -1724,7 +1744,7 @@ impl RoyuanAdapter {
         self.flash = Flash::Unknown;
         self.attempts.push_back(Attempt { at: now, unix_ms: unix_ms_now() });
         if self.persist(now).is_err() {
-            // Nothing was written to the flash and nothing will be this run.
+            // Nothing was written to the flash, and the next attempt retries the save.
             self.attempts.pop_back();
             self.picture.upload = None;
             self.end_shown();
@@ -3501,11 +3521,13 @@ mod tests {
         assert_eq!(g.picture.complete, 0);
         drop(g);
         assert!(a.is_connected(), "the device stays usable");
-        assert_eq!(store.saves(), 1, "the write is tried once, then the run gives up");
+        let saves = store.saves();
+        assert!(saves > 1, "the write is retried, not latched for the run: {saves}");
+        assert!(saves <= 24 * 3600 + 10, "at most one save a second over the day: {saves}");
         assert_eq!(
             logs.text().matches("cannot be written").count(),
-            1,
-            "one line, not one a frame"
+            24,
+            "one line an hour over the simulated day, not one a frame"
         );
     }
 
@@ -4049,6 +4071,38 @@ mod tests {
         assert_eq!(mode_count(&g), 0, "the hour's pictures stay spent across the restart");
         assert_eq!(g.picture.mode, Some(21), "so the board keeps the colour");
         assert!(color_count(&g) > 0);
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_saved_does_not_enter_the_picture_mode() {
+        let _serial = serial();
+        let store = FakeStore::read_only(StoredStills::default());
+        let (mut a, _) = rig_stored(true, store.clone());
+        let t0 = Instant::now();
+        a.open_and_init().expect("connect");
+        assert!(!a.may_enter_picture(at(t0, 0)), "an unsaved entry must not be spent");
+        assert!(a.mode_13s.is_empty(), "the stamp is taken back");
+        assert!(store.saved().modes_13_ms.is_empty(), "nothing reached the disk");
+        assert!(!a.may_enter_picture(at(t0, 1000)), "a store that still cannot be written refuses again");
+        assert!(a.mode_13s.is_empty(), "the stamp is still taken back");
+    }
+
+    #[test]
+    fn an_entry_comes_back_once_the_save_works_again() {
+        let _serial = serial();
+        let store = FakeStore::with(StoredStills::default());
+        *store.save_fails.lock().unwrap() = true;
+        let (mut a, _) = rig_stored(true, store.clone());
+        let t0 = Instant::now();
+        a.open_and_init().expect("connect");
+        assert!(!a.may_enter_picture(at(t0, 0)), "the unsaved entry is refused");
+        let saves = store.saves();
+        assert!(!a.may_enter_picture(at(t0, 500)), "and within the second no save is retried");
+        assert_eq!(store.saves(), saves, "a dead disk is not hammered");
+        // The disk works again; a second later the save is tried and the entry stands.
+        *store.save_fails.lock().unwrap() = false;
+        assert!(a.may_enter_picture(at(t0, 1000)), "the picture comes back");
+        assert_eq!(store.saved().modes_13_ms.len(), 1, "the entry is on the disk");
     }
 
     #[test]

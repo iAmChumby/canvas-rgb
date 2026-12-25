@@ -498,8 +498,11 @@ table for another board.
   out in a rolling hour and 24 in a rolling day (about 8.8k a year, against a flash rated near 100k erase
   cycles per sector), and an attempt counts from before its first page, so a keyboard that refuses every
   page is bounded the same way; past the caps a still keeps the whole-board color until a slot frees.
-  An attempt is saved to the file, durably, *before* page 0 goes out: a write that fails stops every upload
-  for the rest of the run, because an attempt that is not on the disk must never reach the flash. The saved
+  An attempt is saved to the file, durably, *before* page 0 goes out: a write that fails stops uploads
+  until a save lands (the save is retried at most once a second), because an attempt that is not on the
+  disk must never reach the flash. Entering light mode 13 is refused the same way: an entry whose stamp
+  cannot be saved is not counted and no mode report goes out, so the board stays in direct mode until the
+  file can be written again. The saved
   hash is cleared before page 0 and set again once page 6 lands, so a crash half way through the pages never
   shows the old picture on the next start. The attempts (wall-clock Unix milliseconds) and the hash are kept
   in `royuan-stills.json` under the daemon's user directory, so a restart neither resets the caps nor
