@@ -2379,6 +2379,10 @@ fn an_error_hook_that_never_returns_does_not_hold_the_effect() {
     let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>Error.prepareStackTrace = function () { for (;;) {} }; \
         for (;;) { try { null.x } catch (e) {} }</script>";
     assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>\
+        Error.stackTraceLimit = { valueOf: function () { for (;;) {} } }; Error.stackTraceLimit = {}; \
+        for (;;) { try { null.x } catch (e) {} }</script>";
+    assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
     // Setting it is no error, as in a browser that has no such hook.
     let (_, errors) = run_frames(
         "'use strict'; Error.prepareStackTrace = function () { return 'mine'; }; \
@@ -2394,6 +2398,21 @@ fn an_effect_that_used_all_its_memory_is_still_stopped() {
         try { for (;;) { keep = { n: keep }; } } catch (e) {} \
         for (;;) { try { for (;;) {} } catch (e) {} }</script>";
     assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
+}
+
+#[test]
+fn an_effect_that_fills_its_memory_again_after_a_stop_is_still_stopped() {
+    // The promise swallows the first stop; the memory given for it is used up before the next.
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>var keep = null; \
+        try { for (;;) { keep = { n: keep, a: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], c: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], d: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }; } } catch (e) {} \
+        try { for (;;) { keep = { n: keep }; } } catch (e) {} \
+        for (var i = 0; i < 100; i++) { keep = keep.n; } \
+        new Promise(function () { for (;;) {} }); \
+        try { for (;;) { keep = { n: keep, a: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], c: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], d: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }; } } catch (e) {} \
+        try { for (;;) { keep = { n: keep }; } } catch (e) {} \
+        for (;;) { try { for (;;) {} } catch (e) {} }</script>";
+    let loaded = HtmlEffect::from_source("t", html, &Props::new()).map(|_| ());
+    assert!(matches!(loaded, Err(HtmlError::Timeout(_))), "{loaded:?}");
 }
 
 #[test]
@@ -2421,6 +2440,15 @@ fn a_shape_with_too_many_edges_on_the_same_rows_is_left_out() {
     assert!(errors.is_empty(), "reported: {errors:?}");
     assert_eq!(px8(&canvas, 25, 50), [0, 255, 0]);
     assert_eq!(px8(&canvas, 75, 50), [0, 0, 0], "the shape was drawn");
+    // Curves that turn twice are three edges each, and a contour left open is closed.
+    let (canvas, errors) = run_frames(
+        "ctx.beginPath(); for (var i = 0; i < 20000; i++) { ctx.moveTo((i * 7919) % 100, 0); \
+           ctx.bezierCurveTo((i * 104729) % 100, 200, (i * 1299709) % 100, -100, (i * 15485863) % 100, 100); } \
+         ctx.fillStyle = '#ff0000'; ctx.fill();",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [0, 0, 0], "the curves were drawn");
     // One that a PC draws in time still is.
     let (canvas, errors) = run_frames(
         "ctx.beginPath(); for (var i = 0; i < 2000; i++) { ctx.moveTo((i * 7919) % 100, 0); \

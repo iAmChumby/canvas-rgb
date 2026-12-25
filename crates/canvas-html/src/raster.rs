@@ -153,13 +153,11 @@ const MAX_PAINT_ROWS: f32 = 1e7;
 /// This many take a few seconds.
 const MAX_EDGE_PAIRS: u64 = 4_000_000_000;
 
-/// How many edges on the same row one segment makes, about, measured by the time they take.
+/// How many edges on the same row one segment can make. A curve is cut where it turns up or down,
+/// into three at most, and a stroke has two sides.
 const fn edges_of(curve: bool, stroked: bool) -> u64 {
-    match (curve, stroked) {
-        (_, false) => 1,
-        (false, true) => 2,
-        (true, true) => 4,
-    }
+    let pieces = if curve { 3 } else { 1 };
+    if stroked { 2 * pieces } else { pieces }
 }
 
 /// The rasterizer: a pixmap plus the state stack and the current path.
@@ -754,33 +752,56 @@ impl Context {
         if [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].iter().any(|edge| edge.abs() + grow > MAX_REACH) {
             return false;
         }
-        // Few edges cannot make many pairs, whatever rows they are on.
-        let most = path.len() as u64 * edges_of(true, width > 0.0);
+        // Few edges cannot make many pairs, whatever rows they are on. A contour's closing line is
+        // one more.
+        let most = path.len() as u64 * (edges_of(true, width > 0.0) + edges_of(false, width > 0.0));
         let mut crowd = (most * most > MAX_EDGE_PAIRS).then(|| Crowd::new(bounds.top() - t.ty - grow, bounds.bottom() - t.ty + grow));
         let row = |p: Point| t.ky * p.x + t.sy * p.y;
-        let (mut rows, mut last) = (0.0f32, 0.0f32);
-        for segment in path.segments() {
-            let (points, end): (&[Point], Point) = match &segment {
-                S::MoveTo(p) => {
-                    last = row(*p);
-                    continue;
-                }
-                S::LineTo(p) => (&[], *p),
-                S::QuadTo(a, p) => (std::slice::from_ref(a), *p),
-                S::CubicTo(a, b, p) => (&[*a, *b], *p),
-                S::Close => continue,
-            };
-            let end = row(end);
-            let (mut top, mut bottom) = (last.min(end), last.max(end));
-            for y in points.iter().map(|p| row(*p)) {
-                (top, bottom) = (top.min(y), bottom.max(y));
+        let mut rows = 0.0f32;
+        let mut count = |curve: bool, ys: &[f32]| {
+            let top = ys.iter().copied().fold(f32::INFINITY, f32::min);
+            let bottom = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            // The rasterizer leaves level lines out of a fill.
+            if width <= 0.0 && top == bottom {
+                return;
             }
             if let Some(crowd) = &mut crowd {
-                crowd.add(top - grow, bottom + grow, edges_of(!points.is_empty(), width > 0.0));
+                crowd.add(top - grow, bottom + grow, edges_of(curve, width > 0.0));
             }
             // A line has two sides.
             rows += bottom - top + 1.0 + if width > 0.0 { bottom - top + grow } else { 0.0 };
-            last = end;
+        };
+        // The row of the current contour's first point, and of the last point so far.
+        let (mut first, mut last) = (0.0f32, 0.0f32);
+        for segment in path.segments() {
+            match segment {
+                S::MoveTo(p) => {
+                    // A fill closes every contour, also one the script left open.
+                    if width <= 0.0 {
+                        count(false, &[last, first]);
+                    }
+                    (first, last) = (row(p), row(p));
+                }
+                S::LineTo(p) => {
+                    count(false, &[last, row(p)]);
+                    last = row(p);
+                }
+                S::QuadTo(a, p) => {
+                    count(true, &[last, row(a), row(p)]);
+                    last = row(p);
+                }
+                S::CubicTo(a, b, p) => {
+                    count(true, &[last, row(a), row(b), row(p)]);
+                    last = row(p);
+                }
+                S::Close => {
+                    count(false, &[last, first]);
+                    last = first;
+                }
+            }
+        }
+        if width <= 0.0 {
+            count(false, &[last, first]);
         }
         rows <= MAX_PAINT_ROWS && crowd.is_none_or(|crowd| crowd.pairs() <= MAX_EDGE_PAIRS)
     }

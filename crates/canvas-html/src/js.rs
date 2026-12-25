@@ -229,11 +229,12 @@ pub fn setup<'js>(
     globals.set(TIMEOUT_SLOT, Array::new(ctx.clone()))?;
     // `save` and `restore` find their stack here, so the script may not put another value in its place.
     ctx.eval::<(), _>(format!("Object.defineProperty(this, '{STATE_STACK_SLOT}', {{ value: [] }});").as_str())?;
-    // The engine runs this hook of its own while it builds an error, the stop of a script that ran
-    // out of time included, and a browser effect has no use for it: setting it does nothing.
+    // The engine reads these two of its own while it builds an error, the stop of a script that ran
+    // out of time included, and a browser effect has no use for them: setting them does nothing.
     ctx.eval::<(), _>(
-        "Object.defineProperty(Error, 'prepareStackTrace', \
-         { configurable: false, get: function () {}, set: function () {} });",
+        "Object.defineProperties(Error, { \
+         prepareStackTrace: { configurable: false, get: function () {}, set: function () {} }, \
+         stackTraceLimit: { configurable: false, get: function () { return 10; }, set: function () {} } });",
     )?;
     // `window` is the global object.
     globals.set("window", globals.clone())?;
@@ -1024,6 +1025,8 @@ pub struct Deadline {
     at_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Set when the last call ran out of time.
     timed_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// How many stops the call in progress has had.
+    stops: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// Set while the script may call no function; see [`Deadline::handler`].
     closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     runtime: RawRuntime,
@@ -1053,7 +1056,8 @@ impl RawRuntime {
 /// QuickJS's own default (`JS_DEFAULT_STACK_SIZE`).
 const JS_STACK: usize = 1024 * 1024;
 
-/// Room for the exception that stops a script which has used up [`JS_MEMORY_LIMIT`].
+/// Room for the exception that stops a script which has used up [`JS_MEMORY_LIMIT`]. Every stop adds
+/// it again: a script that swallowed one stop may have used up its room.
 const STOP_ROOM: usize = 1024 * 1024;
 
 /// How far past the deadline a drawing call that does long work in Rust still starts. The engine
@@ -1067,6 +1071,7 @@ impl Deadline {
         Self {
             runtime: RawRuntime(runtime),
             closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            stops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             base: std::time::Instant::now(),
             at_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             timed_out: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1076,8 +1081,8 @@ impl Deadline {
     /// Starts a call with this budget, in milliseconds.
     pub fn start(&self, budget_ms: u64) {
         use std::sync::atomic::Ordering;
-        self.reopen();
         self.timed_out.store(false, Ordering::Relaxed);
+        self.reopen();
         let at = self.base.elapsed().as_millis() as u64 + budget_ms;
         self.at_ms.store(at, Ordering::Relaxed);
     }
@@ -1094,7 +1099,7 @@ impl Deadline {
         if self.closed.swap(false, std::sync::atomic::Ordering::Relaxed) {
             self.runtime.set_stack(JS_STACK);
         }
-        if self.timed_out() {
+        if self.stops.swap(0, std::sync::atomic::Ordering::Relaxed) > 0 {
             self.runtime.set_memory(JS_MEMORY_LIMIT);
         }
     }
@@ -1127,7 +1132,7 @@ impl Deadline {
         let at_ms = self.at_ms.clone();
         let timed_out = self.timed_out.clone();
         let base = self.base;
-        let (closed, runtime) = (self.closed.clone(), self.runtime);
+        let (closed, stops, runtime) = (self.closed.clone(), self.stops.clone(), self.runtime);
         Box::new(move || {
             let at = at_ms.load(Ordering::Relaxed);
             if at == u64::MAX {
@@ -1136,7 +1141,8 @@ impl Deadline {
             if base.elapsed().as_millis() as u64 >= at {
                 // With no memory left the exception cannot be made, and what the engine raises in
                 // its place can be caught.
-                runtime.set_memory(JS_MEMORY_LIMIT + STOP_ROOM);
+                let stop = stops.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+                runtime.set_memory(JS_MEMORY_LIMIT.saturating_add(STOP_ROOM.saturating_mul(stop)));
                 if timed_out.swap(true, Ordering::Relaxed) && !closed.swap(true, Ordering::Relaxed) {
                     // Every call is over this limit.
                     runtime.set_stack(1);
