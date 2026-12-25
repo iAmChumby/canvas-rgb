@@ -143,6 +143,12 @@ async fn start_the_setup(app: &Arc<App>, id: String, zone: u32) -> ApiResult<Set
     // new record would overwrite it, so the start finishes it first, the way start-up does, and
     // is refused only when that fails again.
     let home = app.store.read().await.home.clone();
+    if let Err(e) = crate::chain_records::refuse_unreadable(&home) {
+        return Err(ApiFailure::service_unavailable(
+            "a saved chain setup record could not be read, so a new setup cannot start. Restart canvas-rgb, then try again.",
+        )
+        .logged(e));
+    }
     if crate::chain_records::read_restore_async(&home).await.is_some()
         || crate::chain_records::read_intent_async(&home).await.is_some()
     {

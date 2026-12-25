@@ -697,9 +697,9 @@ impl Stacks {
     /// Keeps the file as it was loaded aside before the first write after a load left a stack or
     /// a layer out: what is not in memory is still in the file, and the write would erase it.
     ///
-    /// The copy is kept as `read_parsed` keeps an unparseable file: renamed to
-    /// `stacks.json.<stamp>.corrupt` beside it. A copy that cannot be made fails the write, so the
-    /// file is never overwritten without it.
+    /// The copy is kept as `read_parsed` keeps an unparseable file: copied beside it as
+    /// `stacks.json.<stamp>.corrupt`, leaving the original in place until the write lands (#909
+    /// A-027). A copy that cannot be made fails the write, so the file is never overwritten without it.
     fn keep_aside_after_a_dropped_load(&self) -> Result<(), StacksError> {
         if !self.dropped_on_load.load(Ordering::SeqCst) {
             return Ok(());
@@ -779,6 +779,7 @@ impl Stacks {
     ) -> Result<Stack, StacksError> {
         let name = stack.name().to_string();
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        self.refuse_unreadable()?;
         let guard = read_recovering(&self.file).clone();
         let saved = guard
             .stacks
@@ -829,6 +830,7 @@ impl Stacks {
     /// and the stack is still there.
     pub fn delete(&self, id: &str) -> Result<Option<Stack>, StacksError> {
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        self.refuse_unreadable()?;
         let guard = read_recovering(&self.file).clone();
         let Some(index) = guard
             .stacks
@@ -861,6 +863,7 @@ impl Stacks {
         mut files: Vec<(PathBuf, Vec<u8>)>,
     ) -> Result<bool, StacksError> {
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        self.refuse_unreadable()?;
         let guard = read_recovering(&self.file).clone();
         let Some(index) = guard
             .stacks
@@ -1507,7 +1510,15 @@ mod tests {
         let store = Stacks::new(&dir);
         store.reload(&UserEffects::new(crate::user_effects::html_builder()));
         assert!(store.all().is_empty());
-        assert!(!dir.join(STACKS_FILE).exists(), "the corrupt file is moved aside");
+        assert_eq!(
+            std::fs::read(dir.join(STACKS_FILE)).unwrap(),
+            b"{ not json {{",
+            "the corrupt file stays in place until a save replaces it"
+        );
+        assert!(
+            crate::storage::has_copy_aside(&dir.join(STACKS_FILE), b"{ not json {{"),
+            "a copy of the corrupt file is kept beside it"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

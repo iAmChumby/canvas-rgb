@@ -603,8 +603,12 @@ mod tests {
 
         let mut store = Store::load_from(&dir);
         assert!(store.scenes_pending.is_some());
-        assert!(!scenes_path.exists(), "nothing is written over the quarantined file at load");
-        assert_eq!(files_starting(&dir, "scenes.json.") - files_starting(&dir, "scenes.json.tmp"), 1, "moved aside once");
+        assert_eq!(
+            std::fs::read(&scenes_path).unwrap(),
+            b"{ not json",
+            "the damaged file stays in place until a save replaces it"
+        );
+        assert_eq!(files_starting(&dir, "scenes.json.") - files_starting(&dir, "scenes.json.tmp"), 1, "copied aside once");
         assert!(store.finish_scenes(&[board()]));
 
         let names: Vec<_> = store.scenes.scenes.iter().map(|s| s.name.as_str()).collect();

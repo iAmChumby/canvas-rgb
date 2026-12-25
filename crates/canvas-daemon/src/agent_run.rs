@@ -70,9 +70,14 @@ pub fn runs_dir() -> PathBuf {
     crate::paths::home().join(RUNS_DIR)
 }
 
+/// One run's record in a given home: `<home>/agent-runs/<run>.json`.
+pub fn record_path_in(home: &std::path::Path, run: &str) -> PathBuf {
+    home.join(RUNS_DIR).join(format!("{run}.json"))
+}
+
 /// One run's record: `<home>/agent-runs/<run>.json`.
 pub fn record_path(run: &str) -> PathBuf {
-    runs_dir().join(format!("{run}.json"))
+    record_path_in(&crate::paths::home(), run)
 }
 
 /// One run's folder of scene copies: `<home>/agent-runs/<run>`.
@@ -479,9 +484,20 @@ impl RunRecord {
         self.fan_profile_details.retain(|d| d.name != name);
     }
 
-    /// Writes the record where [`read`] looks for it.
+    /// Writes the record where [`read`] looks for it, refusing a record that exists but cannot
+    /// be read and copying a damaged one aside first.
     pub fn save(&self) -> Result<PathBuf, String> {
-        let path = record_path(&self.run);
+        self.save_at(&crate::paths::home())
+    }
+
+    /// [`RunRecord::save`] in a given home.
+    pub fn save_at(&self, home: &std::path::Path) -> Result<PathBuf, String> {
+        let path = record_path_in(home, &self.run);
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("record.json");
+        crate::storage::check_before_replace(&path, name, |body| {
+            serde_json::from_slice::<RunRecord>(body).is_ok()
+        })
+        .map_err(|e| format!("could not write the run record at {}: {e}", path.display()))?;
         crate::storage::write_json(&path, self)
             .map_err(|e| format!("could not write the run record at {}: {e}", path.display()))?;
         Ok(path)
@@ -561,7 +577,14 @@ pub fn no_record(run: &str) -> String {
 
 /// Reads the record's file, with no check of the run id: `Ok(None)` when it is not there.
 fn read_file(run: &str) -> Result<Option<RunRecord>, String> {
-    let path = record_path(run);
+    read_file_at(&crate::paths::home(), run)
+}
+
+/// [`read_file`] in a given home: the one load rule for a run record (missing, empty and
+/// unreadable are told apart; a byte-order mark is skipped; a file over the cap is refused before
+/// it is read).
+pub fn read_file_at(home: &std::path::Path, run: &str) -> Result<Option<RunRecord>, String> {
+    let path = record_path_in(home, run);
     // The record is a file under the user's home, so it goes through the daemon's one read
     // path: a file over the cap is refused before it is read, and a read error is never
     // treated as a missing record (#626, #635, #656).
@@ -570,7 +593,12 @@ fn read_file(run: &str) -> Result<Option<RunRecord>, String> {
         Ok(None) => return Ok(None),
         Err(e) => return Err(format!("the run record at {} cannot be read: {e}", path.display())),
     };
-    serde_json::from_slice::<RunRecord>(&bytes)
+    let bytes = crate::storage::without_bom(&bytes);
+    if bytes.is_empty() {
+        tracing::warn!(path = %path.display(), "the run record is empty; nothing is treated as held");
+        return Ok(None);
+    }
+    serde_json::from_slice::<RunRecord>(bytes)
         .map(Some)
         .map_err(|e| format!("the run record at {} cannot be read: {e}", path.display()))
 }

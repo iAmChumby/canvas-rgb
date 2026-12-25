@@ -1255,31 +1255,34 @@ fn device_failure(error: &AdapterError) -> bool {
     matches!(error, AdapterError::Io(_) | AdapterError::NotConnected)
 }
 
-/// Keeps a copy of a kept values file the daemon cannot use, as `peripheral-values.json.<stamp>.corrupt`
-/// next to it, before the next save overwrites it (as `storage::read_parsed` keeps an
-/// unparseable file). A failed copy is logged and nothing more.
-fn keep_unusable_copy(path: &Path) {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(KEPT_VALUES_FILE);
-    // Stamped like `storage::quarantine`, so a second unusable file never replaces the first copy.
-    let copy = path.with_file_name(format!("{name}.{}.corrupt", crate::storage::timestamp()));
-    if let Err(error) = std::fs::copy(path, &copy) {
+/// Keeps a copy of a kept values file the daemon cannot use beside it through the one
+/// load-and-save rule (`storage::quarantine`): the original stays in place until the next save
+/// replaces it. A failed copy is an error, so the hub has no path to save to and never writes
+/// over the file (#909).
+fn keep_unusable_copy(path: &Path) -> std::io::Result<()> {
+    crate::storage::quarantine(path).inspect_err(|error| {
         tracing::warn!(
             path = %path.display(),
-            copy = %copy.display(),
             error = %error,
             "could not keep a copy of the unusable kept peripheral values"
         );
-    }
+    })
 }
 
-/// Reads the kept values file. A missing file has nothing kept. One that does not parse, or has
-/// another [`KEPT_FORMAT`], is copied aside, logged and ignored, never fatal (#127). The adapter
-/// version is not part of the check: an app update keeps the values.
+/// Reads the kept values file. A missing or empty file has nothing kept. One that does not
+/// parse, or has another [`KEPT_FORMAT`], is copied aside, logged and ignored, never fatal
+/// (#127); if the copy cannot be made it is an error, so the file is never written over.
+/// The adapter version is not part of the check: an app update keeps the values.
 fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
     let Some(bytes) = crate::paths::read_checked(path)? else {
         return Ok(BTreeMap::new());
     };
-    let file: KeptValuesFile = match serde_json::from_slice(&bytes) {
+    let bytes = crate::storage::without_bom(&bytes);
+    if bytes.is_empty() {
+        tracing::warn!(path = %path.display(), "peripheral-values.json is empty; nothing is kept");
+        return Ok(BTreeMap::new());
+    }
+    let file: KeptValuesFile = match serde_json::from_slice(bytes) {
         Ok(file) => file,
         Err(error) => {
             tracing::error!(
@@ -1287,7 +1290,7 @@ fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
                 error = %error,
                 "peripheral-values.json did not parse; the kept peripheral values are ignored"
             );
-            keep_unusable_copy(path);
+            keep_unusable_copy(path)?;
             return Ok(BTreeMap::new());
         }
     };
@@ -1298,7 +1301,7 @@ fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
             expected = KEPT_FORMAT,
             "peripheral-values.json has another format; its values are ignored"
         );
-        keep_unusable_copy(path);
+        keep_unusable_copy(path)?;
         return Ok(BTreeMap::new());
     }
     Ok(file

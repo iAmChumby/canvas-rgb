@@ -286,8 +286,27 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_atomic_locked(path, bytes)
 }
 
+/// Refuses a save that would take a file over [`paths::MAX_CONFIG_BYTES`]: a file over the read
+/// cap is never read at the next start, so saving it would make the person's work disappear from
+/// the app (#909 A-044). The refusal names the file and the cap.
+fn check_save_size(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let len = bytes.len() as u64;
+    if len > paths::MAX_CONFIG_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "{} would be {len} bytes, over the {} byte cap for a file the daemon reads; it is not saved",
+                file_name(path),
+                paths::MAX_CONFIG_BYTES
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// [`write_atomic`] for the one caller that already holds [`SET_WRITER`]: a set write's rollback.
 fn write_atomic_locked(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    check_save_size(path, bytes)?;
     // The gates exist only once a test has asked for one (`write_gate()`, `write_gate_in()`): a
     // daemon never creates them, so this is two atomic loads that find nothing.
     pass_gates(path)?;
@@ -528,6 +547,9 @@ fn write_set_with(
     if files.is_empty() {
         return Ok(());
     }
+    for (path, bytes) in files {
+        check_save_size(path, bytes)?;
+    }
     let mut old: Vec<Option<Vec<u8>>> = Vec::with_capacity(files.len());
     for (path, _) in files {
         match paths::read_checked(path) {
@@ -604,13 +626,24 @@ fn write_set_with(
     Ok(())
 }
 
+/// A UTF-8 byte-order mark some editors (Windows PowerShell 5.1's UTF8, say) put at the start of
+/// a saved file. It is not part of the document and the parsers reject it (#909 A-207).
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+/// The bytes without a leading UTF-8 byte-order mark: a hand-edited file saved with one is the
+/// same document as one without.
+pub(crate) fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&UTF8_BOM).unwrap_or(bytes)
+}
+
 /// Reads and parses a JSON or TOML file.
 ///
-/// A missing file yields `Ok(None)`. A file that exists but cannot be read yields `Err`: it is
-/// never treated as missing, because the caller would then save a default over it (#626). A file
-/// that parses but has the wrong schema version yields `Ok(None)` too: the caller starts from
-/// defaults and the file is snapshotted first. A file that does not parse is moved aside as
-/// `*.corrupt` and logged at ERROR.
+/// A missing or empty file yields `Ok(None)`. A file that exists but cannot be read yields `Err`:
+/// it is never treated as missing, because the caller would then save a default over it (#626).
+/// A file that parses but has the wrong schema version yields `Ok(None)` too: the caller starts
+/// from defaults and the file is snapshotted first. A file that does not parse is copied aside as
+/// `*.corrupt` (its original left in place until a save replaces it) and logged at ERROR; a copy
+/// that cannot be made is an `Err`, so nothing is written over the file.
 pub fn read_parsed<T: DeserializeOwned + SchemaVersioned>(
     path: &Path,
     schema_version: u32,
@@ -619,17 +652,38 @@ pub fn read_parsed<T: DeserializeOwned + SchemaVersioned>(
     let Some(bytes) = paths::read_checked(path)? else {
         return Ok(None);
     };
-    parse_bytes(path, &bytes, schema_version, expected)
+    match parse_bytes(path, &bytes, schema_version, expected)? {
+        ParsedBytes::Parsed(value) => Ok(Some(value)),
+        ParsedBytes::Empty | ParsedBytes::Damaged => Ok(None),
+    }
+}
+
+/// What parsing a saved file's bytes found.
+enum ParsedBytes<T> {
+    /// The file held a document of this schema.
+    Parsed(T),
+    /// The file exists and has no bytes (after any byte-order mark): nothing is damaged.
+    Empty,
+    /// The file did not parse or was from another schema, and its copy was kept beside it.
+    Damaged,
 }
 
 /// The parse half of [`read_parsed`], for bytes already read: a file that parses and has the
-/// right schema yields `Ok(Some)`; one that does not is moved aside and yields `Ok(None)`.
+/// right schema yields `Parsed`; an empty file yields `Empty`; one that does not is copied aside
+/// (never renamed: a failed save must leave the original in place, #909 A-027) and yields
+/// `Damaged`. A copy that cannot be made is an error: the caller treats the file as unreadable
+/// and never writes over it.
 fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
     path: &Path,
     bytes: &[u8],
     schema_version: u32,
     expected: &str,
-) -> Result<Option<T>, StorageError> {
+) -> Result<ParsedBytes<T>, StorageError> {
+    let bytes = without_bom(bytes);
+    if bytes.is_empty() {
+        tracing::warn!(path = %path.display(), "{expected} is empty; starting from defaults");
+        return Ok(ParsedBytes::Empty);
+    }
     let parsed: Result<T, _> = if path.extension().is_some_and(|e| e == "toml") {
         match std::str::from_utf8(bytes) {
             Ok(text) => toml::from_str(text).map_err(|e| e.to_string()),
@@ -648,15 +702,15 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
                     "schema version mismatch; starting from defaults"
                 );
                 quarantine(path)?;
-                Ok(None)
+                Ok(ParsedBytes::Damaged)
             } else {
-                Ok(Some(value))
+                Ok(ParsedBytes::Parsed(value))
             }
         }
         Err(e) => {
             tracing::error!(path = %path.display(), error = %e, "{expected} did not parse; starting from defaults");
             quarantine(path)?;
-            Ok(None)
+            Ok(ParsedBytes::Damaged)
         }
     }
 }
@@ -665,10 +719,12 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
 enum Loaded<T> {
     /// The file does not exist.
     Absent,
-    /// The file exists but could not be read (or could not be moved aside): it stays where it is
-    /// and nothing is written over it.
+    /// The file exists and has no bytes: nothing is damaged.
+    Empty,
+    /// The file exists but could not be read (or a damaged one could not be copied aside): it stays
+    /// where it is and nothing is written over it.
     Unreadable,
-    /// The file did not parse or had the wrong schema, and was moved aside as `*.corrupt`.
+    /// The file did not parse or had the wrong schema, and a copy was kept beside it as `*.corrupt`.
     Quarantined,
     Parsed(T),
 }
@@ -693,10 +749,11 @@ fn load_checked<T: DeserializeOwned + SchemaVersioned>(
         }
     };
     match parse_bytes(path, &bytes, schema_version, expected) {
-        Ok(Some(value)) => Loaded::Parsed(value),
-        Ok(None) => Loaded::Quarantined,
+        Ok(ParsedBytes::Parsed(value)) => Loaded::Parsed(value),
+        Ok(ParsedBytes::Empty) => Loaded::Empty,
+        Ok(ParsedBytes::Damaged) => Loaded::Quarantined,
         Err(e) => {
-            tracing::error!(path = %path.display(), error = %e, "{expected} could not be moved aside; it is left alone");
+            tracing::error!(path = %path.display(), error = %e, "{expected} could not be copied aside; it is left alone");
             Loaded::Unreadable
         }
     }
@@ -741,7 +798,12 @@ fn read_layouts_read_only(path: &Path) -> Option<LayoutsFile> {
             return None;
         }
     };
-    match serde_json::from_slice::<LayoutsFile>(&bytes) {
+    let bytes = without_bom(&bytes);
+    if bytes.is_empty() {
+        tracing::warn!(file = LAYOUTS_FILE, "layouts.json is empty; it is not migrated and is left as it is");
+        return None;
+    }
+    match serde_json::from_slice::<LayoutsFile>(bytes) {
         Ok(value) if value.schema_version == LAYOUTS_SCHEMA => Some(value),
         Ok(value) => {
             tracing::warn!(
@@ -808,15 +870,95 @@ fn version_of<T: SchemaVersioned>(value: &T) -> u32 {
     value.schema_version()
 }
 
-/// Moves a file that would not parse aside, so it is not lost but no longer read.
+/// Copies a file that would not parse aside as `<name>.<stamp>.corrupt`, so it is not lost when
+/// the next save replaces the original. The original is never renamed or deleted here: a failed
+/// save after a partly damaged load must leave it in place (#909 A-027). An identical copy
+/// already beside it is reused, so restarts with the file still unfixed never make more copies; a
+/// different set of bytes takes a new name (`.corrupt`, then `-1`, `-2`, ... before `.corrupt`).
 pub fn quarantine(path: &Path) -> std::io::Result<()> {
-    if !path.exists() {
+    let Some(bytes) = paths::read_checked(path)? else {
+        return Ok(());
+    };
+    let name = file_name(path);
+    let stamp = timestamp();
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            if entry_name.starts_with(&format!("{name}.")) && entry_name.ends_with(".corrupt")
+                && std::fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
+            {
+                return Ok(());
+            }
+        }
+    }
+    for attempt in 0..100u32 {
+        let target = path.with_file_name(if attempt == 0 {
+            format!("{name}.{stamp}.corrupt")
+        } else {
+            format!("{name}.{stamp}-{attempt}.corrupt")
+        });
+        if target.exists() {
+            if std::fs::read(&target).is_ok_and(|kept| kept == bytes) {
+                return Ok(());
+            }
+            continue;
+        }
+        write_atomic(&target, &bytes)?;
+        tracing::warn!(
+            path = %path.display(), copy = %target.display(),
+            "the damaged file was copied aside before it is replaced"
+        );
         return Ok(());
     }
-    let stamp = timestamp();
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let target = path.with_file_name(format!("{name}.{stamp}.corrupt"));
-    std::fs::rename(path, target)
+    Err(std::io::Error::other(format!("no free .corrupt name beside {name}")))
+}
+
+/// Whether an identical `.corrupt` copy of a file that does not parse is already beside it.
+pub(crate) fn has_copy_aside(path: &Path, bytes: &[u8]) -> bool {
+    let name = file_name(path);
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let entry_name = entry.file_name().to_string_lossy().into_owned();
+        entry_name.starts_with(&format!("{name}.")) && entry_name.ends_with(".corrupt")
+            && std::fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
+    })
+}
+
+/// Checks a file that a save is about to replace, through the one load-and-save rule (#909):
+/// - missing or empty: nothing to keep;
+/// - unreadable (a read error, or over the read cap): `Err`, so the file is never written over;
+/// - damaged (does not parse by `parses`): copied aside as `*.corrupt` before it is replaced.
+///
+/// The files with a store that records its load state use that state instead; this is for the
+/// small records read at the moment of the save (chain records, an agent run's record).
+pub fn check_before_replace(
+    path: &Path,
+    expected: &str,
+    parses: impl FnOnce(&[u8]) -> bool,
+) -> std::io::Result<()> {
+    let bytes = match paths::read_checked(path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            tracing::error!(
+                path = %path.display(), error = %e,
+                "{expected} exists but could not be read; it is left alone and nothing is written over it"
+            );
+            return Err(std::io::Error::other(format!(
+                "{expected} exists but could not be read at start, so it is not written over"
+            )));
+        }
+    };
+    let body = without_bom(&bytes);
+    if body.is_empty() || parses(body) {
+        return Ok(());
+    }
+    tracing::error!(path = %path.display(), "{expected} did not parse; its copy is kept aside before it is replaced");
+    quarantine(path)
 }
 
 pub fn timestamp() -> String {
@@ -1286,7 +1428,7 @@ impl Store {
                 self.lights = lights;
             }
             Loaded::Unreadable => self.lights_blocked = true,
-            Loaded::Absent | Loaded::Quarantined => {}
+            Loaded::Absent | Loaded::Empty | Loaded::Quarantined => {}
         }
         // The snapshot, taken BEFORE anything is removed and before any write. The folder holds
         // the owner's `lights.json` and `scenes.json` as they are, with the scene still naming
@@ -1348,11 +1490,11 @@ impl Store {
             }
             // A lights file that could not be read is left alone, and the scenes wait: every
             // light they would name comes from it.
-            Loaded::Absent | Loaded::Quarantined if self.lights_blocked => {
+            Loaded::Absent | Loaded::Empty | Loaded::Quarantined if self.lights_blocked => {
                 self.scenes_blocked = true;
                 self.scenes = crate::scenes::default_scenes(&self.lights);
             }
-            Loaded::Absent | Loaded::Quarantined => {
+            Loaded::Absent | Loaded::Empty | Loaded::Quarantined => {
                 // A layouts file that could not be used is not a source, and it must not leave the
                 // machine unable to edit a scene until the owner moves it by hand: it is left byte
                 // for byte as it is (no rename, no rewrite — the reader logged it) and the
@@ -2068,14 +2210,16 @@ fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
             Err(e) => return Err(unreadable_for_import(name, e)),
             // A file that is there but does not parse is one the load could not move aside
             // (`Loaded::Unreadable`): the store holds it as blocked, so the import must not write
-            // over it either.
+            // over it either. One whose copy is already beside it as `*.corrupt` was handled by
+            // the load (defaults in use, damaged bytes kept), so the import may replace it.
             Ok(Some(text)) if name == LIGHTS_FILE || name == SCENES_FILE => {
+                let body = without_bom(&text);
                 let parses = if name == LIGHTS_FILE {
-                    serde_json::from_slice::<LightsFile>(&text).is_ok()
+                    serde_json::from_slice::<LightsFile>(body).is_ok()
                 } else {
-                    serde_json::from_slice::<ScenesFile>(&text).is_ok()
+                    serde_json::from_slice::<ScenesFile>(body).is_ok()
                 };
-                if !parses {
+                if !parses && !has_copy_aside(&home.join(name), &text) {
                     return Err(ImportError::Blocked(format!("{name} is there but could not be read as a {name}")));
                 }
             }
@@ -2307,7 +2451,8 @@ fn chrono_like_timestamp() -> String {
 /// Reads a bundle from a JSON file.
 pub fn read_bundle(path: &Path) -> Result<ExportBundle, ImportError> {
     let bytes = std::fs::read(path)?;
-    let bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| ImportError::NotAnExport(e.to_string()))?;
+    let bundle: ExportBundle = serde_json::from_slice(without_bom(&bytes))
+        .map_err(|e| ImportError::NotAnExport(e.to_string()))?;
     validate_bundle(&bundle)?;
     Ok(bundle)
 }
@@ -2390,7 +2535,11 @@ mod tests {
         std::fs::write(&path, b"this is not toml {{{").unwrap();
         let value: Option<ConfigFile> = read_parsed(&path, CONFIG_SCHEMA, "config.toml").unwrap();
         assert!(value.is_none());
-        assert!(!path.exists(), "the corrupt file is moved aside");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"this is not toml {{{",
+            "the damaged file stays where it is until a save replaces it (#909 A-027)"
+        );
         let quarantined: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|e| e.ok())

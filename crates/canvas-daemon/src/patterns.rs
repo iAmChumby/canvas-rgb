@@ -145,7 +145,12 @@ impl Patterns {
                 return None;
             }
         };
-        let shape: serde_json::Value = match serde_json::from_slice(&bytes) {
+        let bytes = crate::storage::without_bom(&bytes);
+        if bytes.is_empty() {
+            tracing::warn!(path = %path.display(), "patterns.json is empty; starting with no patterns");
+            return None;
+        }
+        let shape: serde_json::Value = match serde_json::from_slice(bytes) {
             Ok(value) => value,
             Err(error) => {
                 tracing::error!(error = %error, "patterns.json did not parse; starting with no patterns");
@@ -204,11 +209,13 @@ impl Patterns {
         })
     }
 
-    /// Moves a file that could not be read at all aside, as [`crate::storage::quarantine`] does for
-    /// every other file. A copy that cannot be made is logged and the store still starts empty.
+    /// Copies a file that could not be read at all aside, as [`crate::storage::quarantine`] does for
+    /// every other file. A copy that cannot be made marks the store unreadable, so no later save
+    /// writes over the file.
     fn quarantine(&self, path: &Path) {
         if let Err(error) = crate::storage::quarantine(path) {
-            tracing::error!(error = %error, "patterns.json could not be moved aside; it is left as it is");
+            self.unreadable.store(true, Ordering::SeqCst);
+            tracing::error!(error = %error, "patterns.json could not be copied aside; it is left as it is and not written over");
         }
     }
 
@@ -374,9 +381,9 @@ impl Patterns {
     /// Keeps the file as it was loaded aside before the first write after a load left a pattern
     /// out: what is not in memory is still in the file, and the write would erase it.
     ///
-    /// The copy is kept as `read_parsed` keeps an unparseable file: renamed to
-    /// `patterns.json.<stamp>.corrupt` beside it. A copy that cannot be made fails the write, so
-    /// the file is never overwritten without it.
+    /// The copy is kept as `read_parsed` keeps an unparseable file: copied beside it as
+    /// `patterns.json.<stamp>.corrupt`, leaving the original in place until the write lands (#909
+    /// A-027). A copy that cannot be made fails the write, so the file is never overwritten without it.
     fn keep_aside_after_a_dropped_load(&self) -> Result<(), PatternsError> {
         if !self.dropped_on_load.load(Ordering::SeqCst) {
             return Ok(());
@@ -725,7 +732,11 @@ mod tests {
         let store = Patterns::new(&dir);
         store.reload();
         assert!(store.all().is_empty());
-        assert!(!dir.join(PATTERNS_FILE).exists(), "the file was moved aside");
+        assert_eq!(
+            std::fs::read(dir.join(PATTERNS_FILE)).unwrap(),
+            b"{ this is not json",
+            "the damaged file stays in place until a save replaces it"
+        );
         assert!(
             std::fs::read_dir(&dir)
                 .unwrap()
