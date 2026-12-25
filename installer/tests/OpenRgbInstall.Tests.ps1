@@ -1402,6 +1402,30 @@ function Set-Service { param($Name, $StartupType) Write-Host "CALL Set-Service $
         Assert-True ($iss -match 'Utf8Decode') 'the log is decoded as UTF-8, not as the system code page'
         Assert-True ($iss -match 'Result\[1\] = #65279') 'a BOM, if one is there, is dropped'
     }
+    # A-023: the zip path crosses from fetch-openrgb.ps1 to the Inno installer as UTF-8 without a
+    # BOM. Folder names here are built from code points so this file stays pure ASCII.
+    Test-Case 'the zip path file survives accented and Japanese folder names (A-023)' {
+        $fetch = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\fetch-openrgb.ps1'))
+        Assert-True ($fetch -match 'UTF8Encoding') 'fetch-openrgb.ps1 writes zip-path.txt as UTF-8'
+        Assert-True ($fetch -notmatch 'ASCIIEncoding') 'an ASCII write replaces every non-ASCII letter with ?'
+        $names = @('plain', ('Jos' + [char]0x00E9), ([string][char]0x65E5 + [char]0x672C + [char]0x8A9E))
+        foreach ($n in $names) {
+            $sub = Join-Path $dir $n
+            New-Item -ItemType Directory -Path $sub -Force | Out-Null
+            $p = Join-Path $sub 'openrgb.zip'
+            $f = Join-Path $sub 'zip-path.txt'
+            [System.IO.File]::WriteAllText($f, $p, (New-Object System.Text.UTF8Encoding($false)))
+            $back = [System.IO.File]::ReadAllText($f, (New-Object System.Text.UTF8Encoding($false)))
+            Assert-Equal $back $p "the path under $n survives the write and read"
+            $bytes = [System.IO.File]::ReadAllBytes($f)
+            Assert-True (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) 'no BOM at the start'
+        }
+    }
+    Test-Case 'the Inno installer reads the zip path back as UTF-8 (A-023)' {
+        $iss = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\inno\canvas-rgb.iss'))
+        Assert-True ($iss -match 'Utf8Decode\(FOpenRgbZip\)') 'the zip path is decoded as UTF-8'
+        Assert-True ($iss -notmatch 'String\(FOpenRgbZip\)') 'reading it as the system code page corrupts non-ASCII names'
+    }
 } finally {
     # Only the fake OpenRGBs of this test, never one of the owner's own.
     foreach ($f in $script:fakes) { try { if (-not $f.HasExited) { $f.Kill() } } catch { } }

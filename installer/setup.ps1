@@ -22,6 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $dry = [bool]$WhatIfPreference
 . (Join-Path $PSScriptRoot 'lib.ps1')
+$InstallDir = Trim-InstallDir $InstallDir
 $c = Get-CanvasConst
 $repo = Split-Path -Parent $PSScriptRoot
 $programData = Join-Path $env:ProgramData $c.AppName
