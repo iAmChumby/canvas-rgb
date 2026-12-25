@@ -29,6 +29,8 @@ beforeEach(() => {
       const flags = document.documentElement.dataset;
       if (flags.barContext === "body" && this.classList.contains("rd-context")) return 0;
       if (flags.barSecondary === "menu" && this.classList.contains("rd-secondary")) return 0;
+      if (flags.barProfiles === "dropdown" && this.classList.contains("rd-profile-segments")) return 0;
+      if (flags.barProfiles !== "dropdown" && this.classList.contains("rd-profile-dropdown")) return 0;
       const own = this.getAttribute("data-w");
       if (own) return Number(own);
       return [...this.children].reduce((sum, el) => sum + (el as HTMLElement).offsetWidth, 0);
@@ -46,10 +48,11 @@ afterEach(() => {
   delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
   delete document.documentElement.dataset.barContext;
   delete document.documentElement.dataset.barSecondary;
+  delete document.documentElement.dataset.barProfiles;
 });
 
 /** Title 100, context 300, secondary key 90, primary 80: 570 in all. `now` adds what is playing. */
-function fit(width: number, wraps = false, phoneMenu = false, now = 0, pageActions = false) {
+function fit(width: number, wraps = false, phoneMenu = false, now = 0, pageActions = false, segments = 0, dropdown = 0) {
   rowWidth = width;
   const { container } = render(
     <div className="strip">
@@ -63,6 +66,8 @@ function fit(width: number, wraps = false, phoneMenu = false, now = 0, pageActio
         {now > 0 && <span className="strip-now" data-w={now} />}
         <span className="strip-page-actions">
           <span className="rd-actions">
+            {segments > 0 && <span className="rd-profile-segments" data-w={segments} />}
+            {segments > 0 && <span className="rd-profile-dropdown" data-w={dropdown} />}
             <button className="rd-secondary" data-w="90" data-phone-menu={phoneMenu ? "" : undefined} />
             <button data-bar-primary="" data-w="80" />
           </span>
@@ -128,6 +133,22 @@ describe("the strip's fit", () => {
 
   it("stays on one row on a page with actions where the stylesheet does not wrap", () => {
     expect(fit(600, false, false, 0, true)).toEqual({ context: "bar", secondary: "bar", rows: "1", now: "first" });
+  });
+
+  // A-050 (#933): many or long profile names grow the segmented switch past the row at any
+  // window width; the switch becomes its dropdown (the active name stays visible) before the
+  // title is cut or the row wraps.
+  it("swaps the profile switch for its dropdown when the names do not fit (A-050)", () => {
+    const answer = fit(500, false, false, 0, false, 380, 150);
+    expect(answer.profiles).toBe("dropdown");
+    expect(document.documentElement.dataset.barProfiles).toBe("dropdown");
+    expect(answer.rows).toBe("1");
+  });
+
+  it("keeps the profile switch where the names fit", () => {
+    const answer = fit(900, false, false, 0, false, 380, 150);
+    expect(answer.profiles).toBeUndefined();
+    expect(document.documentElement.dataset.barProfiles).toBe("segments");
   });
 });
 
