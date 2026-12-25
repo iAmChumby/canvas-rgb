@@ -267,6 +267,7 @@ fn a_running_engine_at_thirty_fps_stays_inside_the_budget() {
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         })
         .collect();
     let members: Vec<String> = lights.iter().map(|l| l.id.clone()).collect();

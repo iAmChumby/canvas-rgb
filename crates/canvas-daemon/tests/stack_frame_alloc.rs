@@ -149,6 +149,7 @@ fn a_frame_of_the_compositor_allocates_nothing() {
         rev: 0,
         id: "stack:Budget".into(),
         layers: vec![layer("l1"), layer("l2")],
+        extra: Default::default(),
     };
     // One layer answers the column and the other the cell, so the stack answers the cell and
     // the picture is drawn over the area's own cells: the measured frame does that work.
@@ -184,6 +185,7 @@ fn a_per_led_read_of_a_mixed_stack_allocates_nothing() {
         rev: 0,
         id: "stack:Budget".into(),
         layers: vec![layer("l1"), layer("l2")],
+        extra: Default::default(),
     };
     let leaves: LeafBuilder = Arc::new(|id: &str| {
         let column = id == "gradient";
@@ -240,7 +242,7 @@ fn cost_of_a_240_led_strip_with_eight_layers() {
         layer.effect = if i % 2 == 0 { "gradient".into() } else { "cell".into() };
         layers.push(layer);
     }
-    let stack = Stack { rev: 0, id: "stack:Cost".into(), layers };
+    let stack = Stack { rev: 0, id: "stack:Cost".into(), layers , extra: Default::default() };
     let leaves: LeafBuilder = Arc::new(|id: &str| {
         let column = id == "gradient";
         Ok(Box::new(Gradient { column }) as Box<dyn Effect>)
@@ -307,7 +309,7 @@ fn cost_of_six_240_led_strips_with_eight_layers() {
         layer.effect = if i % 2 == 0 { "gradient".into() } else { "cell".into() };
         layers.push(layer);
     }
-    let stack = Stack { rev: 0, id: "stack:Cost6".into(), layers };
+    let stack = Stack { rev: 0, id: "stack:Cost6".into(), layers , extra: Default::default() };
     let leaves: LeafBuilder = Arc::new(|id: &str| {
         let column = id == "gradient";
         Ok(Box::new(Gradient { column }) as Box<dyn Effect>)

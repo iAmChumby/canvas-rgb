@@ -149,11 +149,12 @@ fn light(id: &str, device_id: &str, zone_index: u32, leds: Option<(u32, u32)>) -
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
 fn lights_file(lights: Vec<Light>) -> LightsFile {
-    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights }
+    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights , extra: Default::default() }
 }
 
 /// The saved scenes: one scene, one group holding both lights, at rev 1.

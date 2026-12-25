@@ -401,7 +401,7 @@ fn with_area(mut layer: StackLayer, area: LayerArea) -> StackLayer {
 }
 
 fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-    Stack { rev: 0, id: id.to_string(), layers }
+    Stack { rev: 0, id: id.to_string(), layers , extra: Default::default() }
 }
 
 /// A clock the tests move by hand: `Instant` plus a millisecond offset.
@@ -1008,6 +1008,7 @@ async fn a_stack_delete_writes_what_the_stores_hold() {
     let stacks = canvas_proto::stack::StackFile {
         schema_version: canvas_proto::stack::STACKS_SCHEMA,
         stacks: harness.app.stacks.all(),
+        extra: Default::default(),
     };
     assert_eq!(
         std::fs::read(harness.home.path.join(STACKS_FILE)).unwrap(),
@@ -5972,6 +5973,7 @@ fn strip_and_fan() -> (
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         },
         Light {
             id: zone_light_id(&devices[0].id, 1),
@@ -5984,6 +5986,7 @@ fn strip_and_fan() -> (
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         },
     ];
     let members: Vec<String> = lights.iter().map(|l| l.id.clone()).collect();
@@ -7122,7 +7125,7 @@ async fn the_expected_rev_query_parses_through_the_router() {
 #[tokio::test]
 async fn a_stack_loaded_from_disk_keeps_its_rev() {
     let home = TempHome::new("rev-reload");
-    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] };
+    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] , extra: Default::default() };
     canvas_daemon::stacks::write_file(&home.path, std::slice::from_ref(&saved))
         .expect("stacks.json is written");
     let harness = harness_at(home);

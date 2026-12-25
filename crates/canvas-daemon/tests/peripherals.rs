@@ -709,7 +709,7 @@ async fn the_access_is_saved_and_survives_a_restart() {
     // A restart: the store reads the file again, and the daemon applies the access.
     let store = canvas_daemon::storage::Store::load_from(&home.path);
     let saved = store.peripherals.access(&DeviceId(id.clone()));
-    assert_eq!(saved, PeripheralAccess { reads: true, writes: true });
+    assert_eq!(saved, PeripheralAccess { reads: true, writes: true , extra: Default::default() });
 
     let engine = Arc::new(FakeEngine::default());
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1025,7 +1025,7 @@ async fn gated_hub(
     use canvas_proto::peripheral::{ReadProgress, ReadStage};
     let hub = Arc::new(PeripheralHub::new(vec![Box::new(fake.clone()) as Box<dyn Peripheral>]));
     let id = fake.id();
-    hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+    hub.apply(&id, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.unwrap();
     hub.read_fresh(&id).await.unwrap();
     assert_eq!(fake.log().reads, 1);
     let (reached_tx, reached_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1458,7 +1458,7 @@ async fn a_saved_file_over_the_caps_still_loads_and_every_entry_can_be_changed_a
     }
     assert_eq!(
         app.store.read().await.peripherals.access(&DeviceId(long_id.clone())),
-        PeripheralAccess { reads: true, writes: true },
+        PeripheralAccess { reads: true, writes: true , extra: Default::default() },
         "the over-long saved id took the change"
     );
 
@@ -2176,18 +2176,18 @@ async fn a_failed_connect_keeps_the_kept_values_and_the_gate_follows_the_access(
         vec![Box::new(fake.clone()) as Box<dyn canvas_daemon::peripherals::Peripheral>],
         home.path.clone(),
     );
-    hub.apply(&fake.id(), PeripheralAccess { reads: false, writes: false }).await.unwrap();
+    hub.apply(&fake.id(), PeripheralAccess { reads: false, writes: false , extra: Default::default() }).await.unwrap();
     assert!(hub.kept(&fake.id()).is_some(), "the file's kept values are loaded");
 
     fake.0.lock().unwrap().fail_connect = 1;
-    let failed = hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: true }).await;
+    let failed = hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: true , extra: Default::default() }).await;
     assert!(failed.is_err(), "the device refused to open");
     let log = fake.log();
     assert!(!log.connected);
     assert!(log.writes_enabled, "a later read opens the device, and changes are on for it");
     assert!(hub.kept(&fake.id()).is_some(), "the kept readings survived a failed open");
 
-    hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: true }).await.unwrap();
+    hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: true , extra: Default::default() }).await.unwrap();
     let log = fake.log();
     assert!(log.connected, "the next toggle really opened the device");
     assert!(log.writes_enabled);

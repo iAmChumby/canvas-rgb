@@ -178,11 +178,13 @@ async fn resize_the_zone(
     // published to memory only after the write (#473).
     let mut sizes = app.zones.read().await.clone();
     sizes.entry(id.clone()).or_default().insert(zone, led_count);
+    let zones_extra = app.store.read().await.zones.extra.clone();
     let written = tokio::task::spawn_blocking(move || {
         let file = home.join(canvas_proto::config::ZONES_FILE);
         let snapshot = canvas_proto::config::ZonesFile {
             schema_version: canvas_proto::config::ZONES_SCHEMA,
             sizes,
+            extra: zones_extra,
         };
         crate::storage::write_json(&file, &snapshot).map(|()| snapshot)
     })

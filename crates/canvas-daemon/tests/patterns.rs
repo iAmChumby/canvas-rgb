@@ -142,6 +142,7 @@ fn light_of(device: &str, arrangement: Arrangement) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -199,14 +200,17 @@ fn scenes_file() -> ScenesFile {
                     group("left", &["fake:a#z0"], "solid", color(RED)),
                     group("right", &["fake:b#z0"], INTAKE, Props::new()),
                 ],
+                extra: Default::default(),
             },
             Scene {
                 id: "other".into(),
                 name: "Other".into(),
                 rev: 1,
                 groups: vec![group("all", &["fake:a#z0", "fake:b#z0"], INTAKE, Props::new())],
+                extra: Default::default(),
             },
         ],
+        extra: Default::default(),
     }
 }
 
@@ -280,6 +284,7 @@ async fn rig_full(
         chains: Vec::new(),
         schema_version: LIGHTS_SCHEMA,
         lights,
+        extra: Default::default(),
     };
     store.scenes = scenes;
     let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {
@@ -689,7 +694,9 @@ async fn rig_one_scene() -> Rig {
                     group("left", &["fake:a#z0"], "solid", color(RED)),
                     group("right", &["fake:b#z0"], "solid", color(RED)),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         },
     )
     .await
@@ -705,6 +712,7 @@ async fn put_main_playing(rig: &Rig, effect: &str) {
             group("left", &["fake:a#z0"], "solid", color(RED)),
             group("right", &["fake:b#z0"], effect, Props::new()),
         ],
+        extra: Default::default(),
     };
     let body = serde_json::json!({
         "expected_rev": 1,
@@ -1069,7 +1077,9 @@ async fn a_pattern_edit_reaches_every_group_playing_it() {
                     group("three", &["fake:c#z0"], INTAKE, Props::new()),
                     group("four", &["fake:d#z0"], "solid", color(RED)),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         },
         vec![device(A), device(B), device("fake:c"), device("fake:d")],
         vec![light(A), light(B), light("fake:c"), light("fake:d")],
@@ -1163,7 +1173,9 @@ async fn group_states_flag_the_stretched_lights() {
                     INTAKE,
                     Props::new(),
                 )],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         },
         vec![device(A), device_of(B, 24), device_of("fake:c", 1)],
         vec![light(A), light(B), light_of("fake:c", Arrangement::Single)],
@@ -1216,7 +1228,9 @@ async fn a_light_with_no_leds_has_no_fit() {
                     INTAKE,
                     Props::new(),
                 )],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         },
         vec![device(A), device_of(B, 0)],
         vec![light(A), light(B), light("fake:c")],
@@ -1260,7 +1274,9 @@ fn draft_scene() -> ScenesFile {
                 "solid",
                 color(RED),
             )],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
@@ -1894,7 +1910,8 @@ async fn sequence_rig(
         ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "main".into(),
-            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] }],
+            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] , extra: Default::default() }],
+            extra: Default::default(),
         },
         vec![device_of(FAN1, 8), device_of(FAN2, 8), device_of(STRIP, 10)],
         vec![
@@ -2043,7 +2060,8 @@ async fn a_spinning_sequence_carries_the_colour_from_fan_one_to_fan_two() {
             ScenesFile {
                 schema_version: SCENES_SCHEMA,
                 active: "main".into(),
-                scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] }],
+                scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] , extra: Default::default() }],
+                extra: Default::default(),
             },
             vec![device_of(FAN1, 8), device_of(FAN2, 8), device_of(STRIP, 10)],
             vec![
@@ -2116,7 +2134,8 @@ async fn lit_sequence_rig(pattern: Pattern) -> Rig {
         ScenesFile {
             schema_version: SCENES_SCHEMA,
             active: "main".into(),
-            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] }],
+            scenes: vec![Scene { id: "main".into(), name: "Main".into(), rev: 1, groups: vec![run] , extra: Default::default() }],
+            extra: Default::default(),
         },
         vec![device_of(FAN1, 8), device_of(FAN2, 8), device_of(STRIP, 10)],
         vec![
@@ -2258,7 +2277,9 @@ fn reel_scene(big: &[String], effect: &str, props: Props) -> ScenesFile {
                 group("big", &members, effect, props),
                 group("small", &["fake:a#z0"], "pattern:Reel", Props::new()),
             ],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
@@ -2472,7 +2493,9 @@ async fn html_draft_over_budget_rig() -> Rig {
                     group("big", &big_refs, "pattern:Reel", Props::new()),
                     group("draft", &["fake:a#z0"], "html:take518", Props::new()),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         },
         devices,
         lights,
@@ -2579,7 +2602,9 @@ async fn two_reel_rig_with(a_frames: usize) -> Rig {
                     group("a", &member_refs, "pattern:A", Props::new()),
                     group("b", &other_refs, "pattern:B", Props::new()),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         },
         devices,
         lights,
@@ -2683,7 +2708,9 @@ async fn html_limit_rig() -> Rig {
                     group("two", &["fake:b#z0"], "html:limittest", Props::new()),
                     group("three", &["fake:c#z0"], "html:limittest", Props::new()),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         },
         vec![device(A), device(B), device(C)],
         vec![light(A), light(B), light(C)],

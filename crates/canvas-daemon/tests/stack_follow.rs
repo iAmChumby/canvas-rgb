@@ -290,6 +290,7 @@ fn two() -> Stack {
             layer("l1", "html:under"),
             right_half(layer("l2", "html:over")),
         ],
+        extra: Default::default(),
     }
 }
 
@@ -351,6 +352,7 @@ async fn a_deleted_mask_leaves_the_layer_unmasked_until_it_is_back() {
         rev: 0,
         id: "stack:Masked".to_string(),
         layers: vec![masked(layer("l1", "html:under"), "html:black")],
+        extra: Default::default(),
     };
     daemon.save(&stack).await;
     let mut playing = daemon.play("stack:Masked");
@@ -450,6 +452,7 @@ async fn capture_follows_the_layers_that_can_appear() {
         rev: 0,
         id: "stack:Loud".to_string(),
         layers: vec![masked(layer("l1", "html:under"), "audio_spectrum")],
+        extra: Default::default(),
     };
     let activate = "/api/v1/effects/stack:Loud/activate";
 
@@ -506,6 +509,7 @@ async fn an_effect_that_comes_back_stays_inside_the_scenes_html_limit() {
         rev: 0,
         id: "stack:Masked".to_string(),
         layers: vec![masked(layer("l1", "solid"), "html:mask")],
+        extra: Default::default(),
     };
     daemon.save(&stack).await;
     daemon.delete("mask").await;
@@ -528,6 +532,7 @@ async fn a_layer_that_does_not_build_asks_for_no_capture() {
             rev: 0,
             id: "stack:Loud".to_string(),
             layers: vec![masked(layer("l1", named), "audio_spectrum")],
+            extra: Default::default(),
         };
         daemon.save(&stack).await;
         daemon.send("POST", "/api/v1/effects/stack:Loud/activate", Some(serde_json::json!({}))).await;
@@ -564,6 +569,7 @@ async fn a_replaced_mask_starts_with_the_live_values() {
         rev: 0,
         id: "stack:Masked".to_string(),
         layers: vec![masked(layer("l1", "html:under"), "html:m")],
+        extra: Default::default(),
     };
     let props = &mut stack.layers[0].mask.as_mut().unwrap().props;
     props.insert("bad".into(), canvas_proto::PropValue::Bool(true));
@@ -592,6 +598,7 @@ async fn an_import_during_a_takeover_starts_no_effect_past_the_limit() {
         rev: 0,
         id: "stack:Masked".to_string(),
         layers: vec![masked(layer("l1", "solid"), "html:mask")],
+        extra: Default::default(),
     };
     daemon.save(&stack).await;
     set_groups(&daemon, ["stack:Masked", "html:one", "solid"]).await;
@@ -676,6 +683,7 @@ fn a_layer_shown_later_is_read_on_a_strip_its_own_way() {
             rev: 0,
             id: "stack:Strip".to_string(),
             layers: vec![layer("l1", first), layer("l2", second)],
+            extra: Default::default(),
         };
         stack.layers[1].visible = false;
         let (mut effect, live) = built(&stack);
@@ -717,6 +725,7 @@ fn a_mask_broken_by_a_live_value_is_reported() {
         rev: 0,
         id: "stack:Broken".to_string(),
         layers: vec![masked(layer("l1", "cell"), "cell")],
+        extra: Default::default(),
     };
     let (effect, live) = built(&stack);
     let reported = Arc::new(Mutex::new(Vec::new()));

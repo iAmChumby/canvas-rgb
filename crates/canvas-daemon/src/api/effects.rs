@@ -646,7 +646,16 @@ fn check_effect_presets(
     let mut out = Vec::with_capacity(request.len());
     let mut touched = Vec::with_capacity(request.len());
 
-    for preset in request {
+    for mut preset in request {
+        // Echoed whole from a GET: a field the saved preset of this name holds in
+        // `extra` takes the saved value, and any other unknown field is refused by
+        // name. A preset with no saved namesake holds no kept fields.
+        let saved_extra = stored
+            .iter()
+            .find(|p| p.name == preset.name)
+            .map(|p| p.extra.clone())
+            .unwrap_or_default();
+        crate::api::reconcile_saved_extra(&mut preset.extra, &saved_extra, "preset")?;
         if let Some(pos) = remaining.iter().position(|p| p == &preset) {
             remaining.remove(pos);
             out.push(preset);
@@ -670,7 +679,13 @@ fn check_effect_presets(
             check_preset_caps(&preset.props)?;
             fit_props_to_schema(schema, preset.props, &name)
         };
-        out.push(Preset { name, props });
+        let mut extra = preset.extra;
+        if let Some(old) = stored.iter().find(|p| p.name == name) {
+            for (key, value) in &old.extra {
+                extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        out.push(Preset { name, props, extra });
         touched.push(true);
     }
 
@@ -751,7 +766,7 @@ pub async fn create_preset(
                     "an effect has at most {PRESETS_PER_EFFECT_MAX} presets"
                 )));
             }
-            list.push(Preset { name: name.clone(), props });
+            list.push(Preset { name: name.clone(), props, extra: Default::default() });
             store.effects.presets.insert(id.clone(), list.clone());
             Ok((list, (before, id.clone())))
         },

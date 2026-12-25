@@ -91,12 +91,27 @@ pub async fn patch_light(
     // The body is read as bytes, so a body that is not a patch is answered with the API's own
     // error shape (an unknown arrangement, say), not axum's plain text.
     let bytes = crate::api::limited_body(body, PATCH_BODY_LIMIT)?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a light patch: {e}")))?;
-    crate::api::strict_object_keys(
-        &value,
+    // A field the saved light holds in `extra` may ride along in a patch that echoes the
+    // light whole: accepted and stripped here, so its body value is never
+    // trusted as new data; the saved light keeps it. An unknown light has no saved entry,
+    // so its patches name only patch fields, and a valid one still answers 404 below.
+    let saved_extra = {
+        let store = app.store.read().await;
+        store
+            .lights
+            .lights
+            .iter()
+            .find(|light| light.id == id)
+            .map(|light| light.extra.clone())
+            .unwrap_or_default()
+    };
+    crate::api::strict_object_keys_saved(
+        &mut value,
         "light patch",
         &["name", "arrangement", "reversed", "kind", "first_led"],
+        &saved_extra,
     )?;
     let patch: LightPatch = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a light patch: {e}")))?;

@@ -289,7 +289,9 @@ fn build() -> Rig {
                 brightness: 100,
                 sequence: None,
             }],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     };
     let engine = FakeEngine::new();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();

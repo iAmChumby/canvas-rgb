@@ -2483,7 +2483,7 @@ async fn a_0_13_import_migrates_with_the_devices_and_the_export_carries_the_scen
         app_version: "0.13.0".into(),
         settings: canvas_proto::config::Settings::default(),
         layouts,
-        zones: ZonesFile { schema_version: canvas_proto::config::ZONES_SCHEMA, sizes: Default::default() },
+        zones: ZonesFile { schema_version: canvas_proto::config::ZONES_SCHEMA, sizes: Default::default() , extra: Default::default() },
         effects: EffectsFile { schema_version: canvas_proto::config::EFFECTS_SCHEMA, ..EffectsFile::default() },
         fans: canvas_proto::config::FansFile::default(),
         displays: Vec::new(),
@@ -2715,7 +2715,7 @@ fn build_with_display(found: bool) -> (axum::Router, Arc<App>, TempHome, Arc<Std
 
 /// A saved config for the CHIONE.
 fn config(source: DisplaySource, unit: DisplayUnit, decimals: u8, blink_above: Option<f32>) -> DisplayConfig {
-    DisplayConfig { device: DeviceId(ID.into()), source, unit, decimals, blink_above }
+    DisplayConfig { device: DeviceId(ID.into()), source, unit, decimals, blink_above , extra: Default::default() }
 }
 
 /// A `PUT` of a config to the CHIONE's route.
@@ -3961,6 +3961,7 @@ async fn two_saved_presets_that_differ_only_in_case_stay_apart() {
     let preset = |name: &str, speed: f64| canvas_proto::props::Preset {
         name: name.to_string(),
         props: serde_json::from_value(serde_json::json!({ "speed": num(speed) })).expect("props"),
+        extra: Default::default(),
     };
     app.store
         .write()
@@ -6616,6 +6617,7 @@ async fn effects_edit_refuses_patterns_and_stacks() {
             visible: true,
             mask: None,
         }],
+        extra: Default::default(),
     };
     app.stacks.put(stack, &canvas_daemon::stacks::KnownEffects::from_user(&app.user_effects))
         .expect("the stack saves");
@@ -6643,6 +6645,7 @@ async fn effects_edit_keeps_saved_rule_breaking_presets_editable() {
     let make = |name: &str, speed: f64| canvas_proto::props::Preset {
         name: name.to_string(),
         props: serde_json::from_value(serde_json::json!({ "speed": num(speed) })).expect("props"),
+        extra: Default::default(),
     };
     let long = "L".repeat(41);
     let mut legacy: Vec<canvas_proto::props::Preset> =
@@ -6710,6 +6713,7 @@ async fn effects_edit_deleting_one_case_variant_while_editing_another() {
     let make = |name: &str, speed: f64| canvas_proto::props::Preset {
         name: name.to_string(),
         props: serde_json::from_value(serde_json::json!({ "speed": num(speed) })).expect("props"),
+        extra: Default::default(),
     };
     {
         let mut store = app.store.write().await;

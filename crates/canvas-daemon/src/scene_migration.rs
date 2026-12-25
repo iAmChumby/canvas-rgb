@@ -117,7 +117,7 @@ pub fn migrate(layouts: Option<&LayoutsFile>, devices: &[DeviceInfo]) -> (Lights
     }
 
     let mut ids: HashMap<Key, LightId> = HashMap::new();
-    let mut lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: Vec::new() };
+    let mut lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: Vec::new(), extra: Default::default() };
     for (key, placed) in &first_seen {
         let base = zone_light_id(&placed.device_id, placed.zone_index);
         let id = match key.2 {
@@ -142,6 +142,7 @@ pub fn migrate(layouts: Option<&LayoutsFile>, devices: &[DeviceInfo]) -> (Lights
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         });
     }
 
@@ -179,6 +180,7 @@ pub fn migrate(layouts: Option<&LayoutsFile>, devices: &[DeviceInfo]) -> (Lights
             name: layout.name.chars().take(SCENE_NAME_MAX).collect(),
             rev: 1,
             groups,
+            extra: Default::default(),
         });
     }
 
@@ -190,7 +192,7 @@ pub fn migrate(layouts: Option<&LayoutsFile>, devices: &[DeviceInfo]) -> (Lights
     } else {
         scenes[0].id.clone()
     };
-    (lights, ScenesFile { schema_version: SCENES_SCHEMA, active, scenes })
+    (lights, ScenesFile { schema_version: SCENES_SCHEMA, active, scenes, extra: Default::default() })
 }
 
 #[cfg(test)]
@@ -679,7 +681,8 @@ mod tests {
         let mine = ScenesFile {
             schema_version: canvas_proto::scene::SCENES_SCHEMA,
             active: "mine".into(),
-            scenes: vec![Scene { id: "mine".into(), name: "Mine".into(), rev: 7, groups: Vec::new() }],
+            scenes: vec![Scene { id: "mine".into(), name: "Mine".into(), rev: 7, groups: Vec::new() , extra: Default::default() }],
+            extra: Default::default(),
         };
         let path = dir.join(canvas_proto::scene::SCENES_FILE);
         crate::storage::write_json(&path, &mine).unwrap();
@@ -946,7 +949,9 @@ mod tests {
                 kind: None,
                 copies: None,
                 first_led: Some(0),
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         for damaged in [Some(&b"{ not json"[..]), None] {
             let dir = std::env::temp_dir().join(format!(
@@ -1004,7 +1009,9 @@ mod tests {
                 kind: None,
                 copies: None,
                 first_led: None,
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         crate::storage::write_json(&dir.join(canvas_proto::scene::LIGHTS_FILE), &held).unwrap();
         let mut store = Store::load_from(&dir);
@@ -1039,7 +1046,9 @@ mod tests {
                 kind: None,
                 copies: None,
                 first_led: None,
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         crate::storage::write_json(&dir.join(canvas_proto::scene::LIGHTS_FILE), &held).unwrap();
         let mut store = Store::load_from(&dir);

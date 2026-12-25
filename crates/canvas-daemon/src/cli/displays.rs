@@ -174,6 +174,7 @@ pub fn displays_set(api: &dyn Api, args: &DisplaySetArgs, json: bool) -> Result<
                 unit: DisplayUnit::Celsius,
                 decimals: 1,
                 blink_above: None,
+                extra: Default::default(),
             }
         }
         None => {

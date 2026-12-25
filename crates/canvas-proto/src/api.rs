@@ -1376,7 +1376,7 @@ mod scene_skill_tests {
     use super::*;
 
     fn scene(id: &str, rev: u64) -> Scene {
-        Scene { id: id.into(), name: id.to_uppercase(), rev, groups: Vec::new() }
+        Scene { id: id.into(), name: id.to_uppercase(), rev, groups: Vec::new(), extra: Default::default() }
     }
 
     fn round_trip<T>(value: &T) -> String
@@ -1550,7 +1550,7 @@ mod scenes_ops_tests {
     use super::*;
 
     fn scene(id: &str, rev: u64) -> Scene {
-        Scene { id: id.into(), name: id.to_uppercase(), rev, groups: Vec::new() }
+        Scene { id: id.into(), name: id.to_uppercase(), rev, groups: Vec::new(), extra: Default::default() }
     }
 
     fn round_trip<T>(value: &T) -> String

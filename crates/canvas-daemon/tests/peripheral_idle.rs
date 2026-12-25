@@ -31,7 +31,7 @@ fn hub_with(fake: &FakePeripheral, idle: Arc<dyn InputIdle>) -> PeripheralHub {
 
 /// The device is open for reads, but nothing has been read yet.
 async fn reads_on(hub: &PeripheralHub, fake: &FakePeripheral) {
-    hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: false })
+    hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: false , extra: Default::default() })
         .await
         .expect("the fake opens");
 }
@@ -66,7 +66,7 @@ async fn a_failed_enumeration_keeps_the_values_of_that_adapters_devices() {
     let fake = FakePeripheral::default();
     let hub = PeripheralHub::new(vec![Box::new(fake.clone()) as Box<dyn Peripheral>]);
     let id = fake.id();
-    hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+    hub.apply(&id, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.unwrap();
     hub.read_fresh(&id).await.unwrap();
     fake.0.lock().unwrap().fail_discover = true;
     assert!(hub.discover_now().await.is_empty());
@@ -81,7 +81,7 @@ async fn a_device_that_leaves_the_enumeration_loses_its_kept_values() {
     let fake = FakePeripheral::default();
     let hub = PeripheralHub::new(vec![Box::new(fake.clone()) as Box<dyn Peripheral>]);
     let id = fake.id();
-    hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+    hub.apply(&id, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.unwrap();
     hub.discover().await;
     hub.read_fresh(&id).await.unwrap();
     assert_eq!(fake.log().reads, 1);
