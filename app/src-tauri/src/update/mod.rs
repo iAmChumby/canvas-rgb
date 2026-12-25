@@ -253,6 +253,10 @@ struct Inner {
     /// Set by Later and Skip, cleared when a check begins: one pressed while Update now checks
     /// calls off the install that would follow (#902).
     put_off: bool,
+    /// A check has finished in this run of the tray. The offer remembered from before the run is
+    /// rediscovered once, at the first automatic check; this keeps that rediscovery (and a feed
+    /// that is down) from being retried on every poll of the same run (A-004).
+    checked_this_run: bool,
 }
 
 pub struct Controller {
@@ -291,6 +295,7 @@ impl Controller {
                 install_gen: 0,
                 cancel_requested: false,
                 put_off: false,
+                checked_this_run: false,
             }),
             launcher,
             service: Arc::new(|_: &Path, _: &str| ServiceAnswer::Unavailable),
@@ -364,20 +369,33 @@ impl Controller {
     pub fn set_channel(&self, channel: UpdateChannel) -> TrayPrefs {
         let prefs = TrayPrefs { channel, ..self.lock().prefs.value.clone() };
         self.write_prefs(&prefs, "the channel");
+        let mut task = None;
         self.change(|i| {
             let changed = i.prefs.channel != prefs.channel;
             i.prefs.value = prefs.clone();
             // An offer found on the other channel is stale: it is withdrawn at once, so a dev build
-            // offered before the switch can never be installed after it. A download or an install
-            // already running is left alone; the check that follows the switch brings the new offer.
+            // offered before the switch can never be installed after it. A download already running
+            // is cancelled the way Cancel download cancels it, and the offer dropped with it; the
+            // check that follows the switch then reads the new channel. A check in flight settles
+            // its own flip in `run_check`, and an install at Verifying or beyond is left alone.
             if changed && !in_flight(&i.phase) {
                 i.available = None;
                 i.update = None;
                 if i.phase == UpdatePhase::Available {
                     i.phase = UpdatePhase::Idle;
                 }
+            } else if changed && matches!(i.phase, UpdatePhase::Downloading { .. }) {
+                i.install_gen += 1;
+                i.cancel_requested = true;
+                task = i.install_task.take().map(|(_, task)| task);
+                i.available = None;
+                i.update = None;
+                i.phase = UpdatePhase::Idle;
             }
         });
+        if let Some(task) = task {
+            task.abort();
+        }
         prefs
     }
 
@@ -765,10 +783,37 @@ impl Controller {
 
     // ---- the schedule ----
 
-    /// True when the automatic check should run now.
+    /// True when the automatic check should run now: the daily schedule, or once per run when
+    /// the last check before this run found an offer that is still an offer on the current
+    /// channel. The offer itself is in-memory only, so without this it would stay invisible
+    /// until the daily check; the rediscovery itself is a normal automatic check, so a feed
+    /// that is down starts the day instead of being asked again (A-004).
     pub fn auto_due(&self, now: OffsetDateTime) -> bool {
+        let failed = self.failed_report();
         let inner = self.lock();
-        !in_flight(&inner.phase) && state::auto_check_due(&inner.stored, now)
+        if in_flight(&inner.phase) {
+            return false;
+        }
+        if state::auto_check_due(&inner.stored, now) {
+            return true;
+        }
+        if inner.checked_this_run || !inner.stored.auto_check {
+            return false;
+        }
+        match &inner.stored.last_result {
+            Some(state::LastResult::Available { version }) => {
+                // Still an offer on this channel: strictly newer there, or the repair of the
+                // running version setup reported as not finished. An equal remembered version
+                // on its own is neither.
+                let Ok(release) = version.parse::<Version>() else { return false };
+                let newer = match inner.prefs.channel {
+                    UpdateChannel::Stable => rules::is_update(&self.current, &release),
+                    UpdateChannel::Experimental => rules::is_update_experimental(&self.current, &release),
+                };
+                newer || rules::is_repair(&self.current, &release, failed.as_ref())
+            }
+            _ => false,
+        }
     }
 
     /// Called by the tray's poll once the daemon has answered: runs the automatic check when due.
@@ -877,12 +922,7 @@ impl Controller {
             return stable;
         }
         let experimental = self.fetch_feed(app, &self.settings.experimental_endpoint, true).await;
-        if self.channel() != UpdateChannel::Experimental {
-            // Turned off while the feeds were read: the experimental answer is dropped, so a dev
-            // build is never offered on the stable channel.
-            log::append("update: the channel changed to stable during the check; the experimental feed's answer is dropped");
-            return stable;
-        }
+        // A flip during the read is settled by `run_check` re-reading on the new channel (A-164).
         // Any offer wins. With no offer, a failure on either feed is the check's failure (the
         // stable feed's reason when both fail): "could not look" is never "nothing there", so a
         // check that could not read a feed never says "up to date" (A-163).
@@ -919,9 +959,21 @@ impl Controller {
 
     /// The check itself, once `begin` has moved to `Checking`.
     async fn run_check<R: Runtime>(&self, app: &AppHandle<R>, manual: bool) -> UpdateState {
-        let outcome = self.fetch_manifest(app).await;
+        // A channel flip while the feeds are read discards the whole outcome and reads again
+        // on the new channel: the check ends on the channel chosen now, whichever way the
+        // switch went (A-164).
+        let outcome = loop {
+            let started_on = self.channel();
+            let outcome = self.fetch_manifest(app).await;
+            if self.channel() == started_on {
+                break outcome;
+            }
+            log::append("update: the channel changed during the check; the feeds are read again");
+        };
         let now = state::rfc3339(OffsetDateTime::now_utc());
-        self.change(|i| match outcome {
+        self.change(|i| {
+            i.checked_this_run = true;
+            match outcome {
             Ok(None) => {
                 i.stored.last_check = Some(now.clone());
                 i.stored.last_result = Some(state::LastResult::UpToDate);
@@ -954,6 +1006,7 @@ impl Controller {
                     i.stored.last_attempt = Some(now.clone());
                 }
                 i.phase = UpdatePhase::CheckFailed { reason };
+            }
             }
         })
     }

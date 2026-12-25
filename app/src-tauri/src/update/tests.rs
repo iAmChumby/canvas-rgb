@@ -2735,6 +2735,200 @@ fn every_pair_of_feed_answers_decides_the_check() {
     assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::Other }, "the stable feed's reason wins again");
 }
 
+/// After a restart, an offer the last check found is found again at once (A-004), without
+/// waiting for the daily automatic check. People who are up to date are not checked again,
+/// and a feed that is down is not hammered: one failed automatic check at the start is the
+/// day's check, and no second one follows in the same run.
+#[test]
+fn a_restart_rediscovers_the_offer_once_and_people_up_to_date_are_left_alone() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    assert_eq!(h.check(true).phase, UpdatePhase::Available);
+    assert!(!h.ctl.auto_due(OffsetDateTime::now_utc()), "in the run that found it, no second check");
+
+    // The restart: a fresh controller over the same state file.
+    let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+    assert!(ctl.auto_due(OffsetDateTime::now_utc()), "the offer is due to be found again at once");
+    let s = tauri::async_runtime::block_on(ctl.check(&h.handle, false));
+    assert_eq!(s.phase, UpdatePhase::Available);
+    assert!(!ctl.auto_due(OffsetDateTime::now_utc()), "and not again in this run");
+
+    // Up to date at the last check: the daily schedule alone decides.
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    assert_eq!(h.check(true).phase, UpdatePhase::UpToDate);
+    let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.1"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+    assert!(!ctl.auto_due(OffsetDateTime::now_utc()), "up to date: no check at every start");
+
+    // The remembered offer is no longer newer than the running version: nothing is due.
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    state::save(
+        &h.dir.path().join("update.json"),
+        &state::Loaded::new(Stored {
+            last_check: Some(state::rfc3339(OffsetDateTime::now_utc())),
+            last_result: Some(LastResult::Available { version: "0.1.1".into() }),
+            ..Stored::default()
+        }),
+    )
+    .unwrap();
+    let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.1"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+    assert!(!ctl.auto_due(OffsetDateTime::now_utc()), "0.1.1 is not newer than the running 0.1.1");
+
+    // The feed is down at the restart: one automatic check, failed, and the day has started.
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
+    h.check(true);
+    h.server.set("/latest.json", Resp::status(500));
+    let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+    assert!(ctl.auto_due(OffsetDateTime::now_utc()));
+    let s = tauri::async_runtime::block_on(ctl.check(&h.handle, false));
+    assert!(matches!(s.phase, UpdatePhase::CheckFailed { .. }));
+    assert!(!ctl.auto_due(OffsetDateTime::now_utc()), "no hammering a down feed");
+    assert!(!ctl.auto_due(OffsetDateTime::now_utc() + time::Duration::hours(23)), "not within the day either");
+    assert_eq!(h.server.hits("/latest.json"), 3, "the found offer, the one failed restart check and its single probe");
+}
+
+/// The remembered offer is read on the channel chosen now (A-004 with A-164): a dev build on
+/// offer does not make the check due on the stable channel, and does on the experimental one.
+#[test]
+fn the_offer_remembered_across_a_restart_is_read_on_the_current_channel() {
+    for (channel, due) in [(UpdateChannel::Stable, false), (UpdateChannel::Experimental, true)] {
+        let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, channel);
+        state::save(
+            &h.dir.path().join("update.json"),
+            &state::Loaded::new(Stored {
+                last_check: Some(state::rfc3339(OffsetDateTime::now_utc())),
+                last_result: Some(LastResult::Available { version: "0.1.3-dev.1".into() }),
+                ..Stored::default()
+            }),
+        )
+        .unwrap();
+        let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+        assert_eq!(ctl.auto_due(OffsetDateTime::now_utc()), due, "channel {channel:?}");
+    }
+}
+
+/// The slow stable manifest and the dev release it must not stop the check from finding (A-164).
+fn slow_stable_manifest(h: &Harness) {
+    let manifest = serde_json::json!({
+        "version": "0.1.1",
+        "notes": "### Added\n\n- Something new.",
+        "pub_date": "2026-10-29T12:00:00Z",
+        "platforms": { rules::TARGET: { "signature": fixture_text("payload.bin.sig"), "url": h.server.url("/setup.exe") } },
+    });
+    h.server.set("/latest.json", Resp::ok(manifest.to_string()).chunked(16));
+    h.server.set("/setup.exe", Resp::ok(fixture("payload.bin")));
+}
+
+/// Turning the channel to experimental while the stable feed is still being read: the check
+/// ends on the new channel, so the dev build is found (A-164).
+#[test]
+fn turning_the_channel_on_during_a_check_ends_on_the_new_channel() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    slow_stable_manifest(&h);
+    h.server.experimental_release("0.1.3-dev.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
+    let (ctl, handle) = (h.ctl.clone(), h.handle.clone());
+    let join = std::thread::spawn(move || tauri::async_runtime::block_on(ctl.check(&handle, true)));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while h.server.hits("/latest.json") == 0 {
+        assert!(std::time::Instant::now() < deadline, "the check never read the stable feed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.ctl.set_channel(UpdateChannel::Experimental);
+    let s = join.join().unwrap();
+    assert_eq!(s.available.map(|a| a.version).as_deref(), Some("0.1.3-dev.1"), "the dev build on the new channel");
+    assert!(h.server.hits("/experimental.json") >= 1, "the experimental feed was read");
+}
+
+/// Turning the channel back to stable while the feeds are read: no dev build is offered (A-164).
+#[test]
+fn turning_the_channel_off_during_a_check_never_offers_the_dev_build() {
+    let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    slow_stable_manifest(&h);
+    h.server.experimental_release("0.1.3-dev.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
+    let (ctl, handle) = (h.ctl.clone(), h.handle.clone());
+    let join = std::thread::spawn(move || tauri::async_runtime::block_on(ctl.check(&handle, true)));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while h.server.hits("/latest.json") == 0 {
+        assert!(std::time::Instant::now() < deadline, "the check never read the stable feed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.ctl.set_channel(UpdateChannel::Stable);
+    let s = join.join().unwrap();
+    assert_ne!(s.available.map(|a| a.version).as_deref(), Some("0.1.3-dev.1"), "no dev build on the stable channel");
+}
+
+/// The dev installer, sent one byte at a time so a channel flip lands mid-download (A-164).
+/// The stable feed answers with nothing newer for a 0.1.1 tray, so the follow-up check on the
+/// stable channel reads as up to date.
+fn slow_dev_download(h: &Harness) {
+    h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
+    // 0.1.2-dev.3 is the version payload.dev.sig was signed for, so the download verifies.
+    h.server.experimental_release("0.1.2-dev.3", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
+    h.server.set("/experimental-setup.exe", Resp::ok(fixture("payload.bin")).chunked(1));
+}
+
+/// Turning the channel off during a download does what Cancel does and more: the download is
+/// stopped, the dev offer is dropped, and the check the switch asks for then runs on the new
+/// channel (A-164). The dev installer is never started.
+#[test]
+fn turning_the_channel_off_during_a_download_cancels_it_and_checks_the_new_channel() {
+    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    slow_dev_download(&h);
+    h.ctl.spawn_check_and_install(&h.handle);
+    wait_for_bytes(&h, 4);
+    h.ctl.set_channel(UpdateChannel::Stable);
+    let s = h.ctl.state();
+    assert_eq!(s.phase, UpdatePhase::Idle, "the switch cancels the download");
+    assert!(s.available.is_none(), "no dev offer left on the stable channel");
+    // The switch's own follow-up check (the command spawns it; here it is run directly) reads
+    // the stable feed only, and the experimental feed is not read again.
+    let (stable_hits, experimental_hits) = (h.server.hits("/latest.json"), h.server.hits("/experimental.json"));
+    let s = h.check(true);
+    assert_eq!(s.phase, UpdatePhase::UpToDate, "the stable channel checked: nothing newer there");
+    assert!(s.available.is_none());
+    assert_eq!(h.server.hits("/latest.json"), stable_hits + 1, "the follow-up check read the stable feed");
+    assert_eq!(h.server.hits("/experimental.json"), experimental_hits, "the experimental feed was not read again");
+    assert!(h.seen.calls.lock().unwrap().is_empty(), "the dev installer never started: {:?}", h.seen.calls.lock().unwrap());
+}
+
+/// The race at the end of a download (A-164): the last byte has arrived but the download has
+/// not moved on to Verifying yet, and the channel switch lands in that window. The switch
+/// cancels the download, so the plugin's finished callback, arriving after it, changes
+/// nothing and the download reads as stale.
+#[test]
+fn a_channel_switch_after_the_last_byte_still_stops_the_download_before_verifying() {
+    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    slow_dev_download(&h);
+    assert_eq!(h.check(true).phase, UpdatePhase::Available);
+    let update = h.ctl.begin_install().expect("the install begins");
+    assert_eq!(update.version, "0.1.2-dev.3");
+    let gen = h.ctl.lock().install_gen;
+    h.ctl.set_channel(UpdateChannel::Stable);
+    // The finished callback for that download, arriving after the switch.
+    h.ctl.note_download_finished(gen);
+    assert!(h.ctl.download_stale(gen), "the download is stale after the switch");
+    let s = h.ctl.state();
+    assert_eq!(s.phase, UpdatePhase::Idle, "never reaches Verifying");
+    assert!(s.available.is_none(), "no dev offer left on the stable channel");
+}
+
+/// A running install is never disturbed by the channel switch (A-164): the installer that
+/// started keeps running, and no check is squeezed in beside it.
+#[test]
+fn turning_the_channel_during_an_install_leaves_the_install_alone() {
+    let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    h.server.experimental_release("0.1.2-dev.3", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
+    assert_eq!(h.check(true).phase, UpdatePhase::Available);
+    assert_eq!(h.install().phase, UpdatePhase::Installing);
+    h.ctl.set_channel(UpdateChannel::Stable);
+    let s = h.ctl.state();
+    assert_eq!(s.phase, UpdatePhase::Installing, "the running install is not disturbed");
+    assert_eq!(h.seen.calls.lock().unwrap().len(), 1, "the installer started once");
+    h.ctl.tick(&h.handle);
+    assert_eq!(h.ctl.state().phase, UpdatePhase::Installing, "no check runs beside the install");
+}
+
 /// The dev offer on screen is withdrawn the moment the channel goes back to stable, before any
 /// new check: an Install click after the switch can never install it (review of #221).
 #[test]

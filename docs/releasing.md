@@ -298,7 +298,12 @@ either feed wins (the newer one, stable on a tie). With no offer, a failure on e
 failure (the stable feed's reason when both fail), and a failed check does not count as a check. Only two
 feeds that both answered with nothing newer read as up to date. A 404 from the experimental feed is an empty
 feed, because no experimental release may exist yet; a 404 from the stable feed is a failure, because its
-release may still be attaching.
+release may still be attaching. An offer found before the tray restarts is found again at the first automatic
+check after the restart, once, on the channel chosen now; people who are up to date are checked on the daily
+schedule alone, and a failed automatic check starts that day. Turning the switch during a check ends the check
+on the channel chosen now: the feeds are read again. Turning it during a download cancels the download and
+drops the offer, and the check that follows the switch reads the new channel. An install that has reached
+verifying or beyond is never disturbed.
 
 Who may publish: experimental builds are signed with the release key and install as SYSTEM with no prompt on every
 PC that turned the switch on, so the trust boundary of test builds applies to every publish. A build is published

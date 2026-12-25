@@ -1,1 +1,3 @@
 - With experimental builds on, canvas-rgb no longer says it is up to date when one of the two update sources could not be read. (#926)
+- An update found before canvas-rgb restarted is offered again soon after the start, once, instead of waiting for the daily check. (#926)
+- Switching the experimental channel during a check or download now ends on the channel you chose; a running install is never disturbed. (#926)
