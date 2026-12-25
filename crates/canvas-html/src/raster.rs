@@ -446,7 +446,8 @@ impl Context {
         // The arc starts at its start point: a line joins it to the current point when the
         // path has one (as a browser does), otherwise the path starts there.
         let start_point = Point::from_xy(x + radius * start.cos(), y + radius * start.sin());
-        if !self.path_has_content {
+        let starts_subpath = !self.path_has_content;
+        if starts_subpath {
             self.path.move_to(start_point.x, start_point.y);
         } else {
             self.path.line_to(start_point.x, start_point.y);
@@ -471,7 +472,10 @@ impl Context {
                 self.path.cubic_to(c1x, c1y, c2x, c2y, ex, ey);
                 angle = next;
             }
-            self.path.close();
+            // Closing a circle that continues a path would draw a line back to the path's start.
+            if starts_subpath {
+                self.path.close();
+            }
             return;
         }
 
@@ -530,8 +534,12 @@ impl Context {
             sweep += std::f32::consts::TAU;
         }
         let full = sweep.abs() >= std::f32::consts::TAU - 1e-6;
+        // A sweep past one full turn is one full turn (#940): unclamped, an 8*PI
+        // sweep makes each segment a half-turn-plus and the cubic factor explodes.
+        let sweep = sweep.clamp(-std::f32::consts::TAU, std::f32::consts::TAU);
         let segments = if full { 4 } else { arc_segment_count(sweep.abs()) };
         let delta = sweep / segments as f32;
+        let starts_subpath = !self.path_has_content;
 
         for i in 0..segments {
             let a0 = start + delta * i as f32;
@@ -544,13 +552,20 @@ impl Context {
             let c1 = map(cos_a - alpha * sin_a, sin_a + alpha * cos_a);
             let c2 = map(cos_b + alpha * sin_b, sin_b - alpha * cos_b);
             let p1 = map(cos_b, sin_b);
-            if i == 0 && !self.path_has_content {
-                self.path.move_to(p0.0, p0.1);
+            if i == 0 {
+                // The arc starts at its start point: a straight line joins it to the
+                // current point when the path has one (as a browser does, and as
+                // `arc` does above), otherwise the path starts there (#940).
+                if starts_subpath {
+                    self.path.move_to(p0.0, p0.1);
+                } else {
+                    self.path.line_to(p0.0, p0.1);
+                }
             }
             self.path.cubic_to(c1.0, c1.1, c2.0, c2.1, p1.0, p1.1);
         }
         self.path_has_content = true;
-        if full {
+        if full && starts_subpath {
             self.path.close();
         }
     }
@@ -558,11 +573,9 @@ impl Context {
     /// Adds a rectangle as a closed subpath.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.circle = None;
-        if !self.path_has_content {
-            self.path.move_to(x, y);
-        } else {
-            self.path.line_to(x, y);
-        }
+        // Each rectangle starts fresh (#940): joining it to the previous subpath
+        // would stroke a stray line between two rectangles in one path.
+        self.path.move_to(x, y);
         self.path.line_to(x + w, y);
         self.path.line_to(x + w, y + h);
         self.path.line_to(x, y + h);
