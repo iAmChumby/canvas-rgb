@@ -69,6 +69,17 @@ export function FanBulkBar({
     onBusy(busy);
     return () => onBusy(false);
   }, [busy, onBusy]);
+  // The summary belongs to the selection it ran on: when the selection empties, it goes away
+  // with it instead of standing beside a different count. Adjusted during render, as in
+  // CommandPalette, because the lint rule bars the same setState in an effect.
+  const [prevCheckedCount, setPrevCheckedCount] = useState(checked.length);
+  if (prevCheckedCount !== checked.length) {
+    setPrevCheckedCount(checked.length);
+    if (checked.length === 0) {
+      setResult(null);
+      setOpen(false);
+    }
+  }
 
   const active = checked.length > 0;
   const curves = fans.headers.filter((h) => h.mode.mode === "curve");
@@ -130,9 +141,9 @@ export function FanBulkBar({
             {checked.length} selected
           </span>
           <span className="fan-bulk-result" role="status" data-tone={failed ? "down" : "ok"}>
-            {busy ? <WaitMark busy label="Applying" /> : result ? summaryOf(result.outcomes, result.words) : ""}
+            {busy ? <WaitMark busy label="Applying" /> : active && result ? summaryOf(result.outcomes, result.words) : ""}
           </span>
-          {result && !busy && (
+          {active && result && !busy && (
             <span ref={detailRef} className="row-wrap fan-bulk-details">
               <Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>
                 Details
@@ -211,7 +222,7 @@ export function FanBulkBar({
 
       <Popover
         anchor={detailRef}
-        open={open && result !== null}
+        open={open && result !== null && active}
         onClose={() => setOpen(false)}
         label="What each header did"
         className="fan-bulk-popover"
