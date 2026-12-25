@@ -254,6 +254,16 @@ impl StackPreview {
         self.epochs.owner()
     }
 
+    /// The preview's stack took a changed effect (#945): the slot holds its structure now, so
+    /// the builder's next beat does not build it all again.
+    pub(crate) fn followed(&self, live: &crate::stack::LiveStack, structure: &str) {
+        if let Some(slot) = self.slot.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            if Arc::ptr_eq(&slot.live, live) {
+                slot.structure = structure.to_string();
+            }
+        }
+    }
+
     fn lock_builds(&self) -> std::sync::MutexGuard<'_, Builds> {
         self.builds.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -539,7 +549,7 @@ pub async fn put(
                 result
             })
         };
-        Box::new(
+        Box::new(build_app.stacks.build_following(&build_stack, &build_app.user_effects, || {
             crate::stack::StackEffect::new(
                 &build_stack,
                 recording,
@@ -549,8 +559,8 @@ pub async fn put(
             .with_clock(build_app.stacks.clock())
             .with_fps(fps)
             .with_group(&build_group)
-            .with_status_sink(build_statuses),
-        ) as Box<dyn Effect>
+            .with_status_sink(build_statuses)
+        })) as Box<dyn Effect>
     })
     .await
     .map_err(|e| PreviewError::Internal(format!("the preview build task failed: {e}")))?;

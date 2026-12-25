@@ -318,6 +318,16 @@ impl Draft {
         self.builds.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The draft's stack took a changed effect (#945): the slot holds its structure now, so the
+    /// editor's next beat does not build it all again.
+    pub(crate) fn followed(&self, live: &LiveStack, structure: &str) {
+        if let Some(Slot { kind: SlotKind::Stack { live: held, structure: was, .. }, .. }) = self.lock().as_mut() {
+            if Arc::ptr_eq(held, live) {
+                *was = structure.to_string();
+            }
+        }
+    }
+
     /// A running build this request matches, copied. A draft already building is joined rather
     /// than built a second time.
     fn find_build(&self, matches: impl Fn(&InFlight) -> bool) -> Option<InFlight> {
@@ -836,15 +846,17 @@ pub async fn put_stack(
     let build_group = group.clone();
     let effect = tokio::task::spawn_blocking(move || -> Result<Box<dyn Effect>, String> {
         let _slot = slot;
-        let mut effect = crate::stack::StackEffect::new(
-            &build_stack,
-            crate::leaf_builder(&build_app.user_effects),
-            live,
-            build_app.stacks.areas(),
-        )
-        .with_clock(build_app.stacks.clock())
-        .with_fps(build_app.stacks.fps_handle())
-        .with_status_sink(build_app.stacks.status_sink());
+        let mut effect = build_app.stacks.build_following(&build_stack, &build_app.user_effects, || {
+            crate::stack::StackEffect::new(
+                &build_stack,
+                crate::leaf_builder(&build_app.user_effects),
+                live,
+                build_app.stacks.areas(),
+            )
+            .with_clock(build_app.stacks.clock())
+            .with_fps(build_app.stacks.fps_handle())
+            .with_status_sink(build_app.stacks.status_sink())
+        });
         if !build_group.is_empty() {
             effect = effect.with_group(&build_group);
         }
@@ -915,15 +927,17 @@ fn stack_takeover_builder(
     let app = Arc::clone(app);
     let stack = stack.clone();
     Arc::new(move |group| {
-        let mut effect = crate::stack::StackEffect::new(
-            &stack,
-            crate::leaf_builder(&app.user_effects),
-            Arc::clone(&live),
-            app.stacks.areas(),
-        )
-        .with_clock(app.stacks.clock())
-        .with_fps(app.stacks.fps_handle())
-        .with_status_sink(app.stacks.status_sink());
+        let mut effect = app.stacks.build_following(&stack, &app.user_effects, || {
+            crate::stack::StackEffect::new(
+                &stack,
+                crate::leaf_builder(&app.user_effects),
+                Arc::clone(&live),
+                app.stacks.areas(),
+            )
+            .with_clock(app.stacks.clock())
+            .with_fps(app.stacks.fps_handle())
+            .with_status_sink(app.stacks.status_sink())
+        });
         if !group.is_empty() {
             effect = effect.with_group(group);
         }
