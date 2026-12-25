@@ -183,6 +183,7 @@ jobs:
               - 'crates/canvas-daemon/src/**'
               - 'crates/canvas-proto/src/**'
               - 'docs/**'
+              - 'tools/set-version.ps1'
             ci:
               # A change to this workflow changes what runs, so every job runs.
               - '.github/workflows/ci.yml'
