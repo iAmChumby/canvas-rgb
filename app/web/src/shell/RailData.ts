@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { effectNameOf } from "@/lib/status";
-import { useSnap } from "@/lib/store";
+import { serviceDown, useSnap } from "@/lib/store";
 import { usePeripheralCount } from "@/shell/peripheralCount";
 
 /**
@@ -36,6 +36,7 @@ export interface RailValues {
 }
 
 export function useRailData(): RailValues {
+  const down = useSnap(serviceDown);
   const status = useSnap((s) => s.status);
   const effects = useSnap((s) => s.effects);
   const devices = useSnap((s) => s.devices);
@@ -45,6 +46,12 @@ export function useRailData(): RailValues {
   const peripherals = usePeripheralCount();
 
   return useMemo(() => {
+    // The service has stopped answering: no last reading is shown as current (#919 A-058).
+    // One place decides it (`serviceDown`, from the store's `statusError` once the held
+    // status is dropped), and every value below goes quiet together.
+    if (down) {
+      return { scene: null, effect: null, paused: false, devices: null, displays: null, peripherals: null, fans: null };
+    }
     // The status names the active scene; the scenes list names it too, and answers first when
     // the status has not come yet.
     // Safe start's row says "Safe": the longer scene name would clip in the rail (#577).
@@ -78,5 +85,5 @@ export function useRailData(): RailValues {
       peripherals,
       fans: fanWord,
     };
-  }, [status, effects, devices, displays, scenes, fans, peripherals]);
+  }, [down, status, effects, devices, displays, scenes, fans, peripherals]);
 }

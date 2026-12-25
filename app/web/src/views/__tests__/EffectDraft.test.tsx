@@ -45,6 +45,7 @@ afterEach(cleanup);
 beforeEach(() => {
   // The kept draft and the code-pane choice belong to one open, not to the next test.
   window.localStorage.clear();
+  window.sessionStorage.clear();
 });
 
 type DraftCall = { method: string; at: number; props?: Record<string, { type: string; value: unknown }> };
@@ -190,7 +191,17 @@ describe("the draft on the lights", () => {
   });
 
   it("shows the banner a reload opens with", async () => {
-    setState("html,draft-running,fast-draft");
+    // This tab starts the draft; a reload then reopens the editor over the same draft (#917
+    // round 2: only this tab's own draft is adopted). A reload runs no unmount cleanup, so
+    // the cleanup's DELETE is stubbed out for the unmount that stands in for it.
+    const view = await openEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+    const realDelete = api.deleteDraft;
+    api.deleteDraft = async () => ({ active: true, props: {}, lease_remaining_ms: 15_000, heartbeat_ms: 5_000, lease_ms: 15_000 });
+    view.unmount();
+    api.deleteDraft = realDelete;
+    cleanup();
     await openEditor();
     expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
     draftCalls().length = 0;

@@ -1,0 +1,1 @@
+- The effect editor's save-your-changes prompt now takes the keyboard on every screen size: Tab stays inside it and Escape keeps editing. (#930)

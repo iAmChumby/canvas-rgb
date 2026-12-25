@@ -1054,12 +1054,44 @@ pub fn is_reserved_name(base: &str) -> bool {
     RESERVED_NAMES.contains(&base.to_ascii_lowercase().as_str())
 }
 
+/// Checks that `name` only holds the ASCII characters allowed in effect, stack, and layer names.
+/// On failure, names the real rule and the disallowed characters (#927).
+pub(crate) fn check_ascii_name_chars(name: &str) -> Result<(), String> {
+    let mut bad: Vec<char> = Vec::new();
+    let mut more = false;
+    for c in name.chars() {
+        let allowed = c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.');
+        if !allowed && !bad.contains(&c) {
+            if bad.len() >= 8 {
+                more = true;
+            } else {
+                bad.push(c);
+            }
+        }
+    }
+    if !bad.is_empty() {
+        let mut chars = bad
+            .iter()
+            .map(|c| format!("{c:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if more {
+            chars.push_str(", ...");
+        }
+        let noun = if bad.len() == 1 && !more { "character" } else { "characters" };
+        return Err(format!(
+            "{name:?} may only hold English letters (A-Z, a-z), digits (0-9), spaces, '-', '_' and '.' (not {noun} {chars})"
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a file name for an effect and returns the id the file carries.
 ///
 /// This is the safety check every route uses, for a new name and for a file that is already
-/// there: the name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
-/// `.html`. A folder, a `..`, a reserved Windows name and a name that would carry a
-/// built-in effect's id are all refused. Length is not checked here: an existing file may
+/// there: the name may hold English letters (A-Z, a-z), digits (0-9), spaces, `-`, `_` and `.`,
+/// and it must end in `.html`. A folder, a `..`, a reserved Windows name and a name that would
+/// carry a built-in effect's id are all refused. Length is not checked here: an existing file may
 /// be longer than a new name may be, and it must still open, play and delete. Use
 /// [`check_new_file_name`] where a name is created.
 pub fn check_file_name(file_name: &str) -> Result<String, String> {
@@ -1070,13 +1102,7 @@ pub fn check_file_name(file_name: &str) -> Result<String, String> {
     if trimmed != file_name {
         return Err(format!("{file_name:?} has a space at either end"));
     }
-    for c in trimmed.chars() {
-        if !(c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.') {
-            return Err(format!(
-                "{file_name:?} may only hold letters, digits, spaces, '-', '_' and '.'"
-            ));
-        }
-    }
+    check_ascii_name_chars(trimmed)?;
     if trimmed.contains("..") {
         return Err(format!("{file_name:?} must not hold '..'"));
     }
@@ -2539,6 +2565,21 @@ window.requestAnimationFrame(draw);
         effects.rescan(&dir.0);
         assert_eq!(names(&effects), vec![("html:ink-drop".to_string(), "Stock Ink".to_string())]);
         assert!(effects.create("html:ink-drop").is_some());
+    }
+
+    #[test]
+    fn non_ascii_file_name_refusal_names_the_english_rule_and_bad_characters() {
+        let err = check_file_name("ünï.html").unwrap_err();
+        assert!(err.contains("English letters"), "{err}");
+        assert!(err.contains("'ü'") && err.contains("'ï'"), "{err}");
+
+        let err = check_file_name("café ✨.html").unwrap_err();
+        assert!(err.contains("English letters"), "{err}");
+        assert!(err.contains("'é'") && err.contains("'✨'"), "{err}");
+
+        let err = check_file_name("a/b.html").unwrap_err();
+        assert!(err.contains("English letters"), "{err}");
+        assert!(err.contains("'/'"), "{err}");
     }
 
 }

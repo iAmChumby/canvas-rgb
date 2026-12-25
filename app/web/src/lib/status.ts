@@ -71,6 +71,12 @@ export function links(status: Status | null, fault: DaemonFault | null): Link[] 
       : fault === "down"
         ? "offline"
         : "connecting";
+  // The daemon itself is not answering (#919 A-265): the two links behind it are unknown,
+  // and "connecting" would say something is being attempted when nothing is. They read as
+  // not answering, in the down tone, until the daemon answers and names them again.
+  const behind = !status && fault === "down";
+  const openrgb = status?.openrgb ?? (behind ? "not answering" : "connecting");
+  const service = status?.service ?? (behind ? "not answering" : "connecting");
   return [
     {
       name: "Background service",
@@ -79,13 +85,13 @@ export function links(status: Status | null, fault: DaemonFault | null): Link[] 
     },
     {
       name: "OpenRGB",
-      state: status?.openrgb ?? "connecting",
-      tone: linkTone(status?.openrgb ?? "connecting"),
+      state: openrgb,
+      tone: behind ? "down" : linkTone(status?.openrgb ?? "connecting"),
     },
     {
       name: "Fan service",
-      state: status?.service ?? "connecting",
-      tone: linkTone(status?.service ?? "connecting"),
+      state: service,
+      tone: behind ? "down" : linkTone(status?.service ?? "connecting"),
     },
   ];
 }
