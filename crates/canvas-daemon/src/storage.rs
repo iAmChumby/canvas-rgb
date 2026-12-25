@@ -282,8 +282,26 @@ impl WriteGate {
 /// guard: a caller that holds `app.store` and waits here still waits with the store lock held, so
 /// routes keep the #241 order (change under the lock, drop it, write on the blocking pool).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    refuse_too_large(path, bytes)?;
     let _writer = SET_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     write_atomic_locked(path, bytes)
+}
+
+/// A file over the read cap could not be read back at the next start (#912), so it is never
+/// written: the save is refused and the file that is there stays.
+fn refuse_too_large(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if bytes.len() as u64 <= paths::MAX_CONFIG_BYTES {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::FileTooLarge,
+        format!(
+            "{} would be {} bytes, over the {} bytes the daemon reads",
+            file_name(path),
+            bytes.len(),
+            paths::MAX_CONFIG_BYTES
+        ),
+    ))
 }
 
 /// [`write_atomic`] for the one caller that already holds [`SET_WRITER`]: a set write's rollback.
@@ -524,6 +542,9 @@ fn write_set_with(
     files: &[(PathBuf, Vec<u8>)],
     after_rename: &mut dyn FnMut(usize),
 ) -> std::io::Result<()> {
+    for (path, bytes) in files {
+        refuse_too_large(path, bytes)?;
+    }
     let _writer = SET_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     if files.is_empty() {
         return Ok(());
@@ -699,6 +720,47 @@ fn load_checked<T: DeserializeOwned + SchemaVersioned>(
             tracing::error!(path = %path.display(), error = %e, "{expected} could not be moved aside; it is left alone");
             Loaded::Unreadable
         }
+    }
+}
+
+/// Issue #952: one plain line when a config file that loaded names a port other than the fixed
+/// one. The values are ignored (see `ConfigFile`) and the next save writes the fixed ones;
+/// everything else in the file is kept.
+fn warn_ignored_config_ports(path: &Path) {
+    let Ok(Some(bytes)) = crate::paths::read_checked(path) else { return };
+    let Ok(text) = std::str::from_utf8(&bytes) else { return };
+    let Ok(value) = toml::from_str::<toml::Value>(text) else { return };
+    let table = match value.as_table() {
+        Some(table) => table,
+        None => return,
+    };
+    let ports = [
+        ("api_port", i64::from(canvas_proto::consts::API_PORT)),
+        ("openrgb_port", i64::from(canvas_proto::consts::OPENRGB_PORT)),
+    ];
+    let mut ignored: Vec<String> = Vec::new();
+    for (key, fixed) in ports {
+        match table.get(key) {
+            Some(toml::Value::Integer(port)) if *port != fixed => {
+                ignored.push(format!("{key} = {port}"));
+            }
+            Some(toml::Value::String(text))
+                if text.trim().parse::<i64>().ok().is_some_and(|p| p != fixed) =>
+            {
+                ignored.push(format!("{key} = {text}"));
+            }
+            Some(toml::Value::Integer(_) | toml::Value::String(_)) => {}
+            Some(_) => ignored.push(key.to_string()),
+            None => {}
+        }
+    }
+    if !ignored.is_empty() {
+        tracing::warn!(
+            "config.toml names {}: ignored; the fixed ports {} (API) and {} (OpenRGB) are used",
+            ignored.join(" and "),
+            canvas_proto::consts::API_PORT,
+            canvas_proto::consts::OPENRGB_PORT
+        );
     }
 }
 
@@ -1201,6 +1263,9 @@ impl Store {
                     c
                 },
             );
+        if config_value.is_some() {
+            warn_ignored_config_ports(&config);
+        }
         let layouts_value: Option<LayoutsFile> = read_layouts_read_only(&layouts);
         let zones_value: Option<ZonesFile> =
             read_or_block(&zones, ZONES_SCHEMA, ZONES_FILE, &mut blocked);
@@ -2435,8 +2500,6 @@ mod tests {
         use canvas_proto::audio::AudioSource;
         let text = r#"
 schema_version = 1
-api_port = 9430
-openrgb_port = 6742
 first_run_done = false
 zone_panel_dismissed = false
 
@@ -2452,6 +2515,32 @@ power = "running"
         // #50: nor the warmth or the white balance: off and empty.
         assert_eq!(config.settings.warmth, canvas_proto::consts::WARMTH_OFF);
         assert!(config.white_balance.is_empty());
+    }
+
+    /// #952: a config naming other ports still loads, keeps everything else, logs one line
+    /// naming the ignored ports, and saves the fixed ones, which an older version needs in the file.
+    #[test]
+    fn a_config_with_other_ports_loads_logs_once_and_saves_the_fixed_ones() {
+        let dir = temp_home("other-ports");
+        std::fs::write(
+            dir.join(CONFIG_FILE),
+            "schema_version = 1\napi_port = 9500\nopenrgb_port = 6799\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\n\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 42\npower = \"running\"\n",
+        )
+        .unwrap();
+        let (store, logs) = crate::test_logs::captured(|| Store::load_from(&dir));
+        assert_eq!(store.config.settings.brightness, 42, "everything else in the file is kept");
+        assert!(store.config.first_run_done, "everything else in the file is kept");
+        let port_lines: Vec<&str> =
+            logs.lines().filter(|l| l.contains("9500") || l.contains("6799")).collect();
+        assert_eq!(port_lines.len(), 1, "one plain log line names the ignored ports:\n{logs}");
+        assert!(port_lines[0].contains("9500") && port_lines[0].contains("6799"), "{logs}");
+        store.save_config().unwrap();
+        let saved = std::fs::read_to_string(dir.join(CONFIG_FILE)).unwrap();
+        assert!(saved.contains("api_port = 9430\nopenrgb_port = 6742\n"), "{saved}");
+        assert!(saved.contains("brightness = 42"), "a save keeps the rest:\n{saved}");
+        let reloaded = Store::load_from(&dir);
+        assert_eq!(reloaded.config.settings.brightness, 42, "the saved file loads again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #166: `PUT /settings` replaces only `Settings`, so it can never undo a
@@ -2560,8 +2649,8 @@ power = "running"
             .into_iter()
             .collect(),
             schema_version: CONFIG_SCHEMA,
-            api_port: 9555,
-            openrgb_port: 6799,
+            api_port: canvas_proto::consts::API_PORT,
+            openrgb_port: canvas_proto::consts::OPENRGB_PORT,
             first_run_done: true,
             zone_panel_dismissed: true,
             onboarding_complete: true,

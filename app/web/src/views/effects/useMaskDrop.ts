@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { api } from "@/lib/endpoints";
 import { closePopover } from "@/views/effects/popoverFocus";
 import {
+  knownEffectIds,
   makeMask,
   maskRefusal,
   patchMask,
@@ -48,6 +49,11 @@ export function useMaskDrop({
   /** The row the mask picker's keyboard cursor is on: an index into leads + rest (#256). */
   const [maskActive, setMaskActive] = useState(0);
   const maskAnchor = useRef<HTMLElement | null>(null);
+  const knownIds = useMemo(() => knownEffectIds(effects), [effects]);
+  const knownIdsRef = useRef(knownIds);
+  useEffect(() => {
+    knownIdsRef.current = knownIds;
+  });
 
   const layerName = (id: string) => draftRef.current.layers.find((entry) => entry.id === id)?.name ?? "the layer";
 
@@ -144,7 +150,7 @@ export function useMaskDrop({
       closeMaskPicker();
       return;
     }
-    const refusal = maskRefusal(draftRef.current.layers, id, effect);
+    const refusal = maskRefusal(draftRef.current.layers, id, effect, knownIdsRef.current);
     if (refusal) {
       setMaskProblem(refusal);
       return;
@@ -155,7 +161,7 @@ export function useMaskDrop({
     // The draft may have moved while the effect was read: check the cap again.
     const latest = draftRef.current.layers.find((entry) => entry.id === id);
     if (!latest) return;
-    const lateRefusal = maskRefusal(draftRef.current.layers, id, effect);
+    const lateRefusal = maskRefusal(draftRef.current.layers, id, effect, knownIdsRef.current);
     if (lateRefusal) {
       setMaskProblem(lateRefusal);
       return;
@@ -174,7 +180,7 @@ export function useMaskDrop({
   const applyMask = async (id: string, effect: string): Promise<boolean> => {
     const layer = draftRef.current.layers.find((entry) => entry.id === id);
     if (!layer || layer.mask?.effect === effect) return false;
-    const refusal = maskRefusal(draftRef.current.layers, id, effect);
+    const refusal = maskRefusal(draftRef.current.layers, id, effect, knownIdsRef.current);
     if (refusal) {
       setAnnounce(refusal);
       return false;
@@ -188,7 +194,7 @@ export function useMaskDrop({
     if (historyMoves.current !== moves) return false;
     const latest = draftRef.current.layers.find((entry) => entry.id === id);
     if (!latest) return false;
-    const lateRefusal = maskRefusal(draftRef.current.layers, id, effect);
+    const lateRefusal = maskRefusal(draftRef.current.layers, id, effect, knownIdsRef.current);
     if (lateRefusal) {
       setAnnounce(lateRefusal);
       return false;
@@ -222,7 +228,7 @@ export function useMaskDrop({
 
   /** The rows the picker draws, each with its refusal and whether it is the layer's current mask. */
   const maskRowState = (effect: EffectSummary, index: number) => {
-    const refusal = maskFor ? maskRefusal(draft.layers, maskFor, effect.id) : null;
+    const refusal = maskFor ? maskRefusal(draft.layers, maskFor, effect.id, knownIds) : null;
     const current = maskFor ? draft.layers.find((layer) => layer.id === maskFor)?.mask?.effect === effect.id : false;
     return { effect, index, refusal, current };
   };

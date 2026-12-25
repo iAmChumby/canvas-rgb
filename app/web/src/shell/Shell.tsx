@@ -311,32 +311,6 @@ function Frame({ children }: { children: ReactNode }) {
     return list;
   }, [router, status, statusError, statusFault, effects, scenes, togglePower, runEffect, runScene]);
 
-  // A phone opens the palette with what is going on, the pages, the lights and the effects
-  // you would switch to. The palette shows this list below the phone breakpoint; a desktop
-  // window shows every command. Typing still searches the whole list.
-  const shortCommands = useMemo<Command[]>(() => {
-    const list = commands.filter((c) => c.group === "Pages" || c.group === "Lights");
-    const runningId = status?.active_effects?.[0] ?? null;
-    const running = (effects ?? []).find((e) => e.id === runningId);
-    const wanted = [running, ...(effects ?? []).filter((e) => e.favorite)].filter(
-      (e): e is NonNullable<typeof e> => e !== undefined,
-    );
-    const seen = new Set<string>();
-    for (const e of wanted) {
-      if (seen.has(e.id)) continue;
-      seen.add(e.id);
-      list.push({
-        id: `run-${e.id}`,
-        group: "Effects",
-        label: `Run ${e.name}`,
-        run: () => void runEffect(e.id),
-      });
-    }
-    // The status comes first: it is what the reader wants to know before they pick anything.
-    const statusRows = commands.filter((c) => c.group === "Status");
-    return [...statusRows, ...list];
-  }, [commands, effects, status, runEffect]);
-
   const current = pathname.endsWith("/") || pathname === "" ? pathname : `${pathname}/`;
 
   // #749: the window title names the page, agreeing with the heading and the marked rail item.
@@ -412,7 +386,7 @@ function Frame({ children }: { children: ReactNode }) {
         </main>
       </div>
       {paletteOpen && (
-        <CommandPalette commands={commands} short={shortCommands} onClose={closePalette} />
+        <CommandPalette commands={commands} onClose={closePalette} />
       )}
     </div>
   );

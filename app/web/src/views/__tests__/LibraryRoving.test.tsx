@@ -188,4 +188,13 @@ describe("the library tiles are one Tab stop (#723)", () => {
     expect(stops[0]!.textContent).toContain("New HTML effect");
     for (const t of now.slice(0, 4)) expect(t.tabIndex).toBe(-1);
   });
+
+  it("keeps built-in mask tiles enabled and reachable at eight layers", () => {
+    const { tilesNow } = library({ layers: ["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"].map(layer) });
+    fireEvent.click(screen.getByRole("radio", { name: "Masks" }));
+    const now = tilesNow();
+    const maskTiles = now.slice(0, 4);
+    for (const t of maskTiles) expect(t.disabled).toBe(false);
+    expect(now.filter((t) => t.tabIndex === 0)).toHaveLength(1);
+  });
 });

@@ -172,6 +172,9 @@ pub struct FakeEngine {
     /// The sink the last `set_group_preview` call gave (`None` after a stop): a test submits
     /// pictures through it as the engine would.
     pub group_preview_sink: Mutex<Option<Arc<dyn PreviewSink>>>,
+    /// The effects on the groups, started, for a test that sets this to `Some`: the real engine
+    /// holds them, and a test drives their frames. `None` drops them.
+    pub kept: Mutex<Option<BTreeMap<String, Box<dyn Effect>>>>,
 }
 
 impl Default for FakeEngine {
@@ -198,6 +201,7 @@ impl Default for FakeEngine {
             set_scene_panics: AtomicU32::new(0),
             group_preview: Mutex::new(Vec::new()),
             group_preview_sink: Mutex::new(None),
+            kept: Mutex::new(None),
         }
     }
 }
@@ -279,7 +283,7 @@ impl Engine for FakeEngine {
         let recorded: Vec<(String, Option<String>, Props)> = groups
             .into_iter()
             .map(|group| {
-                let id = group.effect.map(|effect| effect.schema().id);
+                let id = group.effect.map(|effect| self.hand(&group.id, effect, &group.props));
                 (group.id, id, group.props)
             })
             .collect();
@@ -288,7 +292,7 @@ impl Engine for FakeEngine {
     }
 
     fn set_group_effect(&self, group: &str, effect: Option<Box<dyn Effect>>, props: &Props) {
-        let id = effect.map(|effect| effect.schema().id);
+        let id = effect.map(|effect| self.hand(group, effect, props));
         let mut scene = self.scene.lock().unwrap();
         // The real engine drops an effect for a group it does not have
         // (`canvas-core/src/engine.rs`: "set_group_effect: no such group in the running scene"),
@@ -331,6 +335,16 @@ impl Engine for FakeEngine {
 }
 
 impl FakeEngine {
+    /// Keeps `effect` on `group` when the test asked for that, and answers its id.
+    fn hand(&self, group: &str, mut effect: Box<dyn Effect>, props: &Props) -> String {
+        let id = effect.schema().id;
+        if let Some(kept) = self.kept.lock().unwrap().as_mut() {
+            effect.init(props);
+            kept.insert(group.to_string(), effect);
+        }
+        id
+    }
+
     /// What the first group of the scene plays, as the old layout-mode path reported it.
     fn publish_running(&self, first: Option<(String, Option<String>, Props)>) {
         let (id, props) = match first {

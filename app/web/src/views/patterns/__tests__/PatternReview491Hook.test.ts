@@ -412,7 +412,7 @@ describe("#491 the Devices-change rule and the forward write after a mid-write e
     expect(result.current.builtOn.arrangement).toBe("strip");
   });
 
-  it("P6b: with a stale read of the light (what the editor holds between renders), the light is left out of step", async () => {
+  it("P6b: with a stale read of the light (what the editor holds between renders), the put-back compares with the write's answer (#916 review)", async () => {
     const { store, write, land } = heldWriter();
     // What the editor's last render saw. The app updates the store on every write (refreshLights)
     // and the rendered copy a render later.
@@ -436,10 +436,11 @@ describe("#491 the Devices-change rule and the forward write after a mid-write e
       land();
       await drain();
     });
-    // The editor still reads the light as it was before the undo's write, so it believes the light
-    // was changed elsewhere and refuses the forward write.
+    // The editor still reads the light as it was before the undo's write, but the put-back
+    // compares with what that write answered, so the light goes forward to the pattern's shape
+    // instead of being left out of step (#916 review).
     expect(rendered.arrangement).toBe("strip");
-    expect(store.arrangement).toBe("ring");
+    expect(store.arrangement).toBe("strip");
     expect(result.current.builtOn.arrangement).toBe("strip");
   });
 });
