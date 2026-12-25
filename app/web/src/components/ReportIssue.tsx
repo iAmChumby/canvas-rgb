@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Check, Copy, ArrowSquareOut } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
+import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
 import { openExternal } from "@/lib/host";
 import { buildReportUrl, REPORT_URL_MAX } from "@/lib/reportUrl";
 import type { AboutReport } from "@/proto/AboutReport";
@@ -27,8 +28,7 @@ export function ReportIssue({
     () => buildReportUrl(report ?? emptyReport(), errorTitle),
     [report, errorTitle],
   );
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const clipboard = useClipboardCopy();
   const [openFailed, setOpenFailed] = useState(false);
 
   const openIssue = () => {
@@ -37,16 +37,7 @@ export function ReportIssue({
   };
 
   const copy = () => {
-    void navigator.clipboard
-      .writeText(built.clipboardText)
-      .then(() => {
-        setCopied(true);
-        setFailed(false);
-      })
-      .catch(() => {
-        setFailed(true);
-        setCopied(false);
-      });
+    void clipboard.copy(built.clipboardText);
   };
 
   const filled = report ?? emptyReport();
@@ -82,12 +73,12 @@ export function ReportIssue({
         <Button icon={<ArrowSquareOut size={16} />} onClick={openIssue}>
           Report issue
         </Button>
-        <Button variant="ghost" icon={copied ? <Check size={16} /> : <Copy size={16} />} onClick={copy}>
-          {copied ? "Copied" : "Copy report"}
+        <Button variant="ghost" icon={clipboard.copied ? <Check size={16} /> : <Copy size={16} />} onClick={copy}>
+          {clipboard.copied ? "Copied" : "Copy report"}
         </Button>
         {!compact ? <span className={s.learn}>Logs are not carried in an address: drag the diagnostics zip into the issue.</span> : null}
       </div>
-      {failed ? <p className={s.warn}>The clipboard refused the copy.</p> : null}
+      {clipboard.refused ? <p className={s.warn}>{COPY_REFUSED}</p> : null}
       {openFailed ? (
         <p className={s.warn}>
           The link could not be opened in your browser. Copy report instead, and paste it into the issue.
