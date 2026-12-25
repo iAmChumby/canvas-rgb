@@ -99,6 +99,7 @@ fn fan_light_of(role: &Role, number: usize) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -138,7 +139,9 @@ fn case_scene() -> ScenesFile {
                     sequence: None,
                 })
                 .collect(),
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
@@ -229,7 +232,7 @@ async fn case_rig() -> Rig {
     let lights: Vec<Light> = ROLES.iter().flat_map(|role| (1..=3).map(|n| fan_light_of(role, n))).collect();
 
     let mut store = canvas_daemon::storage::Store::at(&home.path);
-    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights };
+    store.lights = LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights , extra: Default::default() };
     store.scenes = case_scene();
 
     let engine: Arc<dyn Engine> = canvas_core::spawn(EngineSettings {

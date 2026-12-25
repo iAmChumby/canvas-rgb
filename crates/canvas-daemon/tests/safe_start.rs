@@ -508,8 +508,8 @@ async fn r4_peripherals_are_closed_by_a_late_safe_answer_and_untouched_at_boot()
         .with_peripherals(vec![Box::new(mouse.clone())]);
         app.pipe = Arc::new(RecordPipe);
         let app = Arc::new(app);
-        let access = canvas_proto::peripheral::PeripheralAccess { reads: true, writes: true };
-        app.store.write().await.peripherals.peripherals.insert(mouse.id().0, access);
+        let access = canvas_proto::peripheral::PeripheralAccess { reads: true, writes: true , extra: Default::default() };
+        app.store.write().await.peripherals.peripherals.insert(mouse.id().0, access.clone());
         if late {
             // A start that got no answer opened what the owner allowed.
             canvas_daemon::peripherals::apply_saved(&app).await;

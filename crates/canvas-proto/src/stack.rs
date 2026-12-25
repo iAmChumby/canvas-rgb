@@ -41,6 +41,10 @@ pub struct Stack {
     /// Bottom first: `layers[0]` is painted first.
     #[serde(default)]
     pub layers: Vec<StackLayer>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Stack {
@@ -182,11 +186,15 @@ pub struct StackFile {
     pub schema_version: u32,
     #[serde(default)]
     pub stacks: Vec<Stack>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for StackFile {
     fn default() -> Self {
-        Self { schema_version: STACKS_SCHEMA, stacks: Vec::new() }
+        Self { schema_version: STACKS_SCHEMA, stacks: Vec::new(), extra: Default::default() }
     }
 }
 

@@ -572,11 +572,13 @@ pub fn a_scene(
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     };
     let lights = canvas_proto::scene::LightsFile {
         chains: Vec::new(),
         schema_version: canvas_proto::scene::LIGHTS_SCHEMA,
         lights: vec![light],
+        extra: Default::default(),
     };
     let scenes = canvas_proto::scene::ScenesFile {
         schema_version: canvas_proto::scene::SCENES_SCHEMA,
@@ -597,7 +599,9 @@ pub fn a_scene(
                 brightness: 100,
                 sequence: None,
             }],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     };
     (lights, scenes)
 }

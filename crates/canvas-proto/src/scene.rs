@@ -186,6 +186,10 @@ pub struct Light {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_led: Option<u32>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `lights.json`.
@@ -198,11 +202,15 @@ pub struct LightsFile {
     /// The headers the owner set up or marked empty (0.15.0). Absent in older files.
     #[serde(default)]
     pub chains: Vec<ChainRecord>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for LightsFile {
     fn default() -> Self {
-        Self { schema_version: LIGHTS_SCHEMA, lights: Vec::new(), chains: Vec::new() }
+        Self { schema_version: LIGHTS_SCHEMA, lights: Vec::new(), chains: Vec::new(), extra: Default::default() }
     }
 }
 
@@ -287,6 +295,10 @@ pub struct Scene {
     pub rev: u64,
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `scenes.json`.
@@ -298,6 +310,10 @@ pub struct ScenesFile {
     pub active: String,
     #[serde(default)]
     pub scenes: Vec<Scene>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Why a scene is refused. The first problem found, in group order.
@@ -409,6 +425,7 @@ mod tests {
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         }
     }
 
@@ -425,7 +442,7 @@ mod tests {
     }
 
     fn scene(groups: Vec<Group>) -> Scene {
-        Scene { id: "s".into(), name: "Scene".into(), rev: 1, groups }
+        Scene { id: "s".into(), name: "Scene".into(), rev: 1, groups, extra: Default::default() }
     }
 
     fn lights() -> Vec<Light> {
@@ -546,6 +563,7 @@ mod tests {
             schema_version: SCENES_SCHEMA,
             active: "s".into(),
             scenes: vec![scene(vec![on, group("g2", &["b"])])],
+            extra: Default::default(),
         };
         let json = serde_json::to_string(&file).unwrap();
         assert!(json.contains(r#""type":"effect""#) && json.contains(r#""type":"off""#), "{json}");
@@ -567,7 +585,7 @@ mod tests {
         l.name = Some("Front fan".into());
         l.arrangement = Arrangement::Ring;
         l.reversed = true;
-        let file = LightsFile { schema_version: LIGHTS_SCHEMA, lights: vec![l, light("b")], chains: Vec::new() };
+        let file = LightsFile { schema_version: LIGHTS_SCHEMA, lights: vec![l, light("b")], chains: Vec::new(), extra: Default::default() };
         let json = serde_json::to_string(&file).unwrap();
         assert!(json.contains(r#""arrangement":"ring""#), "{json}");
         assert_eq!(serde_json::from_str::<LightsFile>(&json).unwrap(), file);
@@ -641,7 +659,7 @@ mod tests {
         let file: LightsFile = serde_json::from_str(old).unwrap();
         assert_eq!(file.lights[0].copies, None);
         // The new file round trips whole.
-        let whole = LightsFile { schema_version: LIGHTS_SCHEMA, lights: vec![mirrored, light("b")], chains: Vec::new() };
+        let whole = LightsFile { schema_version: LIGHTS_SCHEMA, lights: vec![mirrored, light("b")], chains: Vec::new(), extra: Default::default() };
         let json = serde_json::to_string(&whole).unwrap();
         assert_eq!(serde_json::from_str::<LightsFile>(&json).unwrap(), whole);
     }
@@ -655,6 +673,7 @@ mod tests {
                 ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 0, state: ChainState::SetUp },
                 ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 1, state: ChainState::Empty },
             ],
+            extra: Default::default(),
         };
         let json = serde_json::to_string(&file).unwrap();
         assert!(json.contains(r#""state":"set_up""#) && json.contains(r#""state":"empty""#), "{json}");

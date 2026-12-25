@@ -286,11 +286,13 @@ async fn user_names_with_device_like_text_survive_get_save_get() {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     };
     app.store.write().await.lights = canvas_proto::scene::LightsFile {
         chains: Vec::new(),
         schema_version: canvas_proto::scene::LIGHTS_SCHEMA,
         lights: vec![light],
+        extra: Default::default(),
     };
     let auth = format!("Bearer {TOKEN}");
     let scene_name = "use cpu:fan on openrgb:ABC";

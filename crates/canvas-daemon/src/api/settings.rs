@@ -55,6 +55,11 @@ pub async fn put_settings(
     if !has_warmth {
         settings.warmth = stored.warmth;
     }
+    // A whole-object write from a client that does not know a field a later version wrote
+    // keeps that field, as the warmth above is kept (#913).
+    for (key, value) in &stored.extra {
+        settings.extra.entry(key.clone()).or_insert_with(|| value.clone());
+    }
     crate::storage::validate_settings(&settings).map_err(ApiFailure::validation)?;
 
     // The rev is checked under the store write lock the save holds, so two windows cannot both

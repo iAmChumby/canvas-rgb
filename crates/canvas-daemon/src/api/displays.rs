@@ -109,10 +109,19 @@ async fn put_the_display(
         &app,
         |store| {
             let changed = match store.displays.displays.iter_mut().find(|c| c.device == persisted.device) {
-                Some(existing) if *existing == persisted => false,
                 Some(existing) => {
-                    *existing = persisted.clone();
-                    true
+                    // The replacement keeps the saved config's fields this build does not
+                    // know (#913); the body's own values win where both name one.
+                    let mut next = persisted.clone();
+                    for (key, value) in &existing.extra {
+                        next.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                    if *existing == next {
+                        false
+                    } else {
+                        *existing = next;
+                        true
+                    }
                 }
                 None => {
                     store.displays.displays.push(persisted.clone());

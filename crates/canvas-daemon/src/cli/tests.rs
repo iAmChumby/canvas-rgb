@@ -1000,7 +1000,7 @@ fn a_scenes_list_with_groups() -> serde_json::Value {
 }
 
 fn scene(id: &str, rev: u64) -> canvas_proto::scene::Scene {
-    canvas_proto::scene::Scene { id: id.into(), name: id.into(), rev, groups: Vec::new() }
+    canvas_proto::scene::Scene { id: id.into(), name: id.into(), rev, groups: Vec::new() , extra: Default::default() }
 }
 
 /// What the daemon answers to a move that takes 2 devices from Everything and empties it.

@@ -1313,6 +1313,7 @@ fn is_untouched_with(light: &Light, default_arrangement: Arrangement) -> bool {
         kind,
         copies,
         first_led,
+        extra: _,
     } = light;
     name.is_none()
         && *arrangement == default_arrangement
@@ -1442,7 +1443,7 @@ impl Default for Store {
             blocked: BTreeSet::new(),
             recovery_stale: false,
             lights_save_warned: false,
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             displays: DisplaysFile::default(),
             peripherals: PeripheralsFile::default(),
@@ -1503,6 +1504,7 @@ impl Store {
             read_or_block(&config, CONFIG_SCHEMA, CONFIG_FILE, &mut blocked).map(
                 |mut c: ConfigFile| {
                     clamp_settings(&mut c.settings);
+                    c.drop_port_keys_from_extra();
                     c
                 },
             );
@@ -2516,9 +2518,10 @@ pub fn import_bundle_with_saved(
     // A bundle carries the settings and nothing else of `config.toml`, so everything else stays this
     // machine's: the audio source, whose endpoint ids are its own (#166), the white balance of its
     // LEDs (#50), its ports, and what its owner already finished or dismissed (#864).
-    let current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
+    let mut current = read_parsed::<ConfigFile>(&home.join(CONFIG_FILE), CONFIG_SCHEMA, "config.toml")
         .map_err(|e| unreadable_for_import(CONFIG_FILE, e.into()))?
         .unwrap_or_default();
+    current.drop_port_keys_from_extra();
 
     // The import is a save over the settings that are already there, so their `rev` goes up by one
     // (#473): a window that had the old settings is refused on its next save instead of putting
@@ -2586,7 +2589,7 @@ pub fn import_bundle_with_saved(
 
     // Replaces displays.json like the other files. A bundle from before displays has no list and
     // reads as an empty one, so it clears the saved display configs, as it clears the rest.
-    let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone() };
+    let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone(), extra: Default::default() };
 
     // The whole import is one set (#632): the store files, the stacks and the patterns all land,
     // or a reported error leaves every one of them as it was. With no lights or scenes in the
@@ -2783,7 +2786,8 @@ mod tests {
         // FollowDefault.
         let mut config = ConfigFile::default();
         let text = toml::to_string_pretty(&config).unwrap();
-        let back: ConfigFile = toml::from_str(&text).unwrap();
+        let mut back: ConfigFile = toml::from_str(&text).unwrap();
+        back.drop_port_keys_from_extra();
         assert_eq!(back.audio_source, AudioSource::FollowDefault);
         assert_eq!(back, config);
         // A pinned endpoint.
@@ -2793,7 +2797,8 @@ mod tests {
             name_hint: "Microphone".into(),
         };
         let text = toml::to_string_pretty(&config).unwrap();
-        let back: ConfigFile = toml::from_str(&text).unwrap();
+        let mut back: ConfigFile = toml::from_str(&text).unwrap();
+        back.drop_port_keys_from_extra();
         assert_eq!(back.audio_source, config.audio_source);
         assert_eq!(back, config);
     }
@@ -2913,7 +2918,7 @@ power = "running"
             app_version: "0.0.0".into(),
             settings,
             layouts: default_layouts(),
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -2960,6 +2965,7 @@ power = "running"
             onboarding_complete: true,
             dismissed_faults: vec!["a-note".into()],
             settings: Settings::default(),
+            extra: Default::default(),
         };
         write_toml(&dir.join(CONFIG_FILE), &current).unwrap();
         // A bundle from another machine (its settings, no audio_source at all).
@@ -2970,7 +2976,7 @@ power = "running"
             app_version: "0.0.0".into(),
             settings: Settings { brightness: 7, ..Settings::default() },
             layouts: default_layouts(),
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -3125,7 +3131,7 @@ power = "running"
             app_version: "0.13.0".into(),
             settings: Settings::default(),
             layouts,
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -3350,7 +3356,9 @@ power = "running"
                         sequence: None,
                     },
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         write_json(&from.join(LIGHTS_FILE), &lights).unwrap();
         write_json(&from.join(SCENES_FILE), &scenes).unwrap();
@@ -3391,7 +3399,9 @@ power = "running"
                     // No members at all.
                     bundle_group("empty", &[]),
                 ],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let bundle = bundle_of(default_layouts(), Some(lights.clone()), Some(damage));
 
@@ -3420,7 +3430,9 @@ power = "running"
                     plays: Plays::Off,
                     ..bundle_group("a", &["nowhere#z0"])
                 }],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let refused = bundle_of(default_layouts(), None, Some(nameless));
         assert!(
@@ -3526,6 +3538,7 @@ power = "running"
                     kind: None,
                     copies: None,
                     first_led: None,
+                    extra: Default::default(),
                 },
                 Light {
                     id: "openrgb:board#z0p2".into(),
@@ -3538,8 +3551,10 @@ power = "running"
                     kind: None,
                     copies: None,
                     first_led: None,
+                    extra: Default::default(),
                 },
             ],
+            extra: Default::default(),
         };
         // The layouts place the whole zone, as a 0.13 bundle does: the migration can only make a
         // whole-zone light, so the two split lights are the bundle's own data.
@@ -3580,7 +3595,9 @@ power = "running"
                 name: "S".into(),
                 rev: 1,
                 groups: vec![bundle_group("a", &["openrgb:board#z0"])],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let bundle = bundle_of(default_layouts(), None, Some(scenes.clone()));
 
@@ -3672,7 +3689,7 @@ power = "running"
             app_version: "0.24.0".into(),
             settings: Settings { brightness: 7, ..Settings::default() },
             layouts: LayoutsFile { schema_version: LAYOUTS_SCHEMA, active: String::new(), layouts: Vec::new() },
-            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new(), extra: Default::default() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
             fans: canvas_proto::config::FansFile::default(),
             displays: Vec::new(),
@@ -3757,7 +3774,9 @@ power = "running"
                 name: "S".into(),
                 rev: 1,
                 groups: vec![bundle_group("a", &["openrgb:board#z0", "openrgb:board#z0p2"])],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         let bundle = bundle_of(default_layouts(), None, Some(scenes));
         let dir = temp_home("drop-member");
@@ -3851,7 +3870,9 @@ power = "running"
                 name: "Mine".into(),
                 rev: 5,
                 groups: vec![bundle_group("g", &["openrgb:board#z0"])],
+                extra: Default::default(),
             }],
+            extra: Default::default(),
         };
         write_json(&dir.join(LIGHTS_FILE), &lights).unwrap();
         write_json(&dir.join(SCENES_FILE), &mine).unwrap();
@@ -4408,7 +4429,7 @@ power = "running"
         ));
         store.peripherals.set(
             &canvas_proto::DeviceId("fake:pad".into()),
-            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false },
+            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false , extra: Default::default() },
         );
     }
 
@@ -4641,6 +4662,7 @@ power = "running"
                 id: "stack:Old".into(),
                 rev: 0,
                 layers: Vec::new(),
+                extra: Default::default(),
             }],
         )
         .unwrap();
@@ -4677,6 +4699,7 @@ power = "running"
             id: "stack:Imported".into(),
             rev: 0,
             layers: Vec::new(),
+            extra: Default::default(),
         }];
         bundle
     }
@@ -4726,6 +4749,7 @@ power = "running"
                 schema_version: SCENES_SCHEMA,
                 active: String::new(),
                 scenes: Vec::new(),
+                extra: Default::default(),
             },
             &[],
             &[],

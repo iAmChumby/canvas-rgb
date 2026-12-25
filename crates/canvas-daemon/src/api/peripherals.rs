@@ -216,7 +216,7 @@ pub async fn put_peripheral_access(
                         "at most {PERIPHERAL_ACCESS_MAX_DEVICES} devices can carry an access"
                     )));
                 }
-                store.peripherals.set(&key, access);
+                store.peripherals.set(&key, access.clone());
                 Ok(())
             },
             |store, ()| {
@@ -230,7 +230,7 @@ pub async fn put_peripheral_access(
         )
         .await?;
         // Then the hardware follows it.
-        match app.peripherals.apply(&device, access).await {
+        match app.peripherals.apply(&device, access.clone()).await {
             Ok(()) => {}
             Err(AdapterError::UnknownDevice(_)) => {
                 // The device is not here. The access is saved and applies when it comes back.

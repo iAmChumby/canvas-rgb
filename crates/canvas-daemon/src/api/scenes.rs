@@ -346,7 +346,7 @@ pub async fn create_scene(
             .into_iter()
             .collect(),
     };
-    let mut scene = Scene { id, name, rev: 1, groups };
+    let mut scene = Scene { id, name, rev: 1, groups, extra: Default::default() };
     if asked.is_some() {
         scenes::check_saveable(&app, &scene, &store.lights.lights)?;
         fit_group_props(&app, &mut scene)?;
@@ -397,6 +397,9 @@ pub async fn put_scene(
     }
     let mut new = scene;
     new.rev = old.rev + 1;
+    for (key, value) in &old.extra {
+        new.extra.entry(key.clone()).or_insert_with(|| value.clone());
+    }
     {
         let store = app.store.read().await;
         scenes::check_saveable(&app, &new, &store.lights.lights)?;
@@ -579,6 +582,9 @@ pub async fn put_scenes(
                 let old = current.iter().find(|s| s.id == item.scene.id).expect("checked above").clone();
                 let mut new = item.scene;
                 new.rev = old.rev + 1;
+                for (key, value) in &old.extra {
+                    new.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
                 scenes::check_saveable(&app, &new, &store.lights.lights)?;
                 fit_group_props(&app, &mut new)?;
                 planned.push((old, new));

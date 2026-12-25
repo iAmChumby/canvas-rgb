@@ -68,6 +68,7 @@ fn gaming(effect: &str, props: Props, brightness: u8) -> Scene {
             brightness,
             sequence: None,
         }],
+        extra: Default::default(),
     }
 }
 
@@ -85,6 +86,7 @@ fn other(effect: &str) -> Scene {
             brightness: 100,
             sequence: None,
         }],
+        extra: Default::default(),
     }
 }
 
@@ -100,15 +102,17 @@ fn base_store() -> Store {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     };
     let mut store = Store {
-        lights: LightsFile { schema_version: LIGHTS_SCHEMA, chains: Vec::new(), lights: vec![light] },
+        lights: LightsFile { schema_version: LIGHTS_SCHEMA, chains: Vec::new(), lights: vec![light] , extra: Default::default() },
         ..Default::default()
     };
     store.scenes = ScenesFile {
         schema_version: SCENES_SCHEMA,
         active: "gaming".into(),
         scenes: vec![gaming("solid", Props::new(), 100), other("aurora")],
+        extra: Default::default(),
     };
     store
 }
@@ -353,6 +357,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                         schema_version: SCENES_SCHEMA,
                         active: "gaming".into(),
                         scenes: vec![gaming("pattern:P", Props::new(), 100)],
+                        extra: Default::default(),
                     };
                 }
                 canvas_daemon::scenes::apply_active(&rig.app, false).await;
@@ -400,6 +405,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                     unit: DisplayUnit::Celsius,
                     decimals: 0,
                     blink_above: None,
+                    extra: Default::default(),
                 };
                 rig.app.store.write().await.displays.displays.push(config);
                 let path = routes::DISPLAY.replace("{id}", "chione:1b80:b53c");
@@ -529,7 +535,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                 wait_for("peripheral access applied", || rig.fake.log().connected).await;
                 let disk = Store::load_from(&home).peripherals;
                 let id = rig.fake.id();
-                assert_eq!(disk.access(&id), canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false }, "{case:?}");
+                assert_eq!(disk.access(&id), canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false , extra: Default::default() }, "{case:?}");
             }
             Case::DisplayDelete => {
                 wait_for("display closed", || rig.display.lock().unwrap().disconnects == 1).await;

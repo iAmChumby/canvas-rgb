@@ -670,7 +670,13 @@ fn check_effect_presets(
             check_preset_caps(&preset.props)?;
             fit_props_to_schema(schema, preset.props, &name)
         };
-        out.push(Preset { name, props });
+        let mut extra = preset.extra;
+        if let Some(old) = stored.iter().find(|p| p.name == name) {
+            for (key, value) in &old.extra {
+                extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        out.push(Preset { name, props, extra });
         touched.push(true);
     }
 
@@ -751,7 +757,7 @@ pub async fn create_preset(
                     "an effect has at most {PRESETS_PER_EFFECT_MAX} presets"
                 )));
             }
-            list.push(Preset { name: name.clone(), props });
+            list.push(Preset { name: name.clone(), props, extra: Default::default() });
             store.effects.presets.insert(id.clone(), list.clone());
             Ok((list, (before, id.clone())))
         },

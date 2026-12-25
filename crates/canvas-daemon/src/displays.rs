@@ -62,11 +62,14 @@ pub struct DisplaysFile {
     pub schema_version: u32,
     #[serde(default)]
     pub displays: Vec<DisplayConfig>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for DisplaysFile {
     fn default() -> Self {
-        Self { schema_version: DISPLAYS_SCHEMA, displays: Vec::new() }
+        Self { schema_version: DISPLAYS_SCHEMA, displays: Vec::new(), extra: Default::default() }
     }
 }
 
@@ -379,6 +382,7 @@ pub fn default_config(device: DeviceId) -> DisplayConfig {
         unit: DisplayUnit::Celsius,
         decimals: 1,
         blink_above: None,
+        extra: Default::default(),
     }
 }
 
@@ -657,6 +661,7 @@ mod tests {
             unit,
             decimals,
             blink_above,
+            extra: Default::default(),
         }
     }
 
@@ -847,6 +852,7 @@ mod tests {
         let file = DisplaysFile {
             schema_version: DISPLAYS_SCHEMA,
             displays: vec![config(DisplaySource::BoardTemp { sensor: "board_temp0".into() }, DisplayUnit::Fahrenheit, 1, Some(90.0))],
+            extra: Default::default(),
         };
         let text = serde_json::to_string(&file).expect("serializes");
         let back: DisplaysFile = serde_json::from_str(&text).expect("parses");

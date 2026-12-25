@@ -73,6 +73,10 @@ pub struct InputNeeds {
 pub struct Preset {
     pub name: String,
     pub props: Props,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// How an effect's library tile is rendered (`GET /api/v1/effects/{id}/thumbnail`). An effect

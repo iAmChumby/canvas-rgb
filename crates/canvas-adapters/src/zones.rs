@@ -23,7 +23,7 @@ impl ZoneStore {
             }
             file
         } else {
-            ZonesFile { schema_version: ZONES_SCHEMA, sizes: Default::default() }
+            ZonesFile { schema_version: ZONES_SCHEMA, sizes: Default::default(), extra: Default::default() }
         };
         Ok(Self { path, file })
     }

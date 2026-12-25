@@ -178,7 +178,9 @@ fn stack_file() -> Vec<u8> {
             rev: 1,
             id: "stack:Marker".into(),
             layers: vec![stack_layer()],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     })
     .unwrap()
 }
@@ -228,6 +230,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 )]
                 .into_iter()
                 .collect(),
+                extra: Default::default(),
             };
             let bytes = serde_json::to_vec_pretty(&zones).unwrap();
             write(ZONES_FILE, &bytes);
@@ -239,6 +242,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 saved: Default::default(),
                 presets: Default::default(),
                 favorites: vec!["marker-effect".into()],
+                extra: Default::default(),
             };
             let bytes = serde_json::to_vec_pretty(&effects).unwrap();
             write(EFFECTS_FILE, &bytes);
@@ -248,6 +252,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
             let displays = DisplaysFile {
                 schema_version: DISPLAYS_SCHEMA,
                 displays: vec![default_config(DeviceId("openrgb:board".into()))],
+                extra: Default::default(),
             };
             let bytes = serde_json::to_vec_pretty(&displays).unwrap();
             write(DISPLAYS_FILE, &bytes);
@@ -260,6 +265,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 PeripheralAccess {
                     reads: true,
                     writes: false,
+                    extra: Default::default(),
                 },
             );
             let bytes = serde_json::to_vec_pretty(&peripherals).unwrap();
@@ -395,6 +401,7 @@ fn load_and_save(kind: Kind, home: &Path) -> Outcome {
                 == (PeripheralAccess {
                     reads: true,
                     writes: false,
+                    extra: Default::default(),
                 });
             let saved = store.save_peripherals().map_err(|e| e.to_string());
             Outcome { loaded, saved }
@@ -461,6 +468,7 @@ fn load_and_save(kind: Kind, home: &Path) -> Outcome {
                 rev: 0,
                 id: "stack:Saved".into(),
                 layers: vec![stack_layer()],
+                extra: Default::default(),
             };
             let saved = store
                 .put(new_stack, &known)
@@ -672,6 +680,7 @@ fn a_locked_stacks_file_refuses_put_delete_and_delete_with_files() {
         rev: 0,
         id: "stack:New".into(),
         layers: vec![stack_layer()],
+        extra: Default::default(),
     };
     assert!(store.put(new_stack.clone(), &known).is_err(), "put refuses");
     assert!(store.delete("stack:Marker").is_err(), "delete refuses");
@@ -773,6 +782,7 @@ fn a_failed_save_after_a_partly_damaged_load_keeps_the_original_file() {
         rev: 0,
         id: "stack:New".into(),
         layers: vec![stack_layer()],
+        extra: Default::default(),
     };
     assert!(
         stacks.put(new, &known).is_err(),
@@ -865,6 +875,7 @@ async fn saves_through_the_api_refuse_stores_that_were_locked_at_start() {
         rev: 0,
         id: "stack:New".into(),
         layers: vec![stack_layer()],
+        extra: Default::default(),
     })
     .unwrap();
     let response = router
@@ -998,6 +1009,7 @@ fn files_written_by_the_released_version_still_load_save_and_delete() {
             rev: 0,
             id: "stack:New".into(),
             layers: vec![stack_layer()],
+            extra: Default::default(),
         },
         &known,
     );
@@ -1121,4 +1133,232 @@ fn files_written_by_the_released_version_still_load_save_and_delete() {
         record_path_in(home.path(), "run1"),
         path("agent-runs/run1.json")
     );
+}
+
+/// #913 (A-208): a field this build does not know survives a load, a change and a save, at the
+/// top of the file and inside an entry, the way `patterns.json` already keeps them. Files from
+/// the released version (nothing unknown in them) save byte for byte as before.
+fn read_text(home: &Path, file: &str) -> String {
+    std::fs::read_to_string(home.join(file)).unwrap()
+}
+
+#[test]
+fn unknown_fields_survive_a_change_and_save_in_config_toml() {
+    let home = TempHome::new("unknown-config");
+    let mut config = ConfigFile::default();
+    config.settings.fps = 45;
+    let mut text = toml::to_string_pretty(&config).unwrap();
+    let first_newline = text.find('\n').unwrap();
+    text.insert_str(first_newline + 1, "future_top = \"kept\"\n");
+    text = text.replacen("[settings]\n", "[settings]\nfuture_setting = 913\n", 1);
+    std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
+    let mut store = Store::load_from(home.path());
+    assert_eq!(store.config.settings.fps, 45, "the released fields load");
+    store.config.settings.brightness = 90;
+    store.save_config().unwrap();
+    let saved = read_text(home.path(), CONFIG_FILE);
+    assert!(saved.contains("future_top = \"kept\""), "top-level kept: {saved}");
+    assert!(saved.contains("future_setting = 913"), "settings kept: {saved}");
+    assert!(saved.contains("brightness = 90"), "the change landed: {saved}");
+}
+
+#[test]
+fn unknown_top_level_fields_survive_a_change_and_save_in_zones_effects_displays_and_peripherals() {
+    // zones.json: a top-level key (its entries are counts, with no object of their own).
+    let home = TempHome::new("unknown-zones");
+    std::fs::write(
+        home.path().join(ZONES_FILE),
+        r#"{"schema_version":1,"future913":"top","sizes":{"openrgb:board":{"0":77}}}"#,
+    )
+    .unwrap();
+    let mut store = Store::load_from(home.path());
+    store
+        .zones
+        .sizes
+        .entry("openrgb:board".to_string())
+        .or_default()
+        .insert(1, 88);
+    store.save_zones().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), ZONES_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "zones top kept: {saved}");
+    assert_eq!(saved["sizes"]["openrgb:board"]["1"], 88, "the change landed: {saved}");
+
+    // effects.json: a top-level key and one inside a preset.
+    let home = TempHome::new("unknown-effects");
+    std::fs::write(
+        home.path().join(EFFECTS_FILE),
+        r#"{"schema_version":1,"future913":"top","saved":{},"presets":{"aurora":[{"name":"p","props":{},"future_preset":1}]},"favorites":[]}"#,
+    )
+    .unwrap();
+    let mut store = Store::load_from(home.path());
+    store.effects.favorites.push("aurora".to_string());
+    store.save_effects().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), EFFECTS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "effects top kept: {saved}");
+    assert_eq!(saved["presets"]["aurora"][0]["future_preset"], 1, "preset kept: {saved}");
+    assert_eq!(saved["favorites"][0], "aurora", "the change landed: {saved}");
+
+    // displays.json: a top-level key and one inside a display config.
+    let home = TempHome::new("unknown-displays");
+    let mut file = serde_json::to_value(DisplaysFile {
+        schema_version: DISPLAYS_SCHEMA,
+        displays: vec![default_config(DeviceId("openrgb:board".into()))],
+        extra: Default::default(),
+    })
+    .unwrap();
+    file["future913"] = serde_json::json!("top");
+    file["displays"][0]["future_config"] = serde_json::json!(1);
+    std::fs::write(home.path().join(DISPLAYS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+    let mut store = Store::load_from(home.path());
+    store.displays.displays[0].decimals = 0;
+    store.save_displays().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), DISPLAYS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "displays top kept: {saved}");
+    assert_eq!(saved["displays"][0]["future_config"], 1, "config kept: {saved}");
+    assert_eq!(saved["displays"][0]["decimals"], 0, "the change landed: {saved}");
+
+    // peripherals.json: a top-level key and one inside a device's access. The change adds
+    // another device, so the first entry is carried, not rewritten.
+    let home = TempHome::new("unknown-peripherals");
+    std::fs::write(
+        home.path().join(PERIPHERALS_FILE),
+        r#"{"schema_version":1,"future913":"top","peripherals":{"fake:pad":{"reads":true,"writes":false,"future_access":1}}}"#,
+    )
+    .unwrap();
+    let mut store = Store::load_from(home.path());
+    store.peripherals.set(
+        &DeviceId("fake:other".into()),
+        PeripheralAccess { reads: true, writes: false , extra: Default::default() },
+    );
+    store.save_peripherals().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), PERIPHERALS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "peripherals top kept: {saved}");
+    assert_eq!(
+        saved["peripherals"]["fake:pad"]["future_access"], 1,
+        "access kept: {saved}"
+    );
+    assert_eq!(saved["peripherals"]["fake:other"]["reads"], true, "the change landed: {saved}");
+}
+
+#[test]
+fn unknown_fields_survive_a_change_and_save_in_lights_scenes_and_stacks() {
+    let home = TempHome::new("unknown-lights-scenes");
+    let (lights, scenes) = scene_pair();
+    let mut lights = serde_json::to_value(&lights).unwrap();
+    lights["future913"] = serde_json::json!("top");
+    lights["lights"][0]["future_light"] = serde_json::json!(1);
+    let mut scenes = serde_json::to_value(&scenes).unwrap();
+    scenes["future913"] = serde_json::json!("top");
+    scenes["scenes"][0]["future_scene"] = serde_json::json!(1);
+    std::fs::write(home.path().join(LIGHTS_FILE), serde_json::to_vec_pretty(&lights).unwrap()).unwrap();
+    std::fs::write(home.path().join(SCENES_FILE), serde_json::to_vec_pretty(&scenes).unwrap()).unwrap();
+    let mut store = Store::load_from(home.path());
+    store.lights.lights[0].name = Some("Renamed light".into());
+    store.save_lights().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), LIGHTS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "lights top kept: {saved}");
+    assert_eq!(saved["lights"][0]["future_light"], 1, "light kept: {saved}");
+
+    store.scenes.scenes[0].name = "Renamed scene".into();
+    store.save_scenes().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), SCENES_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "scenes top kept: {saved}");
+    assert_eq!(saved["scenes"][0]["future_scene"], 1, "scene kept: {saved}");
+
+    // stacks.json, through the stacks store's own load and save.
+    let home = TempHome::new("unknown-stacks");
+    let mut file: serde_json::Value = serde_json::from_slice(&stack_file()).unwrap();
+    file["future913"] = serde_json::json!("top");
+    file["stacks"][0]["future_stack"] = serde_json::json!(1);
+    std::fs::write(home.path().join(STACKS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+    let stacks = Stacks::new(home.path());
+    let known = known_effects();
+    stacks.reload_with(&known);
+    assert!(stacks.get("stack:Marker").is_some(), "the stack loads");
+    stacks
+        .put(
+            Stack { rev: 0, id: "stack:Saved".into(), layers: vec![stack_layer()] , extra: Default::default() },
+            &known,
+        )
+        .unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), STACKS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "stacks top kept: {saved}");
+    let marker = saved["stacks"].as_array().unwrap().iter().find(|s| s["id"] == "stack:Marker").unwrap();
+    assert_eq!(marker["future_stack"], 1, "stack kept: {saved}");
+}
+
+#[test]
+fn a_copy_and_a_rename_keep_a_scenes_unknown_fields_and_a_delete_takes_them() {
+    let home = TempHome::new("unknown-copy-delete");
+    let (lights, scenes) = scene_pair();
+    let mut scenes = serde_json::to_value(&scenes).unwrap();
+    scenes["scenes"][0]["future_scene"] = serde_json::json!(1);
+    std::fs::write(home.path().join(LIGHTS_FILE), serde_json::to_vec_pretty(&lights).unwrap()).unwrap();
+    std::fs::write(home.path().join(SCENES_FILE), serde_json::to_vec_pretty(&scenes).unwrap()).unwrap();
+    let mut store = Store::load_from(home.path());
+    let mut copy = store.scenes.scenes[0].clone();
+    copy.id = "copy".into();
+    copy.name = "Copy".into();
+    store.scenes.scenes.push(copy);
+    store.scenes.scenes[0].name = "Renamed".into();
+    store.save_scenes().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), SCENES_FILE)).unwrap();
+    let kept = saved["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["future_scene"] == 1)
+        .count();
+    assert_eq!(kept, 2, "the rename and the copy both keep the key: {saved}");
+
+    store.scenes.scenes.retain(|s| s.id != "copy");
+    store.save_scenes().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), SCENES_FILE)).unwrap();
+    let kept = saved["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["future_scene"] == 1)
+        .count();
+    assert_eq!(saved["scenes"].as_array().unwrap().len(), 1, "the copy is gone: {saved}");
+    assert_eq!(kept, 1, "the deleted copy took its key with it: {saved}");
+}
+
+#[test]
+fn released_saved_files_save_byte_for_byte_as_before() {
+    for kind in [
+        Kind::Config,
+        Kind::Zones,
+        Kind::Effects,
+        Kind::Displays,
+        Kind::Peripherals,
+        Kind::Lights,
+        Kind::Scenes,
+    ] {
+        let home = TempHome::new("released-bytes");
+        let before = seed(kind, home.path());
+        let mut store = Store::load_from(home.path());
+        match kind {
+            Kind::Config => store.save_config().unwrap(),
+            Kind::Zones => store.save_zones().unwrap(),
+            Kind::Effects => store.save_effects().unwrap(),
+            Kind::Displays => store.save_displays().unwrap(),
+            Kind::Peripherals => store.save_peripherals().unwrap(),
+            Kind::Lights => store.save_lights().unwrap(),
+            Kind::Scenes => store.save_scenes().unwrap(),
+            _ => unreachable!(),
+        }
+        let after = std::fs::read(home.path().join(kind.file())).unwrap();
+        assert_eq!(after, before, "{} saves byte for byte what it loaded", kind.file());
+        let _ = &mut store;
+    }
 }

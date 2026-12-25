@@ -67,6 +67,10 @@ pub struct Settings {
     #[serde(default)]
     #[ts(as = "Option<u32>", optional)]
     pub rev: u64,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn warmth_off() -> u16 {
@@ -84,6 +88,7 @@ impl Default for Settings {
             power: Power::Running,
             warmth: crate::consts::WARMTH_OFF,
             rev: 0,
+            extra: Default::default(),
         }
     }
 }
@@ -123,6 +128,20 @@ pub struct ConfigFile {
     /// writer. A device with no entry is neutral. Configs saved before it load empty.
     #[serde(default)]
     pub white_balance: BTreeMap<DeviceId, WhiteBalance>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl ConfigFile {
+    /// `api_port` and `openrgb_port` are skipped while deserializing (`skip_deserializing`
+    /// above), so with `extra` flattening they land in `extra` instead of the named fields, and
+    /// a save would write each port twice. Drop them from `extra` after a load; the named
+    /// fields still write the fixed ports, as before (#913).
+    pub fn drop_port_keys_from_extra(&mut self) {
+        self.extra.remove("api_port");
+        self.extra.remove("openrgb_port");
+    }
 }
 
 fn fixed_api_port() -> u16 {
@@ -146,6 +165,7 @@ impl Default for ConfigFile {
             settings: Settings::default(),
             audio_source: crate::audio::AudioSource::FollowDefault,
             white_balance: BTreeMap::new(),
+            extra: Default::default(),
         }
     }
 }
@@ -166,6 +186,10 @@ pub struct LayoutsFile {
 pub struct ZonesFile {
     pub schema_version: u32,
     pub sizes: BTreeMap<String, BTreeMap<u32, u32>>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `effects.json`
@@ -177,6 +201,10 @@ pub struct EffectsFile {
     pub saved: BTreeMap<String, Props>,
     pub presets: BTreeMap<String, Vec<Preset>>,
     pub favorites: Vec<String>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `fans.toml` (in `%ProgramData%\canvas-rgb\`)
