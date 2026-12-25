@@ -67,8 +67,19 @@ if ($SignalRgb -eq 'Y') {
             Write-Host "Startup: left $s in place (a backup with the same name already exists in $backupDir)"
         }
     } else {
-        Write-Host "kept the earlier SignalRGB record in $restore; left current SignalRGB startup entries as they are so nothing unrecorded is lost"
-        foreach ($r in $found.RunValues) { Write-Host "HKCU Run: left $($r.name) in place" }
+        # SignalRGB writes its Run value again by itself. One the record already holds, name and command
+        # alike, can go: uninstall puts it back. Anything else stays, or uninstall could not restore it.
+        $earlier = @()
+        try { $earlier = @((Read-RestoreFileSafe -Path $restore).runValues) } catch { Write-Host "restore record unreadable: $restore ($($_.Exception.Message))" }
+        Write-Host "kept the earlier SignalRGB record in $restore"
+        foreach ($r in $found.RunValues) {
+            if (@($earlier | Where-Object { $_ -and $_.name -eq $r.name -and [string]$_.data -ceq $r.data }).Count) {
+                Remove-ItemProperty -LiteralPath $runKey -Name $r.name
+                Write-Host "HKCU Run: removed SignalRGB value $($r.name) (already recorded)"
+            } else {
+                Write-Host "HKCU Run: left $($r.name) in place (it is not in the record)"
+            }
+        }
         foreach ($f in $found.StartupFiles) { Write-Host "Startup: left $f in place" }
     }
 }

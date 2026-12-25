@@ -287,10 +287,12 @@ try {
         Assert-Equal $r1.Code 0 $r1.Out
         $recBefore = [System.IO.File]::ReadAllText($sb.RestoreFile)
 
-        # User reinstalls SignalRGB: a new Startup shortcut and a new Run value appear.
+        # User reinstalls SignalRGB: its recorded Run value is back, and a new Startup shortcut and a new
+        # Run value appear.
         $lnk2 = Join-Path $sb.Startup 'SignalRgb2.lnk'
         [System.IO.File]::WriteAllText($lnk2, 'lnk2')
         $runMid = Read-FakeRunFile $sb.RunFile
+        $runMid['SignalRgb'] = $oldCmd
         $runMid['SignalRgbLauncher'] = $newCmd
         Write-FakeRunFile $sb.RunFile $runMid
 
@@ -301,6 +303,7 @@ try {
         Assert-True (Test-Path -LiteralPath $lnk2) "unrecorded new shortcut must not be moved:`n$($r2.Out)"
         $runAfter2 = Read-FakeRunFile $sb.RunFile
         Assert-Equal $runAfter2['SignalRgbLauncher'] $newCmd "unrecorded new Run value must not be removed:`n$($r2.Out)"
+        Assert-True (-not $runAfter2.ContainsKey('SignalRgb')) "a Run value the record holds must be turned off again:`n$($r2.Out)"
 
         # Uninstall: restores original entries, leaves script and new entries intact.
         $r3 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}'" -f (Escape-PsSingle $sb.Install))
