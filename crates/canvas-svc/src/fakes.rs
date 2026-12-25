@@ -706,6 +706,8 @@ pub struct FakeProcesses {
     fail_kills: Arc<AtomicUsize>,
     /// How many times a fake child was asked whether it had exited.
     polls: Arc<AtomicU32>,
+    /// The session each spawn targeted, in order (#948).
+    spawn_sessions: Arc<Mutex<Vec<u32>>>,
 }
 
 type RunningRecord = (u32, PathBuf, u32, FakeExit);
@@ -811,15 +813,28 @@ impl FakeProcesses {
         self.polls.load(Ordering::SeqCst)
     }
 
+    /// The session every spawn so far targeted, in order (#948).
+    pub fn spawn_sessions(&self) -> Vec<u32> {
+        self.spawn_sessions.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     /// While `true`, spawns fail as "no user session yet" (`ErrorKind::NotConnected`).
     pub fn set_no_session(&self, none: bool) {
         self.no_session.store(none, Ordering::SeqCst);
     }
 
     fn start(&self, exe: &Path, args: &[String]) -> io::Result<Box<dyn ChildProcess>> {
+        self.start_in(exe, args, None)
+    }
+
+    /// Starts a process in `session` (`None`: the console session), as a launch into a
+    /// specific logged-on user's session does (#948). A session with no user refuses the
+    /// launch the way `WTSQueryUserToken` refuses it (1008, `NotConnected`).
+    fn start_in(&self, exe: &Path, args: &[String], session: Option<u32>) -> io::Result<Box<dyn ChildProcess>> {
         let console = self.console.load(Ordering::SeqCst);
-        if self.dead_sessions.lock().unwrap_or_else(|p| p.into_inner()).contains(&console) {
-            return Err(io::Error::new(io::ErrorKind::NotConnected, "nobody is logged on in the console session (fake)"));
+        let target = session.unwrap_or(console);
+        if self.dead_sessions.lock().unwrap_or_else(|p| p.into_inner()).contains(&target) {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "nobody is logged on in that session (fake)"));
         }
         if self.no_session.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "no user session yet (fake)"));
@@ -839,6 +854,7 @@ impl FakeProcesses {
             spawns.push((exe.to_path_buf(), args.to_vec(), Arc::clone(&exit)));
             pid
         };
+        self.spawn_sessions.lock().unwrap_or_else(|p| p.into_inner()).push(target);
         Ok(Box::new(FakeChild {
             exit,
             pid,
@@ -912,6 +928,10 @@ pub struct FakeLauncher(pub FakeProcesses);
 impl crate::daemon::SessionLauncher for FakeLauncher {
     fn launch(&mut self, exe: &Path) -> io::Result<Box<dyn ChildProcess>> {
         self.0.start(exe, &[])
+    }
+
+    fn launch_in_session(&mut self, exe: &Path, session: u32) -> io::Result<Box<dyn ChildProcess>> {
+        self.0.start_in(exe, &[], Some(session))
     }
 
     fn running_daemons(&mut self) -> Vec<crate::daemon::RunningDaemon> {

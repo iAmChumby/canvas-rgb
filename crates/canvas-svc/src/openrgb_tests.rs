@@ -113,6 +113,8 @@ async fn an_exe_outside_the_install_directory_is_never_launched() {
     sup.tick(Instant::now(), false, None).await;
     assert!(processes.spawns().is_empty(), "nothing was spawned");
     assert_eq!(sup.state(), OpenRgbServerState::NotStarted);
+    // Given up for good: the pipe reports Disabled, so the daemon starts its own (#948).
+    assert_eq!(sup.pipe_state(), OpenRgbServerState::Disabled);
 }
 
 #[tokio::test]
@@ -123,6 +125,7 @@ async fn a_disabled_supervisor_never_spawns() {
     sup.disable("machine home not secured");
     sup.tick(Instant::now(), false, None).await;
     assert!(processes.spawns().is_empty());
+    assert_eq!(sup.pipe_state(), OpenRgbServerState::Disabled, "given up for good, reported to the daemon");
 }
 
 #[tokio::test]
