@@ -741,7 +741,7 @@ export function DevicesView() {
         area="lights"
         message={
           lights === null
-            ? "The lights could not be read, so Blink is not shown."
+            ? "The lights could not be read, so Blink may be missing."
             : "The lights may be out of date: the last read failed."
         }
         error={lightsError}

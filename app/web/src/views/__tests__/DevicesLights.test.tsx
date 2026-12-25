@@ -86,10 +86,10 @@ describe("when the lights could not be read (#920 A-213)", () => {
     const list = vi.spyOn(api.lights, "list").mockResolvedValue({ lights: [light] });
     render(<DevicesView />);
     await screen.findAllByTestId("device-card");
-    expect(await screen.findByText(/The lights could not be read, so Blink is not shown/)).toBeTruthy();
+    expect(await screen.findByText(/The lights could not be read, so Blink may be missing/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(list).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByText(/The lights could not be read, so Blink is not shown/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/The lights could not be read, so Blink may be missing/)).toBeNull());
   });
 
   it("keeps Blink and says the lights may be old when a later read failed", async () => {
@@ -113,7 +113,7 @@ describe("when the lights could not be read (#920 A-213)", () => {
     render(<DevicesView />);
     await screen.findAllByTestId("device-card");
     expect(screen.getByText(/The lights may be out of date/)).toBeTruthy();
-    expect(screen.queryByText(/Blink is not shown/)).toBeNull();
+    expect(screen.queryByText(/Blink may be missing/)).toBeNull();
     expect(screen.getAllByRole("button", { name: /Blink/ }).length).toBeGreaterThan(0);
   });
 
