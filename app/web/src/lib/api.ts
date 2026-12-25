@@ -167,29 +167,21 @@ export const DEVICE_RESCAN_TIMEOUT_MS = 30_000;
 export const ZONE_RESIZE_TIMEOUT_MS = 30_000;
 
 /**
- * The deadline of a fan write (everything under `/fans` except the status poll): the daemon
- * waits on the fan service over the pipe, one exchange bounded at 5 s
- * (`FANS_LOCK_PIPE_LIMIT`, `crates/canvas-daemon/src/state.rs`). A write of one header or the
- * hot limits is one such exchange; a profile save is several in a row and takes the long
- * deadline instead (see LONG_WRITE_TIMEOUT_MS). 30 s covers the one-exchange writes with wide
- * margin. A write reported as timed out while the daemon is still carrying it out would leave
- * the editor saying "not saved" over a write that lands (A-077). The status poll itself
- * (`GET /fans`) answers from the daemon's cache and keeps the short default.
- */
-export const FAN_WRITE_TIMEOUT_MS = 30_000;
-
-/**
  * The deadline of the long writes that change something and may run for most of the daemon's
- * own per-request bound: a fan profile save (several service exchanges in a row, each bounded
- * at 5 s, with a read-back and a push, and one more read-back when only the push's answer was
- * lost), a chain setup (the header is raised and the devices re-read), and a chain commit (a
- * resize plus a re-read of the devices, several OpenRGB replies in a row at 5 s each,
- * `REPLY_TIMEOUT` in `crates/canvas-adapters/src/openrgb.rs`). The daemon stops a handler at
- * `REQUEST_TIMEOUT` (60 s, `crates/canvas-daemon/src/api/bounds.rs`), so the editor's deadline
- * sits a little above that bound and the daemon always answers first: a write the daemon is
- * still carrying out is never reported as timed out here while it later lands (A-077). The
- * chain reads, the list and the setup light heartbeat keep the short default, and the other
- * fan writes keep FAN_WRITE_TIMEOUT_MS.
+ * own per-request bound:
+ *
+ * - every fan write (everything under `/fans` except the status poll). A profile save is several
+ *   exchanges with the fan service in a row, each bounded at 5 s (`FANS_LOCK_PIPE_LIMIT`,
+ *   `crates/canvas-daemon/src/state.rs`), and the hot limits are three of them and a save to
+ *   disk. The writes also wait for each other, so a short one behind a long one takes as long;
+ * - a chain setup, its commit, and marking a header empty: a resize plus a re-read of the
+ *   devices, several OpenRGB replies in a row at 5 s each (`REPLY_TIMEOUT`,
+ *   `crates/canvas-adapters/src/openrgb.rs`).
+ *
+ * The daemon stops a handler at `REQUEST_TIMEOUT` (60 s, `crates/canvas-daemon/src/api/bounds.rs`),
+ * so this sits a little above that bound and the daemon always answers first: a write it is still
+ * carrying out is never reported here as timed out (A-077). `GET /fans` answers from the daemon's
+ * cache, and it, the chain list and the setup light heartbeat keep the short default.
  */
 export const LONG_WRITE_TIMEOUT_MS = 70_000;
 
@@ -201,8 +193,8 @@ export const LONG_WRITE_TIMEOUT_MS = 70_000;
  * Every route that awaits an adapter has a line here or a reason it keeps the default:
  *
  * - the peripherals, the zone resize, the effect import, the config transfer, the effect
- *   thumbnail, the rescan, the fan writes, the fan profile saves and the chain setup and
- *   commit have named deadlines above;
+ *   thumbnail, the rescan, the fan writes and the chain setup, commit and empty have named
+ *   deadlines above;
  * - `DELETE /displays/{id}` waits for the lock of the display adapter, which the display task
  *   holds for one pass. A pass is one connect (CHIONE: 500 ms `QUERY_WAIT` + up to 1000 ms
  *   `QUERY_REPLY_TIMEOUT_MS` = 1.5 s, `crates/canvas-adapters/src/chione.rs`) and then one
@@ -230,19 +222,14 @@ export function deadlineFor(path: string): number {
   if (path.startsWith(routes.devices) && path.includes("/zones/")) return ZONE_RESIZE_TIMEOUT_MS;
   // The rescan: the daemon asks OpenRGB for its devices again, and may connect first.
   if (path.startsWith(routes.devices) && path.includes("rescan")) return DEVICE_RESCAN_TIMEOUT_MS;
-  // A fan profile save: the long fan write, above the daemon's own bound (see
-  // LONG_WRITE_TIMEOUT_MS). The profile routes carry the name after `/profiles/`.
-  if (path.startsWith(`${routes.fans}/profiles/`)) return LONG_WRITE_TIMEOUT_MS;
-  // A fan write: the daemon waits on the fan service over the pipe, several exchanges in a row
-  // (see FAN_WRITE_TIMEOUT_MS). The status poll is the exact path and keeps the short default:
-  // it answers from the daemon's cache.
-  if (path.startsWith(`${routes.fans}/`)) return FAN_WRITE_TIMEOUT_MS;
-  // A chain setup and its commit: the long chain writes (see LONG_WRITE_TIMEOUT_MS). The
+  // Every fan write. The status poll is the exact path and keeps the short default.
+  if (path.startsWith(`${routes.fans}/`)) return LONG_WRITE_TIMEOUT_MS;
+  // A chain setup, its commit and its empty: the long chain writes. The
   // chains routes are spelled in endpoints.ts, as routes.ts does not carry them yet; the list,
   // the light heartbeat and the rest keep the short default.
   if (
     path.startsWith("/api/v1/chains") &&
-    (path.endsWith("/setup") || path.endsWith("/setup/commit"))
+    (path.endsWith("/setup") || path.endsWith("/setup/commit") || path.endsWith("/setup/empty"))
   ) {
     return LONG_WRITE_TIMEOUT_MS;
   }
