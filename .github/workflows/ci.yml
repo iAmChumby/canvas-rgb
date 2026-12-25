@@ -70,12 +70,11 @@ jobs:
           filters: |
             editor:
               # The editor's own files, the TypeScript types generated from the protocol crate,
-              # the nav check's script and the Playwright package the nav check starts with.
+              # the check scripts and the Playwright package they start with.
               - 'app/web/**'
               - 'crates/canvas-proto/**'
               # The editor's device-id scrub is tested against the Rust one (#576).
               - 'crates/canvas-diag/**'
-              - 'tools/nav-check.mjs'
               - 'tools/rail-check.mjs'
               - 'tools/bar-check.mjs'
               - 'tools/font-check.mjs'
@@ -95,6 +94,8 @@ jobs:
               - 'docs/preset-equality.json'
               - 'crates/canvas-daemon/src/scenes.rs'
               - 'crates/canvas-daemon/src/thumbnail.rs'
+              # The minimum-window guard test reads the window size from the editor shell (#934).
+              - 'app/src-tauri/src/editor.rs'
             rust:
               # Every crate, the Tauri shell, the workspace's manifests and lock file, the
               # advisory and licence policy and the workspace member under tools/.
@@ -314,11 +315,6 @@ jobs:
       - name: Check the bar (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         timeout-minutes: 10
         run: node tools/bar-check.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-
-      - name: Check the phone nav
-        if: (success() || failure()) && matrix.shard == strategy.job-total
-        timeout-minutes: 5
-        run: node tools/nav-check.mjs
 
       # Every text the editor draws is in --fu or --fm, third-party roots and overlays
       # included (#714). jsdom loads no stylesheet, so only a browser can see it.

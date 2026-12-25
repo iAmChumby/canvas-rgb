@@ -5391,7 +5391,17 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 /* What's new (#124): in two columns the grid fills the page and only the notes column
    scrolls, so the update card stays in view. In one column (960 px and under) the whole grid
-   is the pane; on a phone (720 px and under) the document scrolls and neither is. */
+   is the pane. */
+
+/* The loading frame stands in the page, not in the grid's scroll pane: the shape is as tall as
+   the loaded page, which at the shortest window (600 px) is taller than the page. The frame
+   takes the page's height and clips the shape inside itself rather than running past the pane
+   with no scroller to reach it (#934). */
+.rd-updates .load-frame {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
 .rd-updates .rd-updates-grid {
   flex: 1 1 auto;
   min-height: 0;

@@ -1,7 +1,8 @@
 # `cause:css-layout`: a pane's scroll rule and the phone fallback key on different widths
 
 On a desktop window `.content` is `overflow: hidden` (R1), so a column taller than the window needs its
-own scrolling pane. On a phone (viewport 720 px and under) the document scrolls instead. The pane's
+own scrolling pane. On a phone (viewport 720 px and under) the document scrolled instead; that
+fallback is gone with the phone layout (#934, below). The pane's
 scroll rule was keyed on the page container (`@container page (min-width: 641px)`), but the phone
 fallback is keyed on the viewport, and the icon rail (64 px) plus the content padding make the page
 narrower than the window. Windows 721 to about 752 px wide had neither a pane scroll nor the document

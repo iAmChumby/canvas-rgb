@@ -71,14 +71,13 @@ const ALL_VIEWPORTS = [
   { w: 1440, h: 900 },
   { w: 1280, h: 860 },
   { w: 1024, h: 768 },
-  { w: 960, h: 1032 },
-  { w: 390, h: 844 },
+  { w: 900, h: 600 },
 ];
 
 // UI_CAPTURE_VIEWS narrows or replaces the view list when only a page or two needs a run:
 // a JSON array of { name, path } (#578), or comma-separated names from ALL_VIEWS (#577),
 // e.g. UI_CAPTURE_VIEWS=scenes,help.
-// UI_CAPTURE_VIEWPORTS does the same for sizes: a JSON array of { w, h }, or "1440x900,390x844".
+// UI_CAPTURE_VIEWPORTS does the same for sizes: a JSON array of { w, h }, or "1440x900,900x600".
 function pick(raw, all, key) {
   if (!raw) return all;
   if (raw.trim().startsWith("[")) return JSON.parse(raw);
