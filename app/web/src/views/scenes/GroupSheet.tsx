@@ -13,7 +13,7 @@
 // Every change reaches the lights at once and is on the undo stack; there is no Save and no
 // Revert.
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CaretRight, CircleDashed, CirclesThree, CopySimple, DotsThree, LineSegment, Moon, PencilSimple, Plus, Sparkle, Trash, X } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
@@ -39,7 +39,7 @@ import { MemberList } from "@/views/scenes/MemberList";
 import { MoveStep } from "@/views/scenes/MoveStep";
 import { groupGoneMessage, groupOrderMoved } from "@/views/scenes/groupEdit";
 import { PropertyControls } from "@/views/PropertyControls";
-import { notify } from "@/components/Notify";
+import { dismissNotification, notify } from "@/components/Notify";
 import type { GroupMode } from "@/proto/GroupMode";
 import type { LightView } from "@/proto/LightView";
 import type { Preset } from "@/proto/Preset";
@@ -243,12 +243,32 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
     [groupIds, groupId, use],
   );
 
+  /** The emptied toast, with the step it belongs to (#916 A-238). */
+  const emptiedToast = useRef<{ id: string; step: object | null } | null>(null);
+
+  useEffect(() => {
+    const toast = emptiedToast.current;
+    if (!toast) return;
+    if (use.undoStep?.() === toast.step) return;
+    emptiedToast.current = null;
+    dismissNotification(toast.id);
+  }, [use.undoLabel, use]);
+
   /** A group that was left with no devices: the page says so and offers the Undo. */
   const emptied = useCallback(
     (names: string[]) => {
-      notify(groupGoneMessage(names), "warn", { label: "Undo", onClick: () => undo() });
+      const step = use.undoStep?.() ?? null;
+      if (emptiedToast.current) dismissNotification(emptiedToast.current.id);
+      const id = notify(groupGoneMessage(names), "warn", {
+        label: "Undo",
+        onClick: () => {
+          if (use.undoStep?.() !== step) return;
+          undo();
+        },
+      });
+      emptiedToast.current = { id, step };
     },
-    [undo],
+    [undo, use],
   );
 
   if (!group) return null;
