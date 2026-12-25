@@ -1989,6 +1989,91 @@ describe("useScene", () => {
     expect(words(result.current.error)).toBeNull();
   });
 
+  it("an edit made while an undo still waits for its turn is kept (#916)", async () => {
+    // The rename's undo is answered late, the group undo waits behind it, and the user edits the
+    // group again meanwhile: the older scene must not land on top of that edit.
+    const start = gaming();
+    const held: Scene[] = clone(DEMO_SCENES.scenes).map((s) => (s.id === start.id ? clone(start) : s));
+    let activeId = start.id;
+    const list = () => ({
+      active: activeId,
+      scenes: clone(held),
+      group_states: held.find((s) => s.id === activeId)?.groups.map((g) => ({ id: g.id, failed: null, fits: [] })) ?? [],
+    });
+    api.scenes.list.mockImplementation(async () => list());
+    api.scenes.setActive.mockImplementation(async (id: string) => {
+      activeId = id;
+      return list();
+    });
+    let releasePut: (() => void) | null = null;
+    let gateNextPut = false;
+    api.scenes.put.mockImplementation(async (id: string, put: { scene: Scene; expected_rev: number }) => {
+      if (gateNextPut) {
+        gateNextPut = false;
+        await new Promise<void>((resolve) => {
+          releasePut = resolve;
+        });
+      }
+      const at = held.findIndex((s) => s.id === id);
+      const current = held[at];
+      if (!current || put.expected_rev !== current.rev) {
+        throw new ApiFailure(409, "conflict", "stale");
+      }
+      const savedScene: Scene = { ...clone(put.scene), rev: current.rev + 1 };
+      held[at] = savedScene;
+      return clone(savedScene);
+    });
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene).not.toBeNull());
+
+    // Edit a group name, then rename the scene.
+    await act(async () => {
+      result.current.edit((draft) => {
+        draft.groups[0]!.name = "Edited Group";
+      }, "Rename the group");
+    });
+    await waitFor(() => expect(result.current.scene?.groups[0]?.name).toBe("Edited Group"));
+    await act(async () => {
+      result.current.renameScene(start.id, "Renamed Scene");
+    });
+    await waitFor(() => expect(result.current.scene?.name).toBe("Renamed Scene"));
+
+    // Two fast undos: the rename undo's write answers late, the group undo is right behind it.
+    gateNextPut = true;
+    await act(async () => {
+      result.current.undo();
+      result.current.undo();
+    });
+    await waitFor(() => expect(releasePut).not.toBeNull());
+    await act(async () => {
+      result.current.edit((draft) => {
+        draft.groups[0]!.name = "Newer Name";
+      }, "Rename the group");
+    });
+    await act(async () => {
+      releasePut?.();
+    });
+    await waitFor(() => {
+      const heldScene = held.find((s) => s.id === start.id);
+      expect(heldScene?.groups[0]?.name).toBe("Newer Name");
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(result.current.scene?.groups[0]?.name).toBe("Newer Name");
+    expect(held.find((s) => s.id === start.id)?.groups[0]?.name).toBe("Newer Name");
+
+    // The canceled undo's step is still there, below the new edit.
+    await act(async () => {
+      result.current.undo();
+    });
+    await waitFor(() => expect(held.find((s) => s.id === start.id)?.groups[0]?.name).toBe("Edited Group"));
+    await act(async () => {
+      result.current.undo();
+    });
+    await waitFor(() => expect(held.find((s) => s.id === start.id)?.groups[0]?.name).toBe(start.groups[0]?.name));
+  });
+
   it("redoing Make a scene keeps the command aimed at the scene it made again (#916 round 2)", async () => {
     // A daemon that mints a fresh id for every make, as the real one does.
     const held: Scene[] = clone(DEMO_SCENES.scenes);

@@ -541,6 +541,8 @@ export function useScene(): UseScene {
   const idAliases = useRef(new Map<string, string>());
   /** Every undo/redo runs one after another on this lane (#916 round 2): a fast second Undo waits for the first step to land — its restore alias set, its rev moved — before it takes its base. */
   const undoLane = useRef<Promise<void>>(Promise.resolve());
+  /** The content steps whose turn on the lane has not come: nothing of them is on screen yet. */
+  const waitingSteps = useRef<{ step: Entry; undo: boolean }[]>([]);
   /** When the last live history burst happened, keyed like `Entry.liveBurst` (#916 A-037). */
   const liveBurstAt = useRef(new Map<string, number>());
   /** Numbers the changes, so a failed write can take its own off the undo stack. */
@@ -857,6 +859,7 @@ export function useScene(): UseScene {
             past: h.past.filter((e) => !foreign(e)),
             future: h.future.filter((e) => !foreign(e)),
           };
+          waitingSteps.current = [];
           if (saved.current && saved.current.id === activeId && saved.current.rev < server.rev) saved.current = null;
           publish();
         }
@@ -935,6 +938,7 @@ export function useScene(): UseScene {
           // Another window saved first. The changes that were on their way are dropped; the ones
           // that came while the daemon was answering stay and go again on the daemon's scene.
           history.current = { ...history.current, past: [], future: [] };
+          waitingSteps.current = [];
           await refreshScenes();
           // The changes that came in the meantime are read after the read: an edit made while
           // the daemon was answering is not lost.
@@ -977,6 +981,23 @@ export function useScene(): UseScene {
     }
   }, [adoptScene, body, fail, publish, settleQuiet, waitForLive]);
 
+  /**
+   * A new edit cancels the Undos and Redos that still wait for their turn: running one after the
+   * edit would put an older scene over it. Their steps go back to where they were.
+   */
+  const cancelWaitingSteps = useCallback(() => {
+    const h = history.current;
+    for (const { step, undo: undone } of waitingSteps.current.splice(0).reverse()) {
+      if (undone) {
+        h.future = h.future.filter((e) => e !== step);
+        h.past.push(step);
+      } else {
+        h.past = h.past.filter((e) => e !== step);
+        h.future.push(step);
+      }
+    }
+  }, []);
+
   /** Puts `next` on screen and on its way to the daemon. */
   const edit = useCallback(
     (change: (draft: Scene) => void, label: string, options?: EditOptions) => {
@@ -993,6 +1014,7 @@ export function useScene(): UseScene {
       // A preview is not the owner's decision: it goes to the lights, but the Undo stack keeps
       // the step before it, so an Undo never lands on a picture that was only a preview.
       if (!options?.transient) {
+        cancelWaitingSteps();
         const h = history.current;
         h.past.push({ scene: clone(current), after: clone(next), label, changeId: id });
         if (h.past.length > HISTORY_DEPTH) h.past.shift();
@@ -1001,7 +1023,7 @@ export function useScene(): UseScene {
       publish();
       void flush();
     },
-    [base, flush, publish],
+    [base, cancelWaitingSteps, flush, publish],
   );
 
   /**
@@ -1011,6 +1033,7 @@ export function useScene(): UseScene {
    */
   const pushCommand = useCallback(
     (command: Command, changesTheActive: boolean) => {
+      cancelWaitingSteps();
       const h = history.current;
       h.past.push({ label: command.label, command });
       if (h.past.length > HISTORY_DEPTH) h.past.shift();
@@ -1020,7 +1043,7 @@ export function useScene(): UseScene {
       if (changesTheActive) h.keep = true;
       publish();
     },
-    [publish],
+    [cancelWaitingSteps, publish],
   );
 
   const undo = useCallback(() => {
@@ -1039,6 +1062,8 @@ export function useScene(): UseScene {
     // sent on the rev that write moved the scene to — never against the rev before it. A
     // command that could not put the world back says so, and its step is dropped (the future
     // forgets it), so the next Undo is the one before it.
+    const ticket = { step: previous, undo: true };
+    if (!previous.command) waitingSteps.current.push(ticket);
     const run = undoLane.current.then(async () => {
       if (previous.command) {
         const done = await previous.command.undo();
@@ -1049,6 +1074,9 @@ export function useScene(): UseScene {
         publish();
         return;
       }
+      const at = waitingSteps.current.indexOf(ticket);
+      if (at < 0) return; // a newer edit canceled it
+      waitingSteps.current.splice(at, 1);
       const id = resolveId(active);
       const pending = outgoing.current.get(id);
       const onDaemon = getSnap().scenes?.scenes.find((s) => s.id === id) ?? null;
@@ -1094,6 +1122,8 @@ export function useScene(): UseScene {
     publish();
     // Redo runs on the same lane as undo (#916 round 2), for the same reason: a content redo
     // behind a command redo takes its base only once that write has landed.
+    const ticket = { step: next, undo: false };
+    if (!next.command) waitingSteps.current.push(ticket);
     const run = undoLane.current.then(async () => {
       if (next.command) {
         const done = await next.command.redo();
@@ -1104,6 +1134,9 @@ export function useScene(): UseScene {
         publish();
         return;
       }
+      const at = waitingSteps.current.indexOf(ticket);
+      if (at < 0) return; // a newer edit canceled it
+      waitingSteps.current.splice(at, 1);
       const id = resolveId(active);
       const pending = outgoing.current.get(id);
       const onDaemon = getSnap().scenes?.scenes.find((s) => s.id === id) ?? null;
@@ -1163,7 +1196,10 @@ export function useScene(): UseScene {
     (answer: Scene, groupId: string, kind: LiveKind, version: number) => {
       outgoing.current.delete(answer.id);
       const h = history.current;
-      if (h.sceneId === answer.id) history.current = { ...h, past: [], future: [] };
+      if (h.sceneId === answer.id) {
+        history.current = { ...h, past: [], future: [] };
+        waitingSteps.current = [];
+      }
       adoptScene(answer);
       settleShown(answer.id, groupId, kind, version);
       error.current = CONFLICT_MESSAGE;
@@ -1457,6 +1493,7 @@ export function useScene(): UseScene {
         const burstKey = liveKey(scene.id, groupId) + "|" + kind;
         const nowMs = Date.now();
         const lastBurst = liveBurstAt.current.get(burstKey) ?? -Infinity;
+        cancelWaitingSteps();
         const h = history.current;
         const top = h.past[h.past.length - 1];
         const afterScene = clone(beforeScene);
