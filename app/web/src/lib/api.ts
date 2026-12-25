@@ -167,6 +167,32 @@ export const DEVICE_RESCAN_TIMEOUT_MS = 30_000;
 export const ZONE_RESIZE_TIMEOUT_MS = 30_000;
 
 /**
+ * The deadline of a fan write (everything under `/fans` except the status poll): the daemon
+ * waits on the fan service over the pipe, one exchange bounded at 5 s
+ * (`FANS_LOCK_PIPE_LIMIT`, `crates/canvas-daemon/src/state.rs`). A profile save is a sequence
+ * of those exchanges in a row: read the service's config (5 s), save the profile (5 s), read
+ * it back (5 s), push the whole config (5 s), and one more read-back when only the push's
+ * answer was lost (5 s) — 25 s of daemon worst case, each step answering just inside its own
+ * limit. 30 s covers one whole sequence with margin. A write reported as timed out while the
+ * daemon is still carrying it out would leave the editor saying "not saved" over a save that
+ * lands (A-077). The status poll itself (`GET /fans`) answers from the daemon's cache and
+ * keeps the short default.
+ */
+export const FAN_WRITE_TIMEOUT_MS = 30_000;
+
+/**
+ * The deadline of a chain route (`/chains`): a header setup waits on OpenRGB. The daemon's own
+ * bound names the worst case: "a chain commit within about 20 s on a stalled link"
+ * (`REQUEST_TIMEOUT`, `crates/canvas-daemon/src/api/bounds.rs`) — OpenRGB replies are bounded
+ * at 5 s each (`REPLY_TIMEOUT`, `crates/canvas-adapters/src/openrgb.rs`), and a commit is a
+ * resize plus a re-read of the devices, several replies in a row. 30 s is that worst case
+ * with half again as margin, the same shape as the zone resize above. A setup reported as
+ * timed out while it is still running then fails its retry, because the first attempt's
+ * session is still open (A-077).
+ */
+export const CHAIN_SETUP_TIMEOUT_MS = 30_000;
+
+/**
  * The deadline of one route. The default is short; the routes that wait on a device, or that
  * move a lot of work, get the time their worst case needs. The route is matched on its path,
  * so a request to the same route always gets the same deadline.
@@ -174,7 +200,7 @@ export const ZONE_RESIZE_TIMEOUT_MS = 30_000;
  * Every route that awaits an adapter has a line here or a reason it keeps the default:
  *
  * - the peripherals, the zone resize, the effect import, the config transfer, the effect
- *   thumbnail and the rescan have named deadlines above;
+ *   thumbnail, the rescan, the fan writes and the chain setups have named deadlines above;
  * - `DELETE /displays/{id}` waits for the lock of the display adapter, which the display task
  *   holds for one pass. A pass is one connect (CHIONE: 500 ms `QUERY_WAIT` + up to 1000 ms
  *   `QUERY_REPLY_TIMEOUT_MS` = 1.5 s, `crates/canvas-adapters/src/chione.rs`) and then one
@@ -202,6 +228,13 @@ export function deadlineFor(path: string): number {
   if (path.startsWith(routes.devices) && path.includes("/zones/")) return ZONE_RESIZE_TIMEOUT_MS;
   // The rescan: the daemon asks OpenRGB for its devices again, and may connect first.
   if (path.startsWith(routes.devices) && path.includes("rescan")) return DEVICE_RESCAN_TIMEOUT_MS;
+  // A fan write: the daemon waits on the fan service over the pipe, several exchanges in a row
+  // (see FAN_WRITE_TIMEOUT_MS). The status poll is the exact path and keeps the short default:
+  // it answers from the daemon's cache.
+  if (path.startsWith(`${routes.fans}/`)) return FAN_WRITE_TIMEOUT_MS;
+  // A chain setup: the daemon waits on OpenRGB (see CHAIN_SETUP_TIMEOUT_MS). The chains routes
+  // are spelled in endpoints.ts, as routes.ts does not carry them yet.
+  if (path.startsWith("/api/v1/chains")) return CHAIN_SETUP_TIMEOUT_MS;
   return REQUEST_TIMEOUT_MS;
 }
 

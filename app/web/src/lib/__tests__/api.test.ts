@@ -4,6 +4,8 @@ import {
   DEVICE_RESCAN_TIMEOUT_MS,
   EFFECT_IMPORT_TIMEOUT_MS,
   PERIPHERAL_TIMEOUT_MS,
+  CHAIN_SETUP_TIMEOUT_MS,
+  FAN_WRITE_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   THUMBNAIL_TIMEOUT_MS,
   ZONE_RESIZE_TIMEOUT_MS,
@@ -383,6 +385,9 @@ describe("the deadlines of the routes", () => {
     expect(DEVICE_RESCAN_TIMEOUT_MS).toBe(30_000);
     // 4 stalled replies x 5 s (OpenRGB's REPLY_TIMEOUT) = 20 s, and half again as margin.
     expect(ZONE_RESIZE_TIMEOUT_MS).toBe(30_000);
+    // Fan writes and chain setups: the daemon's own worst case is about 20 s (see api.ts).
+    expect(FAN_WRITE_TIMEOUT_MS).toBe(30_000);
+    expect(CHAIN_SETUP_TIMEOUT_MS).toBe(30_000);
   });
 
   it("gives the slow routes their own deadline and the rest the short one", () => {
@@ -397,6 +402,17 @@ describe("the deadlines of the routes", () => {
     expect(deadlineFor("/api/v1/devices?rescan=1")).toBe(DEVICE_RESCAN_TIMEOUT_MS);
     // The resize of a zone waits on OpenRGB while it holds the adapter: it has its own deadline.
     expect(deadlineFor("/api/v1/devices/openrgb%3A0/zones/2")).toBe(ZONE_RESIZE_TIMEOUT_MS);
+    // A fan write waits on the service pipe several steps in a row; a chain setup waits on
+    // OpenRGB. Both get the daemon's worst case, not the short default (A-077).
+    expect(deadlineFor("/api/v1/fans/headers/cpu_fan")).toBe(FAN_WRITE_TIMEOUT_MS);
+    expect(deadlineFor("/api/v1/fans/profiles/quiet")).toBe(FAN_WRITE_TIMEOUT_MS);
+    expect(deadlineFor("/api/v1/fans/profiles/quiet?expected_rev=2")).toBe(FAN_WRITE_TIMEOUT_MS);
+    expect(deadlineFor("/api/v1/fans/hot")).toBe(FAN_WRITE_TIMEOUT_MS);
+    expect(deadlineFor("/api/v1/chains")).toBe(CHAIN_SETUP_TIMEOUT_MS);
+    expect(deadlineFor("/api/v1/chains/dev/zones/0/setup")).toBe(CHAIN_SETUP_TIMEOUT_MS);
+    expect(deadlineFor("/api/v1/chains/dev/zones/0/setup/commit")).toBe(CHAIN_SETUP_TIMEOUT_MS);
+    // The fans status poll answers from the daemon's cache and stays short.
+    expect(deadlineFor("/api/v1/fans")).toBe(REQUEST_TIMEOUT_MS);
     // Everything else is short: the daemon answers in well under a second.
     // The delete of a display waits for one pass of the display task (about 1.6 s): the short
     // deadline covers it, and a longer one would be a claim nothing supports.

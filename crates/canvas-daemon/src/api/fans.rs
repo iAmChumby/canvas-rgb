@@ -271,14 +271,37 @@ pub async fn delete_profile(
     {
         let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
         let mut guard = app.fans_last.write().await;
-        let response = send_under_fans_lock(
+        let sent = send_under_fans_lock(
             &app,
             &canvas_proto::pipe::PipeRequest::DeleteProfile { name: name.clone() },
         )
-        .await?;
-        expect_ok(response)?;
+        .await;
+        let mut recovered: Option<canvas_proto::config::FansFile> = None;
+        match sent {
+            Ok(response) => expect_ok(response)?,
+            Err(failure) => {
+                // Issue #926 (A-178): no answer may mean the delete landed anyway (the written
+                // frame is still processed after this side gave up waiting). Read back what the
+                // service holds, as the later whole-config push in `put_profile` does: gone is
+                // deleted, still there keeps the failure.
+                match base_fans_config(&app).await {
+                    Ok(held) if !held.profiles.iter().any(|p| p.name == name) => {
+                        tracing::warn!(
+                            error = %failure.message,
+                            profile = %name,
+                            "the fan profile was deleted before its answer timed out; the service no longer holds it"
+                        );
+                        recovered = Some(held);
+                    }
+                    _ => return Err(failure),
+                }
+            }
+        }
         // Keep the daemon's copy of the fans file in step, as `put_profile` does.
-        if let Some(fans) = guard.as_mut() {
+        if let Some(held) = recovered {
+            crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, &held, fans_last_blocked));
+            *guard = Some(held);
+        } else if let Some(fans) = guard.as_mut() {
             fans.profiles.retain(|p| p.name != name);
             crate::logging::warn_if_err("could not save the daemon's copy of the fans file", crate::storage::save_fans_last(&home, fans, fans_last_blocked));
         }
@@ -590,6 +613,16 @@ pub(crate) fn expect_ok(response: canvas_proto::pipe::PipeResponse) -> Result<()
 
 }
 
+/// Whether the profile the service holds is the one that was sent (issue #926, A-178): same
+/// name, same `rev` (the save raises it to the sent profile's `rev`), and every sent header
+/// entry still there with the same mode. Entries the service kept for headers the chip does
+/// not report now (#910) may sit beside them; they do not stop it counting as the sent save.
+fn profile_matches(held: &canvas_proto::fans::FanProfile, sent: &canvas_proto::fans::FanProfile) -> bool {
+    held.name == sent.name
+        && held.rev == sent.rev
+        && sent.headers.iter().all(|(header, mode)| held.headers.get(header) == Some(mode))
+}
+
 /// `PUT /api/v1/fans/profiles/{name}`.
 ///
 /// Creates or replaces a profile. The profile is validated first. `?expected_rev=N` names the
@@ -645,13 +678,34 @@ pub async fn put_profile(
     let put_response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutProfile {
         profile: profile.clone(),
     })
-    .await?;
-    expect_ok(put_response)?;
+    .await;
+    // Issue #926 (A-178): no answer may mean the save landed anyway (the written frame is still
+    // processed after this side gave up waiting, raising the saved `rev`). Read back what the
+    // service holds, as the later whole-config push below already does: the saved profile
+    // there counts as saved, and the flow continues from that config instead of the read-back
+    // under it. An answer the service did give (`expect_ok` failing) is believed and returned.
+    let mut recovered: Option<canvas_proto::config::FansFile> = None;
+    match put_response {
+        Ok(response) => expect_ok(response)?,
+        Err(failure) => match base_fans_config(&app).await {
+            Ok(held) if held.profiles.iter().any(|p| profile_matches(p, &profile)) => {
+                tracing::warn!(
+                    error = %failure.message,
+                    profile = %profile.name,
+                    "the fan profile was saved before its answer timed out; the service holds it"
+                );
+                recovered = Some(held);
+            }
+            _ => return Err(failure.into()),
+        },
+    }
 
     // Issue #910: the service keeps the stored entries of headers the chip does not report now.
     // Read its config back after `PutProfile` so the daemon's copy, the whole-config push and the
     // answer carry the profile the service actually saved, not the narrower body.
-    let mut next = match base_fans_config(&app).await {
+    let mut next = match recovered {
+        Some(held) => held,
+        None => match base_fans_config(&app).await {
         Ok(held) => held,
         Err(failure) => {
             // `PutProfile` already saved the profile. Telling the editor nothing was saved would
@@ -669,6 +723,7 @@ pub async fn put_profile(
             tracing::info!(profile = %profile.name, "the fan profile was saved");
             return Ok(Json(profile));
         }
+        },
     };
     let profile = match next.profiles.iter().find(|p| p.name == profile.name).cloned() {
         Some(saved) => saved,

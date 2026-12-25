@@ -5013,6 +5013,17 @@ struct ModelService {
     lose_push_answer: std::sync::Mutex<bool>,
     /// Headers the fake chip does not report now: `PutProfile` keeps their stored entries (#910).
     absent: std::sync::Mutex<Vec<String>>,
+    /// The same held answer as `entered`/`release`, for the next `PutProfile`: the change lands,
+    /// then the answer waits until the test lets it go, so the daemon's pipe limit fires first
+    /// (A-178). A dropped future (the daemon gave up) simply never takes the release.
+    put_entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    put_release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// The held answer for the next `DeleteProfile`, as `put_entered`/`put_release` (A-178).
+    delete_entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    delete_release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// Whether a `DeleteProfile` lands before its answer is held. Off: the answer is held but the
+    /// profile stays, as a service that never got to the delete (A-178's refused case).
+    delete_applies: std::sync::Mutex<bool>,
 }
 
 impl ModelService {
@@ -5026,6 +5037,11 @@ impl ModelService {
             refuse_push: std::sync::Mutex::new(None),
             lose_push_answer: std::sync::Mutex::new(false),
             absent: std::sync::Mutex::new(Vec::new()),
+            put_entered: std::sync::Mutex::new(None),
+            put_release: std::sync::Mutex::new(None),
+            delete_entered: std::sync::Mutex::new(None),
+            delete_release: std::sync::Mutex::new(None),
+            delete_applies: std::sync::Mutex::new(true),
         }
     }
 
@@ -5041,6 +5057,25 @@ impl ModelService {
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         *self.entered.lock().unwrap() = Some(entered_tx);
         *self.release.lock().unwrap() = Some(release_rx);
+        (entered_rx, release_tx)
+    }
+
+    /// Holds the next `PutProfile` answer after the profile lands (A-178).
+    fn gate_put(&self) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *self.put_entered.lock().unwrap() = Some(entered_tx);
+        *self.put_release.lock().unwrap() = Some(release_rx);
+        (entered_rx, release_tx)
+    }
+
+    /// Holds the next `DeleteProfile` answer after the delete lands (or not, when
+    /// `delete_applies` is off) (A-178).
+    fn gate_delete(&self) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *self.delete_entered.lock().unwrap() = Some(entered_tx);
+        *self.delete_release.lock().unwrap() = Some(release_rx);
         (entered_rx, release_tx)
     }
 }
@@ -5082,19 +5117,43 @@ impl canvas_daemon::pipe_client::PipeLink for ModelService {
                 Ok(PipeResponse::Ok)
             }
             PipeRequest::PutProfile { profile } => {
-                let mut config = self.config.lock().unwrap();
-                let absent = self.absent.lock().unwrap();
-                match config.profiles.iter_mut().find(|p| p.name == profile.name) {
-                    Some(existing) => {
-                        let mut merged = profile.clone();
-                        for (id, mode) in &existing.headers {
-                            if absent.contains(id) {
-                                merged.headers.insert(id.clone(), mode.clone());
+                {
+                    let mut config = self.config.lock().unwrap();
+                    let absent = self.absent.lock().unwrap();
+                    match config.profiles.iter_mut().find(|p| p.name == profile.name) {
+                        Some(existing) => {
+                            let mut merged = profile.clone();
+                            for (id, mode) in &existing.headers {
+                                if absent.contains(id) {
+                                    merged.headers.insert(id.clone(), mode.clone());
+                                }
                             }
+                            *existing = merged;
                         }
-                        *existing = merged;
+                        None => config.profiles.push(profile.clone()),
                     }
-                    None => config.profiles.push(profile.clone()),
+                }
+                // The profile has landed; a held answer now simulates a service that saved the
+                // profile but whose answer arrives after the daemon's pipe limit (A-178).
+                if let Some(tx) = self.put_entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let waiting = self.put_release.lock().unwrap().take();
+                if let Some(rx) = waiting {
+                    let _ = rx.await;
+                }
+                Ok(PipeResponse::Ok)
+            }
+            PipeRequest::DeleteProfile { name } => {
+                if *self.delete_applies.lock().unwrap() {
+                    self.config.lock().unwrap().profiles.retain(|p| &p.name != name);
+                }
+                if let Some(tx) = self.delete_entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let waiting = self.delete_release.lock().unwrap().take();
+                if let Some(rx) = waiting {
+                    let _ = rx.await;
                 }
                 Ok(PipeResponse::Ok)
             }
@@ -5139,7 +5198,16 @@ fn curve_mode() -> canvas_proto::fans::FanMode {
 fn build_with_model_service(answer: ConfigAnswer) -> (axum::Router, Arc<App>, TempHome, Arc<ModelService>) {
     let home = TempHome::new();
     let store = canvas_daemon::storage::Store::at(&home.path);
-    build_with_model_service_in(home, store, answer)
+    build_with_model_service_in(home, store, answer, std::time::Duration::from_secs(5))
+}
+
+/// [`build_with_model_service`] with a short pipe limit, so a held answer times out in the test
+/// instead of after 5 s (A-178). The limit only decides when the daemon gives up waiting; the
+/// held answer never comes, so the verdict does not ride on wall-clock speed.
+fn build_with_model_service_timed(answer: ConfigAnswer, pipe_limit: std::time::Duration) -> (axum::Router, Arc<App>, TempHome, Arc<ModelService>) {
+    let home = TempHome::new();
+    let store = canvas_daemon::storage::Store::at(&home.path);
+    build_with_model_service_in(home, store, answer, pipe_limit)
 }
 
 /// [`build_with_model_service`] on a home and store the test set up first, so a test can load the
@@ -5148,10 +5216,12 @@ fn build_with_model_service_in(
     home: TempHome,
     store: canvas_daemon::storage::Store,
     answer: ConfigAnswer,
+    pipe_limit: std::time::Duration,
 ) -> (axum::Router, Arc<App>, TempHome, Arc<ModelService>) {
     let engine = Arc::new(FakeEngine::default());
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(store, engine, Box::new(FakeAdapter::default()), TOKEN.to_string(), "0.1.0-test".to_string(), tx);
+    app.fans_pipe_limit = pipe_limit;
     let mut config = canvas_proto::config::FansFile::default();
     config.profiles[0].headers.insert("cpu_fan".into(), curve_mode());
     let service = Arc::new(ModelService::new(config, answer));
@@ -5186,7 +5256,7 @@ async fn an_unreadable_fans_last_file_is_not_written_over() {
     // The file can be read again, but the block stands until the daemon restarts.
     drop(held);
 
-    let (router, _app, home, service) = build_with_model_service_in(home, store, ConfigAnswer::Config);
+    let (router, _app, home, service) = build_with_model_service_in(home, store, ConfigAnswer::Config, std::time::Duration::from_secs(5));
     let response = router
         .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/quiet", QUIET_BODY))
         .await
@@ -6072,6 +6142,84 @@ async fn a_profile_the_service_saved_is_answered_as_saved_when_the_push_fails() 
         .await
         .expect("the router answers");
     assert_eq!(response.status(), StatusCode::OK, "{:?}", json(response).await);
+}
+
+/// A-178: the service saves the profile but its answer arrives after the daemon's pipe limit.
+/// The first `PutProfile` gets no answer in time, so the daemon reads back what the service
+/// holds and answers as saved, as the later whole-config push already does.
+#[tokio::test]
+async fn a_profile_saved_before_its_answer_timed_out_is_answered_as_saved() {
+    let (router, _app, _home, service) =
+        build_with_model_service_timed(ConfigAnswer::Config, std::time::Duration::from_millis(100));
+    let (_entered, _release) = service.gate_put();
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        router.oneshot(request_with_body("PUT", "/api/v1/fans/profiles/quiet", &profile_body_quiet())),
+    )
+    .await
+    .expect("the route answered within 5 s: the read-back must not wait for the held answer")
+    .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "{:?}", json(response).await);
+    let held = service.config.lock().unwrap().profiles.iter().find(|p| p.name == "quiet").cloned();
+    assert!(held.is_some(), "the service holds the saved profile");
+}
+
+/// A-178: the same for a delete. The service deletes the profile but its answer is held past
+/// the pipe limit; the read-back finds the profile gone and the delete answers as done.
+#[tokio::test]
+async fn a_profile_deleted_before_its_answer_timed_out_is_answered_as_deleted() {
+    let (router, _app, _home, service) =
+        build_with_model_service_timed(ConfigAnswer::Config, std::time::Duration::from_millis(100));
+    // A first, ordinary save and delete cycle puts "quiet" in the service: save it now.
+    let saved = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/quiet", &profile_body_quiet()))
+        .await
+        .expect("the router answers");
+    assert_eq!(saved.status(), StatusCode::OK, "{:?}", json(saved).await);
+
+    let (_entered, _release) = service.gate_delete();
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        router.oneshot(request("DELETE", "/api/v1/fans/profiles/quiet")),
+    )
+    .await
+    .expect("the route answered within 5 s: the read-back must not wait for the held answer")
+    .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "{:?}", json(response).await);
+    assert!(
+        !service.config.lock().unwrap().profiles.iter().any(|p| p.name == "quiet"),
+        "the service no longer holds the profile"
+    );
+}
+
+/// A-178's other side: the answer is held and the delete never landed. The read-back still
+/// finds the profile, so the route keeps the 503 instead of reporting a delete that did not happen.
+#[tokio::test]
+async fn a_delete_whose_answer_timed_out_and_never_landed_stays_a_503() {
+    let (router, _app, _home, service) =
+        build_with_model_service_timed(ConfigAnswer::Config, std::time::Duration::from_millis(100));
+    let saved = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/quiet", &profile_body_quiet()))
+        .await
+        .expect("the router answers");
+    assert_eq!(saved.status(), StatusCode::OK, "{:?}", json(saved).await);
+
+    *service.delete_applies.lock().unwrap() = false;
+    let (_entered, _release) = service.gate_delete();
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        router.oneshot(request("DELETE", "/api/v1/fans/profiles/quiet")),
+    )
+    .await
+    .expect("the route answered within 5 s")
+    .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{:?}", json(response).await);
+    assert!(
+        service.config.lock().unwrap().profiles.iter().any(|p| p.name == "quiet"),
+        "the profile is still there, and the answer said so"
+    );
 }
 
 /// A service that saves a `PutProfile` and refuses every whole-config push.
