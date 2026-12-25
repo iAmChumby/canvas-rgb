@@ -3646,19 +3646,23 @@ fn issue922_a_safety_reason_survives_a_release_that_failed_once() {
     );
     fans.startup(t0);
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
-    fans.hand_back(SYS_FAN1, "CPU unavailable".into(), t0);
-    assert_eq!(header(&fans.status(), "sys_fan1").override_reason.as_deref(), Some("CPU unavailable"));
+    // The chip stops taking duty writes: the safety logic hands the fan back.
+    chip.set_drop_duty_writes(true);
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 70 }, t0).unwrap();
+    chip.set_drop_duty_writes(false);
+    let reason = header(&fans.status(), "sys_fan1").override_reason.clone();
+    assert!(reason.as_deref().is_some_and(|r| r.starts_with("write failed")), "{reason:?}");
 
     let mut other = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
     other.write_duty_percent(SYS_FAN1, 60).unwrap();
     chip.set_drop_mode_writes(true);
     fans.enter_hold(t0 + Duration::from_secs(1));
-    assert!(header(&fans.status(), "sys_fan1").override_reason.unwrap().contains("could not return"));
+    assert!(header(&fans.status(), "sys_fan1").override_reason.clone().unwrap().contains("could not return"));
     chip.set_drop_mode_writes(false);
     fans.tick(t0 + Duration::from_secs(3));
     let status = fans.status();
     assert!(header(&status, "sys_fan1").on_bios);
-    assert_eq!(header(&status, "sys_fan1").override_reason.as_deref(), Some("CPU unavailable"));
+    assert_eq!(header(&status, "sys_fan1").override_reason, reason);
 }
 
 /// A damaged record does not block an uninstall when every motherboard header was handed back.
