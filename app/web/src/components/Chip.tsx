@@ -81,11 +81,9 @@ export function Chip({
             ? undefined
             : onPointerDown
         }
-        onKeyDown={
-          pending
-            ? undefined
-            : onKeyDown
-        }
+        // Keys are not presses: a pending chip still hears its own keys (the scene strip's
+        // Ctrl+Arrow reorder), while activation stays refused through the guarded click above.
+        onKeyDown={onKeyDown}
         onDragStart={onDragStart}
       >
         {icon}

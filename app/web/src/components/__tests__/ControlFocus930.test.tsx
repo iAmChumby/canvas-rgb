@@ -61,6 +61,21 @@ describe("Chip pending (#930 A-067, A-233)", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  it("a pending chip still hears its keys: Ctrl+Arrow reorder is not a press (#993 review)", () => {
+    const onKeyDown = vi.fn();
+    const view = render(
+      <Chip label="Scene A" pending onClick={vi.fn()} onKeyDown={onKeyDown}>
+        Scene A
+      </Chip>,
+    );
+    const chip = screen.getByRole("button", { name: "Scene A" }) as HTMLButtonElement;
+    act(() => chip.focus());
+    fireEvent.keyDown(chip, { key: "ArrowRight", ctrlKey: true });
+    // The reorder key reaches its handler while pending; only activation is refused.
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
   it("a genuinely disabled chip stays disabled", () => {
     render(
       <Chip label="Scene B" disabled onClick={vi.fn()}>
@@ -100,6 +115,26 @@ describe("Segmented tab stop (#930 A-073)", () => {
     );
     const radios = screen.getAllByRole("radio");
     expect(radios.map((r) => r.getAttribute("tabindex"))).toEqual(["-1", "0"]);
+  });
+
+  it("with a disabled checked choice, arrows start from the focused choice (#993 review)", () => {
+    const onChange = vi.fn();
+    render(
+      <Segmented
+        label="Shape"
+        value="strip"
+        options={[
+          { value: "strip", label: "Line", disabled: true },
+          { value: "ring", label: "Ring" },
+          { value: "grid", label: "Grid" },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const radios = screen.getAllByRole("radio");
+    act(() => (radios[1] as HTMLElement).focus());
+    fireEvent.keyDown(radios[1]!, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenCalledWith("grid");
   });
 
   it("keeps the checked choice as the tab stop in the ordinary case", () => {

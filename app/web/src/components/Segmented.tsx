@@ -100,9 +100,11 @@ export function Segmented<T extends string>({
     e.preventDefault();
     const at = options.findIndex((o) => o.value === value);
     const dir = e.key === "ArrowRight" ? 1 : -1;
-    // With no checked option the tab stop sits on the first enabled one, so the arrows
-    // start from just before (or just after) the group and land on an enabled choice.
-    const from = at >= 0 ? at : tabStopIndex(options, value);
+    // Arrows start from the choice holding focus (a disabled checked choice cannot hold it:
+    // the tab stop sits on the first enabled one, and the arrows move on from there). With
+    // nothing focused in the group, they start from the checked choice, or from the tab stop.
+    const focused = refs.current.findIndex((el) => el !== null && el === document.activeElement);
+    const from = focused >= 0 ? focused : at >= 0 && !options[at]?.disabled ? at : tabStopIndex(options, value);
     let next = from;
     for (let i = 0; i < options.length; i++) {
       next = (next + dir + options.length) % options.length;

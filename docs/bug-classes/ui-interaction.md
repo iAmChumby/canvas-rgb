@@ -43,21 +43,19 @@ elements with `pointer-events: none`, so a press on such an element lands on wha
   press-drag); the stage's own `user-select: none` stays as the second guard for the empty-desk
   marquee.
 
-- [#931](https://github.com/iAmChumby/canvas-rgb/issues/931) and
-  [#930](https://github.com/iAmChumby/canvas-rgb/issues/930): typed drafts and keyboard focus
-  were dropped by the controls themselves. An arrow step read the prop instead of the typed
-  draft, a short hex code was discarded as if blank, a second pointer could steal a drag, and
-  a pending control was disabled, dropping keyboard focus to the page top.
-- **Class fix:** done (#931, #930). A typed value steps from the draft (`FigureField` clears
-  the draft as it applies the step; `NumberField` keeps its step-from-prop rule with tests).
-  A short or wrong hex code stays in the field, marked invalid, with the existing instruction
-  text (#931). Every drag surface has one owner pointer; a lost capture commits the last
-  dragged value (#931). Pending never disables: `Chip` refuses presses through `aria-disabled`
-  and guarded handlers, as `Button` already does for busy. A radio group always has one tab
-  stop (checked-and-enabled, else first enabled, else none), a blocked checkbox's glyph matches
-  `aria-checked`, a per-second countdown is not a live region, a drag readout announces only
-  the settled value, and an expand key names its panel with `aria-controls` (#930, #932).
-  Siblings checked and left: the other `aria-live` spans announce discrete status changes, not
-  per-tick counters or per-drag floods, and `Button`'s busy split already had the pending
-  shape. Left: #932's other `aria-expanded` keys (`ColorField`, `InspectorSection`, `Select`)
-  still name no panel; they were outside the named items.
+- [#930](https://github.com/iAmChumby/canvas-rgb/issues/930): keyboard focus was dropped by
+  the controls themselves. A pending control was disabled, dropping focus to the page top; a
+  radio group could have no tab stop at all; a blocked checkbox drew the partly-ticked minus
+  while `aria-checked` said unticked.
+- **Class fix:** done (#930, #932). Pending never disables: `Chip` refuses presses through
+  `aria-disabled` and a guarded click (its keys still reach their handlers, so the scene
+  strip's Ctrl+Arrow reorder works while a switch is in flight), as `Button` already does for
+  busy; the pressed look also excludes `aria-disabled`. A radio group always has one tab stop
+  (checked-and-enabled, else first enabled, else none) and its arrows start from the focused
+  choice. The tick glyph is one shared component (`TickGlyph` in `Checkbox.tsx`, used by the
+  phone fan card too) and matches `aria-checked`. A per-second countdown is not a live region,
+  a drag readout announces only the settled value, and an expand key names its panel with
+  `aria-controls` (#930, #932). Siblings checked: `InspectorSection` and `Select` already
+  carry `aria-controls`, and `ColorField`'s anchor gets one from `Popover` while open; the
+  other `aria-live` spans announce discrete status changes, not per-tick counters or
+  per-drag floods.
