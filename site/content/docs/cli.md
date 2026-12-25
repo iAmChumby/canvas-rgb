@@ -456,7 +456,7 @@ Makes a temperature source look failed, as a safety test. The source is `cpu`, `
 
 `canvas-rgb config export <file>`
 
-Exports the configuration as one JSON file.
+Exports the configuration as one JSON file. The file must not exist yet; an existing file is refused with an "already exists" error.
 
 `canvas-rgb config import <file>`
 
