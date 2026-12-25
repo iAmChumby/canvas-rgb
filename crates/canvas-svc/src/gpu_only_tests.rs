@@ -225,9 +225,12 @@ fn a_lost_sensor_hands_the_curve_fan_back() {
     pc.temp.set(None);
     let later = Instant::now() + Duration::from_secs(4);
     core.fans.tick(later);
-    assert_eq!(pc.manual(), [false, true], "the fixed fan needs no sensor while it is not hot");
-    let reason = headers(&mut core)[0].override_reason.clone().unwrap();
-    assert!(reason.contains("GPU (NVML) unavailable"), "{reason}");
+    // Nothing but this reading protects the card, so the fixed fan goes back too, hot or not.
+    assert_eq!(pc.manual(), [false, false]);
+    for header in headers(&mut core) {
+        let reason = header.override_reason.expect("a handed back fan says why");
+        assert!(reason.contains("unavailable for over"), "{reason}");
+    }
 }
 
 #[test]
@@ -280,6 +283,40 @@ fn a_hand_back_the_card_does_not_confirm_is_reported_and_retried() {
     assert!(headers(&mut core).iter().all(|h| h.on_bios));
 }
 
+/// Switched off with a card that does not confirm automatic: the fans are still manual, so they
+/// stay watched until it does, and are not taken again after that.
+fn still_manual_fans_stay_watched(hold: bool) {
+    let pc = Pc::new();
+    let mut core = driving(&pc);
+    pc.gpu.set_drop_set_default(true);
+    let now = Instant::now();
+    if hold {
+        core.fans.enter_hold(now);
+    }
+    assert!(matches!(set(&mut core, false), PipeResponse::Error { .. }));
+    pc.temp.set(Some(95.0));
+    core.fans.tick(now + Duration::from_secs(2));
+    assert_eq!(pc.manual(), [true, true]);
+    assert_eq!((pc.gpu.target_of(0), pc.gpu.target_of(1)), (Some(100), Some(100)));
+    assert!(headers(&mut core).iter().all(|h| !h.on_bios));
+    pc.gpu.set_drop_set_default(false);
+    core.fans.tick(now + Duration::from_secs(40));
+    assert_eq!(pc.manual(), [false, false]);
+    pc.gpu.clear_calls();
+    core.fans.tick(now + Duration::from_secs(41));
+    assert!(pc.gpu.speed_calls().is_empty(), "not taken again: {:?}", pc.gpu.speed_calls());
+}
+
+#[test]
+fn switched_off_fans_that_are_still_manual_keep_their_heat_protection() {
+    still_manual_fans_stay_watched(false);
+}
+
+#[test]
+fn switched_off_during_safe_start_still_manual_fans_keep_their_heat_protection() {
+    still_manual_fans_stay_watched(true);
+}
+
 #[test]
 fn a_failed_save_leaves_the_setting_as_it_was() {
     let pc = Pc::new();
@@ -327,11 +364,16 @@ fn without_a_cpu_sensor_a_fixed_fan_takes_the_card_s_own_heat_protection() {
 }
 
 #[test]
-fn with_a_cpu_sensor_a_fixed_fan_reads_it_as_beside_a_confirmed_chip() {
+fn a_cpu_sensor_does_not_replace_the_card_s_own_reading_for_a_fixed_fan() {
     let mut pc = Pc::new();
-    pc.cpu = Some(FakeTemp::new(95.0));
-    let _core = driving(&pc);
-    assert_eq!(pc.gpu.target_of(1), Some(100), "the CPU is at its ceiling");
+    let cpu = FakeTemp::new(95.0);
+    pc.cpu = Some(cpu.clone());
+    let mut core = driving(&pc);
+    assert_eq!(pc.gpu.target_of(1), Some(55), "the CPU does not heat the card");
+    cpu.set(Some(40.0));
+    pc.temp.set(Some(95.0));
+    core.fans.tick(Instant::now() + Duration::from_secs(1));
+    assert_eq!(pc.gpu.target_of(1), Some(100), "the card is past its ceiling");
 }
 
 #[test]

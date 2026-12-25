@@ -354,7 +354,7 @@ Sets the temperatures not to exceed, in degrees C; `auto` returns one to its aut
 
 `canvas-rgb fans gpu-without-board <on|off>`
 
-An advanced setting, off by default, for a PC whose graphics card answers but whose motherboard fan chip does not (the PawnIO driver is missing, or the board has no supported chip). `on` lets curves, fixed speeds and profiles drive the graphics fans as they would beside the chip; a fixed speed is watched against the CPU temperature, or the card's own when there is no CPU sensor. `off` hands the graphics fans back to automatic at once. It never unlocks motherboard headers and changes nothing when the chip is there.
+An advanced setting, off by default, for a PC whose graphics card answers but whose motherboard fan chip does not (the PawnIO driver is missing, or the board has no supported chip). `on` lets curves, fixed speeds and profiles drive the graphics fans as they would beside the chip; a fixed speed is watched against the graphics card's own temperature, and goes back to automatic if that reading is lost. `off` hands the graphics fans back to automatic at once. It never unlocks motherboard headers and changes nothing when the chip is there.
 
 `canvas-rgb fans availability <header> <shown|hidden|auto>`
 
