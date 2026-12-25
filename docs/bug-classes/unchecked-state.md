@@ -660,7 +660,14 @@ or acts as if a step worked without checking that it did.
   `an_import_with_no_lights_or_scenes_leaves_this_machines_files_alone` (`storage.rs`),
   `a_damaged_scenes_file_keeps_the_held_lights_names_shape_and_direction` and
   `an_old_layouts_file_does_not_replace_a_held_lights_settings` (`scene_migration.rs`); red on the
-  old code, green after. **Sibling search:** only the HTTP export builds a bundle for a person
+  old code, green after. Round 2: the placeholder check is shared (`is_untouched_with`) with the
+  leftover cleanup, compares every field the light edit route's `LightPatch` can change (`name`,
+  `arrangement`, `reversed`, `kind`, `first_led`) plus the app-set `leds`/`copies` through an
+  exhaustive `Light` destructuring, and compares `arrangement` with the zone's default from
+  `scenes::default_arrangement` (the stick ring's `first_led` already marks it changed). Test:
+  `an_old_layouts_file_does_not_reset_a_shape_only_change` (`scene_migration.rs`); plus the
+  existing `a_light_the_owner_touched_is_kept_and_no_file_is_rewritten` covers every owner field.
+  **Sibling search:** only the HTTP export builds a bundle for a person
   (`storage::export_bundle` has no production caller and keeps its omission shape for lights and
   scenes); every import path goes through `import_bundle_with_saved`. **The rule:** a backup never
   carries defaults for a file that was not read, and a missing section means leave that part alone.

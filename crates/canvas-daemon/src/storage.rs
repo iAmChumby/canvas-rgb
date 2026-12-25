@@ -1216,19 +1216,39 @@ fn is_own_leftover(light: &Light) -> bool {
 
 /// True when the owner has not changed the light: every owner field is at its default.
 ///
-/// The fields the owner can change are the ones the patch route takes (`api/lights.rs`:
-/// `name`, `arrangement`, `reversed` and `first_led`) and the `kind` its patch type carries. The app
-/// sets `leds` on a light of its own (a chain part, a placed slice) and never sets
-/// `copies` at all, so a light that carries either was not left as the app made it.
-fn is_untouched(light: &Light) -> bool {
-    light.name.is_none()
-        && light.leds.is_none()
-        && light.kind.is_none()
-        && !light.reversed
+/// The fields the owner can change are every field in the light edit route's patch
+/// (`canvas_proto::api::LightPatch`: `name`, `arrangement`, `reversed`, `kind` and `first_led`).
+/// `leds` and `copies` are app-set: the app gives `leds` to a light of its own (a chain part, a
+/// placed slice) and never sets `copies` on a whole-zone light, so a light carrying either was
+/// not left as the app made it. The destructuring of [`Light`] has no `..`, so a new field fails
+/// to compile here until it is treated as an owner change or listed as app-set.
+fn is_untouched_with(light: &Light, default_arrangement: Arrangement) -> bool {
+    let Light {
+        id: _,
+        device_id: _,
+        zone_index: _,
+        leds,
+        name,
+        arrangement,
+        reversed,
+        kind,
+        copies,
+        first_led,
+    } = light;
+    name.is_none()
+        && *arrangement == default_arrangement
+        && !*reversed
+        && kind.is_none()
         // An owner-chosen first LED is a change; a stored 0 is LED 0, the way every light began.
-        && matches!(light.first_led, None | Some(0))
-        && light.copies.is_none()
-        && light.arrangement == LEFTOVER_ARRANGEMENT
+        && matches!(*first_led, None | Some(0))
+        && leds.is_none()
+        && copies.is_none()
+}
+
+/// [`is_untouched_with`] for a leftover whose device is never discovered, so its zone kind is
+/// unknown and the app's linear-zone arrangement is the one an untouched leftover has.
+fn is_untouched(light: &Light) -> bool {
+    is_untouched_with(light, LEFTOVER_ARRANGEMENT)
 }
 
 /// Everything the daemon keeps, loaded once and written back individually.
@@ -1632,14 +1652,20 @@ impl Store {
     ) -> (LightsFile, ScenesFile) {
         let (migrated, scenes) = crate::scene_migration::migrate(layouts, devices);
         let mut lights = held.clone();
-        let placeholder = |light: &Light| {
-            light.name.is_none()
-                && light.leds.is_none()
-                && light.kind.is_none()
-                && !light.reversed
-                && matches!(light.first_led, None | Some(0))
-                && light.copies.is_none()
+        let default_arrangement = |light: &Light| {
+            devices
+                .iter()
+                .find(|device| device.id == light.device_id)
+                .and_then(|device| {
+                    device
+                        .zones
+                        .iter()
+                        .find(|zone| zone.index == light.zone_index)
+                        .map(|zone| crate::scenes::default_arrangement(device, zone))
+                })
+                .unwrap_or(LEFTOVER_ARRANGEMENT)
         };
+        let placeholder = |light: &Light| is_untouched_with(light, default_arrangement(light));
         for light in migrated.lights {
             match lights.lights.iter_mut().find(|l| l.id == light.id) {
                 Some(held) => {

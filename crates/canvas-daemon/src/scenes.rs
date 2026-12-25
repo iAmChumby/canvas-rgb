@@ -86,6 +86,16 @@ pub fn empty_lights() -> LightsFile {
     LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights: Vec::new() }
 }
 
+/// The arrangement a whole-zone light on this device and zone starts with (`sync_lights`).
+/// Also used to tell an untouched placeholder from a light whose owner changed its shape.
+pub(crate) fn default_arrangement(device: &DeviceInfo, zone: &ZoneInfo) -> Arrangement {
+    if device.id.0.starts_with(RING_PREFIX) {
+        Arrangement::Ring
+    } else {
+        Arrangement::default_for(&zone.kind)
+    }
+}
+
 /// The light that is a whole zone, with the arrangement its kind starts as.
 ///
 /// The one exception is the controller's stick rings: the hardware cannot say it is a ring, but
@@ -100,7 +110,7 @@ fn whole_zone_light(device: &DeviceInfo, zone: &ZoneInfo) -> Light {
         zone_index: zone.index,
         leds: None,
         name: None,
-        arrangement: if stick_ring { Arrangement::Ring } else { Arrangement::default_for(&zone.kind) },
+        arrangement: default_arrangement(device, zone),
         reversed: false,
         kind: None,
         copies: None,

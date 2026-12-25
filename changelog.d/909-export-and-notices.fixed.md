@@ -1,2 +1,2 @@
 - Exporting a backup now refuses instead of carrying factory defaults when a saved file could not be read, and importing a backup with no lights or scenes leaves your lights and scenes alone. (#909)
-- A damaged or deleted scenes file no longer resets the names, shapes or directions of your lights. (#909)
+- A damaged or deleted scenes file no longer resets the names, shapes or directions of your lights, and migrating an old layout no longer resets a light whose shape you changed. (#909)

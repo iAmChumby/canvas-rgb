@@ -1015,6 +1015,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Review round 2 #982: a light whose only change is its shape (arrangement set by the light
+    /// edit route) is not an untouched placeholder; an old layouts.json must not reset it.
+    #[test]
+    fn an_old_layouts_file_does_not_reset_a_shape_only_change() {
+        use canvas_proto::scene::{Light, LIGHTS_SCHEMA};
+        let old = placed("openrgb:board", 0);
+        let dir = home_with_layouts(
+            "shape-only",
+            &file("a", vec![layout("a", "Gaming", vec![old], None)]),
+        );
+        let held = LightsFile {
+            schema_version: LIGHTS_SCHEMA,
+            chains: Vec::new(),
+            lights: vec![Light {
+                id: "openrgb:board#z0".into(),
+                device_id: canvas_proto::DeviceId("openrgb:board".into()),
+                zone_index: 0,
+                leds: None,
+                name: None,
+                arrangement: Arrangement::Ring,
+                reversed: false,
+                kind: None,
+                copies: None,
+                first_led: None,
+            }],
+        };
+        crate::storage::write_json(&dir.join(canvas_proto::scene::LIGHTS_FILE), &held).unwrap();
+        let mut store = Store::load_from(&dir);
+        assert!(store.finish_scenes(&[board()]));
+        let light = store
+            .lights
+            .lights
+            .iter()
+            .find(|l| l.id == "openrgb:board#z0")
+            .expect("the light");
+        assert_eq!(
+            light.arrangement,
+            Arrangement::Ring,
+            "the shape-only change is kept, not reset to the layout's strip"
+        );
+        let on_disk: LightsFile =
+            serde_json::from_slice(&std::fs::read(dir.join(canvas_proto::scene::LIGHTS_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(on_disk, store.lights, "and lights.json holds the kept shape");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A layouts.json that did not parse is left exactly as it is (no rename, no write), and the
     /// migration starts from the first-run scene. It does not block the scenes (review of #337):
     /// the first device list writes them.
