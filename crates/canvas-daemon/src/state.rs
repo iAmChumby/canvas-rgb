@@ -685,6 +685,9 @@ pub struct App {
     /// A seam in a scene PUT, for the tests (#497): the PUT stops between validation and the
     /// write so a test can put a light delete in that gap. `None` in the daemon.
     scene_put_seam: Mutex<Option<Arc<crate::api::scenes::ScenePutSeam>>>,
+    /// A seam for the chain rollback's store reload tests: while set, the next reload after a
+    /// rollback fails. The daemon never sets it.
+    store_reload_failure: AtomicBool,
     /// The input source the lights' engine was last given. An engine made later (the stack
     /// preview) starts from the same one (D95.4.4).
     pub input_source: Mutex<Option<Arc<dyn canvas_proto::traits::InputSource>>>,
@@ -805,6 +808,7 @@ impl App {
             draft: Default::default(),
             import_seam: Mutex::new(None),
             scene_put_seam: Mutex::new(None),
+            store_reload_failure: AtomicBool::new(false),
             input_source: Mutex::new(None),
             preview_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
             draft_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
@@ -1021,6 +1025,17 @@ impl App {
     /// The seam in a scene PUT, if a test set one.
     pub fn scene_put_seam(&self) -> Option<Arc<crate::api::scenes::ScenePutSeam>> {
         self.scene_put_seam.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Makes the next store reload after a chain rollback fail (tests only). The daemon never
+    /// sets one.
+    pub fn fail_next_store_reload(&self) {
+        self.store_reload_failure.store(true, Ordering::SeqCst);
+    }
+
+    /// Takes one forced store reload failure, if a test set one.
+    pub(crate) fn take_store_reload_failure(&self) -> bool {
+        self.store_reload_failure.swap(false, Ordering::SeqCst)
     }
 
     /// The input source reaches both engines at the same call sites. The daemon's startup

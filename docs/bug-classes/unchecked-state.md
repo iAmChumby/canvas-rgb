@@ -623,6 +623,15 @@ or acts as if a step worked without checking that it did.
   `a_recovery_that_already_put_the_files_back_only_retries_the_resize` (`tests/chains.rs`); red on
   the old code, green after. **Sibling search:** every `storage::snapshot` caller was given the files
   its action writes (`api/lights.rs`, `api/chains.rs`, the leftover-light cleanup and the
-  before-scenes snapshot in `storage.rs`); the startup call stays best effort. **The rule:** a
-  snapshot requires only what the action will write, a missing backup folder changes nothing, and a
-  finished recovery is recorded so it never runs twice.
+  before-scenes snapshot in `storage.rs`); the startup call stays best effort. Review r969-980: a
+  snapshot folder that is gone can never come back, so the live files stay, the header goes to the
+  live `zones.json` size (or is left when `zones.json` holds none), and both records are removed so
+  the next setup starts
+  (`a_leftover_intent_with_a_missing_snapshot_folder_keeps_the_live_files_and_lets_a_setup_start`,
+  `a_leftover_intent_with_a_missing_snapshot_and_no_saved_zone_size_leaves_the_header`); when a
+  rollback marked `files_restored` but the store reload fails, `Store::recovery_stale` refuses
+  saves until a later reload works and retries the reload on the next recovery attempt
+  (`a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_works`). **The rule:** a
+  snapshot requires only what the action will write, a missing backup folder changes nothing
+  permanent, a finished recovery is recorded so it never runs twice, and stale memory never saves
+  over restored files.

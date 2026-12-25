@@ -1254,6 +1254,11 @@ pub struct Store {
     /// save refuses rather than write a default over it (#626). The block is set only at load, so
     /// it stays until the daemon restarts.
     pub blocked: BTreeSet<&'static str>,
+    /// Set when a chain rollback put `lights.json`, `scenes.json` and `zones.json` back but the
+    /// store could not be reloaded from them: memory still holds the interrupted commit's copies
+    /// and no save may write them over. Cleared when a later reload works; a fresh start loads
+    /// the restored files, so it is false then.
+    pub recovery_stale: bool,
     /// A failed save of `lights.json` after new lights were found is logged once (while the
     /// migration is pending every list would otherwise repeat it); a success clears it.
     pub lights_save_warned: bool,
@@ -1336,6 +1341,7 @@ impl Default for Store {
             lights_blocked: false,
             scenes_blocked: false,
             blocked: BTreeSet::new(),
+            recovery_stale: false,
             lights_save_warned: false,
             zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
@@ -1434,6 +1440,7 @@ impl Store {
             lights_blocked: false,
             scenes_blocked: false,
             blocked,
+            recovery_stale: false,
             lights_save_warned: false,
             zones: zones_value.unwrap_or_else(|| Store::default().zones),
             effects: effects_value.unwrap_or_else(|| Store::default().effects),
@@ -1830,13 +1837,26 @@ impl Store {
         new_lights.len()
     }
 
-    /// Refuses a file that exists but could not be read at load: its in-memory value is a
-    /// default, and writing it would replace data that is still on disk. `pub(crate)` so a route
-    /// that writes a store file itself (a zone resize, the first run's sizing) checks here first.
+    /// Refuses a file that could not be read at load: its in-memory value is a default, and
+    /// writing it would replace data that is still on disk. Also refuses while a chain rollback
+    /// left memory stale. `pub(crate)` so a route that writes a store file itself (a zone resize,
+    /// the first run's sizing) checks here first.
     pub(crate) fn ensure_writable(&self, name: &str) -> std::io::Result<()> {
         if self.blocked.contains(name) {
             return Err(std::io::Error::other(format!(
                 "{name} exists but could not be read at start, so it is not written over"
+            )));
+        }
+        self.refuse_recovery_stale(name)
+    }
+
+    /// Refuses every save while a chain rollback has put the files back but the store could not
+    /// be reloaded from them: memory still holds the interrupted commit's copies, and writing it
+    /// would put them over the restored files (#909 review r969-980 point 6).
+    fn refuse_recovery_stale(&self, name: &str) -> std::io::Result<()> {
+        if self.recovery_stale {
+            return Err(std::io::Error::other(format!(
+                "{name} was put back after an unfinished chain setup, but canvas-rgb could not reload it yet, so it is not written over"
             )));
         }
         Ok(())
@@ -1895,6 +1915,7 @@ impl Store {
                 "{name} (or the scenes it belongs with) could not be read at start, so it is not written"
             )));
         }
+        self.refuse_recovery_stale(name)?;
         if self.scenes_pending.is_some() {
             return Err(std::io::Error::other(format!(
                 "{name} waits for the first device list before it is written"

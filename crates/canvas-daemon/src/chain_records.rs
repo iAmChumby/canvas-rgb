@@ -11,7 +11,7 @@
 use std::io;
 use std::path::Path;
 
-use canvas_proto::config::ZONES_FILE;
+use canvas_proto::config::{ZonesFile, ZONES_FILE, ZONES_SCHEMA};
 use canvas_proto::scene::{CHAIN_INTENT_FILE, CHAIN_RESTORE_FILE, LIGHTS_FILE, SCENES_FILE};
 use canvas_proto::DeviceId;
 use serde::de::DeserializeOwned;
@@ -153,6 +153,45 @@ pub fn read_intent(home: &Path) -> Option<IntentRecord> {
 /// Deletes `chain-intent.json`. A missing file is not an error.
 pub fn delete_intent(home: &Path) {
     delete_file(home, CHAIN_INTENT_FILE);
+}
+
+/// The LED count `zones.json` holds for this header, if the file reads and has one. The file is
+/// read as it is: nothing is written or repaired.
+pub fn live_zone_size(home: &Path, device: &DeviceId, zone: u32) -> Option<u32> {
+    let path = home.join(ZONES_FILE);
+    let bytes = match paths::read_checked(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(), error = %error,
+                "zones.json could not be read; no saved header length is used"
+            );
+            return None;
+        }
+    };
+    let body = crate::storage::without_bom(&bytes);
+    if body.is_empty() {
+        return None;
+    }
+    let zones = match serde_json::from_slice::<ZonesFile>(body) {
+        Ok(zones) if zones.schema_version == ZONES_SCHEMA => zones,
+        Ok(zones) => {
+            tracing::warn!(
+                path = %path.display(), found = zones.schema_version,
+                "zones.json has another schema; no saved header length is used"
+            );
+            return None;
+        }
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(), error = %error,
+                "zones.json did not parse; no saved header length is used"
+            );
+            return None;
+        }
+    };
+    zones.sizes.get(&device.0).and_then(|sizes| sizes.get(&zone)).copied()
 }
 
 /// The files a chain commit may change, and nothing besides.

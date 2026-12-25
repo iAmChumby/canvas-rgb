@@ -835,13 +835,21 @@ pub async fn replay_leftovers(app: &Arc<App>) {
 
 /// Undoes the commit an intent record names: the three files come back from the snapshot, the
 /// store reloads them (the start's own reader), and the header returns to `restore_leds`. Both
-/// records go only when every step worked; any failure leaves them for the next start.
+/// records go only when every step worked; any failure leaves them for the next start. A snapshot
+/// folder that is gone cannot come back: the live files are kept, the header goes to the length
+/// `zones.json` holds (or is left as it is when there is none), and both records are removed so
+/// the next setup can start (review r969-980 point 5).
 async fn roll_back_intent(
     app: &Arc<App>,
     home: &FsPath,
     intent: &crate::chain_records::IntentRecord,
 ) {
+    let mut reload_store = !intent.files_restored;
     if !intent.files_restored {
+        if !crate::paths::backups_dir_in(home).join(&intent.snapshot).is_dir() {
+            give_up_intent_without_snapshot(app, home, intent).await;
+            return;
+        }
         if let Err(e) = crate::chain_records::rollback_files_async(home, intent).await {
             tracing::warn!(
                 device = %intent.device_id, zone = intent.zone_index, error = %e,
@@ -859,31 +867,50 @@ async fn roll_back_intent(
             );
             return;
         }
-        // The store was loaded from the files the interrupted commit wrote. What the snapshot
-        // holds is what it must run on now, and the supervisor's sizes must be those.
-        let reload_from = home.to_path_buf();
-        let Ok(reloaded) =
-            tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from)).await
-        else {
+    } else {
+        reload_store = app.store.read().await.recovery_stale;
+        if reload_store {
             tracing::warn!(
                 device = %intent.device_id, zone = intent.zone_index,
-                "the files were put back but the store could not be reloaded; both records stay for the next start"
+                "the interrupted commit's files were put back earlier but the store reload failed; retrying the reload before the header resize"
             );
-            return;
-        };
-        let sizes = reloaded.zones.sizes.clone();
-        crate::store_io::store_edit(app, |store| {
-            store.lights = reloaded.lights;
-            store.scenes = reloaded.scenes;
-            store.zones = reloaded.zones;
-        })
-        .await;
-        *app.zones.write().await = sizes;
-    } else {
-        tracing::info!(
-            device = %intent.device_id, zone = intent.zone_index,
-            "the interrupted commit's files were already put back; retrying only the header resize"
-        );
+        } else {
+            tracing::info!(
+                device = %intent.device_id, zone = intent.zone_index,
+                "the interrupted commit's files were already put back; retrying only the header resize"
+            );
+        }
+    }
+
+    if reload_store {
+        // The store was loaded from the files the interrupted commit wrote. What the snapshot
+        // holds is what it must run on now, and the supervisor's sizes must be those. This also
+        // runs when an earlier recovery marked `files_restored` but its reload failed, so stale
+        // memory cannot be saved over the restored files (review r969-980 point 6).
+        match reload_after_rollback(app, home).await {
+            Some(reloaded) => {
+                let sizes = reloaded.zones.sizes.clone();
+                crate::store_io::store_edit(app, |store| {
+                    store.lights = reloaded.lights;
+                    store.scenes = reloaded.scenes;
+                    store.zones = reloaded.zones;
+                    store.recovery_stale = false;
+                })
+                .await;
+                *app.zones.write().await = sizes;
+            }
+            None => {
+                crate::store_io::store_edit(app, |store| {
+                    store.recovery_stale = true;
+                })
+                .await;
+                tracing::warn!(
+                    device = %intent.device_id, zone = intent.zone_index,
+                    "the files were put back but the store could not be reloaded; its saves refuse until a reload works or canvas-rgb restarts, and both records stay for the next start"
+                );
+                return;
+            }
+        }
     }
 
     let resized = {
@@ -915,6 +942,81 @@ async fn roll_back_intent(
             device = %intent.device_id, zone = intent.zone_index, leds = intent.restore_leds, error = %e,
             "the interrupted commit's header could not be put back; both records stay for the next start"
         ),
+    }
+}
+
+/// Reloads the store from `home` after a rollback put the files back. `None` when the blocking
+/// task did not finish or a test forced a failure; the caller marks memory stale and keeps both
+/// records.
+async fn reload_after_rollback(
+    app: &Arc<App>,
+    home: &FsPath,
+) -> Option<crate::storage::Store> {
+    if app.take_store_reload_failure() {
+        return None;
+    }
+    let reload_from = home.to_path_buf();
+    tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from)).await.ok()
+}
+
+/// When the snapshot folder of an unfinished commit is gone, retrying cannot bring the files
+/// back. Keep the live files, put the header at the size `zones.json` holds for it (or leave the
+/// header as it is when `zones.json` holds none), log it, and remove both records so the next
+/// setup can start (review r969-980 point 5).
+async fn give_up_intent_without_snapshot(
+    app: &Arc<App>,
+    home: &FsPath,
+    intent: &crate::chain_records::IntentRecord,
+) {
+    let live = crate::chain_records::live_zone_size(home, &intent.device_id, intent.zone_index);
+    tracing::warn!(
+        device = %intent.device_id, zone = intent.zone_index, snapshot = %intent.snapshot,
+        "the unfinished chain commit's snapshot folder is missing, so its files cannot be put back; the live files are kept, the header is set to the length zones.json holds (or left as it is when zones.json holds none), and both records are removed"
+    );
+    match live {
+        Some(leds) => {
+            let resized = {
+                let mut adapter = app.adapter.lock().await;
+                adapter
+                    .set_zone_size(&intent.device_id, intent.zone_index, leds)
+                    .await
+            };
+            match resized {
+                Ok(()) => {
+                    app.zones
+                        .write()
+                        .await
+                        .entry(intent.device_id.0.clone())
+                        .or_default()
+                        .insert(intent.zone_index, leds);
+                    if let Err(e) = rediscover(app).await {
+                        tracing::warn!(
+                            error = %e.message,
+                            "the recovered header's list could not be read"
+                        );
+                    }
+                    crate::scenes::apply_for_devices(app).await;
+                    tracing::info!(
+                        device = %intent.device_id, zone = intent.zone_index, leds,
+                        "the header is at the length zones.json holds"
+                    );
+                }
+                Err(e) => tracing::warn!(
+                    device = %intent.device_id, zone = intent.zone_index, leds, error = %e,
+                    "the header could not be set to the length zones.json holds; it is left as it is"
+                ),
+            }
+        }
+        None => tracing::info!(
+            device = %intent.device_id, zone = intent.zone_index,
+            "zones.json holds no size for the header; it is left as it is"
+        ),
+    }
+    crate::chain_records::delete_intent_async(home).await;
+    if crate::chain_records::read_restore_async(home).await.is_none_or(|record| {
+        record.device_id == intent.device_id && record.zone_index == intent.zone_index
+    }) {
+        crate::chain_records::delete_restore_async(home).await;
     }
 }
 
