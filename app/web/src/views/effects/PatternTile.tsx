@@ -3,8 +3,11 @@
 // The library tile of a pattern: the device drawn as its own LEDs, in the pattern's colours.
 //
 // A pattern has no picture, so it never goes through the canvas thumbnail renderer: the dots are
-// the picture, laid out by the editor's own `dotLayout` and drawn as one circle per LED. Nothing
-// is requested: the tile is drawn from the document it is given, so a gallery of patterns makes
+// the picture, laid out by the editor's own `dotLayout` and drawn as one circle per LED — except
+// in a small preview of a very large device, which samples evenly down to a cap (below): ten
+// 4,096-LED tiles at one dot per LED cost over 100 ms to first paint (#943 A-285). The large
+// inspector preview and the pattern editor's painting canvas keep every LED. Nothing is
+// requested: the tile is drawn from the document it is given, so a gallery of patterns makes
 // no network call at all.
 //
 // The colours are the pattern's data, not the editor's chrome, so they are the hex values the
@@ -27,6 +30,14 @@ const BOX = { width: 168, height: 105 };
 
 /** The smallest dot drawn: below this a circle is invisible, and the LED is still counted. */
 const MIN_DRAWN_R = 0.6;
+
+/**
+ * The most dots a small preview (`sm`/`md`) draws: the same cap the drawn-LEDs canvas path uses
+ * (`MAX_DRAWN_LEDS` in `lib/groupCanvas.ts`). Past it, the preview samples every nth LED in
+ * order, so the device's shape and its lit LEDs still read; the label still counts every LED.
+ * The `lg` preview draws them all, and the painting canvas never reaches this file.
+ */
+const MAX_PREVIEW_DOTS = 600;
 
 /** A pattern of that device, every LED off: the shape of a device before anything is painted. */
 export function emptyPattern(builtOn: BuiltOn): Pattern {
@@ -52,7 +63,12 @@ export function PatternTile({
   size?: "sm" | "md" | "lg";
 }) {
   const { built_on: builtOn } = pattern;
-  const dots = useMemo(() => layoutDots(builtOn, BOX.width, BOX.height), [builtOn]);
+  const dots = useMemo(() => {
+    const all = layoutDots(builtOn, BOX.width, BOX.height);
+    if (size === "lg" || all.length <= MAX_PREVIEW_DOTS) return all;
+    const step = Math.ceil(all.length / MAX_PREVIEW_DOTS);
+    return all.filter((_, i) => i % step === 0);
+  }, [builtOn, size]);
   const colours = pattern.frames[0]?.colors ?? [];
   const lit = colours.filter((colour) => {
     const hex = parseHex(colour);

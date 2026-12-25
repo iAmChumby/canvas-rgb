@@ -66,6 +66,20 @@ describe("a pattern tile", () => {
     expect(fillOf(drawn[299]!)).toBe("var(--led-off)");
   });
 
+  it("a small preview of a very large strip draws a capped sample, not one dot per LED", () => {
+    const { container } = render(<PatternTile pattern={strip(4096)} size="sm" />);
+    const drawn = dots(container);
+    // Ten such tiles in a chooser cost over 100 ms to first paint at one dot per LED (#943
+    // A-285, measured in headless Chromium); a small preview draws at most the canvas cap.
+    expect(drawn.length).toBeLessThanOrEqual(600);
+    expect(drawn.length).toBeGreaterThan(0);
+    // The sample starts at the first LED, in its own colour, and the label still counts all.
+    expect(fillOf(drawn[0]!)).toBe("#ff2d55");
+    expect(container.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
+      "Underglow, strip of 4096, 3 of 4096 on",
+    );
+  });
+
   it("a pattern tile makes no thumbnail request", () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error("no network in a tile")));
     vi.stubGlobal("fetch", fetchSpy);

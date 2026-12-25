@@ -1,0 +1,1 @@
+- Pattern previews for very large devices draw a sampled picture, so choosers and galleries open promptly. (#943)
