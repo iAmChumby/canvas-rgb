@@ -540,6 +540,37 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
         assert!(rig.app.store.try_read().is_ok(), "{case:?}: the store is readable");
     }
 }
+
+/// The output route shows its values before it saves them: a client that leaves while another
+/// save is being written still gets them saved, so the lights never show what nothing holds.
+#[tokio::test]
+async fn an_output_change_whose_client_leaves_before_the_save_is_still_saved() {
+    let rig = build_rig("output-early-drop");
+    let gate = write_gate_in(&rig.home.0);
+    gate.hold();
+    let release = Release(gate.clone());
+    let spawn = |req: Request<Body>| {
+        let router = rig.router.clone();
+        tokio::spawn(async move { router.oneshot(req).await.expect("the router answers") })
+    };
+    let first = spawn(request("PATCH", routes::OUTPUT, Some(r#"{"warmth":4000}"#.into())));
+    wait_for("the first save is being written", || gate.wait_until_entered(Duration::ZERO)).await;
+    let second = spawn(request("PATCH", routes::OUTPUT, Some(r#"{"brightness":55}"#.into())));
+    wait_for("the lights show the new brightness", || {
+        rig.engine.brightness.load(std::sync::atomic::Ordering::SeqCst) == 55
+    })
+    .await;
+    second.abort();
+    assert!(second.await.is_err(), "the request task was cancelled");
+    drop(release);
+    assert_eq!(first.await.expect("the first change finished").status(), StatusCode::OK);
+    wait_for("the brightness on the lights was never saved", || {
+        rig.app.store.try_read().is_ok_and(|s| s.config.settings.brightness == 55)
+    })
+    .await;
+    assert_eq!(Store::load_from(&rig.home.0).config.settings.brightness, 55);
+}
+
 // ---- A-318: a saved setting is applied even at quit ----
 
 /// A-318: the save took the new value and quit began before the apply; the lights are not

@@ -31,8 +31,8 @@ work the request was carrying stops half way.
 - **Sibling search (#915):** every route that saves and then applies was listed: the settings
   save, the scene put, order, move, delete, active, group props and group brightness routes, the
   light patch and delete, the pattern and stack puts, effect activate, import and delete, audio
-  source, peripheral access, display put and delete, and the config import. All run as one unit
-  except the output PATCH and the white-balance save, which already apply inside the save
+  source, peripheral access, display put and delete, the output PATCH, and the config import. All
+  run as one unit except the white-balance save, which already applies inside the save
   closure, and the pattern and stack deletes, which were already a single task. The theme is the
   `cause:cancelled-request` rule: a save and the apply that follows it are one step that finishes
   once started.

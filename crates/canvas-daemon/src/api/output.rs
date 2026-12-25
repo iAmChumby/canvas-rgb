@@ -167,6 +167,12 @@ pub async fn patch_output(
     if let Some(warmth) = patch.warmth {
         validate_warmth(warmth)?;
     }
+    crate::unit::on_its_own("saving the lighting output", patch_the_output(app, patch)).await
+}
+
+/// The change and its save, on their own task: the lights show the new values before the save, so
+/// a request that goes away in between must still be saved.
+async fn patch_the_output(app: Arc<App>, patch: PatchOutput) -> ApiResult<Json<OutputState>> {
     // The lights change at once, so a drag is seen while the disk is slow (#473).
     let mut pending = Pending::put_on(&app, &patch);
 
