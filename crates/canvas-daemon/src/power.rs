@@ -9,7 +9,9 @@
 //! The Windows notifications arrive on their own thread, because the message loop must
 //! run on the thread that created the window.
 
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::api::output::Hold;
 use crate::state::App;
@@ -23,6 +25,8 @@ pub enum PowerEvent {
     Resume,
     /// The machine is shutting down or logging off.
     Shutdown,
+    /// The shutdown or sign-out was cancelled.
+    ShutdownCancelled,
     /// The session was locked.
     Lock,
     /// The session was unlocked.
@@ -42,6 +46,63 @@ pub enum PowerAction {
     BlackAndPark,
     /// The previous power state was restored.
     Restored,
+}
+
+/// How long a sleep or shutdown notification holds Windows back while the black frame goes out
+/// (#947). Windows allows about two seconds for `PBT_APMSUSPEND` (Microsoft, "PBT_APMSUSPEND
+/// event").
+pub const GOODBYE_WAIT: Duration = Duration::from_secs(1);
+
+/// One notification on its way to the daemon.
+pub struct Notice {
+    pub event: PowerEvent,
+    /// Dropped once the event is handled and, for a goodbye, its frames are written.
+    done: Option<SyncSender<()>>,
+}
+
+/// Hands `event` to the daemon. A sleep or a shutdown waits, at most [`GOODBYE_WAIT`], for the
+/// black frame: Windows carries on as soon as the caller returns.
+pub fn notify(events: &Sender<Notice>, event: PowerEvent) {
+    let (done, handled) = match event {
+        PowerEvent::Suspend | PowerEvent::Shutdown => {
+            let (done, handled) = std::sync::mpsc::sync_channel(1);
+            (Some(done), Some(handled))
+        }
+        _ => (None, None),
+    };
+    if events.send(Notice { event, done }).is_err() {
+        tracing::warn!(?event, "the power event could not be delivered; the handler is gone");
+        return;
+    }
+    if let Some(handled) = handled {
+        if handled.recv_timeout(GOODBYE_WAIT) == Err(RecvTimeoutError::Timeout) {
+            tracing::warn!(?event, "the black frame was not written in time; Windows goes on");
+        }
+    }
+}
+
+/// Handles the notices until their senders are gone. Runs on a blocking thread.
+pub fn serve(app: Arc<App>, notices: Receiver<Notice>, handle: tokio::runtime::Handle) {
+    let mut watcher = PowerWatcher::new();
+    while let Ok(Notice { event, done }) = notices.recv() {
+        let action = handle.block_on(crate::power::handle(&app, &mut watcher, event));
+        tracing::info!(?event, ?action, "a power event was handled");
+        if done.is_some() {
+            let _ = handle.block_on(async { tokio::time::timeout(GOODBYE_WAIT, app.last_frame.written()).await });
+        }
+    }
+}
+
+/// The event for one session-end message. `WM_QUERYENDSESSION` asks whether the session may end;
+/// `WM_ENDSESSION` says whether it does (`wParam` FALSE: someone cancelled).
+pub fn session_event(message: u32, wparam: usize) -> Option<PowerEvent> {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
+    match message {
+        WM_QUERYENDSESSION => Some(PowerEvent::Shutdown),
+        WM_ENDSESSION if wparam == 0 => Some(PowerEvent::ShutdownCancelled),
+        WM_ENDSESSION => Some(PowerEvent::Shutdown),
+        _ => None,
+    }
 }
 
 /// The state the daemon keeps across a power event.
@@ -159,6 +220,10 @@ pub async fn handle(app: &Arc<App>, watcher: &mut PowerWatcher, event: PowerEven
                 PowerAction::None
             }
         }
+        PowerEvent::ShutdownCancelled => {
+            watcher.suspended = false;
+            end(app, event, Hold::Suspend).await
+        }
         PowerEvent::Unlock => end(app, event, Hold::Lock).await,
         PowerEvent::MonitorsOn => end(app, event, Hold::MonitorsOff).await,
     }
@@ -175,8 +240,8 @@ async fn end(app: &Arc<App>, event: PowerEvent, hold: Hold) -> PowerAction {
     }
 }
 
-/// The Windows side of the watcher: a hidden message-only window that receives the
-/// power, session and display notifications.
+/// The Windows side of the watcher: a hidden window that receives the session notifications
+/// (lock, unlock, sign-out, shutdown).
 ///
 /// The window lives on its own thread, because a message loop must run on the thread
 /// that created the window.
@@ -184,7 +249,6 @@ async fn end(app: &Arc<App>, event: PowerEvent, hold: Hold) -> PowerAction {
 pub mod windows_watcher {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::Sender;
     use std::sync::Mutex;
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
@@ -195,22 +259,16 @@ pub mod windows_watcher {
     use windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetPropW, PostQuitMessage,
-        RegisterClassW, SetPropW, TranslateMessage, DEVICE_NOTIFY_CALLBACK, HWND_MESSAGE,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, ENDSESSION_LOGOFF, WM_ENDSESSION, WM_QUERYENDSESSION,
+        RegisterClassW, SetPropW, TranslateMessage, DEVICE_NOTIFY_CALLBACK, WINDOW_EX_STYLE,
+        WINDOW_STYLE, ENDSESSION_LOGOFF, WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION,
         WM_WTSSESSION_CHANGE, WNDCLASSW,
     };
 
     /// The window class name.
     const CLASS_NAME: PCWSTR = w!("CanvasRgbPowerWatcher");
 
-
-    /// The message the hidden window posts to itself when the display state changes.
-    const WM_DISPLAY_STATE: u32 = WM_APP + 1;
-    /// The message the hidden window posts to itself when the session changes.
-    const WM_SESSION_CHANGE: u32 = WM_APP + 2;
-
     /// Starts the watcher thread. Every event is sent on the channel.
-    pub fn start(events: Sender<PowerEvent>) -> std::io::Result<()> {
+    pub fn start(events: Sender<Notice>) -> std::io::Result<()> {
         std::thread::Builder::new()
             .name("canvas-rgb-power".into())
             .spawn(move || {
@@ -222,34 +280,9 @@ pub mod windows_watcher {
     }
 
     /// The message loop.
-    fn run(events: Sender<PowerEvent>) -> Result<(), String> {
+    fn run(events: Sender<Notice>) -> Result<(), String> {
         unsafe {
-            let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None)
-                .unwrap_or_default();
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(window_proc),
-                hInstance: instance.into(),
-                lpszClassName: CLASS_NAME,
-                ..Default::default()
-            };
-            if RegisterClassW(&class) == 0 {
-                return Err("could not register the power watcher window class".into());
-            }
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                CLASS_NAME,
-                w!(""),
-                WINDOW_STYLE(0),
-                0,
-                0,
-                0,
-                0,
-                Some(HWND_MESSAGE),
-                None,
-                Some(instance.into()),
-                None,
-            )
-            .map_err(|e| e.to_string())?;
+            let hwnd = create_window()?;
 
             match WTSRegisterSessionNotification(
                 hwnd,
@@ -263,14 +296,7 @@ pub mod windows_watcher {
             // `register_power_notifications`).
             register_power_notifications(events.clone());
 
-            // The pointer to the sender, so the window procedure can use it.
-            let sender = Box::new(events);
-            let sender_ptr = Box::into_raw(sender);
-            let _ = SetPropW(
-                hwnd,
-                w!("canvas-rgb-events"),
-                Some(windows::Win32::Foundation::HANDLE(sender_ptr as *mut core::ffi::c_void)),
-            );
+            set_sender(hwnd, events);
 
             let mut message = windows::Win32::UI::WindowsAndMessaging::MSG::default();
             while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -281,6 +307,42 @@ pub mod windows_watcher {
             PostQuitMessage(0);
             Ok(())
         }
+    }
+
+    /// Creates the hidden window. It is top-level and never shown: Windows sends the session-end
+    /// messages to top-level windows, and a message-only window "does not receive broadcast
+    /// messages" (Microsoft, "Window Features").
+    unsafe fn create_window() -> Result<HWND, String> {
+        let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(window_proc),
+            hInstance: instance.into(),
+            lpszClassName: CLASS_NAME,
+            ..Default::default()
+        };
+        // Zero when the class is already there; creating the window then says whether it is.
+        let _ = RegisterClassW(&class);
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS_NAME,
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// Gives the window procedure the channel. It lives as long as the process.
+    unsafe fn set_sender(hwnd: HWND, events: Sender<Notice>) {
+        let sender_ptr = Box::into_raw(Box::new(events));
+        let _ = SetPropW(hwnd, w!("canvas-rgb-events"), Some(HANDLE(sender_ptr as *mut core::ffi::c_void)));
     }
 
     /// Whether the first power notification has been logged.
@@ -297,16 +359,16 @@ pub mod windows_watcher {
     /// not receive broadcast messages" (Window Features, Message-Only Windows), and the daemon
     /// logged no suspend or resume across real sleeps while the same window did receive lock and
     /// unlock. `RegisterSuspendResumeNotification` and `RegisterPowerSettingNotification` both
-    /// accept `DEVICE_NOTIFY_CALLBACK` with a `DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS`, the form for a
-    /// process that has no top-level window. The registrations live as long as the process, so
+    /// accept `DEVICE_NOTIFY_CALLBACK` with a `DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS`, the form that needs no
+    /// window. The registrations live as long as the process, so
     /// they are never unregistered. Every result is logged.
-    fn register_power_notifications(events: Sender<PowerEvent>) {
+    fn register_power_notifications(events: Sender<Notice>) {
         // The sender and the parameters live as long as the process.
-        let context: &'static Sender<PowerEvent> = Box::leak(Box::new(events));
+        let context: &'static Sender<Notice> = Box::leak(Box::new(events));
         let params: &'static mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS =
             Box::leak(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
                 Callback: Some(power_callback),
-                Context: context as *const Sender<PowerEvent> as *mut core::ffi::c_void,
+                Context: context as *const Sender<Notice> as *mut core::ffi::c_void,
             }));
         let recipient = HANDLE(params as *mut DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS as *mut core::ffi::c_void);
         unsafe {
@@ -338,10 +400,7 @@ pub mod windows_watcher {
         };
         tracing::debug!(kind, ?event, "a power notification");
         if let (Some(event), false) = (event, context.is_null()) {
-            let sender = &*(context as *const Sender<PowerEvent>);
-            if sender.send(event).is_err() {
-                tracing::warn!(?event, "the power event could not be delivered; the handler is gone");
-            }
+            notify(&*(context as *const Sender<Notice>), event);
         }
         0
     }
@@ -362,12 +421,12 @@ pub mod windows_watcher {
     }
 
     /// Reads the sender back out of the window's properties.
-    unsafe fn sender(hwnd: HWND) -> Option<&'static Sender<PowerEvent>> {
+    unsafe fn sender(hwnd: HWND) -> Option<&'static Sender<Notice>> {
         let ptr = GetPropW(hwnd, w!("canvas-rgb-events"));
         if ptr.0.is_null() {
             return None;
         }
-        Some(&*(ptr.0 as *const Sender<PowerEvent>))
+        Some(&*(ptr.0 as *const Sender<Notice>))
     }
 
     /// The window procedure.
@@ -378,52 +437,80 @@ pub mod windows_watcher {
         lparam: LPARAM,
     ) -> LRESULT {
         match message {
-            WM_QUERYENDSESSION => {
-                tracing::warn!(logoff = lparam.0 as u32 & ENDSESSION_LOGOFF != 0, "WM_QUERYENDSESSION: Windows asks whether the session may end");
-                if let Some(sender) = sender(hwnd) {
-                    let _ = sender.send(PowerEvent::Shutdown);
+            WM_QUERYENDSESSION | WM_ENDSESSION => {
+                let logoff = lparam.0 as u32 & ENDSESSION_LOGOFF != 0;
+                if message == WM_QUERYENDSESSION {
+                    tracing::warn!(logoff, "WM_QUERYENDSESSION: Windows asks whether the session may end");
+                } else {
+                    tracing::warn!(session_ending = wparam.0 != 0, logoff, "WM_ENDSESSION received");
                 }
-                LRESULT(1)
-            }
-            WM_ENDSESSION => {
-                tracing::warn!(
-                    session_ending = wparam.0 != 0,
-                    logoff = lparam.0 as u32 & ENDSESSION_LOGOFF != 0,
-                    "WM_ENDSESSION received"
-                );
-                if let Some(sender) = sender(hwnd) {
-                    let _ = sender.send(PowerEvent::Shutdown);
+                if let (Some(event), Some(sender)) = (session_event(message, wparam.0), sender(hwnd)) {
+                    notify(sender, event);
                 }
-                // wParam is TRUE when the session really ends (FALSE: it was cancelled). Windows
-                // ends this process once the handler returns, so the closing line is written and
-                // flushed now (#19).
+                if message == WM_QUERYENDSESSION {
+                    return LRESULT(1);
+                }
+                // wParam is TRUE when the session really ends. Windows ends this process once the
+                // handler returns, so the closing line is written and flushed now (#19).
                 if wparam.0 != 0 {
-                    crate::exit_log::end_session_exit(lparam.0 as u32 & ENDSESSION_LOGOFF != 0);
+                    crate::exit_log::end_session_exit(logoff);
                 }
                 LRESULT(0)
             }
+            // The window stays: nothing closes the daemon through it.
+            WM_CLOSE => LRESULT(0),
             WM_WTSSESSION_CHANGE => {
                 match wparam.0 as u32 {
                     0x7 => {
                         // WTS_SESSION_LOCK
                         if let Some(sender) = sender(hwnd) {
-                            let _ = sender.send(PowerEvent::Lock);
+                            notify(sender, PowerEvent::Lock);
                         }
                     }
                     0x8 => {
                         // WTS_SESSION_UNLOCK
                         if let Some(sender) = sender(hwnd) {
-                            let _ = sender.send(PowerEvent::Unlock);
+                            notify(sender, PowerEvent::Unlock);
                         }
                     }
                     _ => {}
                 }
                 LRESULT(0)
             }
-            WM_DISPLAY_STATE | WM_SESSION_CHANGE => {
-                LRESULT(0)
-            }
             _ => DefWindowProcW(hwnd, message, wparam, lparam),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows::core::BOOL;
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, EnumWindows, IsWindow, IsWindowVisible, SendMessageW};
+
+        unsafe extern "system" fn find(hwnd: HWND, wanted: LPARAM) -> BOOL {
+            BOOL::from(hwnd.0 as isize != wanted.0)
+        }
+
+        /// #947: Windows sends the session-end messages to top-level windows, the ones
+        /// `EnumWindows` lists. A cancelled end is not another shutdown.
+        #[test]
+        fn the_watcher_window_is_top_level_and_hears_a_cancelled_shutdown() {
+            unsafe {
+                let hwnd = create_window().expect("the window");
+                // `EnumWindows` fails when the callback stops it, which is when it found ours.
+                assert!(EnumWindows(Some(find), LPARAM(hwnd.0 as isize)).is_err(), "not a top-level window");
+                assert!(!IsWindowVisible(hwnd).as_bool());
+                let (tx, rx) = std::sync::mpsc::channel();
+                set_sender(hwnd, tx);
+                // Nobody handles the notice here, so the sender's wait ends with its drop.
+                let heard = std::thread::spawn(move || rx.iter().take(2).map(|n| n.event).collect::<Vec<_>>());
+                assert_eq!(SendMessageW(hwnd, WM_QUERYENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))).0, 1);
+                SendMessageW(hwnd, WM_ENDSESSION, Some(WPARAM(0)), Some(LPARAM(0)));
+                assert_eq!(heard.join().unwrap(), [PowerEvent::Shutdown, PowerEvent::ShutdownCancelled]);
+                SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
+                assert!(IsWindow(Some(hwnd)).as_bool(), "a close destroyed the window");
+                DestroyWindow(hwnd).expect("the window goes");
+            }
         }
     }
 }
