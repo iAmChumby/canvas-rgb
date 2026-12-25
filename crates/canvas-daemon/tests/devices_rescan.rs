@@ -1076,17 +1076,21 @@ async fn stopping_openrgb_marks_devices_not_connected_and_restarting_marks_them_
         (0, 2),
         "the status count drops while OpenRGB is down"
     );
-    // Retries alternate Connecting and Down; a device must not flash back to connected.
-    for _ in 0..4 {
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        let status = status_of(&rig).await;
-        if status.openrgb != LinkState::Connected {
-            assert!(
-                devices_now(&rig).await.iter().all(|d| !d.connected),
-                "a device flashed connected while the link was {:?}",
-                status.openrgb
-            );
-        }
+    // Retries enter Connecting and fail back to Down; a device must stay not connected through
+    // both, never flashing back to connected.
+    for _ in 0..2 {
+        wait_for_link(&rig, LinkState::Connecting).await;
+        let listed = devices_now(&rig).await;
+        assert!(
+            listed.iter().all(|d| !d.connected),
+            "a device flashed connected while the link was Connecting: {listed:?}"
+        );
+        wait_for_link(&rig, LinkState::Down).await;
+        let listed = devices_now(&rig).await;
+        assert!(
+            listed.iter().all(|d| !d.connected),
+            "a device flashed connected on a failed retry: {listed:?}"
+        );
     }
     wait_for_link(&rig, LinkState::Down).await;
 
