@@ -224,12 +224,15 @@ fn white_balance_list_set_and_clear() {
     );
 
     // Set: the gains go up whole; an out-of-range gain is the daemon's refusal to pass through.
+    // The device is known from the saved balances this fake answers, so the write follows the
+    // two list reads that check it (#913).
     let api = DevicesRecordingApi::new(both.clone());
     let text = text_of(devices_white_balance_set(&api, "dev1", 0.5, 1.0, 0.25, false).unwrap());
     assert_eq!(text, "dev1: red 0.5 green 1 blue 0.25\n");
     let calls = api.calls();
-    assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), ("PUT", "/api/v1/devices/dev1/white-balance"));
-    assert_eq!(body_of(&calls[0]), serde_json::json!({"red": 0.5, "green": 1.0, "blue": 0.25}));
+    let write = calls.iter().find(|(method, _, _)| method == "PUT").expect("one write");
+    assert_eq!((write.0.as_str(), write.1.as_str()), ("PUT", "/api/v1/devices/dev1/white-balance"));
+    assert_eq!(body_of(write), serde_json::json!({"red": 0.5, "green": 1.0, "blue": 0.25}));
 
     let api = DevicesRecordingApi::new(serde_json::json!({"devices": {}}));
     let text = text_of(devices_white_balance_set(&api, "dev1", 1.0, 1.0, 1.0, false).unwrap());

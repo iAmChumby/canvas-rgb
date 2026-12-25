@@ -315,8 +315,15 @@ fn displays_set_passes_daemon_refusal_through_whole() {
 
 #[test]
 fn displays_set_new_display_defaults_and_requires_source_or_flag() {
+    // A display the adapter found is listed with a default config; setting it up keeps that
+    // default except for the flags given (#913: an unlisted id is refused instead).
+    let listed = serde_json::json!([{
+        "info": { "id": "new 1", "name": "New", "digits": 4, "max_decimals": 1, "modes": [], "connected": true },
+        "config": { "device": "new 1", "source": { "kind": "cpu_temp" }, "unit": "celsius", "decimals": 1, "blink_above": null },
+        "shown": null
+    }]);
     let api = FakeApi::new()
-        .on("GET", "/api/v1/displays", serde_json::json!([]))
+        .on("GET", "/api/v1/displays", listed)
         .on(
             "PUT",
             "/api/v1/displays/new%201",
@@ -343,6 +350,39 @@ fn displays_set_new_display_defaults_and_requires_source_or_flag() {
 
     let missing_source = DisplaySetArgs { id: "gone".into(), source: None, unit: Some("f".into()), decimals: None, blink_above: None };
     assert!(displays_set(&api, &missing_source, false).is_err());
+}
+
+/// #913 (A-083): `displays set` refuses a display `displays list` does not know, before writing.
+/// A saved config for an unplugged display is in that list, so it still accepts a change, and
+/// `displays delete` of a leftover entry still works unchecked.
+#[test]
+fn displays_set_refuses_an_unknown_display_before_writing() {
+    let saved_unplugged = serde_json::json!([{
+        "info": { "id": "old:1", "name": "display not found", "digits": 0, "max_decimals": 1, "modes": [], "connected": false },
+        "config": { "device": "old:1", "source": { "kind": "cpu_temp" }, "unit": "celsius", "decimals": 1, "blink_above": null },
+        "shown": null
+    }]);
+    let api = FakeApi::new()
+        .on("GET", "/api/v1/displays", saved_unplugged)
+        .on("PUT", "/api/v1/displays/old%3A1", serde_json::json!({ "device": "old:1", "source": { "kind": "api" }, "unit": "celsius", "decimals": 1, "blink_above": null }))
+        .on("DELETE", "/api/v1/displays/nope%3A1", serde_json::json!({ "ok": true }));
+
+    let args = DisplaySetArgs { id: "nope:1".into(), source: Some("api".into()), unit: None, decimals: None, blink_above: None };
+    let error = displays_set(&api, &args, false).unwrap_err();
+    assert!(error.to_string().contains("nope:1"), "{error}");
+    assert!(
+        api.calls().iter().all(|(method, _, _)| method == "GET"),
+        "nothing is written for an unknown display: {:?}",
+        api.calls()
+    );
+
+    // The unplugged display with a saved config is known: the change writes.
+    let args = DisplaySetArgs { id: "old:1".into(), source: Some("api".into()), unit: None, decimals: None, blink_above: None };
+    displays_set(&api, &args, false).unwrap();
+    assert!(api.calls().iter().any(|(method, _, _)| method == "PUT"));
+
+    // Deleting a leftover entry is not gated on the list.
+    displays_delete(&api, "nope:1", false).unwrap();
 }
 
 #[test]
@@ -619,8 +659,9 @@ fn audio_test_start_status_stop_and_expired_lease() {
     assert!(err.to_string().contains("410") && err.to_string().contains("unknown or expired"), "{err}");
 }
 
-/// A fan speed takes no decimals. A display that has none configured, or one that showed a
-/// temperature with a decimal, moves to a fan without the person having to know that rule.
+/// A fan speed takes no decimals. A display that has none configured, listed with its default
+/// config, or one that showed a temperature with a decimal, moves to a fan without the person
+/// having to know that rule. A display the list does not know at all is refused (#913).
 #[test]
 fn a_fan_source_drops_the_decimals_unless_a_number_is_named() {
     struct Listed(serde_json::Value, std::cell::RefCell<Vec<serde_json::Value>>);
@@ -638,9 +679,8 @@ fn a_fan_source_drops_the_decimals_unless_a_number_is_named() {
         "device": "a", "source": { "kind": "cpu_temp" }, "unit": "celsius", "decimals": 1, "blink_above": null
     }, "shown": null }]);
     for (listed, decimals, expected) in [
-        (serde_json::json!([]), None, 0),
-        (saved.clone(), None, 0),
-        (saved, Some(1), 1),
+        (saved.clone(), None, Some(0)),
+        (saved, Some(1), Some(1)),
     ] {
         let api = Listed(listed, Default::default());
         let args = DisplaySetArgs {
@@ -651,6 +691,18 @@ fn a_fan_source_drops_the_decimals_unless_a_number_is_named() {
             blink_above: None,
         };
         displays_set(&api, &args, true).unwrap();
-        assert_eq!(api.1.borrow()[0]["decimals"], expected);
+        assert_eq!(api.1.borrow()[0]["decimals"], expected.unwrap());
     }
+
+    // Unlisted: refused, and nothing is written.
+    let api = Listed(serde_json::json!([]), Default::default());
+    let args = DisplaySetArgs {
+        id: "a".into(),
+        source: Some("fan-rpm:sys1".into()),
+        unit: None,
+        decimals: None,
+        blink_above: None,
+    };
+    assert!(displays_set(&api, &args, true).is_err());
+    assert!(api.1.borrow().is_empty());
 }

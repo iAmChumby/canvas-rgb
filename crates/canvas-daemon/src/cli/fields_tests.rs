@@ -239,6 +239,77 @@ fn activate_sends_a_preset_by_name() {
     assert!(run(&["rain"]).get("preset").is_none());
 }
 
+/// #913 (A-081): `--preset` given twice, in the trailing arguments or once as the named flag and
+/// once trailing, is refused naming the flag; nothing is activated.
+#[test]
+fn activate_refuses_a_preset_given_twice() {
+    for line in [
+        vec!["rain", "--preset", "Storm", "--preset", "Calm"],
+        vec!["rain", "--speed", "5", "--preset=Storm", "--preset", "Calm"],
+        vec!["--preset", "Storm", "rain", "--speed", "5", "--preset", "Calm"],
+        vec!["--preset", "Storm", "rain", "--preset=Calm"],
+    ] {
+        let key = |key: &str| serde_json::json!({ "key": key, "label": key, "kind": { "type": "number", "min": 0.0, "max": 100.0, "step": 1.0, "default": 1.0 } });
+        let api = FieldsApi::new()
+            .route("GET", "/api/v1/effects/rain", serde_json::json!({ "schema": { "properties": [key("speed")] } }))
+            .route("POST", "/api/v1/effects/rain/activate", serde_json::json!({ "ok": true }));
+        // Clap already refuses `--preset` twice before the trailing list starts; that form is
+        // refused there. The forms that reach `effects_activate` are refused by the command.
+        let Ok(cli) = Cli::try_parse_from([&["canvas-rgb", "effects", "activate"], line.as_slice()].concat()) else {
+            continue;
+        };
+        let Command::Effects(EffectsCommand::Activate(args)) = cli.command else { panic!() };
+        let error = effects_activate(&api, &args, false).unwrap_err();
+        assert!(error.to_string().contains("--preset is given twice"), "{line:?}: {error}");
+        assert!(
+            api.asked().iter().all(|(method, _, _)| method == "GET"),
+            "{line:?}: nothing is activated: {:?}",
+            api.asked()
+        );
+    }
+}
+
+/// #913 (A-083): `white-balance set` refuses a device neither `devices list` nor a saved white
+/// balance knows, before writing. A listed device and an unplugged device that already carries a
+/// balance are accepted; neutral gains (which store nothing) and `clear` still go through.
+#[test]
+fn white_balance_set_refuses_an_unknown_device_before_writing() {
+    let balances = serde_json::json!({ "devices": { "old-dev": { "red": 0.5, "green": 1.0, "blue": 1.0 } } });
+    let api_for = |id: &str| {
+        FieldsApi::new()
+            .route("GET", "/api/v1/devices", serde_json::json!({ "devices": [{ "id": "dev1" }] }))
+            .route("GET", "/api/v1/white-balance", balances.clone())
+            .route(
+                "PUT",
+                &format!("/api/v1/devices/{id}/white-balance"),
+                serde_json::json!({ "devices": {} }),
+            )
+            .route("DELETE", &format!("/api/v1/devices/{id}/white-balance"), serde_json::json!({ "devices": {} }))
+    };
+
+    let api = api_for("nope-dev");
+    let error = devices_white_balance_set(&api, "nope-dev", 0.5, 0.5, 0.5, false).unwrap_err();
+    assert!(error.to_string().contains("nope-dev"), "{error}");
+    assert!(
+        api.asked().iter().all(|(method, _, _)| method == "GET"),
+        "nothing is written for an unknown device: {:?}",
+        api.asked()
+    );
+
+    // Known from `devices list`, and known-but-unplugged from the saved balances: both write.
+    for id in ["dev1", "old-dev"] {
+        let api = api_for(id);
+        devices_white_balance_set(&api, id, 0.5, 0.5, 0.5, false).unwrap();
+        assert!(api.asked().iter().any(|(method, _, _)| method == "PUT"), "{id}: {:?}", api.asked());
+    }
+
+    // Neutral gains store nothing and clear a leftover entry: still allowed for an unknown id,
+    // and `clear` never checks.
+    let api = api_for("nope-dev");
+    devices_white_balance_set(&api, "nope-dev", 1.0, 1.0, 1.0, false).unwrap();
+    devices_white_balance_clear(&api, "nope-dev", false).unwrap();
+}
+
 #[test]
 fn devices_list_rescan_asks_with_rescan_1() {
     let answer = serde_json::json!({ "devices": [] });
