@@ -650,7 +650,8 @@ export function EffectEditor({
       if (!mounted.current || !draftOn.current || id !== draftRequest.current) return;
       // One missed beat is survivable: the lease has three. The banner counts what is left.
       setDraftError(caught(e));
-      setDraftState("expiring");
+      // With the lease already over there is nothing left to count: the banner keeps what it says.
+      setDraftState((now) => (now === "restoring" || now === "restore-error" ? now : "expiring"));
       scheduleBeat(heartbeatMs.current);
     }
   }, [applyStatus, beatBody, scheduleBeat, superseded]);
