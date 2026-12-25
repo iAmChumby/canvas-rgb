@@ -163,8 +163,13 @@ pub async fn patch_peripheral(
 pub async fn put_peripheral_access(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(access): Json<PeripheralAccess>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<PeripheralAccess>> {
+    // `PeripheralAccess` is also the shape saved in `peripherals.json`, so it stays
+    // lenient for files; the route refuses an unknown field by name (#913 A-256).
+    crate::api::strict_object_keys(&body, "peripheral access", &["reads", "writes"])?;
+    let access: PeripheralAccess = serde_json::from_value(body)
+        .map_err(|_| ApiFailure::validation("the peripheral access does not parse"))?;
     if access.writes && !access.reads {
         return Err(ApiFailure::validation(
             "Changes need reads as well. Turn on Read first.",

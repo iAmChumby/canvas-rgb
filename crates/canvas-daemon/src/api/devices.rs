@@ -330,8 +330,13 @@ pub async fn get_white_balance(State(app): State<Arc<App>>) -> Json<WhiteBalance
 pub async fn put_white_balance(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(balance): Json<WhiteBalance>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<WhiteBalances>> {
+    // `WhiteBalance` is also the shape saved in `config.toml`, so it stays lenient for
+    // files; the route refuses an unknown field by name (#913 A-256).
+    crate::api::strict_object_keys(&body, "white balance", &["red", "green", "blue"])?;
+    let balance: WhiteBalance = serde_json::from_value(body)
+        .map_err(|_| ApiFailure::validation("the white balance does not parse"))?;
     if !balance.is_valid() {
         return Err(ApiFailure::validation(
             "every white-balance gain must be a number from 0 to 1",

@@ -330,6 +330,15 @@ pub async fn patch_defaults(
             schema.id
         )));
     }
+    // A starting value for a property this effect does not have is refused by name
+    // (#913 A-256): on this route the caller is naming settings now, unlike a saved
+    // preset, whose outdated keys `fit_props_to_schema` still drops quietly.
+    if let Some(key) = props.keys().find(|key| !schema.properties.iter().any(|def| &def.key == *key)) {
+        return Err(ApiFailure::validation(format!(
+            "unknown property `{key}` for {}",
+            schema.id
+        )));
+    }
     let fitted = fit_props_to_schema(&schema, props, "the starting values");
     let id = schema.id.clone();
     let merged = crate::store_io::store_save(
@@ -386,8 +395,17 @@ pub async fn put_favorite(
 pub async fn put_effect(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(detail): Json<EffectDetail>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // `EffectDetail` is the GET answer type as well as this PUT's body, so the route
+    // refuses an unknown top-level field by name itself (#913 A-256).
+    crate::api::strict_object_keys(
+        &body,
+        "effect",
+        &["schema", "favorite", "user_presets", "props"],
+    )?;
+    let detail: EffectDetail = serde_json::from_value(body)
+        .map_err(|_| ApiFailure::validation("the effect does not parse"))?;
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
     let id = schema.id.clone();

@@ -513,8 +513,14 @@ pub async fn move_group(
 /// same order as now, with no scenes, is a 200 with no write.
 pub async fn put_scenes(
     State(app): State<Arc<App>>,
-    Json(write): Json<ScenesWrite>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<ScenesResponse>, SceneFailure> {
+    // Read as a value so an unknown field is refused by name in the API's own shape
+    // (#913 A-256), not axum's plain text; an array body is refused here too, so the
+    // all-default `ScenesWrite` can never read `[]` as an empty write.
+    crate::api::strict_object_keys(&body, "scenes write", &["scenes", "order", "expected_order"])?;
+    let write: ScenesWrite = serde_json::from_value(body)
+        .map_err(|_| ApiFailure::validation("the scenes write does not parse"))?;
     let lock = app.scene.lock().await;
     let (current, ids): (Vec<Scene>, Vec<String>) = {
         let store = app.store.read().await;
@@ -746,7 +752,16 @@ pub async fn patch_group_props(
         )));
     }
     let patch = match crate::api::effects::find_schema(&app.user_effects, &app.stacks, &app.patterns, effect) {
-        Some(schema) => crate::api::effects::fit_props_to_schema(&schema, patch, "the group"),
+        Some(schema) => {
+            // A property this effect does not have is refused by name (#913 A-256),
+            // as on the defaults route; a missing effect keeps the raw patch.
+            if let Some(key) = patch.keys().find(|key| !schema.properties.iter().any(|def| &def.key == *key)) {
+                return Err(ApiFailure::validation(format!(
+                    "unknown property `{key}` for {effect}"
+                )));
+            }
+            crate::api::effects::fit_props_to_schema(&schema, patch, "the group")
+        }
         None => patch,
     };
     let mut merged = current.clone();

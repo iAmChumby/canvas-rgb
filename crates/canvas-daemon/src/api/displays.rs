@@ -79,8 +79,17 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
 pub async fn put_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(config): Json<DisplayConfig>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<DisplayConfig>> {
+    // `DisplayConfig` is also the shape saved in `displays.json`, so it stays lenient
+    // for files; the route refuses an unknown field by name (#913 A-256).
+    crate::api::strict_object_keys(
+        &body,
+        "display",
+        &["device", "source", "unit", "decimals", "blink_above"],
+    )?;
+    let config: DisplayConfig = serde_json::from_value(body)
+        .map_err(|_| ApiFailure::validation("the display config does not parse"))?;
     validate(&id, &config).map_err(ApiFailure::validation)?;
     let persisted = config.clone();
     // The config is published to memory only after the file is written: a failed save changes

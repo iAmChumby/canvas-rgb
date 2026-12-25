@@ -127,8 +127,14 @@ pub async fn put_stack(
     // The body is read as bytes, so a body that is not a stack is answered with the API's own
     // error shape and its reason (an unknown blend mode, say), not axum's plain text.
     let bytes = crate::api::limited_body(body, effects::IMPORT_BODY_LIMIT)?;
-    let mut stack: Stack = serde_json::from_slice(&bytes)
+    // `Stack` is also the shape saved in `stacks.json`, so it stays lenient for files;
+    // the route refuses an unknown top-level field by name (#913 A-256). Fields inside
+    // a layer stay lenient: they are the saved document's, kept for a newer build.
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
+    crate::api::strict_object_keys(&value, "stack", &["id", "rev", "layers"])?;
+    let mut stack: Stack = serde_json::from_value(value)
+        .map_err(|_| ApiFailure::validation("the body is not a stack"))?;
 
     // The id is the path: `stack:<name>`, or the bare name the builder uses. A save never
     // renames, so a body that names a different stack is refused.

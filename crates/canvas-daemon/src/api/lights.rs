@@ -91,8 +91,15 @@ pub async fn patch_light(
     // The body is read as bytes, so a body that is not a patch is answered with the API's own
     // error shape (an unknown arrangement, say), not axum's plain text.
     let bytes = crate::api::limited_body(body, PATCH_BODY_LIMIT)?;
-    let patch: LightPatch = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a light patch: {e}")))?;
+    crate::api::strict_object_keys(
+        &value,
+        "light patch",
+        &["name", "arrangement", "reversed", "kind", "first_led"],
+    )?;
+    let patch: LightPatch = serde_json::from_value(value)
+        .map_err(|_| ApiFailure::validation("the body is not a light patch"))?;
     // Taken apart field by field: a field added to the patch and used nowhere here is a compiler
     // warning, which clippy refuses (#845).
     let LightPatch { name, arrangement, reversed, kind, first_led } = patch;

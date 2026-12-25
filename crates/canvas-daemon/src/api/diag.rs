@@ -216,6 +216,7 @@ async fn read_the_colours(app: &Arc<App>) -> Vec<ReadbackDevice> {
 
 /// The body of `POST /api/v1/diag/fail-sensor`.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FailSensorRequest {
     /// `cpu`, `gpu` or `board:<name>`.
     pub source: String,

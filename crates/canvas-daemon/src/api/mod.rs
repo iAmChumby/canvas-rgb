@@ -177,6 +177,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::PREVIEW_LIGHTS, get(preview::preview_lights))
         .route(routes::PREVIEW_GROUP, get(preview::preview_group));
 
+    // The object-body rule (#913 A-256) runs on the matched body routes only, inside the
+    // guard and bounds below: a body that is not a JSON object is refused there, before
+    // any extractor can read an array as a struct-from-sequence. The no-body routes are
+    // not in its list, so an accidental body there stays ignored, as it was.
+    let api = api.route_layer(axum::middleware::from_fn(require_object_body));
+
     // The layers, in the order they run (the last `.layer` added is the outermost): the
     // scrub layer runs outermost, so it sees the guard's refusals, the bounds' timeout and
     // busy answers, and the routes' own errors and axum's plain-text extractor rejections.
@@ -196,6 +202,142 @@ pub fn router(app: Arc<App>) -> Router {
         scrub_errors::scrub_errors,
     ))
     .with_state(app)
+}
+
+/// The routes whose body is a JSON object (#913). A new body route joins this list and
+/// the walk in `tests/request_bodies.rs`; one without it still gets `deny_unknown_fields`
+/// on its type, and the walk's array row fails until it is added here too.
+const BODY_TEMPLATES: &[&str] = &[
+    routes::SAFE_START,
+    routes::OUTPUT,
+    routes::DEVICE_ZONE,
+    routes::DEVICE_IDENTIFY,
+    routes::DEVICE_WHITE_BALANCE,
+    routes::EFFECT,
+    routes::EFFECTS_IMPORT,
+    routes::EFFECT_PRESETS,
+    routes::EFFECT_PRESET,
+    routes::EFFECT_ACTIVATE,
+    routes::EFFECT_DEFAULTS,
+    routes::EFFECT_FAVORITE,
+    routes::EFFECT_PREVIEW,
+    routes::EFFECT_DRAFT,
+    routes::SCENES,
+    routes::SCENE_ACTIVE,
+    routes::SCENE,
+    routes::GROUP_PROPS,
+    routes::GROUP_BRIGHTNESS,
+    routes::GROUP_MOVE,
+    routes::LIGHTS_FLASH,
+    routes::LIGHT,
+    routes::CHAIN_SETUP,
+    routes::CHAIN_SETUP_LIGHT,
+    routes::CHAIN_SETUP_COMMIT,
+    routes::CHAIN_SETUP_EMPTY,
+    routes::STACK_PREVIEW,
+    routes::STACK,
+    routes::DISPLAY,
+    routes::DISPLAY_VALUE,
+    routes::PERIPHERAL_ACCESS,
+    routes::FAN_HOT,
+    routes::FAN_HEADER,
+    routes::FAN_HEADER_AVAILABILITY,
+    routes::FAN_PROFILE,
+    routes::FAN_PROFILES,
+    routes::SETTINGS,
+    routes::AUDIO_SOURCE,
+    routes::AUDIO_TEST,
+    routes::UPDATE_INSTALL,
+    "/api/v1/diag/fail-sensor",
+];
+
+/// Refuses a non-object JSON body on a body route (#913 A-084/A-256).
+///
+/// Only the first non-whitespace byte is read, and the chunk it came in goes back onto
+/// the body, so the size limits and error shapes downstream keep their own words: this
+/// layer answers only "not an object". An empty body is left for the extractor, which
+/// already refuses a missing body on the routes that need one.
+async fn require_object_body(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::Method;
+    use axum::response::IntoResponse as _;
+    use futures_util::StreamExt;
+
+    let has_body_method = matches!(
+        *request.method(),
+        Method::PUT | Method::PATCH | Method::POST | Method::DELETE
+    );
+    let is_json = request
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"));
+    let template = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|matched| matched.as_str().to_string());
+    let is_body_route = template.as_deref().is_some_and(|t| BODY_TEMPLATES.contains(&t));
+    if !has_body_method || !is_json || !is_body_route {
+        return next.run(request).await;
+    }
+
+    let body = std::mem::replace(request.body_mut(), axum::body::Body::empty());
+    let mut stream = Box::pin(body.into_data_stream());
+    let mut prefix: Vec<axum::body::Bytes> = Vec::new();
+    let mut first: Option<u8> = None;
+    let mut failure: Option<axum::Error> = None;
+    while first.is_none() {
+        match stream.next().await {
+            Some(Ok(chunk)) => {
+                first = chunk.iter().copied().find(|byte| !byte.is_ascii_whitespace());
+                prefix.push(chunk);
+            }
+            Some(Err(error)) => {
+                failure = Some(error);
+                break;
+            }
+            None => break,
+        }
+    }
+    let rebuilt = futures_util::stream::iter(
+        prefix
+            .into_iter()
+            .map(Ok::<axum::body::Bytes, axum::Error>)
+            .chain(failure.map(Err)),
+    )
+    .chain(stream);
+    *request.body_mut() = axum::body::Body::from_stream(rebuilt);
+    match first {
+        // Nothing to judge: an empty (or all-whitespace) body is the extractor's to refuse.
+        None => next.run(request).await,
+        Some(b'{') => next.run(request).await,
+        Some(_) => ApiFailure::validation("the body must be a JSON object").into_response(),
+    }
+}
+
+/// Refuses a body that is not an object, or names its first field outside `allowed`
+/// (#913 A-256). For the routes whose body type is also a saved file type: the type
+/// itself stays lenient for files, and the route carries the strictness.
+pub fn strict_object_keys(
+    body: &serde_json::Value,
+    what: &str,
+    allowed: &[&str],
+) -> ApiResult<()> {
+    let serde_json::Value::Object(map) = body else {
+        return Err(ApiFailure::validation(format!(
+            "the {what} body must be a JSON object"
+        )));
+    };
+    for key in map.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(ApiFailure::validation(format!(
+                "unknown field `{key}` in the {what} body"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// An API error with its HTTP status.

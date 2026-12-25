@@ -96,7 +96,7 @@ async fn a_fan_save_with_the_service_down_answers_without_the_os_error() {
         ("PATCH", "/api/v1/fans/profile", r#"{"name":"Quiet"}"#),
         ("PUT", "/api/v1/fans/profiles/Quiet", r#"{"name":"Quiet","headers":{}}"#),
         ("DELETE", "/api/v1/fans/profiles/Quiet", ""),
-        ("PUT", "/api/v1/fans/hot", r#"{"cpu":null,"gpu":null,"board":null}"#),
+        ("PUT", "/api/v1/fans/hot", r#"{"cpu_c":null,"gpu_c":null,"board_c":null}"#),
     ];
     for (method, path, body) in saves {
         let (status, message) = send(&router, method, path, body).await;
