@@ -204,18 +204,32 @@ pub fn devices_white_balance_list(api: &dyn Api, json: bool) -> Result<Output, C
 }
 
 /// Whether `id` is a device this command may set a white balance for: `devices list` knows it
-/// now, or a saved white balance already carries it (a device that is away). Anything else is a
-/// mistyped id the API would store as a phantom entry (#913). The API route itself still accepts
-/// a device before it is connected.
+/// now, or a saved light carries it (a device that is away), or a saved white balance already
+/// carries it. Anything else is a mistyped id the API would store as a phantom entry (#913).
+/// While the daemon is still starting (or OpenRGB is not connected) the held device list is
+/// empty and nothing can be judged, so the write goes through as it did before. The API route
+/// itself still accepts a device before it is connected.
 fn white_balance_device_known(api: &dyn Api, id: &str) -> Result<bool, CliError> {
     let devices = api.call("GET", canvas_proto::api::routes::DEVICES, None)?;
-    let listed = devices
-        .get("devices")
+    let listed_devices = devices.get("devices").and_then(|v| v.as_array());
+    if listed_devices.is_some_and(|devices| devices.is_empty()) {
+        return Ok(true);
+    }
+    if listed_devices
+        .into_iter()
+        .flatten()
+        .any(|device| device.get("id").and_then(|v| v.as_str()) == Some(id))
+    {
+        return Ok(true);
+    }
+    let lights = api.call("GET", canvas_proto::api::routes::LIGHTS, None)?;
+    if lights
+        .get("lights")
         .and_then(|v| v.as_array())
         .into_iter()
         .flatten()
-        .any(|device| device.get("id").and_then(|v| v.as_str()) == Some(id));
-    if listed {
+        .any(|view| view.pointer("/light/device_id").and_then(|v| v.as_str()) == Some(id))
+    {
         return Ok(true);
     }
     let balances = api.call("GET", canvas_proto::api::routes::WHITE_BALANCE, None)?;

@@ -385,6 +385,26 @@ fn displays_set_refuses_an_unknown_display_before_writing() {
     displays_delete(&api, "nope:1", false).unwrap();
 }
 
+/// #913 review: the display list can be empty right after a start (discovery has not
+/// answered yet, or the adapter is busy), so nothing can be judged and the write goes
+/// through with a default config, as it did before the unknown-display refusal.
+#[test]
+fn displays_set_goes_through_when_the_display_list_is_empty() {
+    let api = FakeApi::new()
+        .on("GET", "/api/v1/displays", serde_json::json!([]))
+        .on(
+            "PUT",
+            "/api/v1/displays/new%3A1",
+            serde_json::json!({ "device": "new:1", "source": { "kind": "api" }, "unit": "celsius", "decimals": 1, "blink_above": null }),
+        );
+    let args = DisplaySetArgs { id: "new:1".into(), source: Some("api".into()), unit: None, decimals: None, blink_above: None };
+    displays_set(&api, &args, false).unwrap();
+    let write = api.calls().into_iter().find(|(method, _, _)| method == "PUT").expect("one write");
+    let body: serde_json::Value = serde_json::from_str(write.2.as_deref().unwrap()).unwrap();
+    assert_eq!(body["device"], serde_json::json!("new:1"));
+    assert_eq!(body["source"], serde_json::json!({ "kind": "api" }));
+}
+
 #[test]
 fn displays_delete_and_value_encode_ids_and_handle_clear() {
     let id = "chione:01/main";
@@ -694,8 +714,14 @@ fn a_fan_source_drops_the_decimals_unless_a_number_is_named() {
         assert_eq!(api.1.borrow()[0]["decimals"], expected.unwrap());
     }
 
-    // Unlisted: refused, and nothing is written.
-    let api = Listed(serde_json::json!([]), Default::default());
+    // Unlisted in a non-empty list: refused, and nothing is written. (An empty list right
+    // after a start goes through instead; see displays_set_goes_through_when_the_display_list_is_empty.)
+    let api = Listed(
+        serde_json::json!([{ "info": { "id": "other" }, "config": {
+            "device": "other", "source": { "kind": "cpu_temp" }, "unit": "celsius", "decimals": 1, "blink_above": null
+        }, "shown": null }]),
+        Default::default(),
+    );
     let args = DisplaySetArgs {
         id: "a".into(),
         source: Some("fan-rpm:sys1".into()),

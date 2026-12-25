@@ -269,15 +269,16 @@ fn activate_refuses_a_preset_given_twice() {
     }
 }
 
-/// #913 (A-083): `white-balance set` refuses a device neither `devices list` nor a saved white
-/// balance knows, before writing. A listed device and an unplugged device that already carries a
-/// balance are accepted; neutral gains (which store nothing) and `clear` still go through.
+/// #913 (A-083): `white-balance set` refuses a device neither `devices list`, a saved light, nor
+/// a saved white balance knows, before writing. A listed device and an unplugged device that
+/// already carries a balance are accepted; neutral gains (which store nothing) and `clear` still go through.
 #[test]
 fn white_balance_set_refuses_an_unknown_device_before_writing() {
     let balances = serde_json::json!({ "devices": { "old-dev": { "red": 0.5, "green": 1.0, "blue": 1.0 } } });
     let api_for = |id: &str| {
         FieldsApi::new()
             .route("GET", "/api/v1/devices", serde_json::json!({ "devices": [{ "id": "dev1" }] }))
+            .route("GET", "/api/v1/lights", serde_json::json!({ "lights": [] }))
             .route("GET", "/api/v1/white-balance", balances.clone())
             .route(
                 "PUT",
