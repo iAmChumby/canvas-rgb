@@ -252,12 +252,15 @@ pub struct ChildRestart {
     /// The spent budget was already warned about in this episode; a successful start
     /// (or the window sliding open) ends the episode, so the next one warns again.
     budget_announced: bool,
+    /// A failed start was already warned about: it is tried again every second, and a program
+    /// that is gone for good must not write a line for each try.
+    failure_announced: bool,
 }
 
 impl ChildRestart {
     /// `owned` says the daemon started the server now in the slot (or starts it over).
     pub fn new(owned: bool) -> Self {
-        Self { budget: RestartBudget::default(), owned, budget_announced: false }
+        Self { budget: RestartBudget::default(), owned, budget_announced: false, failure_announced: false }
     }
 
     /// One watchdog tick over `slot`, at `now` on the caller's clock.
@@ -319,13 +322,16 @@ impl ChildRestart {
             Some(process) => {
                 self.budget.record_at(now);
                 self.budget_announced = false;
+                self.failure_announced = false;
                 *slot = Some(process);
                 self.owned = true;
                 tracing::info!("restarted the OpenRGB server the daemon started");
                 RestartOutcome::Started
             }
             None => {
-                tracing::warn!("the OpenRGB server the daemon started could not be restarted");
+                if !std::mem::replace(&mut self.failure_announced, true) {
+                    tracing::warn!("the OpenRGB server the daemon started could not be restarted; trying again every second");
+                }
                 RestartOutcome::Failed
             }
         }
@@ -1508,6 +1514,7 @@ mod tests {
             assert_eq!(outcome, RestartOutcome::Failed);
         }
         assert_eq!(attempts, RESTART_LIMIT + 2, "each tick retries the spawn");
+        assert!(restart.failure_announced, "the failure is logged once, not on every try");
         // No budget was spent on spawns that never produced a process, so once the lock
         // clears the very next tick starts the server.
         let outcome = restart.tick(&mut slot, now, false, RestartDecision::Start, || {
@@ -1515,6 +1522,7 @@ mod tests {
             Some(FakeProcess { running: true })
         });
         assert_eq!(outcome, RestartOutcome::Started, "the lights come back by themselves later");
+        assert!(!restart.failure_announced, "a later failure is logged again");
     }
 
     #[test]
