@@ -2895,4 +2895,11 @@ fn a_report_is_not_settled_as_failed_while_setup_still_runs() {
     drop(lock);
     assert!(!ctl.follow_service_install());
     assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "setup did not finish".into() });
+
+    // Setup never ends: the wait has the same bound as any other, and nothing is settled.
+    let (h, ctl, _lock) = started();
+    let ctl = ctl.with_clock(Box::new(|| now_ms() + 24 * 60 * 60 * 1000));
+    assert!(!ctl.follow_service_install());
+    assert!(matches!(ctl.state().phase, UpdatePhase::InstallFailed { ref message } if message.contains("cannot follow")));
+    assert!(state::load(&h.dir.path().join("update.json")).pending.is_some());
 }

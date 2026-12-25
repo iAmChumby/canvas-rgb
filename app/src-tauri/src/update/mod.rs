@@ -521,10 +521,9 @@ impl Controller {
             None => None,
         }
         .filter(|r| r.version == pending);
-        // Setup still runs and has not said ok: look again, whatever the report says so far.
-        if !fresh.as_ref().is_some_and(|r| r.ok) && self.setup_running() {
-            return true;
-        }
+        // While setup still runs, a report that is not ok counts as none: wait for it, no longer
+        // than for any other.
+        let fresh = fresh.filter(|r| r.ok || !self.setup_running());
         match fresh {
             Some(r) if r.ok => {
                 // Already running that version (a repair): no restart is coming to settle it.
