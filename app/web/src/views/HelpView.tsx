@@ -406,7 +406,7 @@ function KeyRow({
       href={href}
       variant="ghost"
       className="help-key"
-      label={`${label}: ${href}`}
+      label={`${label}: ${external ? href : address}`}
       external={external}
       onClick={onOpen}
     >

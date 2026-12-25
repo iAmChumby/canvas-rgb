@@ -178,7 +178,7 @@ describe("the Help & About page", () => {
     for (const key of externalKeys) {
       expect(key.querySelector(".help-key-arrow")).not.toBeNull();
     }
-    const credits = screen.getByRole("link", { name: /^Credits/ });
+    const credits = screen.getByRole("link", { name: "Credits: Projects and licenses" });
     expect(credits.getAttribute("href")).toBe("/credits/");
     expect(credits.querySelector(".help-key-arrow")).toBeNull();
     fireEvent.click(credits);
