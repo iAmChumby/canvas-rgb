@@ -664,15 +664,17 @@ fn spawn_user_effects_watch(app: Arc<App>) {
 /// Checks for SignalRGB every 5 s.
 fn spawn_conflict_check(app: Arc<App>) {
     tokio::spawn(async move {
+        let mut previous: Vec<canvas_proto::api::Conflict> = Vec::new();
         loop {
             let conflicts = canvas_daemon::conflict::detect();
             {
                 let mut guard = app.conflicts.write().await;
                 *guard = conflicts.clone();
             }
-            for line in canvas_daemon::conflict::describe(&conflicts) {
+            for line in canvas_daemon::conflict::warn_lines(&previous, &conflicts) {
                 tracing::warn!("{line}");
             }
+            previous = conflicts;
             tokio::time::sleep(canvas_daemon::conflict::CHECK_INTERVAL).await;
         }
     });

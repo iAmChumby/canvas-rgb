@@ -104,6 +104,10 @@ pub(crate) struct GroupSlot {
     /// Why the group is dark: the text of a panic. The effect is not called again until it is
     /// replaced.
     pub failed: Option<String>,
+    /// Why the group's effect keeps failing right now (its script throws on every frame). This
+    /// is a report only: the group still draws and the effect is still called each frame so it
+    /// can recover; cleared when a frame finishes.
+    pub runtime_failure: Option<String>,
 }
 
 /// What decides when a pattern's picture moves (#481): the pattern, its motion, how its frames play
@@ -187,6 +191,7 @@ impl GroupSlot {
         self.timing = timing;
         self.pending_props = None;
         self.failed = failed;
+        self.runtime_failure = None;
         old
     }
 }
@@ -295,6 +300,7 @@ impl SceneState {
                     if let Some(text) = item.failure {
                         slot.failed = Some(text);
                     }
+                    slot.runtime_failure = item.runtime_failure;
                 }
                 None => {
                     if let Some(e) = item.effect {
@@ -317,6 +323,8 @@ pub(crate) struct GroupDone {
     effect_generation: u64,
     /// The text of a panic in this frame, if the effect panicked.
     failure: Option<String>,
+    /// The effect's own report that it keeps failing, or `None` when it is running again.
+    runtime_failure: Option<String>,
 }
 
 // ---------------------------------------------------------------- the render thread's side
@@ -765,6 +773,7 @@ impl SceneRunner {
                     effect: work.effect,
                     effect_generation: work.effect_generation,
                     failure: None,
+                    runtime_failure: None,
                 });
                 continue;
             };
@@ -1129,6 +1138,7 @@ fn run_group(
     }
 
     let mut failure: Option<String> = None;
+    let mut runtime_failure: Option<String> = None;
     // A pattern is read, never drawn: `init` and `update` are not called for one.
     if !is_pattern {
         if let Some(e) = effect.as_mut() {
@@ -1148,13 +1158,18 @@ fn run_group(
                 if let Err(payload) = guarded_call(|| e.update(dt, canvas, &inputs)) {
                     report_effect_panic(e.as_ref(), "update", &payload);
                     failure = Some(panic_text(&payload));
+                } else {
+                    // An effect that keeps failing its own frames reports it here; one that has
+                    // recovered answers `None` and runs again.
+                    runtime_failure = e.failure();
                 }
             }
         }
     }
 
     // A group with no effect, or one that has failed, is black. A pattern group copies the
-    // colours fitted for each light; a canvas group samples the canvas.
+    // colours fitted for each light; a canvas group samples the canvas. A script that keeps
+    // failing is only reported: the group still draws while its effect keeps being called.
     let live = !work.failed && failure.is_none() && effect.is_some();
     let factor = f32::from(work.brightness.min(100)) / 100.0;
     group.factor = factor;
@@ -1319,6 +1334,7 @@ fn run_group(
             effect,
             effect_generation: work.effect_generation,
             failure,
+            runtime_failure,
         },
         panicked,
     )
@@ -1431,6 +1447,7 @@ mod tests {
                 timing: None,
                 pending_props: None,
                 failed: None,
+                runtime_failure: None,
             }],
             fade_pending: false,
         }
@@ -4345,6 +4362,7 @@ mod group_preview_tests {
                 timing: None,
                 pending_props: None,
                 failed: None,
+                runtime_failure: None,
             }],
             fade_pending: false,
         }

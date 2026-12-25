@@ -25,6 +25,18 @@
   background: var(--mute);
 }
 
+.effectCardBadge[data-failed="true"] {
+  color: var(--down);
+}
+
+.effectCardBadge[data-failed="true"] :global(.effect-card-badge-dot) {
+  background: var(--down);
+}
+
+.effectFailure {
+  margin-top: var(--s2);
+}
+
 /* The groups of the playing scene and what they run, above an effect's controls (#741). A
    recessed well, its scope printed like a panel title, one line per group. */
 .applied {

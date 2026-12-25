@@ -206,6 +206,8 @@ const NOT_A_WRITE: &[&str] = &[
     "_ => ApiFailure::internal(e.to_string())",
     "the light was not removed: {e}",
     "{}: {error}",
+    // The service's own reason for refusing the greeting, written for a person (#926).
+    "nothing was sent ({message})",
 ];
 
 #[test]

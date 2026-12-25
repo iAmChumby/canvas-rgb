@@ -316,7 +316,7 @@ pub struct SceneRuntime {
     on: AtomicBool,
     /// What the engine holds: the groups it has, and the ones a takeover put its effect on.
     held: Mutex<Held>,
-    order: tokio::sync::Mutex<()>,
+    order: Arc<tokio::sync::Mutex<()>>,
     /// Why a group's effect could not be built, by group id, for the scene the engine runs.
     failures: Mutex<BTreeMap<String, String>>,
     /// Which groups of a scene run its HTML runtimes, when the scene starts more than a scene may,
@@ -351,7 +351,7 @@ impl Default for SceneRuntime {
         Self {
             on: AtomicBool::new(false),
             held: Mutex::new(Held::default()),
-            order: tokio::sync::Mutex::new(()),
+            order: Arc::new(tokio::sync::Mutex::new(())),
             failures: Mutex::new(BTreeMap::new()),
             html_kept: Mutex::new(BTreeMap::new()),
             applied: Mutex::new(None),
@@ -365,7 +365,7 @@ impl Default for SceneRuntime {
 
 /// Proof that the caller holds the scene order: only one route changes the scenes at a time, from
 /// reading the revision to handing the engine the result (Review Focus 4).
-pub struct SceneLock<'a>(#[allow(dead_code)] tokio::sync::MutexGuard<'a, ()>);
+pub struct SceneLock(#[allow(dead_code)] tokio::sync::OwnedMutexGuard<()>);
 
 impl SceneRuntime {
     /// True once the engine has been handed a scene: the only render path (#310). The device list
@@ -406,9 +406,10 @@ impl SceneRuntime {
         self.takeovers.load(Ordering::SeqCst)
     }
 
-    /// Takes the order. Held across a route's read, write and apply.
-    pub async fn lock(&self) -> SceneLock<'_> {
-        SceneLock(self.order.lock().await)
+    /// Takes the order. Held across a route's read, write and apply, and owned so it can move into
+    /// the task that finishes a save and its apply after the request goes away.
+    pub async fn lock(&self) -> SceneLock {
+        SceneLock(Arc::clone(&self.order).lock_owned().await)
     }
 
     /// How many effects the scene path has built since the daemon started.
@@ -739,6 +740,10 @@ fn build_and_set(app: &App, lights: &[Light], devices: &[DeviceInfo], scene: &Sc
     } else {
         app.scene.set_html_kept(&scene.id, Vec::new());
     }
+    // Quit stops the lights: a build that was still running finishes dark, not on the lights.
+    if app.quitting() {
+        return failures;
+    }
     app.inputs.apply_needs(needs);
     app.engine.set_scene(lights.to_vec(), devices.to_vec(), groups, fade);
     failures
@@ -939,7 +944,7 @@ async fn snapshot(app: &App) -> Applied {
 }
 
 /// [`apply_active`] for a caller that holds the order.
-pub async fn apply_with(app: &Arc<App>, _lock: &SceneLock<'_>, fade: bool) {
+pub async fn apply_with(app: &Arc<App>, _lock: &SceneLock, fade: bool) {
     apply_body(app, fade).await;
 }
 
@@ -952,8 +957,14 @@ async fn build_key(app: &Arc<App>, key: &Applied, fade: bool) -> Result<BTreeMap
 
 /// The body of every apply: the active scene is built and handed to the engine.
 async fn apply_body(app: &Arc<App>, fade: bool) {
+    if app.quitting() {
+        return;
+    }
     let mut key = snapshot(app).await;
     let mut built = build_key(app, &key, fade).await;
+    if app.quitting() {
+        return;
+    }
     if safe_mode(app) {
         if let Ok(failures) = &built {
             if safe_built(app, &key.scene, failures) {
@@ -1335,8 +1346,9 @@ pub async fn apply_takeover(
     ready: Option<(String, Box<dyn Effect>)>,
     build: EffectBuilder,
 ) -> Result<Vec<String>, String> {
-    // Safe start (#577): nothing of the owner's goes on the lights, a draft included.
-    if safe_mode(app) {
+    // Safe start (#577): nothing of the owner's goes on the lights, a draft included. Quit
+    // stops the lights the same way.
+    if safe_mode(app) || app.quitting() {
         return Ok(Vec::new());
     }
     let target = takeover_groups(app, effect).await;
@@ -1541,7 +1553,7 @@ pub async fn apply_pattern_takeover(
     app: &Arc<App>,
     pattern: &canvas_proto::pattern::Pattern,
 ) -> Result<usize, String> {
-    if safe_mode(app) {
+    if safe_mode(app) || app.quitting() {
         return Ok(0);
     }
     let (scene, lights, devices) = {
@@ -1776,9 +1788,14 @@ fn effect_named(plays: &Plays) -> Option<&str> {
 /// takeover's, so a group the takeover holds is left alone and takes the change when the
 /// takeover ends (its restore applies the active scene). A change of the scene's shape needs the
 /// whole scene, which would put the scene over the takeover, so it waits for the takeover too.
-pub async fn apply_group_change(app: &Arc<App>, lock: &SceneLock<'_>, old: &Scene, new: &Scene) {
+pub async fn apply_group_change(app: &Arc<App>, lock: &SceneLock, old: &Scene, new: &Scene) {
     // Safe start (#577): the change is saved, and applies when the owner starts normally.
     if safe_mode(app) {
+        app.scene.notify();
+        return;
+    }
+    // Quit stops the lights: the change is saved, and the engine is told nothing more.
+    if app.quitting() {
         app.scene.notify();
         return;
     }
@@ -1808,6 +1825,10 @@ pub async fn apply_group_change(app: &Arc<App>, lock: &SceneLock<'_>, old: &Scen
     // decides it, so the same scene is the same either way (#481).
     let pattern_over = scene_budget_refusals(app, new).await;
     for after in &new.groups {
+        if app.quitting() {
+            app.scene.notify();
+            return;
+        }
         // A reorder pairs the groups by id, not by place (#384); a group the save removed is not
         // here, and a group it added has no before, so the shape changed and the whole scene went
         // on above.
@@ -1854,6 +1875,10 @@ pub async fn apply_group_change(app: &Arc<App>, lock: &SceneLock<'_>, old: &Scen
                     // is dark and the failure names why, so the store (what the group is meant to
                     // play) and the engine (what it plays) never disagree about which it is.
                     let built = built.unwrap_or_else(|e| Err(format!("the build task failed: {e}")));
+                    if app.quitting() {
+                        app.scene.notify();
+                        return;
+                    }
                     match built {
                         Ok((made, _)) => {
                             failures.remove(&after.id);
@@ -1900,7 +1925,7 @@ pub async fn apply_group_change(app: &Arc<App>, lock: &SceneLock<'_>, old: &Scen
 /// The frame budget is one answer for the whole scene, so the groups it left dark are tried again
 /// here: a pattern that shrank elsewhere can bring them back without a full build (#518).
 pub async fn pattern_changed(app: &Arc<App>, id: &str) {
-    if safe_mode(app) {
+    if safe_mode(app) || app.quitting() {
         return;
     }
     // The scene order, as a save takes it: a scene write and this change never interleave.
@@ -1928,6 +1953,9 @@ pub async fn pattern_changed(app: &Arc<App>, id: &str) {
     // A group the HTML limit left dark is not ours to build here (#419).
     let over_html = groups_over_the_html_limit(app, &scene);
     for group in &scene.groups {
+        if app.quitting() {
+            return;
+        }
         let Plays::Effect { effect, props } = &group.plays else { continue };
         // A group that names the pattern in other case plays it (`Patterns::get` matches that
         // way), so the edit must reach it: compare as the store does.
@@ -1961,6 +1989,9 @@ pub async fn pattern_changed(app: &Arc<App>, id: &str) {
             tokio::task::spawn_blocking(move || build_effect(&app, &id, Some(&group))).await
         };
         let built = built.unwrap_or_else(|e| Err(format!("the build task failed: {e}")));
+        if app.quitting() {
+            return;
+        }
         match built {
             Ok((made, _)) => {
                 failures.remove(&group.id);
@@ -2058,8 +2089,9 @@ pub fn member_fits(
         .collect()
 }
 
-/// How the groups of `scene` are doing: dark because the effect could not be built, or because it
-/// panicked while it ran. One entry per group, in the scene's order.
+/// How the groups of `scene` are doing: dark because the effect could not be built or panicked,
+/// or its script keeps failing while the group still draws. One entry per group, in the scene's
+/// order.
 ///
 /// A group that plays a pattern carries the fit of each of its member lights, worked out from
 /// `lights` and the devices as they are now: nothing is cached, so a resize shows at the next read.
@@ -2101,13 +2133,69 @@ async fn group_states_of(
         .map(|g| GroupState {
             fits: group_fits(app, g, lights, &devices),
             id: g.id.clone(),
-            failed: built.get(&g.id).cloned().or_else(|| {
-                running
-                    .and_then(|states| states.iter().find(|s| s.id == g.id))
-                    .and_then(|s| s.failed.clone())
-            }),
+            failed: group_failure(&g.id, &built, running),
+            still_drawing: !group_is_dark(&g.id, &built, running),
         })
         .collect()
+}
+
+/// Why one group of the running scene is failed: its build failure, else what the engine says.
+fn group_failure(
+    group: &str,
+    built: &BTreeMap<String, String>,
+    running: Option<&[GroupState]>,
+) -> Option<String> {
+    built.get(group).cloned().or_else(|| {
+        running
+            .and_then(|states| states.iter().find(|s| s.id == group))
+            .and_then(|s| s.failed.clone())
+    })
+}
+
+/// Whether one group of the running scene is dark: its effect could not be built, or the engine
+/// says it panicked. A script that keeps failing is still drawing, so it is not dark.
+fn group_is_dark(
+    group: &str,
+    built: &BTreeMap<String, String>,
+    running: Option<&[GroupState]>,
+) -> bool {
+    built.contains_key(group)
+        || running
+            .and_then(|states| states.iter().find(|s| s.id == group))
+            .is_some_and(|s| !s.still_drawing)
+}
+
+/// The active scene's effects that keep failing, in group order, once per effect.
+pub fn failed_effects(
+    scene: &Scene,
+    built: &BTreeMap<String, String>,
+    running: Option<&[GroupState]>,
+) -> Vec<canvas_proto::api::EffectFailure> {
+    let mut out = Vec::new();
+    for group in &scene.groups {
+        let Plays::Effect { effect, .. } = &group.plays else { continue };
+        if out.iter().any(|f: &canvas_proto::api::EffectFailure| f.effect == *effect) {
+            continue;
+        }
+        if let Some(reason) = group_failure(&group.id, built, running) {
+            out.push(canvas_proto::api::EffectFailure { effect: effect.clone(), reason });
+        }
+    }
+    out
+}
+
+/// The effect whose picture the main preview feed shows: the first group that plays an effect
+/// which is not dark (its effect was built and has not panicked), by the same rule the engine
+/// picks its preview group with. A group whose script keeps failing still draws its own picture.
+pub fn preview_effect(
+    scene: &Scene,
+    built: &BTreeMap<String, String>,
+    running: Option<&[GroupState]>,
+) -> Option<String> {
+    scene.groups.iter().find_map(|group| {
+        let Plays::Effect { effect, .. } = &group.plays else { return None };
+        (!group_is_dark(&group.id, built, running)).then(|| effect.clone())
+    })
 }
 
 /// How many HTML runtimes `scene` starts, in scene order (#370): one for an `html:` group, and one

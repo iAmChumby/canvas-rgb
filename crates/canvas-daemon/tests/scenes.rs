@@ -16,7 +16,7 @@ use canvas_proto::scene::{
     Arrangement, Group, GroupMode, Light, LightsFile, Plays, Scene, ScenesFile, LIGHTS_SCHEMA,
     SCENES_SCHEMA,
 };
-use canvas_proto::traits::{Canvas, Effect, Engine, EngineSettings, FrameSink, Inputs};
+use canvas_proto::traits::{Canvas, Effect, Engine, EngineSettings, FrameSink, Inputs, PreviewSink};
 use canvas_proto::Rgb8;
 use common::FakeAdapter;
 use std::sync::{Arc, Mutex};
@@ -102,6 +102,33 @@ impl FrameSink for Rec {
         }
         frames.push_back(colors);
         self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A main-preview sink that keeps the newest picture it was handed.
+#[derive(Default)]
+struct RecPreview {
+    last: Mutex<Option<(u32, u32, Vec<u8>)>>,
+}
+
+impl RecPreview {
+    fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn first_pixel(&self) -> Option<Rgb8> {
+        self.last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(_, _, rgb)| rgb.len() >= 3)
+            .map(|(_, _, rgb)| Rgb8::new(rgb[0], rgb[1], rgb[2]))
+    }
+}
+
+impl PreviewSink for RecPreview {
+    fn submit(&self, width: u32, height: u32, rgb: Vec<u8>) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((width, height, rgb));
     }
 }
 
@@ -5292,5 +5319,231 @@ async fn deleting_a_scene_over_the_html_limit_forgets_the_groups_it_kept() {
         rig.app.scene.html_kept("main").is_empty(),
         "a deleted scene keeps no record: {:?}",
         rig.app.scene.html_kept("main")
+    );
+}
+
+// ---------------------------------------------------------------- broken effects (#919 A-016, A-094)
+
+/// An HTML effect that paints red and then throws on every frame it runs.
+const THROWS_EVERY_FRAME: &str = r##"<head><title>Broken</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {
+    window.requestAnimationFrame(draw);
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 16, 16);
+    oops.nothing();
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+/// An HTML effect that throws on its first frame only, then paints green.
+const THROWS_ONCE: &str = r##"<head><title>Once</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var n = 0;
+  function draw() {
+    window.requestAnimationFrame(draw);
+    n++;
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(0, 0, 16, 16);
+    if (n === 1) { oops.nothing(); }
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+/// An HTML effect that throws for its first 90 frames, then paints green.
+const RECOVERS_AFTER_SIXTY: &str = r##"<head><title>Recover</title></head>
+<body><canvas id="c" width="16" height="16"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var n = 0;
+  function draw() {
+    window.requestAnimationFrame(draw);
+    n++;
+    if (n <= 90) { oops.nothing(); return; }
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(0, 0, 16, 16);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+/// A scene whose first group plays [effect] on A and whose second plays solid blue on B.
+fn broken_scene(effect: &str) -> ScenesFile {
+    ScenesFile {
+        schema_version: SCENES_SCHEMA,
+        active: "main".into(),
+        scenes: vec![Scene {
+            id: "main".into(),
+            name: "Main".into(),
+            rev: 1,
+            groups: vec![
+                group("broken", &["fake:a#z0"], effect, Props::new()),
+                group("good", &["fake:b#z0"], "solid", color(BLUE)),
+            ],
+        }],
+    }
+}
+
+/// The rig with an HTML effect file named [name] and the real HTML builder.
+async fn html_rig(scenes: ScenesFile, name: &str, source: &str) -> Rig {
+    let rig = rig_unstarted_with(
+        scenes,
+        &[(name, source)],
+        canvas_daemon::user_effects::html_builder(),
+    )
+    .await;
+    // Without the daemon's watcher thread, the route asks the engine once the cached copy is
+    // older than this; keep it short so a short-lived failure is seen by the test.
+    *rig.app.engine_cache_max_age.lock().unwrap_or_else(|e| e.into_inner()) =
+        Duration::from_millis(20);
+    canvas_daemon::scenes::restore_active(&rig.app).await;
+    rig
+}
+
+/// Polls the scenes route up to 500 times until `broken` reports a failure containing `needle`.
+async fn wait_broken(rig: &Rig, needle: &str) {
+    let mut last = serde_json::Value::Null;
+    for _ in 0..500 {
+        let (_, body) = send(rig, "GET", routes::SCENES, None).await;
+        if let Some(reason) = body["group_states"]
+            .as_array()
+            .and_then(|a| a.iter().find(|g| g["id"] == "broken"))
+            .and_then(|g| g["failed"].as_str())
+        {
+            if reason.contains(needle) {
+                return;
+            }
+        }
+        last = body;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the broken group never reported {needle:?}: {last}");
+}
+
+#[tokio::test]
+async fn a_broken_html_effect_is_reported_failed_with_its_reason_everywhere() {
+    let rig = html_rig(broken_scene("html:broken"), "broken.html", THROWS_EVERY_FRAME).await;
+    let preview = RecPreview::new();
+    rig.app.engine.set_preview(Some(preview.clone()));
+    wait_broken(&rig, "oops").await;
+
+    let (_, scenes) = send(&rig, "GET", routes::SCENES, None).await;
+    let broken = scenes["group_states"]
+        .as_array()
+        .and_then(|a| a.iter().find(|g| g["id"] == "broken"))
+        .expect("the broken group is listed");
+    assert!(
+        broken["failed"].as_str().is_some_and(|r| r.contains("oops")),
+        "the scene group reports the script error: {scenes}"
+    );
+    assert_eq!(broken["still_drawing"], true, "the group still draws: {scenes}");
+
+    let (status, body) = send(&rig, "GET", routes::STATUS, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let failed = body["failed_effects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("status has no failed_effects: {body}"));
+    let entry = failed.iter().find(|f| f["effect"] == "html:broken")
+        .unwrap_or_else(|| panic!("status does not name the failing effect: {body}"));
+    assert!(
+        entry["reason"].as_str().is_some_and(|r| r.contains("oops")),
+        "the reason names the script error: {entry}"
+    );
+    assert_eq!(
+        body["preview_effect"], "html:broken",
+        "the preview is the failing effect's own picture: {body}"
+    );
+
+    let (status, body) = send(&rig, "GET", routes::EFFECTS, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let failed = body["failed_effects"]
+        .as_array()
+        .unwrap_or_else(|| panic!("effects list has no failed_effects: {body}"));
+    assert!(
+        failed.iter().any(|f| f["effect"] == "html:broken"),
+        "the effects list names the failing effect: {body}"
+    );
+
+    shows(&rig.a, rgb((255, 0, 0)), "the failing effect still paints red on its lights").await;
+    shows(&rig.b, rgb(BLUE), "the other group keeps running while one fails").await;
+    wait_until(|| preview.first_pixel() == Some(rgb((255, 0, 0)))).await;
+}
+
+#[tokio::test]
+async fn one_bad_frame_is_not_a_failed_effect() {
+    let rig = html_rig(broken_scene("html:once"), "once.html", THROWS_ONCE).await;
+    // Let the effect run well past the one bad frame.
+    shows(&rig.a, rgb((0, 255, 0)), "the effect drew after its one bad frame").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let (_, scenes) = send(&rig, "GET", routes::SCENES, None).await;
+    let broken = scenes["group_states"]
+        .as_array()
+        .and_then(|a| a.iter().find(|g| g["id"] == "broken"))
+        .expect("the broken group is listed");
+    assert!(
+        broken["failed"].is_null(),
+        "one failed frame is not reported as failed: {scenes}"
+    );
+    let (_, status) = send(&rig, "GET", routes::STATUS, None).await;
+    assert!(
+        status["failed_effects"].is_null() || status["failed_effects"] == serde_json::json!([]),
+        "no effect is reported failing: {status}"
+    );
+    assert_eq!(status["preview_effect"], "html:once", "{status}");
+}
+
+#[tokio::test]
+async fn a_failing_effect_that_recovers_is_running_again() {
+    let rig = html_rig(broken_scene("html:recover"), "recover.html", RECOVERS_AFTER_SIXTY).await;
+    wait_broken(&rig, "oops").await;
+    let (_, status) = send(&rig, "GET", routes::STATUS, None).await;
+    assert_eq!(
+        status["preview_effect"], "html:recover",
+        "while the first effect keeps failing its own picture stays the preview: {status}"
+    );
+
+    // It stops throwing: the group reports no failure, and it still paints and previews itself.
+    shows(&rig.a, rgb((0, 255, 0)), "the effect recovered and painted").await;
+    let mut polls = 0;
+    loop {
+        let (_, scenes) = send(&rig, "GET", routes::SCENES, None).await;
+        let broken = scenes["group_states"]
+            .as_array()
+            .and_then(|a| a.iter().find(|g| g["id"] == "broken"))
+            .expect("the broken group is listed");
+        let (_, status) = send(&rig, "GET", routes::STATUS, None).await;
+        if broken["failed"].is_null()
+            && status["failed_effects"] == serde_json::json!([])
+            && status["preview_effect"] == "html:recover"
+        {
+            return;
+        }
+        polls += 1;
+        assert!(
+            polls < 500,
+            "the recovered effect stays failed: scenes {scenes}; status {status}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn status_names_the_working_effect_when_the_first_group_cannot_build() {
+    let rig = html_rig(broken_scene("html:missing"), "unused.html", THROWS_ONCE).await;
+    let (status, body) = send(&rig, "GET", routes::STATUS, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["preview_effect"], "solid",
+        "the preview is the working group's effect, not the failed first group's: {body}"
+    );
+    let failed = body["failed_effects"].as_array().unwrap_or_else(|| panic!("no failed_effects: {body}"));
+    let entry = failed.iter().find(|f| f["effect"] == "html:missing")
+        .unwrap_or_else(|| panic!("the failed group's effect is named: {body}"));
+    assert!(
+        entry["reason"].as_str().is_some_and(|r| !r.is_empty()),
+        "the failure carries its reason: {entry}"
     );
 }

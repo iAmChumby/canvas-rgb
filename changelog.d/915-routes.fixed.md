@@ -1,0 +1,3 @@
+- A setting, scene, light, pattern, effect, audio source, peripheral access or display change finishes its apply even if the page closes while it is saving. (#915)
+- Two quick audio source picks end live capture on the last pick saved. (#915)
+- A slow scene left behind does not replace the scene chosen after it. (#915)

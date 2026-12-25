@@ -77,7 +77,7 @@ fn a_taken_api_port_leaves_an_exiting_line_that_names_the_holder() {
         std::thread::sleep(Duration::from_millis(100));
     };
 
-    if canvas_daemon::elevated::is_elevated() {
+    if canvas_daemon::elevated::must_refuse() {
         // An elevated run refuses before it logs: stderr says why, and no log folder was made.
         assert!(!status.success());
         let stderr = std::fs::read_to_string(home.0.join("stderr.txt")).unwrap_or_default();

@@ -119,6 +119,19 @@ pub fn detect() -> Vec<Conflict> {
     }
 }
 
+/// The lines to warn about when the conflict set moves from `prev` to `next`:
+/// nothing while the set is unchanged, the new description when it appears or
+/// changes, and one clear line when it empties.
+pub fn warn_lines(prev: &[Conflict], next: &[Conflict]) -> Vec<String> {
+    if prev == next {
+        return Vec::new();
+    }
+    if next.is_empty() {
+        return vec!["SignalRGB is no longer running; the conflict cleared".to_string()];
+    }
+    describe(next)
+}
+
 /// A one-line description for the CLI.
 pub fn describe(conflicts: &[Conflict]) -> Vec<String> {
     conflicts
@@ -168,6 +181,26 @@ mod tests {
         assert_eq!(text.len(), 1);
         assert!(text[0].contains("SignalRgb.exe"));
         assert!(text[0].contains("SignalRgb.Service"));
+    }
+
+    #[test]
+    fn the_same_conflict_warns_once_until_it_changes_or_clears() {
+        let both = vec![Conflict::SignalRgb { process: true, service: true }];
+        let process_only = vec![Conflict::SignalRgb { process: true, service: false }];
+        let none: Vec<Conflict> = Vec::new();
+        // First sighting warns; the same set on the next polls stays silent.
+        assert_eq!(warn_lines(&none, &both).len(), 1);
+        assert!(warn_lines(&both, &both).is_empty());
+        assert!(warn_lines(&both, &both).is_empty());
+        // A changed source warns again with the new description.
+        let changed = warn_lines(&both, &process_only);
+        assert_eq!(changed.len(), 1);
+        assert!(changed[0].contains("SignalRgb.exe"));
+        assert!(!changed[0].contains("SignalRgb.Service"));
+        // Clearing warns once, then silence.
+        let cleared = warn_lines(&process_only, &none);
+        assert_eq!(cleared.len(), 1);
+        assert!(warn_lines(&none, &none).is_empty());
     }
 
     #[cfg(windows)]

@@ -2227,3 +2227,134 @@ fn a_stray_closing_tag_does_not_swallow_the_next_tag() {
     assert!(effect.errors().is_empty(), "reported: {:?}", effect.errors());
     assert_eq!(px8(&canvas, 50, 50), [255, 0, 0], "a stray </script> swallowed the real script");
 }
+
+#[test]
+fn a_single_failed_frame_is_not_a_failure_and_a_good_frame_clears_the_report() {
+    let html = r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var n = 0;
+  function draw() {
+    window.requestAnimationFrame(draw);
+    n++;
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(0, 0, 100, 100);
+    if (n === 1) { throw new Error("one bad frame"); }
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+    let mut effect = HtmlEffect::from_source("one-bad", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    let inputs = Inputs::default();
+
+    effect.update(DT, &mut canvas, &inputs);
+    assert_eq!(effect.errors().len(), 1, "the bad frame is still logged: {:?}", effect.errors());
+    assert_eq!(effect.failure(), None, "one failed frame is not a failed effect");
+
+    effect.update(DT, &mut canvas, &inputs);
+    assert_eq!(effect.failure(), None, "the next good frame leaves it running");
+    assert_eq!(px8(&canvas, 50, 50), [0, 255, 0], "the good frame painted");
+}
+
+#[test]
+fn an_effect_that_fails_every_frame_reports_it_and_recovers_after_a_good_frame() {
+    let html = r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var n = 0;
+  function draw() {
+    window.requestAnimationFrame(draw);
+    n++;
+    if (n <= 90) { throw new Error("oops is not defined"); }
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(0, 0, 100, 100);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+    let mut effect = HtmlEffect::from_source("keeps-failing", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    let inputs = Inputs::default();
+
+    // A short burst is a hiccup, not a failed effect.
+    for _ in 0..10 {
+        effect.update(DT, &mut canvas, &inputs);
+    }
+    assert_eq!(effect.failure(), None, "a hiccup of ten frames is not a failed effect");
+
+    // About a second of failed frames in a row reports the script error.
+    let mut updates = 10;
+    while effect.failure().is_none() {
+        effect.update(DT, &mut canvas, &inputs);
+        updates += 1;
+        assert!(updates < 120, "about a second of failed frames never reported the effect failed");
+    }
+    assert!(updates >= 30, "reported after only {updates} updates, before about a second at 60 Hz");
+    let why = effect.failure().expect("frames keep failing");
+    assert!(why.contains("oops is not defined"), "the reason is the script error: {why}");
+
+    // It stops throwing: a good frame clears the report and paints again.
+    while updates < 100 {
+        effect.update(DT, &mut canvas, &inputs);
+        updates += 1;
+    }
+    assert_eq!(effect.failure(), None, "a good frame means the effect is running again");
+    assert_eq!(px8(&canvas, 50, 50), [0, 255, 0], "the recovered frame painted");
+}
+
+#[test]
+fn a_frame_dropped_for_running_slow_is_not_a_failure() {
+    let html = r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var n = 0;
+  function draw() {
+    window.requestAnimationFrame(draw);
+    n++;
+    if (n === 1) { while (true) {} }
+    ctx.fillStyle = "#00ff00";
+    ctx.fillRect(0, 0, 100, 100);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+    let mut effect = HtmlEffect::from_source("slow-frame", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    let inputs = Inputs::default();
+
+    effect.update(DT, &mut canvas, &inputs);
+    assert!(effect.errors().iter().any(|e| e.contains("ran longer than")), "the slow frame is logged: {:?}", effect.errors());
+    assert_eq!(effect.failure(), None, "a dropped slow frame is not a failed effect");
+    effect.update(DT, &mut canvas, &inputs);
+    assert_eq!(effect.failure(), None, "the next frame finishes and it keeps running");
+    assert_eq!(px8(&canvas, 50, 50), [0, 255, 0], "the next frame painted");
+}
+
+#[test]
+fn a_script_that_an_error_ended_for_good_is_reported_failed() {
+    // Each asks for its next frame only after the line that fails, so nothing runs again.
+    for draw in [
+        "oops.nothing(); requestAnimationFrame(draw);",
+        "while (true) {} requestAnimationFrame(draw);",
+    ] {
+        let html = format!(
+            "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas>\
+             <script>function draw() {{ {draw} }} requestAnimationFrame(draw);</script>"
+        );
+        let mut effect = HtmlEffect::from_source("ended", &html, &Props::new()).expect("loads");
+        let mut canvas = Canvas::new(8, 8);
+        let mut updates = 0;
+        while effect.failure().is_none() {
+            effect.update(DT, &mut canvas, &Inputs::default());
+            updates += 1;
+            assert!(updates < 240, "{draw}: never reported failed");
+        }
+        assert!(updates >= 30, "{draw}: reported after only {updates} updates");
+    }
+    // One that finished its only frame is well.
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>requestAnimationFrame(function () {});</script>";
+    let mut effect = HtmlEffect::from_source("once", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(8, 8);
+    for _ in 0..120 {
+        effect.update(DT, &mut canvas, &Inputs::default());
+    }
+    assert_eq!(effect.failure(), None);
+}
