@@ -1364,6 +1364,22 @@ fn a_newer_report_that_replaces_the_pending_update_ends_installing() {
 }
 
 #[test]
+fn an_update_started_elsewhere_is_not_called_failed_while_its_setup_runs_however_long() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    let result_path = h.dir.path().join("update-result.json");
+    std::fs::write(&result_path, r#"{"version":"0.1.1","ok":false,"message":"setup did not finish"}"#).unwrap();
+    let lock = std::fs::File::create(h.dir.path().join("update-running.lock")).unwrap();
+    let ctl = after_update_controller(&h, "0.1.0").with_clock(Box::new(|| now_ms() + 24 * 60 * 60 * 1000));
+    ctl.settle_unrecorded_update();
+    assert!(ctl.is_following());
+    assert!(ctl.follow_service_install(), "it looks again while setup runs");
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle, "setup can still finish");
+    drop(lock);
+    assert!(!ctl.follow_service_install());
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "setup did not finish".into() });
+}
+
+#[test]
 fn without_a_service_to_ask_the_launch_runs_as_before() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
     good_release(&h);

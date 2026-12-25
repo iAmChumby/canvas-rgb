@@ -458,10 +458,10 @@ impl Controller {
         self.reconcile(true);
     }
 
-    /// Settles a `pending` version on a `--after-update` start. Every launcher that passes that
-    /// argument does so only once setup is over: setup writes its report before it relaunches the
-    /// tray, and the service starts the tray after setup has ended. A missing report then really
-    /// means setup ended without finishing, so there is nothing to wait for (A-162).
+    /// Settles a `pending` version on a `--after-update` start. Whoever passes that argument has a
+    /// report to show for a finished setup: setup writes its own before it relaunches the tray, and
+    /// the service starts the tray after setup has ended. A missing report then really means setup
+    /// ended without finishing, so there is nothing to wait for (A-162).
     pub fn reconcile_after_update(&self) {
         self.reconcile(false);
     }
@@ -630,8 +630,8 @@ impl Controller {
     /// A not-ok report from an update started elsewhere that this tray has not shown yet,
     /// because the setup that wrote it is still running: setup writes "did not finish" before it
     /// copies, so the report says nothing until setup ends (#950). Settled by
-    /// [`follow_service_install`] once setup lets go of its lock, within the same bound as any
-    /// other wait.
+    /// [`follow_service_install`] once setup lets go of its lock, however long that takes: until
+    /// then it can still finish.
     fn unrecorded_failure_waiting(&self) -> Option<(InstallResult, u64)> {
         let (report, modified_ms) = read_marked_result(&self.settings.result_path)?;
         if report.ok || !failed_report_applies(&report.version, &self.current) {
@@ -645,7 +645,7 @@ impl Controller {
             return None;
         }
         drop(inner);
-        if self.setup_running() && self.within_follow_bound(Some(modified_ms)) {
+        if self.setup_running() {
             Some((report, modified_ms))
         } else {
             None
@@ -683,7 +683,7 @@ impl Controller {
         }
         // While setup still runs, a not-ok report is its "did not finish" placeholder, not an
         // answer: the follow loop settles it when setup ends (see `unrecorded_failure_waiting`).
-        if !report.ok && self.setup_running() && self.within_follow_bound(Some(modified_ms)) {
+        if !report.ok && self.setup_running() {
             return;
         }
         let mark = state::FailedReport { version: report.version.clone(), modified_ms };
