@@ -214,7 +214,7 @@ impl ReadProgress {
 /// What the daemon may do with one peripheral. Both are off until the owner turns them on, so
 /// the daemon never opens or writes a device it was not told to (the vendor app may own it).
 /// Saved per device id in `%APPDATA%\canvas-rgb\peripherals.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct PeripheralAccess {
     /// Open the device and read its settings. A read may send the device a request that changes
@@ -222,4 +222,8 @@ pub struct PeripheralAccess {
     pub reads: bool,
     /// Send config writes. Needs `reads`: a write patches what the device last reported.
     pub writes: bool,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }

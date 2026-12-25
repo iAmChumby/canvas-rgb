@@ -178,7 +178,9 @@ fn stack_file() -> Vec<u8> {
             rev: 1,
             id: "stack:Marker".into(),
             layers: vec![stack_layer()],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     })
     .unwrap()
 }
@@ -228,6 +230,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 )]
                 .into_iter()
                 .collect(),
+                extra: Default::default(),
             };
             let bytes = serde_json::to_vec_pretty(&zones).unwrap();
             write(ZONES_FILE, &bytes);
@@ -239,6 +242,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 saved: Default::default(),
                 presets: Default::default(),
                 favorites: vec!["marker-effect".into()],
+                extra: Default::default(),
             };
             let bytes = serde_json::to_vec_pretty(&effects).unwrap();
             write(EFFECTS_FILE, &bytes);
@@ -248,6 +252,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
             let displays = DisplaysFile {
                 schema_version: DISPLAYS_SCHEMA,
                 displays: vec![default_config(DeviceId("openrgb:board".into()))],
+                extra: Default::default(),
             };
             let bytes = serde_json::to_vec_pretty(&displays).unwrap();
             write(DISPLAYS_FILE, &bytes);
@@ -260,6 +265,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 PeripheralAccess {
                     reads: true,
                     writes: false,
+                    extra: Default::default(),
                 },
             );
             let bytes = serde_json::to_vec_pretty(&peripherals).unwrap();
@@ -395,6 +401,7 @@ fn load_and_save(kind: Kind, home: &Path) -> Outcome {
                 == (PeripheralAccess {
                     reads: true,
                     writes: false,
+                    extra: Default::default(),
                 });
             let saved = store.save_peripherals().map_err(|e| e.to_string());
             Outcome { loaded, saved }
@@ -461,6 +468,7 @@ fn load_and_save(kind: Kind, home: &Path) -> Outcome {
                 rev: 0,
                 id: "stack:Saved".into(),
                 layers: vec![stack_layer()],
+                extra: Default::default(),
             };
             let saved = store
                 .put(new_stack, &known)
@@ -672,6 +680,7 @@ fn a_locked_stacks_file_refuses_put_delete_and_delete_with_files() {
         rev: 0,
         id: "stack:New".into(),
         layers: vec![stack_layer()],
+        extra: Default::default(),
     };
     assert!(store.put(new_stack.clone(), &known).is_err(), "put refuses");
     assert!(store.delete("stack:Marker").is_err(), "delete refuses");
@@ -773,6 +782,7 @@ fn a_failed_save_after_a_partly_damaged_load_keeps_the_original_file() {
         rev: 0,
         id: "stack:New".into(),
         layers: vec![stack_layer()],
+        extra: Default::default(),
     };
     assert!(
         stacks.put(new, &known).is_err(),
@@ -865,6 +875,7 @@ async fn saves_through_the_api_refuse_stores_that_were_locked_at_start() {
         rev: 0,
         id: "stack:New".into(),
         layers: vec![stack_layer()],
+        extra: Default::default(),
     })
     .unwrap();
     let response = router
@@ -998,6 +1009,7 @@ fn files_written_by_the_released_version_still_load_save_and_delete() {
             rev: 0,
             id: "stack:New".into(),
             layers: vec![stack_layer()],
+            extra: Default::default(),
         },
         &known,
     );
@@ -1121,4 +1133,727 @@ fn files_written_by_the_released_version_still_load_save_and_delete() {
         record_path_in(home.path(), "run1"),
         path("agent-runs/run1.json")
     );
+}
+
+/// #913 (A-208): a field this build does not know survives a load, a change and a save, at the
+/// top of the file and inside an entry, the way `patterns.json` already keeps them. Files from
+/// the released version (nothing unknown in them) save byte for byte as before.
+fn read_text(home: &Path, file: &str) -> String {
+    std::fs::read_to_string(home.join(file)).unwrap()
+}
+
+#[test]
+fn unknown_fields_survive_a_change_and_save_in_config_toml() {
+    let home = TempHome::new("unknown-config");
+    let mut config = ConfigFile::default();
+    config.settings.fps = 45;
+    let mut text = toml::to_string_pretty(&config).unwrap();
+    let first_newline = text.find('\n').unwrap();
+    text.insert_str(first_newline + 1, "future_top = \"kept\"\n");
+    text = text.replacen("[settings]\n", "[settings]\nfuture_setting = 913\n", 1);
+    std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
+    let mut store = Store::load_from(home.path());
+    assert_eq!(store.config.settings.fps, 45, "the released fields load");
+    store.config.settings.brightness = 90;
+    store.save_config().unwrap();
+    let saved = read_text(home.path(), CONFIG_FILE);
+    assert!(saved.contains("future_top = \"kept\""), "top-level kept: {saved}");
+    assert!(saved.contains("future_setting = 913"), "settings kept: {saved}");
+    assert!(saved.contains("brightness = 90"), "the change landed: {saved}");
+}
+
+#[test]
+fn unknown_top_level_fields_survive_a_change_and_save_in_zones_effects_displays_and_peripherals() {
+    // zones.json: a top-level key (its entries are counts, with no object of their own).
+    let home = TempHome::new("unknown-zones");
+    std::fs::write(
+        home.path().join(ZONES_FILE),
+        r#"{"schema_version":1,"future913":"top","sizes":{"openrgb:board":{"0":77}}}"#,
+    )
+    .unwrap();
+    let mut store = Store::load_from(home.path());
+    store
+        .zones
+        .sizes
+        .entry("openrgb:board".to_string())
+        .or_default()
+        .insert(1, 88);
+    store.save_zones().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), ZONES_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "zones top kept: {saved}");
+    assert_eq!(saved["sizes"]["openrgb:board"]["1"], 88, "the change landed: {saved}");
+
+    // effects.json: a top-level key and one inside a preset.
+    let home = TempHome::new("unknown-effects");
+    std::fs::write(
+        home.path().join(EFFECTS_FILE),
+        r#"{"schema_version":1,"future913":"top","saved":{},"presets":{"aurora":[{"name":"p","props":{},"future_preset":1}]},"favorites":[]}"#,
+    )
+    .unwrap();
+    let mut store = Store::load_from(home.path());
+    store.effects.favorites.push("aurora".to_string());
+    store.save_effects().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), EFFECTS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "effects top kept: {saved}");
+    assert_eq!(saved["presets"]["aurora"][0]["future_preset"], 1, "preset kept: {saved}");
+    assert_eq!(saved["favorites"][0], "aurora", "the change landed: {saved}");
+
+    // displays.json: a top-level key and one inside a display config.
+    let home = TempHome::new("unknown-displays");
+    let mut file = serde_json::to_value(DisplaysFile {
+        schema_version: DISPLAYS_SCHEMA,
+        displays: vec![default_config(DeviceId("openrgb:board".into()))],
+        extra: Default::default(),
+    })
+    .unwrap();
+    file["future913"] = serde_json::json!("top");
+    file["displays"][0]["future_config"] = serde_json::json!(1);
+    std::fs::write(home.path().join(DISPLAYS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+    let mut store = Store::load_from(home.path());
+    store.displays.displays[0].decimals = 0;
+    store.save_displays().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), DISPLAYS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "displays top kept: {saved}");
+    assert_eq!(saved["displays"][0]["future_config"], 1, "config kept: {saved}");
+    assert_eq!(saved["displays"][0]["decimals"], 0, "the change landed: {saved}");
+
+    // peripherals.json: a top-level key and one inside a device's access. The change adds
+    // another device, so the first entry is carried, not rewritten.
+    let home = TempHome::new("unknown-peripherals");
+    std::fs::write(
+        home.path().join(PERIPHERALS_FILE),
+        r#"{"schema_version":1,"future913":"top","peripherals":{"fake:pad":{"reads":true,"writes":false,"future_access":1}}}"#,
+    )
+    .unwrap();
+    let mut store = Store::load_from(home.path());
+    store.peripherals.set(
+        &DeviceId("fake:other".into()),
+        PeripheralAccess { reads: true, writes: false , extra: Default::default() },
+    );
+    store.save_peripherals().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), PERIPHERALS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "peripherals top kept: {saved}");
+    assert_eq!(
+        saved["peripherals"]["fake:pad"]["future_access"], 1,
+        "access kept: {saved}"
+    );
+    assert_eq!(saved["peripherals"]["fake:other"]["reads"], true, "the change landed: {saved}");
+}
+
+#[test]
+fn unknown_fields_survive_a_change_and_save_in_lights_scenes_and_stacks() {
+    let home = TempHome::new("unknown-lights-scenes");
+    let (lights, scenes) = scene_pair();
+    let mut lights = serde_json::to_value(&lights).unwrap();
+    lights["future913"] = serde_json::json!("top");
+    lights["lights"][0]["future_light"] = serde_json::json!(1);
+    let mut scenes = serde_json::to_value(&scenes).unwrap();
+    scenes["future913"] = serde_json::json!("top");
+    scenes["scenes"][0]["future_scene"] = serde_json::json!(1);
+    std::fs::write(home.path().join(LIGHTS_FILE), serde_json::to_vec_pretty(&lights).unwrap()).unwrap();
+    std::fs::write(home.path().join(SCENES_FILE), serde_json::to_vec_pretty(&scenes).unwrap()).unwrap();
+    let mut store = Store::load_from(home.path());
+    store.lights.lights[0].name = Some("Renamed light".into());
+    store.save_lights().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), LIGHTS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "lights top kept: {saved}");
+    assert_eq!(saved["lights"][0]["future_light"], 1, "light kept: {saved}");
+
+    store.scenes.scenes[0].name = "Renamed scene".into();
+    store.save_scenes().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), SCENES_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "scenes top kept: {saved}");
+    assert_eq!(saved["scenes"][0]["future_scene"], 1, "scene kept: {saved}");
+
+    // stacks.json, through the stacks store's own load and save.
+    let home = TempHome::new("unknown-stacks");
+    let mut file: serde_json::Value = serde_json::from_slice(&stack_file()).unwrap();
+    file["future913"] = serde_json::json!("top");
+    file["stacks"][0]["future_stack"] = serde_json::json!(1);
+    std::fs::write(home.path().join(STACKS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+    let stacks = Stacks::new(home.path());
+    let known = known_effects();
+    stacks.reload_with(&known);
+    assert!(stacks.get("stack:Marker").is_some(), "the stack loads");
+    stacks
+        .put(
+            Stack { rev: 0, id: "stack:Saved".into(), layers: vec![stack_layer()] , extra: Default::default() },
+            &known,
+        )
+        .unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), STACKS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "stacks top kept: {saved}");
+    let marker = saved["stacks"].as_array().unwrap().iter().find(|s| s["id"] == "stack:Marker").unwrap();
+    assert_eq!(marker["future_stack"], 1, "stack kept: {saved}");
+}
+
+#[test]
+fn a_copy_and_a_rename_keep_a_scenes_unknown_fields_and_a_delete_takes_them() {
+    let home = TempHome::new("unknown-copy-delete");
+    let (lights, scenes) = scene_pair();
+    let mut scenes = serde_json::to_value(&scenes).unwrap();
+    scenes["scenes"][0]["future_scene"] = serde_json::json!(1);
+    std::fs::write(home.path().join(LIGHTS_FILE), serde_json::to_vec_pretty(&lights).unwrap()).unwrap();
+    std::fs::write(home.path().join(SCENES_FILE), serde_json::to_vec_pretty(&scenes).unwrap()).unwrap();
+    let mut store = Store::load_from(home.path());
+    let mut copy = store.scenes.scenes[0].clone();
+    copy.id = "copy".into();
+    copy.name = "Copy".into();
+    store.scenes.scenes.push(copy);
+    store.scenes.scenes[0].name = "Renamed".into();
+    store.save_scenes().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), SCENES_FILE)).unwrap();
+    let kept = saved["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["future_scene"] == 1)
+        .count();
+    assert_eq!(kept, 2, "the rename and the copy both keep the key: {saved}");
+
+    store.scenes.scenes.retain(|s| s.id != "copy");
+    store.save_scenes().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), SCENES_FILE)).unwrap();
+    let kept = saved["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["future_scene"] == 1)
+        .count();
+    assert_eq!(saved["scenes"].as_array().unwrap().len(), 1, "the copy is gone: {saved}");
+    assert_eq!(kept, 1, "the deleted copy took its key with it: {saved}");
+}
+
+#[test]
+fn released_saved_files_save_byte_for_byte_as_before() {
+    for kind in [
+        Kind::Config,
+        Kind::Zones,
+        Kind::Effects,
+        Kind::Displays,
+        Kind::Peripherals,
+        Kind::Lights,
+        Kind::Scenes,
+    ] {
+        let home = TempHome::new("released-bytes");
+        let before = seed(kind, home.path());
+        let mut store = Store::load_from(home.path());
+        match kind {
+            Kind::Config => store.save_config().unwrap(),
+            Kind::Zones => store.save_zones().unwrap(),
+            Kind::Effects => store.save_effects().unwrap(),
+            Kind::Displays => store.save_displays().unwrap(),
+            Kind::Peripherals => store.save_peripherals().unwrap(),
+            Kind::Lights => store.save_lights().unwrap(),
+            Kind::Scenes => store.save_scenes().unwrap(),
+            _ => unreachable!(),
+        }
+        let after = std::fs::read(home.path().join(kind.file())).unwrap();
+        assert_eq!(after, before, "{} saves byte for byte what it loaded", kind.file());
+        let _ = &mut store;
+    }
+}
+
+/// #913: a kept unknown field goes out in every GET, and a client that
+/// sends the whole answer back must not be refused for it — but the body cannot rewrite a kept
+/// field, and a field the saved entry does not hold is still refused by name. Through the
+/// router, one type at a time: load a file holding an unknown field, GET, PUT the answer back
+/// with one change, and the change lands while the unknown field stays as saved.
+#[cfg(windows)]
+#[tokio::test]
+async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values_kept() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use canvas_proto::api::routes;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let app_at = |home: &Path| {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Arc::new(App::new(
+            Store::load_from(home),
+            Arc::new(crate::common::FakeEngine::default()),
+            Box::new(crate::common::FakeAdapter::default()),
+            token.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        ));
+        canvas_daemon::api::router(app)
+    };
+    let call = |router: &axum::Router, method: &str, path: String, body: Option<serde_json::Value>| {
+        let token = token.to_string();
+        let method = method.to_string();
+        let router = router.clone();
+        async move {
+            let mut builder = Request::builder()
+                .method(method.as_str())
+                .uri(path)
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {token}"));
+            let text = body.map(|value| value.to_string());
+            if text.is_some() {
+                builder = builder.header("content-type", "application/json");
+            }
+            let request = builder
+                .body(text.map_or_else(Body::empty, Body::from))
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, value)
+        }
+    };
+    let file_json = |home: &Path, file: &str| -> serde_json::Value {
+        serde_json::from_str(&read_text(home, file)).unwrap()
+    };
+    let rewrite_json = |home: &Path, file: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut value = file_json(home, file);
+        edit(&mut value);
+        std::fs::write(home.join(file), serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    };
+
+    // Settings: the editor's whole-object write (`SettingsView` puts `{...base, ...patch}`).
+    {
+        let home = TempHome::new("echo-settings");
+        let mut config = ConfigFile::default();
+        config.settings.fps = 45;
+        let text = toml::to_string_pretty(&config).unwrap().replacen(
+            "[settings]\n",
+            "[settings]\nfuture_setting = 913\n",
+            1,
+        );
+        std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
+        let router = app_at(home.path());
+        let (status, shown) = call(&router, "GET", routes::SETTINGS.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(shown["future_setting"], 913, "the kept field is in the GET answer: {shown}");
+        let rev = shown["rev"].as_u64().unwrap();
+
+        let mut body = shown.clone();
+        body["brightness"] = serde_json::json!(42);
+        let (status, _) = call(&router, "PUT", format!("{}?expected_rev={rev}", routes::SETTINGS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the echoed settings save");
+        let saved = read_text(home.path(), CONFIG_FILE);
+        assert!(saved.contains("future_setting = 913"), "kept: {saved}");
+        assert!(saved.contains("brightness = 42"), "the change landed: {saved}");
+
+        // The body may not rewrite the kept field.
+        let (status, shown) = call(&router, "GET", routes::SETTINGS.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let rev = shown["rev"].as_u64().unwrap();
+        let mut body = shown;
+        body["future_setting"] = serde_json::json!(999);
+        body["brightness"] = serde_json::json!(43);
+        let (status, _) = call(&router, "PUT", format!("{}?expected_rev={rev}", routes::SETTINGS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "a tampered echo still saves");
+        let saved = read_text(home.path(), CONFIG_FILE);
+        assert!(saved.contains("future_setting = 913") && !saved.contains("999"), "saved value kept: {saved}");
+
+        // A write whose body does not mention the kept field at all (an older client) keeps it.
+        let (status, shown) = call(&router, "GET", routes::SETTINGS.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let rev = shown["rev"].as_u64().unwrap();
+        let mut body = shown;
+        body.as_object_mut().unwrap().remove("future_setting");
+        body["brightness"] = serde_json::json!(44);
+        let (status, _) = call(&router, "PUT", format!("{}?expected_rev={rev}", routes::SETTINGS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "a write silent about the kept field saves");
+        let saved = read_text(home.path(), CONFIG_FILE);
+        assert!(saved.contains("future_setting = 913"), "kept: {saved}");
+
+        // A typo is still refused by name.
+        let (status, shown) = call(&router, "GET", routes::SETTINGS.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let rev = shown["rev"].as_u64().unwrap();
+        let mut body = shown;
+        body["brightnes"] = serde_json::json!(1);
+        let (status, refused) = call(&router, "PUT", format!("{}?expected_rev={rev}", routes::SETTINGS), Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused.to_string().contains("brightnes"), "{refused}");
+    }
+
+    // Displays: the whole saved config echoed back with one change.
+    {
+        let home = TempHome::new("echo-displays");
+        seed(Kind::Displays, home.path());
+        rewrite_json(home.path(), DISPLAYS_FILE, &|file| {
+            file["displays"][0]["future_config"] = serde_json::json!(1);
+        });
+        let router = app_at(home.path());
+        let (status, listed) = call(&router, "GET", routes::DISPLAYS.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut config = listed[0]["config"].clone();
+        assert_eq!(config["future_config"], 1, "the kept field is in the GET answer: {listed}");
+        config["decimals"] = serde_json::json!(0);
+        config["future_config"] = serde_json::json!(999);
+        let (status, answer) = call(&router, "PUT", format!("{}/openrgb:board", routes::DISPLAYS), Some(config)).await;
+        assert_eq!(status, StatusCode::OK, "the echoed display config saves");
+        assert_eq!(answer["future_config"], 1, "the PUT answers what was stored, kept field included: {answer}");
+        let saved = file_json(home.path(), DISPLAYS_FILE);
+        assert_eq!(saved["displays"][0]["future_config"], 1, "saved value kept: {saved}");
+        assert_eq!(saved["displays"][0]["decimals"], 0, "the change landed: {saved}");
+
+        let (status, listed) = call(&router, "GET", routes::DISPLAYS.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut config = listed[0]["config"].clone();
+        config["decimal"] = serde_json::json!(1);
+        let (status, refused) = call(&router, "PUT", format!("{}/openrgb:board", routes::DISPLAYS), Some(config)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused.to_string().contains("decimal"), "{refused}");
+    }
+
+    // Peripheral access: echoed with the kept field, tampered value not trusted.
+    {
+        let home = TempHome::new("echo-peripherals");
+        let mut peripherals = PeripheralsFile::default();
+        peripherals.set(
+            &DeviceId("fake:pad".into()),
+            PeripheralAccess { reads: true, writes: false, extra: Default::default() },
+        );
+        let mut file = serde_json::to_value(&peripherals).unwrap();
+        file["peripherals"]["fake:pad"]["future_access"] = serde_json::json!(1);
+        std::fs::write(home.path().join(PERIPHERALS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        let router = app_at(home.path());
+        let body = serde_json::json!({"reads": true, "writes": true, "future_access": 999});
+        let (status, answer) = call(&router, "PUT", format!("{}/fake:pad/access", routes::PERIPHERALS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the echoed access saves");
+        assert_eq!(answer["future_access"], 1, "the PUT answers what was stored, kept field included: {answer}");
+        let saved = file_json(home.path(), PERIPHERALS_FILE);
+        assert_eq!(saved["peripherals"]["fake:pad"]["future_access"], 1, "saved value kept: {saved}");
+        assert_eq!(saved["peripherals"]["fake:pad"]["writes"], true, "the change landed: {saved}");
+
+        let body = serde_json::json!({"reads": true, "writs": true});
+        let (status, refused) = call(&router, "PUT", format!("{}/fake:pad/access", routes::PERIPHERALS), Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused.to_string().contains("writs"), "{refused}");
+    }
+
+    // One scene (`PUT /scenes/{id}`) and the bulk write (`PUT /scenes`): nested scene echo.
+    for bulk in [false, true] {
+        let home = TempHome::new(&format!("echo-scene-{bulk}"));
+        seed(Kind::Scenes, home.path());
+        rewrite_json(home.path(), SCENES_FILE, &|file| {
+            file["scenes"][0]["future_scene"] = serde_json::json!(1);
+        });
+        let router = app_at(home.path());
+        let (status, listed) = call(&router, "GET", routes::SCENES.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut scene = listed["scenes"][0].clone();
+        assert_eq!(scene["future_scene"], 1, "the kept field is in the GET answer: {listed}");
+        let rev = scene["rev"].as_u64().unwrap();
+        scene["name"] = serde_json::json!("Renamed scene");
+        scene["future_scene"] = serde_json::json!(999);
+        let (path, body) = if bulk {
+            (routes::SCENES.to_string(), serde_json::json!({"scenes": [{"scene": scene, "expected_rev": rev}]}))
+        } else {
+            (format!("{}/everything", routes::SCENES), serde_json::json!({"scene": scene, "expected_rev": rev}))
+        };
+        let (status, answer) = call(&router, "PUT", path, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the echoed scene saves (bulk={bulk}): {answer}");
+        let saved = file_json(home.path(), SCENES_FILE);
+        assert_eq!(saved["scenes"][0]["future_scene"], 1, "saved value kept (bulk={bulk}): {saved}");
+        assert_eq!(saved["scenes"][0]["name"], "Renamed scene", "the change landed: {saved}");
+
+        let (status, listed) = call(&router, "GET", routes::SCENES.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut scene = listed["scenes"][0].clone();
+        let rev = scene["rev"].as_u64().unwrap();
+        scene["future_typo"] = serde_json::json!(1);
+        let (path, body) = if bulk {
+            (routes::SCENES.to_string(), serde_json::json!({"scenes": [{"scene": scene, "expected_rev": rev}]}))
+        } else {
+            (format!("{}/everything", routes::SCENES), serde_json::json!({"scene": scene, "expected_rev": rev}))
+        };
+        let (status, refused) = call(&router, "PUT", path, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "bulk={bulk}: {refused}");
+        assert!(refused.to_string().contains("future_typo"), "{refused}");
+    }
+
+    // A copy made with `copy_of` keeps the source scene's kept fields, as the store's own
+    // copy does.
+    {
+        let home = TempHome::new("echo-scene-copy");
+        seed(Kind::Scenes, home.path());
+        rewrite_json(home.path(), SCENES_FILE, &|file| {
+            file["scenes"][0]["future_scene"] = serde_json::json!(1);
+        });
+        let router = app_at(home.path());
+        let (status, answer) = call(
+            &router,
+            "POST",
+            routes::SCENES.to_string(),
+            Some(serde_json::json!({"name": "Copy of everything", "copy_of": "everything"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the copy saves: {answer}");
+        assert_eq!(answer["future_scene"], 1, "the copy answers with the source's kept field: {answer}");
+        let saved = file_json(home.path(), SCENES_FILE);
+        let copy = saved["scenes"].as_array().unwrap().iter().find(|s| s["name"] == "Copy of everything").expect("the copy is saved");
+        assert_eq!(copy["future_scene"], 1, "the copy holds the kept field in the file: {saved}");
+    }
+
+    // Stacks: the whole saved stack echoed back.
+    {
+        let home = TempHome::new("echo-stacks");
+        seed(Kind::Stacks, home.path());
+        rewrite_json(home.path(), STACKS_FILE, &|file| {
+            file["stacks"][0]["future_stack"] = serde_json::json!(1);
+        });
+        let router = app_at(home.path());
+        let (status, shown) = call(&router, "GET", format!("{}/stack:Marker", routes::STACKS), None).await;
+        assert_eq!(status, StatusCode::OK, "{shown}");
+        assert_eq!(shown["stack"]["future_stack"], 1, "the kept field is in the GET answer: {shown}");
+        let mut body = shown["stack"].clone();
+        body["layers"][0]["opacity"] = serde_json::json!(50);
+        body["future_stack"] = serde_json::json!(999);
+        let (status, _) = call(&router, "PUT", format!("{}/stack:Marker", routes::STACKS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the echoed stack saves");
+        let saved = file_json(home.path(), STACKS_FILE);
+        let marker = saved["stacks"].as_array().unwrap().iter().find(|s| s["id"] == "stack:Marker").unwrap();
+        assert_eq!(marker["future_stack"], 1, "saved value kept: {saved}");
+        assert_eq!(marker["layers"][0]["opacity"], 50, "the change landed: {saved}");
+
+        let (status, shown) = call(&router, "GET", format!("{}/stack:Marker", routes::STACKS), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut body = shown["stack"].clone();
+        body["future_typo"] = serde_json::json!(1);
+        let (status, refused) = call(&router, "PUT", format!("{}/stack:Marker", routes::STACKS), Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused.to_string().contains("future_typo"), "{refused}");
+    }
+
+    // Presets, through the whole-effect write: the GET document echoed back.
+    {
+        let home = TempHome::new("echo-presets");
+        std::fs::write(
+            home.path().join(EFFECTS_FILE),
+            r#"{"schema_version":1,"saved":{},"presets":{"solid":[{"name":"p","props":{},"future_preset":1}]},"favorites":[]}"#,
+        )
+        .unwrap();
+        let router = app_at(home.path());
+        let (status, shown) = call(&router, "GET", format!("{}/solid", routes::EFFECTS), None).await;
+        assert_eq!(status, StatusCode::OK, "{shown}");
+        assert_eq!(shown["user_presets"][0]["future_preset"], 1, "the kept field is in the GET answer: {shown}");
+        let mut body = shown.clone();
+        body["user_presets"][0]["future_preset"] = serde_json::json!(999);
+        body["favorite"] = serde_json::json!(true);
+        let (status, _) = call(&router, "PUT", format!("{}/solid", routes::EFFECTS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the echoed effect document saves");
+        let saved = file_json(home.path(), EFFECTS_FILE);
+        assert_eq!(saved["presets"]["solid"][0]["future_preset"], 1, "saved value kept: {saved}");
+        assert_eq!(saved["favorites"][0], "solid", "the change landed: {saved}");
+
+        let (status, shown) = call(&router, "GET", format!("{}/solid", routes::EFFECTS), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut body = shown;
+        body["user_presets"][0]["future_typo"] = serde_json::json!(1);
+        let (status, refused) = call(&router, "PUT", format!("{}/solid", routes::EFFECTS), Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused.to_string().contains("future_typo"), "{refused}");
+    }
+
+    // Light patch: a saved-extra field in the patch body is not trusted as new data.
+    {
+        let home = TempHome::new("echo-light");
+        seed(Kind::Lights, home.path());
+        rewrite_json(home.path(), LIGHTS_FILE, &|file| {
+            file["lights"][0]["future_light"] = serde_json::json!(1);
+        });
+        let router = app_at(home.path());
+        let path = routes::LIGHT.replace("{id}", &"fake:x#z0".replace('#', "%23"));
+        let body = serde_json::json!({"name": "Desk 2", "future_light": 999});
+        let (status, _) = call(&router, "PATCH", path.clone(), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the saved field in a patch saves");
+        let saved = file_json(home.path(), LIGHTS_FILE);
+        assert_eq!(saved["lights"][0]["future_light"], 1, "saved value kept: {saved}");
+        assert_eq!(saved["lights"][0]["name"], "Desk 2", "the change landed: {saved}");
+
+        let body = serde_json::json!({"nme": "Desk 3"});
+        let (status, refused) = call(&router, "PATCH", path, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused.to_string().contains("nme"), "{refused}");
+    }
+}
+
+/// #913: an export from a file holding a kept unknown field imports
+/// into this version without refusal, and the field lands in the imported file. A field at
+/// the bundle's top level is not part of any saved file: it is dropped at import, named here
+/// so the behavior is a stated fact, not a surprise.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_export_holding_a_kept_field_imports_without_refusal() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use canvas_proto::api::routes;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let app_at = |home: &Path| {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Arc::new(App::new(
+            Store::load_from(home),
+            Arc::new(crate::common::FakeEngine::default()),
+            Box::new(crate::common::FakeAdapter::default()),
+            token.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        ));
+        canvas_daemon::api::router(app)
+    };
+    let call = |router: &axum::Router, method: &str, path: &str, body: Option<serde_json::Value>| {
+        let token = token.to_string();
+        let method = method.to_string();
+        let path = path.to_string();
+        let router = router.clone();
+        async move {
+            let mut builder = Request::builder()
+                .method(method.as_str())
+                .uri(path)
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {token}"));
+            let text = body.map(|value| value.to_string());
+            if text.is_some() {
+                builder = builder.header("content-type", "application/json");
+            }
+            let request = builder.body(text.map_or_else(Body::empty, Body::from)).unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 8 << 20).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, value)
+        }
+    };
+
+    let home = TempHome::new("echo-export");
+    let mut config = ConfigFile::default();
+    config.settings.fps = 45;
+    let text = toml::to_string_pretty(&config).unwrap().replacen(
+        "[settings]\n",
+        "[settings]\nfuture_setting = 913\n",
+        1,
+    );
+    std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
+    seed(Kind::Displays, home.path());
+    rewrite_json_display(home.path());
+    let router = app_at(home.path());
+    let (status, mut bundle) = call(&router, "GET", routes::CONFIG_EXPORT, None).await;
+    assert_eq!(status, StatusCode::OK, "{bundle}");
+    assert_eq!(bundle["settings"]["future_setting"], 913, "the export carries the kept field: {bundle}");
+    bundle["future_top_level"] = serde_json::json!(1);
+
+    let target = TempHome::new("echo-import");
+    let router = app_at(target.path());
+    let (status, answer) = call(&router, "POST", routes::CONFIG_IMPORT, Some(bundle)).await;
+    assert_eq!(status, StatusCode::OK, "the import is not refused: {answer}");
+    let saved = read_text(target.path(), CONFIG_FILE);
+    assert!(saved.contains("future_setting = 913"), "the kept field landed: {saved}");
+    assert!(!saved.contains("future_top_level"), "a bundle-level field is dropped, as stated: {saved}");
+    let displays: serde_json::Value =
+        serde_json::from_str(&read_text(target.path(), DISPLAYS_FILE)).unwrap();
+    assert_eq!(displays["displays"][0]["future_config"], 1, "the display field landed: {displays}");
+}
+
+/// #913: a newer version's export can hold a kept field whose value is
+/// `null` — JSON has a null and TOML has no way to write one. Such a bundle still imports:
+/// the unknown nulls are dropped on the way in (nested ones too), and the rest of the kept
+/// fields land.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_export_holding_a_null_kept_field_imports_with_the_nulls_dropped() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use canvas_proto::api::routes;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let app_at = |home: &Path| {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Arc::new(App::new(
+            Store::load_from(home),
+            Arc::new(crate::common::FakeEngine::default()),
+            Box::new(crate::common::FakeAdapter::default()),
+            token.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        ));
+        canvas_daemon::api::router(app)
+    };
+    let call = |router: &axum::Router, method: &str, path: &str, body: Option<serde_json::Value>| {
+        let token = token.to_string();
+        let method = method.to_string();
+        let path = path.to_string();
+        let router = router.clone();
+        async move {
+            let mut builder = Request::builder()
+                .method(method.as_str())
+                .uri(path)
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {token}"));
+            let text = body.map(|value| value.to_string());
+            if text.is_some() {
+                builder = builder.header("content-type", "application/json");
+            }
+            let request = builder.body(text.map_or_else(Body::empty, Body::from)).unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 8 << 20).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, value)
+        }
+    };
+
+    let home = TempHome::new("null-export");
+    let mut config = ConfigFile::default();
+    config.settings.fps = 45;
+    let text = toml::to_string_pretty(&config).unwrap().replacen(
+        "[settings]\n",
+        "[settings]\nfuture_setting = 913\n",
+        1,
+    );
+    std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
+    let router = app_at(home.path());
+    let (status, mut bundle) = call(&router, "GET", routes::CONFIG_EXPORT, None).await;
+    assert_eq!(status, StatusCode::OK, "{bundle}");
+    bundle["settings"]["future_setting"] = serde_json::Value::Null;
+    bundle["settings"]["future_nested"] = serde_json::json!({
+        "inner": null,
+        "keep": 1,
+        "list": [null, { "deep": null, "x": 2 }],
+    });
+
+    let target = TempHome::new("null-import");
+    let router = app_at(target.path());
+    let (status, answer) = call(&router, "POST", routes::CONFIG_IMPORT, Some(bundle)).await;
+    assert_eq!(status, StatusCode::OK, "the import is not refused: {answer}");
+    let saved: toml::Value = toml::from_str(&read_text(target.path(), CONFIG_FILE)).expect("the imported config.toml parses");
+    let settings = saved["settings"].as_table().expect("the settings table landed");
+    assert!(!settings.contains_key("future_setting"), "the null field is dropped: {settings:?}");
+    let nested = settings["future_nested"].as_table().expect("the nested kept field landed");
+    assert!(!nested.contains_key("inner"), "the nested null is dropped: {nested:?}");
+    assert_eq!(nested["keep"], toml::Value::Integer(1), "the kept sibling lands: {nested:?}");
+    let list = nested["list"].as_array().expect("the kept list lands");
+    assert_eq!(list.len(), 1, "the null element is dropped: {list:?}");
+    assert_eq!(list[0]["x"], toml::Value::Integer(2), "the kept element lands: {list:?}");
+    assert!(list[0].as_table().is_some_and(|t| !t.contains_key("deep")), "the deep null is dropped: {list:?}");
+}
+
+#[cfg(windows)]
+fn rewrite_json_display(home: &Path) {
+    let mut file: serde_json::Value =
+        serde_json::from_str(&read_text(home, DISPLAYS_FILE)).unwrap();
+    file["displays"][0]["future_config"] = serde_json::json!(1);
+    std::fs::write(home.join(DISPLAYS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
 }

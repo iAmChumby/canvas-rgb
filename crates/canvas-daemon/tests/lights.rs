@@ -162,11 +162,12 @@ fn light(
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
 fn lights_file(lights: Vec<Light>) -> LightsFile {
-    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights }
+    LightsFile { chains: Vec::new(), schema_version: LIGHTS_SCHEMA, lights , extra: Default::default() }
 }
 
 async fn get_lights(router: axum::Router) -> (StatusCode, serde_json::Value) {

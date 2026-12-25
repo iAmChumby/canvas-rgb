@@ -321,6 +321,8 @@ pub async fn create_scene(
     let mut taken: Vec<&str> = store.scenes.scenes.iter().map(|s| s.id.as_str()).collect();
     taken.push(RESERVED_SCENE_ID);
     let id = fresh_id(&slug(&name), taken);
+    // A copy carries the source scene's kept fields (#913), as the store's own copy does.
+    let mut copied_extra = serde_json::Map::new();
     let groups = match (copy_of.as_deref(), asked.as_deref()) {
         (Some(source), _) => {
             let source = store
@@ -329,6 +331,7 @@ pub async fn create_scene(
                 .iter()
                 .find(|s| s.id == source)
                 .ok_or_else(|| ApiFailure::not_found(format!("no scene with the id {source}")))?;
+            copied_extra = source.extra.clone();
             // Fresh group ids: none of them is a group id any scene has.
             let mut used: Vec<String> =
                 store.scenes.scenes.iter().flat_map(|s| s.groups.iter().map(|g| g.id.clone())).collect();
@@ -346,7 +349,7 @@ pub async fn create_scene(
             .into_iter()
             .collect(),
     };
-    let mut scene = Scene { id, name, rev: 1, groups };
+    let mut scene = Scene { id, name, rev: 1, groups, extra: copied_extra };
     if asked.is_some() {
         scenes::check_saveable(&app, &scene, &store.lights.lights)?;
         fit_group_props(&app, &mut scene)?;
@@ -395,8 +398,15 @@ pub async fn put_scene(
     if old.rev != expected_rev {
         return Err(SceneFailure::Conflict { which: None, scene: Box::new(old) });
     }
+    // The scene was echoed whole from a GET: a field the saved scene holds in `extra`
+    // takes the saved value, and any other unknown field is refused by name.
+    let mut scene = scene;
+    crate::api::reconcile_saved_extra(&mut scene.extra, &old.extra, "scene")?;
     let mut new = scene;
     new.rev = old.rev + 1;
+    for (key, value) in &old.extra {
+        new.extra.entry(key.clone()).or_insert_with(|| value.clone());
+    }
     {
         let store = app.store.read().await;
         scenes::check_saveable(&app, &new, &store.lights.lights)?;
@@ -578,7 +588,13 @@ pub async fn put_scenes(
             for item in write.scenes {
                 let old = current.iter().find(|s| s.id == item.scene.id).expect("checked above").clone();
                 let mut new = item.scene;
+                // Echoed whole from a GET: saved `extra` values win, typos are refused
+                // by name; the merge below adds what the body left out.
+                crate::api::reconcile_saved_extra(&mut new.extra, &old.extra, "scene")?;
                 new.rev = old.rev + 1;
+                for (key, value) in &old.extra {
+                    new.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
                 scenes::check_saveable(&app, &new, &store.lights.lights)?;
                 fit_group_props(&app, &mut new)?;
                 planned.push((old, new));

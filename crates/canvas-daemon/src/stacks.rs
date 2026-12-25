@@ -521,7 +521,7 @@ fn checked_for_load(stack: &Stack, layers: Vec<StackLayer>, known: &KnownEffects
             layer
         })
         .collect();
-    Stack { rev: 0, id: stack.id.clone(), layers }
+    Stack { rev: 0, id: stack.id.clone(), layers, extra: stack.extra.clone() }
 }
 
 /// Why a stack could not be saved.
@@ -660,7 +660,7 @@ impl Stacks {
                 dropped = true;
                 continue;
             }
-            accepted.push(Stack { rev: stack.rev, id: stack.id.clone(), layers });
+            accepted.push(Stack { rev: stack.rev, id: stack.id.clone(), layers, extra: stack.extra.clone() });
         }
         if dropped {
             // The stack that was dropped is still in the file; the first write must not erase it
@@ -668,7 +668,7 @@ impl Stacks {
             self.dropped_on_load.store(true, Ordering::SeqCst);
         }
         let mut guard = write_recovering(&self.file);
-        *guard = StackFile { schema_version: STACKS_SCHEMA, stacks: accepted };
+        *guard = StackFile { schema_version: STACKS_SCHEMA, stacks: accepted, extra: file.extra.clone() };
         drop(guard);
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
@@ -810,7 +810,12 @@ impl Stacks {
             )));
         }
         validate_stack(&stack, known, &others).map_err(StacksError::Invalid)?;
-        let parsed = Stack { rev: stack.rev, id: stack.id.clone(), layers: stack.layers.clone() };
+        let mut parsed = Stack { rev: stack.rev, id: stack.id.clone(), layers: stack.layers.clone(), extra: stack.extra.clone() };
+        if let Some(old) = &saved {
+            for (key, value) in &old.extra {
+                parsed.extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
         let mut file = guard.clone();
         match file.stacks.iter_mut().find(|existing| existing.id == parsed.id) {
             Some(existing) => *existing = parsed.clone(),
@@ -1229,7 +1234,7 @@ pub fn read_file(home: &Path) -> StackFile {
 /// The bytes a `stacks.json` carrying these stacks has, for a set write that lands several files
 /// together.
 pub fn file_bytes(stacks: &[Stack]) -> std::io::Result<Vec<u8>> {
-    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: stacks.to_vec() };
+    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: stacks.to_vec(), extra: Default::default() };
     serde_json::to_vec_pretty(&file)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
@@ -1266,7 +1271,7 @@ mod tests {
     }
 
     fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-        Stack { rev: 0, id: id.to_string(), layers }
+        Stack { rev: 0, id: id.to_string(), layers , extra: Default::default() }
     }
 
     fn layer(id: &str, effect: &str) -> StackLayer {

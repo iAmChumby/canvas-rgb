@@ -287,3 +287,91 @@ async fn diag_bundle_list_reads_the_router_list() {
     assert_eq!(api.calls()[0].0, "GET");
     assert_eq!(api.calls()[0].1, routes::DIAG_BUNDLE);
 }
+
+/// #913: the CLI reads a document whole and writes it back, so a
+/// file holding a field this build does not know must still save through `settings set`
+/// and `displays set` — the write the CLI formed is sent to the real router.
+#[tokio::test]
+async fn settings_set_and_displays_set_work_on_a_file_holding_an_unknown_field() {
+    use canvas_daemon::displays::{default_config, DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
+    use canvas_proto::config::{ConfigFile, CONFIG_FILE};
+    use canvas_proto::device::DeviceId;
+    use std::sync::Arc;
+
+    let home = TempHome::new();
+    let mut config = ConfigFile::default();
+    config.settings.fps = 30;
+    let text = toml::to_string_pretty(&config).unwrap().replacen(
+        "[settings]\n",
+        "[settings]\nfuture_setting = 913\n",
+        1,
+    );
+    std::fs::write(home.path.join(CONFIG_FILE), &text).unwrap();
+    let mut displays = serde_json::to_value(DisplaysFile {
+        schema_version: DISPLAYS_SCHEMA,
+        displays: vec![default_config(DeviceId("openrgb:board".into()))],
+        extra: Default::default(),
+    })
+    .unwrap();
+    displays["displays"][0]["future_config"] = serde_json::json!(1);
+    std::fs::write(
+        home.path.join(DISPLAYS_FILE),
+        serde_json::to_vec_pretty(&displays).unwrap(),
+    )
+    .unwrap();
+
+    let engine = Arc::new(FakeEngine::default());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        canvas_daemon::storage::Store::load_from(&home.path),
+        engine,
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    let router = api::router(app);
+
+    // `settings set fps=45`: the CLI sends the whole document it read, kept field included.
+    let shown = json(call(&router, "GET", routes::SETTINGS, None).await).await;
+    assert_eq!(shown["future_setting"], 913, "the GET answer carries the kept field: {shown}");
+    let api = FakeApi::new().with(&format!("GET {}", routes::SETTINGS), shown);
+    let args = canvas_daemon::cli::SettingsSetArgs {
+        pairs: vec!["fps=45".to_string()],
+        from: None,
+    };
+    canvas_daemon::cli::settings_set(&api, &args, false).expect("the settings set");
+    let put = api
+        .calls()
+        .into_iter()
+        .find(|(method, _, _)| method == "PUT")
+        .expect("a write was sent");
+    let response = call(&router, "PUT", &put.1, put.2.as_deref()).await;
+    assert_eq!(response.status(), StatusCode::OK, "the daemon takes the CLI's settings write");
+    let saved = std::fs::read_to_string(home.path.join(CONFIG_FILE)).unwrap();
+    assert!(saved.contains("future_setting = 913"), "kept through the CLI: {saved}");
+    assert!(saved.contains("fps = 45"), "the change landed: {saved}");
+
+    // `displays set <id> --decimals 0`: the CLI reserializes the config it read.
+    let listed = json(call(&router, "GET", routes::DISPLAYS, None).await).await;
+    let api = FakeApi::new().with(&format!("GET {}", routes::DISPLAYS), listed);
+    let args = canvas_daemon::cli::DisplaySetArgs {
+        id: "openrgb:board".to_string(),
+        source: None,
+        unit: None,
+        decimals: Some(0),
+        blink_above: None,
+    };
+    canvas_daemon::cli::displays_set(&api, &args, false).expect("the displays set");
+    let put = api
+        .calls()
+        .into_iter()
+        .find(|(method, _, _)| method == "PUT")
+        .expect("a write was sent");
+    let response = call(&router, "PUT", &put.1, put.2.as_deref()).await;
+    assert_eq!(response.status(), StatusCode::OK, "the daemon takes the CLI's display write");
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(home.path.join(DISPLAYS_FILE)).unwrap()).unwrap();
+    assert_eq!(saved["displays"][0]["future_config"], 1, "kept through the CLI: {saved}");
+    assert_eq!(saved["displays"][0]["decimals"], 0, "the change landed: {saved}");
+}

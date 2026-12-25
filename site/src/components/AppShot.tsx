@@ -12,7 +12,7 @@ export function AppShot() {
       </div>
       <Shot
         name="layout"
-        alt="The canvas-rgb editor: a desk layout with the devices placed on it and an effect running across them."
+        alt="The canvas-rgb editor: the Scenes page, with four groups of lights, each playing its own effect."
       />
     </section>
   );

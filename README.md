@@ -44,7 +44,7 @@ Knife lays color on in slabs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/public/shots/layout-dark.webp">
-  <img alt="The canvas-rgb editor: the Scenes page, with a group's lights running an effect." src="site/public/shots/layout-light.webp">
+  <img alt="The canvas-rgb editor: the Scenes page, with four groups of lights, each playing its own effect." src="site/public/shots/layout-light.webp">
 </picture>
 
 ## Fans

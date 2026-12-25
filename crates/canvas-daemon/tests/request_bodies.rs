@@ -333,6 +333,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
             brightness: 100,
             sequence: None,
         }],
+        extra: Default::default(),
     };
     let settings = Settings { rev: 3, ..Settings::default() };
     let cases: Vec<(&str, &str, String)> = vec![
@@ -351,6 +352,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
                 unit: DisplayUnit::Celsius,
                 decimals: 1,
                 blink_above: Some(80.0),
+                extra: Default::default(),
             })
             .unwrap(),
         ),
@@ -372,7 +374,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
         (
             "PUT",
             "/api/v1/peripherals/fake:pad/access",
-            serde_json::to_string(&PeripheralAccess { reads: true, writes: true }).unwrap(),
+            serde_json::to_string(&PeripheralAccess { reads: true, writes: true , extra: Default::default() }).unwrap(),
         ),
         (
             "PUT",
@@ -423,6 +425,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
                     visible: true,
                     mask: None,
                 }],
+                extra: Default::default(),
             })
             .unwrap(),
         ),

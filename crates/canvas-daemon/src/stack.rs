@@ -2440,6 +2440,7 @@ pub fn zone_group(
                     kind: None,
                     copies: None,
                     first_led: None,
+                    extra: Default::default(),
                 })
         })
         .collect();
@@ -2631,6 +2632,7 @@ mod tests {
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         }
     }
 

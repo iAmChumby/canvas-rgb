@@ -94,6 +94,7 @@ fn warm_flame(palette: &str, intensity: f64, cooling: f64) -> Stack {
                 amount: 100,
             }),
         }],
+        extra: Default::default(),
     }
 }
 

@@ -148,6 +148,7 @@ fn whole_zone(device: &str, zone: u32) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
@@ -157,6 +158,7 @@ fn rig_lights() -> LightsFile {
         schema_version: LIGHTS_SCHEMA,
         lights: vec![whole_zone(BOARD, 0), whole_zone(BOARD, 1), whole_zone(RAM, 0)],
         chains: Vec::new(),
+        extra: Default::default(),
     }
 }
 
@@ -167,6 +169,7 @@ fn four_lights() -> LightsFile {
         schema_version: LIGHTS_SCHEMA,
         lights: (0..4).map(|zone| whole_zone(BOARD, zone)).collect(),
         chains: Vec::new(),
+        extra: Default::default(),
     }
 }
 
@@ -190,7 +193,9 @@ fn rig_scenes(lights: &[Light]) -> ScenesFile {
                 brightness: 100,
                 sequence: None,
             }],
+            extra: Default::default(),
         }],
+        extra: Default::default(),
     }
 }
 
@@ -242,6 +247,7 @@ async fn rig(name: &str, server: FakeOpenRgbServer, saved: bool) -> Rig {
                 BOARD.to_string(),
                 std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
             )]),
+            extra: Default::default(),
         };
         store.save_zones().expect("zones.json");
     }
@@ -261,6 +267,7 @@ async fn rig_four(name: &str) -> Rig {
             BOARD.to_string(),
             (0..4).map(|zone| (zone, 8)).collect(),
         )]),
+        extra: Default::default(),
     };
     store.save_zones().expect("zones.json");
     let server = FakeOpenRgbServer::start(vec![board_four(), ram()]).await.expect("fake server");
@@ -1791,6 +1798,7 @@ async fn start_up_rolls_back_a_leftover_intent() {
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let plan = plan_commit(&before_lights, &before_scenes, &device, 0, &seven_parts(), 300)
         .expect("the plan fits");
@@ -1819,6 +1827,7 @@ async fn start_up_rolls_back_a_leftover_intent() {
                 BOARD.to_string(),
                 std::collections::BTreeMap::from([(0, final_leds), (1, SECOND_EARLIER)]),
             )]),
+            extra: Default::default(),
         };
         std::fs::write(home.join(ZONES_FILE), serde_json::to_vec_pretty(&after_zones).unwrap())
             .unwrap();
@@ -1897,6 +1906,7 @@ async fn a_recovery_that_already_put_the_files_back_only_retries_the_resize() {
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let plan = plan_commit(&old_lights, &old_scenes, &device, 0, &seven_parts(), 300)
         .expect("the plan fits");
@@ -1969,6 +1979,7 @@ async fn a_leftover_intent_with_a_missing_snapshot_folder_keeps_the_live_files_a
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
     let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();
@@ -2102,6 +2113,7 @@ async fn a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_work
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let plan = plan_commit(&old_lights, &old_scenes, &device, 0, &seven_parts(), 300)
         .expect("the plan fits");
@@ -2112,6 +2124,7 @@ async fn a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_work
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, final_leds), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let rig = rig("reload-fails", fake(final_leds).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
@@ -2269,6 +2282,7 @@ async fn a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recover
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let old_lights_bytes = serde_json::to_vec_pretty(&old_lights).unwrap();
     let old_scenes_bytes = serde_json::to_vec_pretty(&old_scenes).unwrap();
@@ -2369,6 +2383,7 @@ async fn a_leftover_intent_with_an_empty_snapshot_folder_keeps_the_live_files_an
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
     let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();
@@ -2444,6 +2459,7 @@ async fn a_leftover_intent_with_a_damaged_skip_record_keeps_the_live_files_and_l
             BOARD.to_string(),
             std::collections::BTreeMap::from([(0, 211), (1, SECOND_EARLIER)]),
         )]),
+        extra: Default::default(),
     };
     let lights_bytes = serde_json::to_vec_pretty(&live_lights).unwrap();
     let scenes_bytes = serde_json::to_vec_pretty(&live_scenes).unwrap();

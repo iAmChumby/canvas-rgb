@@ -104,6 +104,7 @@ pub fn plan_commit(
             // A set-up-again keeps the owner's first LED, as it keeps `reversed`, while it still
             // fits the part (#468).
             first_led: previous.and_then(|l| l.first_led).filter(|first| *first < part.leds),
+            extra: previous.map(|l| l.extra.clone()).unwrap_or_default(),
         });
         start += part.leds;
     }
@@ -313,6 +314,7 @@ mod tests {
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         }
     }
 
@@ -336,6 +338,7 @@ mod tests {
             kind: Some(kind),
             copies: None,
             first_led: None,
+            extra: Default::default(),
         }
     }
 
@@ -356,7 +359,7 @@ mod tests {
     }
 
     fn scene(id: &str, groups: Vec<Group>) -> Scene {
-        Scene { id: id.into(), name: id.into(), rev: 0, groups }
+        Scene { id: id.into(), name: id.into(), rev: 0, groups , extra: Default::default() }
     }
 
     fn scenes(list: Vec<Scene>) -> ScenesFile {
@@ -364,11 +367,12 @@ mod tests {
             schema_version: SCENES_SCHEMA,
             active: list[0].id.clone(),
             scenes: list,
+            extra: Default::default(),
         }
     }
 
     fn lights_file(list: Vec<Light>) -> LightsFile {
-        LightsFile { schema_version: LIGHTS_SCHEMA, lights: list, chains: Vec::new() }
+        LightsFile { schema_version: LIGHTS_SCHEMA, lights: list, chains: Vec::new() , extra: Default::default() }
     }
 
     fn part_ids(device: &DeviceId, zone: u32, count: u32) -> Vec<LightId> {

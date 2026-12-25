@@ -147,6 +147,7 @@ fn light(device: &DeviceInfo) -> Light {
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     }
 }
 
