@@ -393,7 +393,9 @@ impl HtmlEffect {
                 (def.key.clone(), value)
             })
             .collect();
-        self.runtime.context.with(|ctx| {
+        // A script can put its own setter on `window`, so this runs against the deadline too.
+        self.runtime.deadline.start(self.frame_budget_ms);
+        let result = self.runtime.context.with(|ctx| {
             let globals = ctx.globals();
             for (key, value) in &values {
                 // SignalRGB's convention: a color is a "#rrggbb" string, a number is a
@@ -435,7 +437,9 @@ impl HtmlEffect {
                 }
             }
             Ok(())
-        })
+        });
+        self.runtime.deadline.clear();
+        result
     }
 
     /// Runs the script bodies in order, each held to what is left of `load_budget_ms`.

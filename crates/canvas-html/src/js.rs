@@ -30,7 +30,7 @@
 use crate::color::CssColor;
 use crate::raster::{Context as RasterContext, FillStyle, LinearGradientSpec, RadialGradientSpec};
 use rquickjs::function::Opt;
-use rquickjs::{Array, Context, Ctx, Function, Object, Runtime, TypedArray, U8Clamped, Value};
+use rquickjs::{Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
 
 /// The shared, mutable Rust state the JS closures reach into.
 pub type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
@@ -245,7 +245,7 @@ pub fn setup<'js>(
         if !offset.is_finite() {
             return Ok(());
         }
-        if let Ok(value) = object.get::<_, Value<'js>>("__gradientData") {
+        if let Some(value) = read::<Value<'js>>(&object, "__gradientData")? {
             if let Some(data) = gradient_data(&value) {
                 if let Ok(data) = data.try_borrow() {
                     data.push_stop(offset as f32, css);
@@ -262,18 +262,15 @@ pub fn setup<'js>(
     )?;
     // Whether a style value may be assigned to fillStyle/strokeStyle: a colour string
     // the parser accepts, or one of this runtime's gradient objects (#940).
-    let valid_style = Function::new(ctx.clone(), |value: Value<'js>| -> bool {
+    let valid_style = Function::new(ctx.clone(), |value: Value<'js>| -> rquickjs::Result<bool> {
         if let Some(text) = value.as_string() {
             let text = text.to_string().unwrap_or_default();
-            return crate::color::parse(&text).is_some();
+            return Ok(crate::color::parse(&text).is_some());
         }
-        value.as_object().is_some_and(|object| {
-            object
-                .get::<_, Value<'js>>("__gradientData")
-                .ok()
-                .and_then(|data| gradient_data(&data))
-                .is_some()
-        })
+        match value.as_object() {
+            Some(object) => Ok(gradient_style(object)?.is_some()),
+            None => Ok(false),
+        }
     })?;
     globals.set("__validStyle", valid_style)?;
     let context_2d = make_context_2d(ctx.clone(), host.clone())?;
@@ -403,77 +400,69 @@ pub fn setup<'js>(
     Ok(())
 }
 
-/// Reads the fill style off the context object. It is either a color string or a
-/// gradient object; anything else keeps the previous style, as a browser does.
-fn fill_style_of(obj: &Object<'_>, state: &Host) -> FillStyle {
-    style_of(obj, "fillStyle", state.raster.fill_style())
-}
-
-/// Reads the stroke style off the context object.
-fn stroke_style_of(obj: &Object<'_>, state: &Host) -> FillStyle {
-    style_of(obj, "strokeStyle", state.raster.stroke_style())
-}
-
-/// Reads a style property, which may be a color string or a gradient object. A value
-/// that does not parse keeps `previous`, as a browser keeps the old style (#940).
-fn style_of(obj: &Object<'_>, name: &str, previous: FillStyle) -> FillStyle {
-    match obj.get::<_, Value<'_>>(name) {
-        Ok(value) => {
-            if let Some(text) = value.as_string() {
-                let text = text.to_string().unwrap_or_default();
-                return crate::color::parse(&text).map(FillStyle::Solid).unwrap_or(previous);
-            }
-            if let Some(object) = value.as_object() {
-                if let Some(style) = gradient_style(object) {
-                    return style;
-                }
-            }
-            previous
-        }
-        Err(_) => previous,
+/// Reads a property the script can answer with its own code (a getter, a proxy). A value of the
+/// wrong type is `None`; an exception is passed on, because it may be the deadline stopping the
+/// script, and a stop that is dropped here lets an endless loop run on. Never call this with the
+/// host locked: the script's code may call back into the host.
+fn read<'js, T: rquickjs::FromJs<'js>>(obj: &Object<'js>, name: &str) -> rquickjs::Result<Option<T>> {
+    match obj.get::<_, T>(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(rquickjs::Error::Exception) => Err(rquickjs::Error::Exception),
+        Err(_) => Ok(None),
     }
 }
 
-/// Copies the context object's state properties into the raster context. The script
-/// writes them as plain properties (`ctx.globalAlpha = 0.5`), so they are read back
-/// before every drawing operation.
-fn sync_state(obj: &Object<'_>, raster: &mut RasterContext) {
-    // An invalid assignment keeps the previous value, as in a browser (#940), and the
-    // kept value is written back so the script reads what is actually in force.
-    if let Ok(alpha) = obj.get::<_, f64>("globalAlpha") {
-        let alpha = alpha as f32;
-        if alpha.is_finite() && (0.0..=1.0).contains(&alpha) {
-            raster.set_global_alpha(alpha);
-        } else {
-            let _ = obj.set("globalAlpha", raster.global_alpha() as f64);
-        }
+/// Reads a style property, a color string or a gradient object. `None` for anything else: the
+/// previous style stays, as in a browser (#940).
+fn style_of(obj: &Object<'_>, name: &str) -> rquickjs::Result<Option<FillStyle>> {
+    let Some(value) = read::<Value<'_>>(obj, name)? else { return Ok(None) };
+    if let Some(text) = value.as_string() {
+        return Ok(crate::color::parse(&text.to_string().unwrap_or_default()).map(FillStyle::Solid));
     }
-    if let Ok(width) = obj.get::<_, f64>("lineWidth") {
-        let width = width as f32;
-        if width.is_finite() && width > 0.0 {
-            raster.set_line_width(width);
-        } else {
-            let _ = obj.set("lineWidth", raster.line_width() as f64);
-        }
+    match value.as_object() {
+        Some(object) => gradient_style(object),
+        None => Ok(None),
     }
-    if let Ok(op) = obj.get::<_, String>("globalCompositeOperation") {
-        match crate::raster::Composite::parse_known(&op) {
-            Some(composite) => raster.set_composite(composite),
-            None => {
-                let kept = raster.composite().to_string();
-                let _ = obj.set("globalCompositeOperation", kept);
-            }
+}
+
+/// The context object's state properties. The script writes them as plain properties
+/// (`ctx.globalAlpha = 0.5`), so they are read before every drawing operation.
+struct ScriptState {
+    alpha: Option<f64>,
+    line_width: Option<f64>,
+    composite: Option<String>,
+}
+
+impl ScriptState {
+    fn read(obj: &Object<'_>) -> rquickjs::Result<Self> {
+        Ok(Self {
+            alpha: read(obj, "globalAlpha")?,
+            line_width: read(obj, "lineWidth")?,
+            composite: read(obj, "globalCompositeOperation")?,
+        })
+    }
+
+    /// Copies the state into the raster context, which keeps the previous value in place of an
+    /// invalid one, as a browser does (#940).
+    fn apply(&self, raster: &mut RasterContext) {
+        if let Some(alpha) = self.alpha {
+            raster.set_global_alpha(alpha as f32);
+        }
+        if let Some(width) = self.line_width {
+            raster.set_line_width(width as f32);
+        }
+        if let Some(composite) = self.composite.as_deref().and_then(crate::raster::Composite::parse_known) {
+            raster.set_composite(composite);
         }
     }
 }
 
 /// Reads a gradient object back into a fill style: one read of the parsed data it
 /// holds, then the stops are cloned out of it (#941).
-fn gradient_style(obj: &Object<'_>) -> Option<FillStyle> {
-    let stored = obj.get::<_, Value<'_>>("__gradientData").ok()?;
-    let data = gradient_data(&stored)?;
-    let data = data.try_borrow().ok()?;
-    Some(data.fill_style())
+fn gradient_style(obj: &Object<'_>) -> rquickjs::Result<Option<FillStyle>> {
+    let stored = read::<Value<'_>>(obj, "__gradientData")?;
+    let data = stored.as_ref().and_then(gradient_data);
+    Ok(data.and_then(|data| data.try_borrow().ok().map(|data| data.fill_style())))
 }
 
 /// Registers the 2D context's methods. Each one reads the object's style properties and
@@ -501,10 +490,13 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        let script = ScriptState::read(this)?;
+        let style = style_of(this, "fillStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        sync_state(this, &mut state.raster);
-        let style = fill_style_of(this, &state);
-        state.raster.set_fill_style(style);
+        script.apply(&mut state.raster);
+        if let Some(style) = style {
+            state.raster.set_fill_style(style);
+        }
         state.raster.fill_rect(x as f32, y as f32, w as f32, h as f32);
         Ok::<(), rquickjs::Error>(())
     });
@@ -515,8 +507,9 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        let script = ScriptState::read(this)?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        sync_state(this, &mut state.raster);
+        script.apply(&mut state.raster);
         state.raster.clear_rect(x as f32, y as f32, w as f32, h as f32);
         Ok::<(), rquickjs::Error>(())
     });
@@ -527,10 +520,13 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        let script = ScriptState::read(this)?;
+        let style = style_of(this, "strokeStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        sync_state(this, &mut state.raster);
-        let style = stroke_style_of(this, &state);
-        state.raster.set_stroke_style(style);
+        script.apply(&mut state.raster);
+        if let Some(style) = style {
+            state.raster.set_stroke_style(style);
+        }
         state.raster.stroke_rect(x as f32, y as f32, w as f32, h as f32);
         Ok::<(), rquickjs::Error>(())
     });
@@ -627,10 +623,13 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        let script = ScriptState::read(this)?;
+        let style = style_of(this, "fillStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        sync_state(this, &mut state.raster);
-        let style = fill_style_of(this, &state);
-        state.raster.set_fill_style(style);
+        script.apply(&mut state.raster);
+        if let Some(style) = style {
+            state.raster.set_fill_style(style);
+        }
         state.raster.fill();
         Ok::<(), rquickjs::Error>(())
     });
@@ -641,10 +640,13 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        let script = ScriptState::read(this)?;
+        let style = style_of(this, "strokeStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        sync_state(this, &mut state.raster);
-        let style = stroke_style_of(this, &state);
-        state.raster.set_stroke_style(style);
+        script.apply(&mut state.raster);
+        if let Some(style) = style {
+            state.raster.set_stroke_style(style);
+        }
         state.raster.stroke();
         Ok::<(), rquickjs::Error>(())
     });
@@ -665,20 +667,27 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        sync_state(this, &mut state.raster);
-        let fill = fill_style_of(this, &state);
-        state.raster.set_fill_style(fill);
-        let stroke = stroke_style_of(this, &state);
-        state.raster.set_stroke_style(stroke);
-        state.raster.save();
+        let script = ScriptState::read(this)?;
+        let fill = style_of(this, "fillStyle")?;
+        let stroke = style_of(this, "strokeStyle")?;
+        {
+            let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+            script.apply(&mut state.raster);
+            if let Some(fill) = fill {
+                state.raster.set_fill_style(fill);
+            }
+            if let Some(stroke) = stroke {
+                state.raster.set_stroke_style(stroke);
+            }
+            state.raster.save();
+        }
         // Snapshot the JS-visible properties beside the raster state.
         let ctx = this.ctx().clone();
         let globals = ctx.globals();
         if let Ok(stack) = globals.get::<_, Array<'js>>(STATE_STACK_SLOT) {
             if let Ok(entry) = Object::new(ctx.clone()) {
                 for name in STATE_FIELDS {
-                    if let Ok(value) = this.get::<_, Value<'js>>(name) {
+                    if let Some(value) = read::<Value<'js>>(this, name)? {
                         let _ = entry.set(name, value);
                     }
                 }
@@ -707,11 +716,13 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
             return Ok::<(), rquickjs::Error>(());
         };
         let _ = stack.as_object().set("length", top);
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        state.raster.restore();
+        {
+            let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+            state.raster.restore();
+        }
         for name in STATE_FIELDS {
-            if let Ok(value) = entry.get::<_, Value<'js>>(name) {
-                let _ = this.set(name, value);
+            if let Some(value) = read::<Value<'js>>(&entry, name)? {
+                this.set(name, value)?;
             }
         }
         Ok::<(), rquickjs::Error>(())
@@ -809,8 +820,8 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
     // read and write individual bytes.
 
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, w: f64, h: f64| -> rquickjs::Result<Object<'js>> {
-        let (w, h) = (w.max(0.0) as u32, h.max(0.0) as u32);
-        let bytes = vec![U8Clamped(0); (w * h * 4) as usize];
+        let (w, h) = image_size(this.0.ctx(), w, h)?;
+        let bytes = vec![U8Clamped(0); w as usize * h as usize * 4];
         let image = this.0.ctx().eval::<Object<'js>, _>("({})")?;
         image.set("width", w)?;
         image.set("height", h)?;
@@ -821,11 +832,11 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 
     let state = host.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| -> rquickjs::Result<Object<'js>> {
+        let (w, h) = image_size(this.0.ctx(), w, h)?;
         let bytes = match state.lock() {
-            Ok(state) => state.raster.get_image_data(x as i32, y as i32, w as i32, h as i32),
+            Ok(state) => state.raster.get_image_data(x as i32, y as i32, w, h),
             Err(_) => Vec::new(),
         };
-        let (w, h) = (w.max(0.0) as u32, h.max(0.0) as u32);
         let clamped: Vec<U8Clamped> = bytes.into_iter().map(U8Clamped).collect();
         let image = this.0.ctx().eval::<Object<'js>, _>("({})")?;
         image.set("width", w)?;
@@ -837,14 +848,14 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 
     let state = host.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, image: Object<'js>, x: f64, y: f64| {
-        let width = image.get::<_, u32>("width").unwrap_or(0);
-        let bytes = match image.get::<_, TypedArray<'js, U8Clamped>>("data") {
-            Ok(array) => match array.as_raw() {
+        let width = read::<u32>(&image, "width")?.unwrap_or(0);
+        let bytes = match read::<TypedArray<'js, U8Clamped>>(&image, "data")? {
+            Some(array) => match array.as_raw() {
                 // SAFETY: the typed array's buffer is alive for the duration of the call.
                 Some(raw) => unsafe { raw.as_ref() }.to_vec(),
                 None => Vec::new(),
             },
-            Err(_) => Vec::new(),
+            None => Vec::new(),
         };
         if let Ok(mut state) = state.lock() {
             state.raster.put_image_data_with_width(&bytes, x as i32, y as i32, width);
@@ -860,6 +871,17 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         Ok::<(), rquickjs::Error>(())
     });
     method!("fillText", f);
+}
+
+/// The size of an image the script asks for, or a `RangeError`. Its bytes are allocated in Rust,
+/// where [`JS_MEMORY_LIMIT`] does not count and a failed allocation ends the process, so the size
+/// is held to what the script's own copy could fit in.
+fn image_size(ctx: &Ctx<'_>, w: f64, h: f64) -> rquickjs::Result<(u32, u32)> {
+    let (w, h) = (w.max(0.0) as u32, h.max(0.0) as u32);
+    if u64::from(w) * u64::from(h) > JS_MEMORY_LIMIT as u64 / 4 {
+        return Err(Exception::throw_range(ctx, &format!("an image of {w} x {h} is too large")));
+    }
+    Ok((w, h))
 }
 
 /// The 2D context object, handed to the effect.

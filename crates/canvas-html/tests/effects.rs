@@ -1349,6 +1349,82 @@ fn the_largest_allowed_canvas_can_be_read_back() {
 }
 
 #[test]
+fn an_impossible_image_size_is_an_error_in_the_effect() {
+    // Each call throws a RangeError the script can catch. 65,536 x 65,536 is 0 in 32 bits.
+    let html = r##"<head><title>T</title></head>
+<body><canvas id="c" width="8" height="8"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var calls = [
+    function () { ctx.getImageData(0, 0, 1000000, 1000000); },
+    function () { ctx.getImageData(0, 0, Infinity, Infinity); },
+    function () { ctx.getImageData(0, 0, 65536, 65536); },
+    function () { ctx.createImageData(1000000, 1000000); },
+    function () { ctx.createImageData(65536, 65536); },
+    function () { ctx.createImageData(1, 4294967295); }
+  ];
+  for (var i = 0; i < calls.length; i++) {
+    var threw = false;
+    try { calls[i](); } catch (e) { threw = e instanceof RangeError; }
+    if (!threw) { throw new Error("call " + i + " was not refused"); }
+  }
+  if (ctx.getImageData(0, 0, 8, 1000).data.length !== 32000) { throw new Error("a tall read is allowed"); }
+</script>"##;
+    let result = HtmlEffect::from_source("t", html, &Props::new());
+    assert!(result.is_ok(), "{:?}", result.err());
+
+    // Uncaught, at load and in a frame: the effect fails, the process goes on.
+    let at_load = html.replace("var calls", "ctx.getImageData(0, 0, 1000000, 1000000); var calls");
+    assert!(HtmlEffect::from_source("t", &at_load, &Props::new()).is_err());
+    let in_frame = r##"<head><title>T</title></head>
+<body><canvas id="c" width="8" height="8"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  requestAnimationFrame(function () { ctx.getImageData(0, 0, 1000000, 1000000); });
+</script>"##;
+    let mut effect = HtmlEffect::from_source("t", in_frame, &Props::new()).expect("loads");
+    run(&mut effect, 2);
+    assert!(!effect.errors().is_empty(), "the frame's error is reported");
+}
+
+/// Loads an effect on its own thread, so a script nothing stops fails the test instead of
+/// holding it up forever.
+fn load_or_give_up(name: &str, script: &str) -> Result<(), String> {
+    let html = format!(
+        r##"<head><title>T</title><meta property="speed" label="Speed" type="number" min="0" max="10" default="5" /></head>
+<body><canvas id="c" width="8" height="8"></canvas></body>
+<script>var ctx = document.getElementById("c").getContext("2d"); {script}</script>"##
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(HtmlEffect::from_source("t", &html, &Props::new()).map(|_| ()).map_err(|e| e.to_string())));
+    rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{name}: nothing stopped the script"))
+}
+
+#[test]
+fn an_endless_loop_is_stopped_wherever_the_stop_lands() {
+    // Each loop spends its time in script code that the host calls, so that is where the stop
+    // lands. The host must pass it on.
+    for (name, script) in [
+        ("a state property", "Object.defineProperty(ctx, 'globalAlpha', { get: function () { for (;;) {} } }); for (;;) ctx.fillRect(0, 0, 1, 1);"),
+        ("a style", "Object.defineProperty(ctx, 'fillStyle', { get: function () { for (;;) {} } }); for (;;) ctx.save();"),
+        ("an image's width", "var image = { get width() { for (;;) {} } }; for (;;) ctx.putImageData(image, 0, 0);"),
+        ("a gradient", "var g = { get __gradientData() { for (;;) {} } }; for (;;) ctx.fillStyle = g;"),
+    ] {
+        let error = load_or_give_up(name, script).expect_err(name);
+        assert!(error.contains("longer than"), "{name}: {error}");
+    }
+    let error = load_or_give_up("a setting", "Object.defineProperty(window, 'speed', { set: function () { for (;;) {} } });");
+    assert!(error.is_err(), "a setting's setter is stopped");
+}
+
+#[test]
+fn a_state_property_whose_getter_draws_does_not_lock_the_host() {
+    let script = "Object.defineProperty(ctx, 'globalAlpha', { get: function () { ctx.beginPath(); return 1; } }); \
+         ctx.fillRect(0, 0, 1, 1); ctx.save(); ctx.restore(); ctx.stroke();";
+    load_or_give_up("a getter that draws", script).expect("loads");
+}
+
+#[test]
 fn a_throwing_timer_does_not_drop_the_timers_queued_behind_it() {
     let html = r##"<head><title>T</title></head>
 <body><canvas id="c" width="4" height="4"></canvas></body>

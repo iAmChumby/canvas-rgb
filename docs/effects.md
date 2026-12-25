@@ -296,7 +296,7 @@ Methods:
 | `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. |
 | `createRadialGradient(x0, y0, r0, x1, y1, r1)` | A radial gradient. |
 | `createImageData(w, h)` | A blank image with a `Uint8ClampedArray` of `w * h * 4` bytes. |
-| `getImageData(x, y, w, h)` | Reads the pixels back. |
+| `getImageData(x, y, w, h)` | Reads the pixels back. An area over 67 million pixels throws a `RangeError`, as does `createImageData`. |
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Does nothing. It logs that text is not supported. |
 

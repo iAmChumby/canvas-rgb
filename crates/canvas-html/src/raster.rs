@@ -276,16 +276,6 @@ impl Context {
         }
     }
 
-    /// The current fill style.
-    pub fn fill_style(&self) -> FillStyle {
-        self.state.fill_style.clone()
-    }
-
-    /// The current stroke style.
-    pub fn stroke_style(&self) -> FillStyle {
-        self.state.stroke_style.clone()
-    }
-
     pub fn set_fill_style(&mut self, style: FillStyle) {
         self.state.fill_style = style;
     }
@@ -311,35 +301,6 @@ impl Context {
 
     pub fn set_composite(&mut self, composite: Composite) {
         self.state.composite = composite;
-    }
-
-    /// The current global alpha.
-    pub fn global_alpha(&self) -> f32 {
-        self.state.global_alpha
-    }
-
-    /// The current line width.
-    pub fn line_width(&self) -> f32 {
-        self.state.line_width
-    }
-
-    /// The current composite operation, as its CSS name.
-    pub fn composite(&self) -> &'static str {
-        match self.state.composite {
-            Composite::SourceOver => "source-over",
-            Composite::Lighter => "lighter",
-            Composite::Copy => "copy",
-            Composite::Source => "source",
-            Composite::Destination => "destination",
-            Composite::DestinationOver => "destination-over",
-            Composite::SourceIn => "source-in",
-            Composite::DestinationIn => "destination-in",
-            Composite::SourceOut => "source-out",
-            Composite::DestinationOut => "destination-out",
-            Composite::SourceAtop => "source-atop",
-            Composite::DestinationAtop => "destination-atop",
-            Composite::Xor => "xor",
-        }
     }
 
     pub fn translate(&mut self, x: f32, y: f32) {
@@ -810,9 +771,7 @@ impl Context {
     /// `getImageData(x, y, w, h)` in the script's (logical) pixels: RGBA bytes, straight
     /// (not premultiplied) alpha, row-major. Each logical pixel reads the device pixel
     /// under its centre, so the call works at any render scale.
-    pub fn get_image_data(&self, x: i32, y: i32, w: i32, h: i32) -> Vec<u8> {
-        let w = w.max(0) as u32;
-        let h = h.max(0) as u32;
+    pub fn get_image_data(&self, x: i32, y: i32, w: u32, h: u32) -> Vec<u8> {
         let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
         let pixels = self.pixmap.pixels();
         let (sx, sy) = (self.scale_x(), self.scale_y());
@@ -1141,12 +1100,12 @@ mod tests {
         ctx.set_global_alpha(0.5);
         for bad in [f32::NAN, f32::INFINITY, 1.5, -1.0] {
             ctx.set_global_alpha(bad);
-            assert_eq!(ctx.global_alpha(), 0.5, "alpha assignment {bad} must be ignored");
+            assert_eq!(ctx.state.global_alpha, 0.5, "alpha assignment {bad} must be ignored");
         }
         ctx.set_line_width(5.0);
         for bad in [0.0, f32::NAN, f32::INFINITY, -2.0] {
             ctx.set_line_width(bad);
-            assert_eq!(ctx.line_width(), 5.0, "line-width assignment {bad} must be ignored");
+            assert_eq!(ctx.state.line_width, 5.0, "line-width assignment {bad} must be ignored");
         }
         // The kept alpha still paints at half strength.
         ctx.set_fill_style(FillStyle::Solid(CssColor::from_rgba8(255, 0, 0, 1.0)));
