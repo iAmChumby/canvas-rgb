@@ -57,7 +57,7 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
             .unwrap_or_else(|| not_found_info(config));
         // A blank is reported as `shown: None`, not as a value with no number.
         let shown = runtime.shown.get(&config.device).filter(|v| v.value.is_some()).copied();
-        list.push(DisplayStatus { info, config: config.clone(), shown });
+        list.push(DisplayStatus { info, config: config.clone(), shown, saved: Some(true) });
     }
     // The displays that are here but have no saved config: listed with a default config, so the
     // editor can save one. They are never opened or written (the task drives a display only
@@ -67,6 +67,7 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
             info: DisplayInfo { connected: false, blocked_by: None, ..info.clone() },
             config: default_config(info.id.clone()),
             shown: None,
+            saved: Some(false),
         });
     }
     Json(list)

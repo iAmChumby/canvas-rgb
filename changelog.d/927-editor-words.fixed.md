@@ -1,0 +1,4 @@
+- SignalRGB conflict notices now tell you to stop `SignalRgb.Service` in Windows Services when only the background service is running, instead of telling you to use a tray icon that is not there. (#927)
+- Saving a preset under a taken name in the stack builder now tells you to choose a different name instead of pressing Save again. (#927)
+- Effect syntax and load errors in the effect editor now report and mark the real line in the file (including multi-script effects and scripts that start on the `<script>` tag line). (#927)
+- When a tray menu action fails, the tray menu and tooltip now show what failed until the next action succeeds. (#927)

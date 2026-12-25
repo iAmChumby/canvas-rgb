@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/ErrorState";
 import { Panel } from "@/components/Panel";
 import { openExternal } from "@/lib/host";
 import { getSnap, refreshAll, rescanForDevices, useSnap } from "@/lib/store";
+import { signalRgbNames, signalRgbStep } from "@/lib/setup";
 import { SUPPORTED_DEVICES } from "@/lib/supportedDevices";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { FansStatus } from "@/proto/FansStatus";
@@ -166,11 +167,10 @@ export function DeviceChecklist() {
             verdict: "Problem",
             words: (
               <>
-                SignalRGB is running as <span className="fig">SignalRgb.exe</span> or{" "}
-                <span className="fig">SignalRgb.Service</span>, and will fight canvas-rgb for devices.
+                SignalRGB is running as <span className="fig">{signalRgbNames(signal.process, signal.service)}</span>, and will fight canvas-rgb for devices.
               </>
             ),
-            next: "Close SignalRGB, then try again.",
+            next: `${signalRgbStep(signal.process, signal.service)} Then try again.`,
           }
         : {
             label: "SignalRGB",

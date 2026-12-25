@@ -145,6 +145,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::PERIPHERAL_READ, get(peripherals::get_peripheral_read))
         .route(routes::FANS, get(fans::get_fans))
         .route(routes::FAN_HOT, put(fans::put_fan_hot))
+        .route(routes::FAN_GPU_WITHOUT_BOARD, put(fans::put_gpu_without_board))
         .route(routes::FAN_HEADER, patch(fans::patch_header))
         .route(routes::FAN_HEADER_AVAILABILITY, put(fans::put_header_availability))
         .route(routes::FAN_PROFILE, get(fans::get_profile).patch(fans::patch_profile))
@@ -210,13 +211,21 @@ pub struct ApiFailure {
     pub line: Option<u32>,
     /// The column, when the runtime gave one.
     pub column: Option<u32>,
+    /// A specific next step that overrides [`scrub_errors::hint_for`] when one fits (#927).
+    pub hint: Option<&'static str>,
     /// The raw error behind the message, set by [`ApiFailure::logged`] only.
     pub details: Option<String>,
 }
 
 impl ApiFailure {
     pub fn new(status: axum::http::StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Self { status, code, message: message.into(), retry_after: None, line: None, column: None, details: None }
+        Self { status, code, message: message.into(), retry_after: None, line: None, column: None, hint: None, details: None }
+    }
+
+    /// Sets the next step shown with this error, overriding any code-level default.
+    pub fn with_hint(mut self, hint: &'static str) -> Self {
+        self.hint = Some(hint);
+        self
     }
 
     /// Adds `Retry-After: <seconds>` to the answer.
@@ -311,8 +320,8 @@ impl axum::response::IntoResponse for ApiFailure {
             message: self.message,
             line: self.line,
             column: self.column,
-            // #576: the next step, in plain words. The response layer scrubs it with the message.
-            hint: Some(scrub_errors::hint_for(self.code).to_string()),
+            // #576/#927: the next step, in plain words. The response layer scrubs it with the message.
+            hint: self.hint.or_else(|| scrub_errors::hint_for(self.code)).map(str::to_string),
             details: self.details,
         };
         let mut response = (self.status, axum::Json(body)).into_response();

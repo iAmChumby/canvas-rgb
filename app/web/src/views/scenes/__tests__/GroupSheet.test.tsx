@@ -400,9 +400,31 @@ describe("the open group", () => {
     act(() => {
       action.onClick();
     });
-    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
-    const back = api.scenes.put.mock.calls.at(-1)?.[1] as { scene: Scene };
-    expect(back.scene.groups.map((g) => g.id)).toEqual(["g-one", "g-two"]);
+    // The undo brings the group back, but the sheet stays closed (#930 A-231): it must not pop
+    // back over the page unasked, still trapping keys from before.
+    await waitFor(() => {
+      const back = api.scenes.put.mock.calls.at(-1)?.[1] as { scene: Scene };
+      expect(back.scene.groups.map((g) => g.id)).toEqual(["g-one", "g-two"]);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("when another window switches scenes, the sheet closes and switching back does not reopen it", async () => {
+    serve(twoScenes());
+    open("g-one");
+    await screen.findByRole("dialog");
+
+    // Evening becomes active: it has no g-one, so the sheet's group is gone from this page.
+    const evening = twoScenes();
+    serve({ ...evening, active: "evening" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Switching back to Gaming does not resurrect the sheet.
+    serve(twoScenes());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("deleting a group hands it to the page to offer back, and the item is set apart in the danger ink", async () => {

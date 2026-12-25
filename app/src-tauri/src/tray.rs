@@ -4,7 +4,6 @@
 //! `refresh` too. A refresh rebuilds the menu only when the snapshot changed, so an open menu
 //! is not replaced under the user's pointer by a timer.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -56,6 +55,8 @@ pub struct Snapshot {
     pub update_failed: Option<String>,
     /// What the update check is doing, or how it ended, when no update is on offer.
     pub update_check: Option<String>,
+    /// The last tray menu action that failed, shown until the next action succeeds (#927).
+    pub action_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,17 +81,121 @@ impl Snapshot {
             update: None,
             update_failed: None,
             update_check: None,
+            action_error: None,
         }
     }
 }
 
-/// Managed state: the last snapshot applied, and whether the G7 panel has opened the editor.
+/// Openings that failed before a window appeared are retried on later polls, up to this many
+/// tries per tray run (#926).
+const AUTO_OPEN_TRIES: u32 = 3;
+
+/// What one automatic open did so far in this tray run. The once-flag is spent only when a
+/// window exists afterwards; a window that never comes up is retried a bounded number of times.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Opening {
+    spent: bool,
+    attempts: u32,
+    in_flight: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Try,
+    Idle,
+    Busy,
+    Spent,
+    Exhausted,
+}
+
+impl Opening {
+    fn start(&mut self, wants: bool) -> Start {
+        if self.spent {
+            return Start::Spent;
+        }
+        if !wants {
+            return Start::Idle;
+        }
+        if self.in_flight {
+            return Start::Busy;
+        }
+        if self.attempts >= AUTO_OPEN_TRIES {
+            return Start::Exhausted;
+        }
+        self.attempts += 1;
+        self.in_flight = true;
+        Start::Try
+    }
+
+    fn finish(&mut self, opened: bool) {
+        self.in_flight = false;
+        if opened {
+            self.spent = true;
+        }
+    }
+
+    fn stay_quiet(&mut self) {
+        self.spent = true;
+    }
+
+    fn is_spent(&self) -> bool {
+        self.spent
+    }
+
+    fn gave_up(&self) -> bool {
+        !self.spent && !self.in_flight && self.attempts >= AUTO_OPEN_TRIES
+    }
+}
+
+#[derive(Default)]
+struct AutoOpens {
+    zone_panel: Opening,
+    onboarding: Opening,
+    damaged_counter_logged: bool,
+}
+
+/// Managed state: the last snapshot applied, automatic editor opens, and the last action error.
 #[derive(Default)]
 pub struct TrayState {
     last: Mutex<Option<Snapshot>>,
-    zone_panel_opened: AtomicBool,
-    /// The window was opened for the onboarding in this tray run (by `--onboard` or a poll).
-    onboarding_opened: AtomicBool,
+    auto: Mutex<AutoOpens>,
+    /// The last tray menu action that failed, cleared when the next action succeeds (#927).
+    action_error: Mutex<Option<String>>,
+}
+
+/// Formats a failed tray action for the menu row and tooltip (no Tauri types, #927).
+fn action_error_text(what: &str, error: &str) -> String {
+    let reason = error.lines().next().unwrap_or_default().trim();
+    if reason.is_empty() {
+        format!("Couldn't {what}")
+    } else {
+        let mut text = format!("Couldn't {what}: {reason}");
+        if text.chars().count() > 100 {
+            text = text.chars().take(99).collect();
+            text.push('…');
+        }
+        text
+    }
+}
+
+/// Updates the held tray error after an action finishes: a failure replaces it and a success
+/// clears it. Pure (no Tauri types) so unit tests cover it directly (#927).
+fn apply_action_outcome(slot: &mut Option<String>, what: &str, outcome: Result<(), &str>) -> bool {
+    let next = match outcome {
+        Ok(()) => None,
+        Err(error) => Some(action_error_text(what, error)),
+    };
+    if *slot == next {
+        false
+    } else {
+        *slot = next;
+        true
+    }
+}
+
+/// The notice row the tray menu shows for `snap`, if a recent action failed (#927).
+fn action_error_notice(snap: &Snapshot) -> Option<&str> {
+    snap.action_error.as_deref()
 }
 
 /// Creates the tray icon. The daemon need not be running: the tray starts offline and
@@ -136,14 +241,16 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
 /// `--after-update`: no window opens in this run, not even the poll's onboarding open.
 pub fn stay_quiet<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<TrayState>();
-    state.onboarding_opened.store(true, Ordering::SeqCst);
+    let mut auto = state.auto.lock().unwrap_or_else(|p| p.into_inner());
     // The "size your ARGB headers" panel is the other automatic open; it stays shut too.
-    state.zone_panel_opened.store(true, Ordering::SeqCst);
+    auto.zone_panel.stay_quiet();
+    auto.onboarding.stay_quiet();
 }
 
-/// True once, when the poll should open the editor for the ARGB-header panel (G7).
-fn zone_panel_due(state: &TrayState, snap: &Snapshot) -> bool {
-    snap.show_zone_panel && snap.onboarding_complete && !state.zone_panel_opened.swap(true, Ordering::SeqCst)
+/// True once when the poll should try to open the editor for the ARGB-header panel (G7), and
+/// again after a failed try until the bounded attempts are spent (#926).
+fn zone_panel_due(gate: &mut Opening, snap: &Snapshot) -> bool {
+    gate.start(snap.show_zone_panel && snap.onboarding_complete) == Start::Try
 }
 
 /// Polls the daemon and applies the result to the tray if it changed. Blocking: call it off
@@ -154,6 +261,7 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) -> bool {
     snap.update_failed = update::failed_version(app);
     snap.update_check = update::check_note(app);
     let state = app.state::<TrayState>();
+    snap.action_error = state.action_error.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let changed = {
         let mut last = state.last.lock().unwrap_or_else(|p| p.into_inner());
         if last.as_ref() == Some(&snap) {
@@ -172,8 +280,21 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) -> bool {
     }
     // The old "size your ARGB headers" panel stays off until the onboarding is done, so the
     // two never open the window twice.
-    if zone_panel_due(&state, &snap) {
-        editor::open(app, None);
+    {
+        let should_open = {
+            let mut auto = state.auto.lock().unwrap_or_else(|p| p.into_inner());
+            zone_panel_due(&mut auto.zone_panel, &snap)
+        };
+        if should_open {
+            let opened = editor::open_confirmed(app, None);
+            let mut auto = state.auto.lock().unwrap_or_else(|p| p.into_inner());
+            auto.zone_panel.finish(opened);
+            if !opened {
+                log::append("the editor window for the ARGB panel did not open; it will be retried");
+            } else if auto.zone_panel.attempts > 1 {
+                log::append("onboarding: the ARGB panel opened after a retry");
+            }
+        }
     }
     auto_open_for_onboarding(app, &snap);
     snap.daemon
@@ -183,33 +304,83 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) -> bool {
 /// count toward the auto-open limit. It marks this run as opened, so the poll does not open
 /// the window a second time.
 pub fn open_onboarding<R: Runtime>(app: &AppHandle<R>) {
-    app.state::<TrayState>().onboarding_opened.store(true, Ordering::SeqCst);
+    {
+        let state = app.state::<TrayState>();
+        let mut auto = state.auto.lock().unwrap_or_else(|p| p.into_inner());
+        auto.onboarding.stay_quiet();
+    }
     editor::open(app, Some("scenes"));
 }
 
+/// One poll's decision for the automatic onboarding open. Pure: the gate stays unspent until a
+/// window exists and the counter is checked before an attempt is made.
+fn onboarding_auto_open(
+    gate: &mut Opening,
+    counter: onboard::Counter,
+    daemon: bool,
+    onboarding_complete: bool,
+) -> bool {
+    if !onboard::should_auto_open(daemon, onboarding_complete, gate.is_spent(), counter) {
+        return false;
+    }
+    gate.start(true) == Start::Try
+}
+
 /// The poll path: the first successful poll that reports `onboarding_complete == false` opens
-/// the window once per tray run, while the tray's counter is below the limit.
+/// the window once per tray run, while the tray's counter allows another open and the window
+/// appears. The counter is bumped only after the window opened (#926).
 fn auto_open_for_onboarding<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) {
     let state = app.state::<TrayState>();
     let dir = onboard::tray_data_dir();
-    let opened = state.onboarding_opened.load(Ordering::SeqCst);
-    let count = onboard::auto_open_count(&dir);
-    if !onboard::should_auto_open(snap.daemon, snap.onboarding_complete, opened, count) {
+    let should_try = {
+        let mut auto = state.auto.lock().unwrap_or_else(|p| p.into_inner());
+        if auto.onboarding.is_spent() || !snap.daemon || snap.onboarding_complete {
+            return;
+        }
+        let counter = onboard::read_auto_open_count(&dir);
+        if counter == onboard::Counter::Damaged {
+            if !auto.damaged_counter_logged {
+                auto.damaged_counter_logged = true;
+                log::append(&format!(
+                    "onboarding: {} cannot be read as a count; not opening the editor automatically. Open it from the tray menu to finish setup",
+                    dir.join("onboard-auto-opens").display()
+                ));
+            }
+            return;
+        }
+        let was_given_up = auto.onboarding.gave_up();
+        let try_now =
+            onboarding_auto_open(&mut auto.onboarding, counter, snap.daemon, snap.onboarding_complete);
+        if try_now {
+            true
+        } else {
+            if !was_given_up && auto.onboarding.gave_up() {
+                log::append("onboarding: the editor window did not open after several tries; opening it from the tray menu still works");
+            }
+            false
+        }
+    };
+    if !should_try {
         return;
     }
-    if state.onboarding_opened.swap(true, Ordering::SeqCst) {
+    let opened = editor::open_confirmed(app, Some("scenes"));
+    {
+        let mut auto = state.auto.lock().unwrap_or_else(|p| p.into_inner());
+        auto.onboarding.finish(opened);
+    }
+    if !opened {
+        log::append("onboarding: the editor window did not open; it will be retried");
         return;
     }
     match onboard::bump_auto_open_count(&dir) {
-        // The counter could not be read: it was left alone, and bump logged it.
-        Ok(onboard::Bumped::Unreadable) => {}
         Ok(onboard::Bumped::Count(n)) => log::append(&format!(
             "onboarding: the poll opened the window ({n} of {})",
             onboard::AUTO_OPEN_LIMIT
         )),
+        // The counter could not be read or written; the window is open and the run is spent.
+        Ok(onboard::Bumped::Unreadable) => {}
         Err(e) => log::append(&format!("onboarding: could not save the open counter: {e}")),
     }
-    editor::open(app, Some("scenes"));
 }
 
 fn poll() -> Snapshot {
@@ -264,6 +435,7 @@ fn poll() -> Snapshot {
         update: None,
         update_failed: None,
         update_check: None,
+        action_error: None,
     }
 }
 
@@ -308,6 +480,9 @@ fn tooltip(snap: &Snapshot) -> String {
     }
     if let Some(version) = &snap.update {
         line.push_str(&format!(" · update {version} available"));
+    }
+    if let Some(note) = action_error_notice(snap) {
+        line.push_str(&format!(" · {note}"));
     }
     line
 }
@@ -386,6 +561,16 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
     };
 
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = Vec::new();
+    if let Some(note) = action_error_notice(snap) {
+        items.push(Box::new(MenuItem::with_id(
+            app,
+            "action-error",
+            note,
+            false,
+            None::<&str>,
+        )?));
+        items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    }
     if let Some(version) = &snap.update {
         items.push(Box::new(MenuItem::with_id(
             app,
@@ -562,8 +747,24 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
             }
             "update-check" => update::check_in_background(app),
             "logs" => {
-                if let Err(e) = commands::open_logs(app) {
-                    log::append(&e);
+                let outcome = commands::open_logs(app);
+                if let Err(ref e) = outcome {
+                    log::append(e);
+                }
+                let changed = {
+                    let state = app.state::<TrayState>();
+                    let mut slot = state.action_error.lock().unwrap_or_else(|p| p.into_inner());
+                    let status = match &outcome {
+                        Ok(()) => Ok(()),
+                        Err(e) => Err(e.as_str()),
+                    };
+                    apply_action_outcome(&mut slot, "open logs folder", status)
+                };
+                if changed {
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        refresh(&handle);
+                    });
                 }
             }
             "quit" => close::request(app, close::Then::Quit),
@@ -579,8 +780,15 @@ where
 {
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(e) = call(api::client()) {
+        let outcome = call(api::client());
+        let err_text = outcome.as_ref().err().map(ToString::to_string);
+        if let Some(ref e) = err_text {
             log::append(&format!("{what} failed: {e}"));
+        }
+        {
+            let state = app.state::<TrayState>();
+            let mut slot = state.action_error.lock().unwrap_or_else(|p| p.into_inner());
+            apply_action_outcome(&mut slot, what, err_text.as_deref().map_or(Ok(()), Err));
         }
         refresh(&app);
         editor::notify_state_changed(&app);
@@ -670,19 +878,66 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_zone_panel_open_is_retried_but_bounded() {
+        let panel = Snapshot { show_zone_panel: true, onboarding_complete: true, ..snap() };
+        let mut gate = Opening::default();
+        for try_number in 1..=AUTO_OPEN_TRIES {
+            assert!(zone_panel_due(&mut gate, &panel), "try {try_number} after a failed open");
+            gate.finish(false);
+        }
+        assert!(!zone_panel_due(&mut gate, &panel), "a window that never comes is not tried forever");
+        // A successful open spends the gate at once.
+        let mut opened = Opening::default();
+        assert!(zone_panel_due(&mut opened, &panel));
+        opened.finish(true);
+        assert!(!zone_panel_due(&mut opened, &panel), "only once after a window appears");
+    }
+
+    #[test]
+    fn the_onboarding_counter_is_spent_only_after_the_window_appears() {
+        let mut gate = Opening::default();
+        // Try 1 fails: the gate stays unspent and nothing is counted yet.
+        assert!(onboarding_auto_open(&mut gate, onboard::Counter::Missing, true, false));
+        gate.finish(false);
+        assert!(!gate.is_spent());
+        // Try 2 succeeds: spent.
+        assert!(onboarding_auto_open(&mut gate, onboard::Counter::Missing, true, false));
+        gate.finish(true);
+        assert!(gate.is_spent());
+        assert!(!onboarding_auto_open(&mut gate, onboard::Counter::Missing, true, false));
+        // A gate that never sees a window stops after the bounded tries.
+        let mut failing = Opening::default();
+        for _ in 0..AUTO_OPEN_TRIES {
+            assert!(onboarding_auto_open(&mut failing, onboard::Counter::Missing, true, false));
+            failing.finish(false);
+        }
+        assert!(failing.gave_up());
+        assert!(!onboarding_auto_open(&mut failing, onboard::Counter::Missing, true, false));
+    }
+
+    #[test]
+    fn a_damaged_counter_keeps_the_manual_tray_menu_open() {
+        assert!(!onboarding_auto_open(&mut Opening::default(), onboard::Counter::Damaged, true, false));
+        let ids = menu_ids(&snap());
+        assert!(ids.contains(&"editor".to_string()), "{ids:?}");
+    }
+
+    #[test]
     fn after_update_keeps_every_automatic_open_shut() {
         let panel = Snapshot { show_zone_panel: true, onboarding_complete: true, ..snap() };
         // Control: a normal start opens the editor for the ARGB panel, once.
-        let normal = TrayState::default();
-        assert!(zone_panel_due(&normal, &panel));
-        assert!(!zone_panel_due(&normal, &panel), "only once");
+        let mut normal = Opening::default();
+        assert!(zone_panel_due(&mut normal, &panel));
+        normal.finish(true);
+        assert!(!zone_panel_due(&mut normal, &panel), "only once");
         // `--after-update`: never.
         let app = tauri::test::mock_app();
         app.manage(TrayState::default());
         stay_quiet(app.handle());
         let quiet = app.state::<TrayState>();
-        assert!(!zone_panel_due(&quiet, &panel), "the ARGB panel stays shut");
-        assert!(quiet.onboarding_opened.load(Ordering::SeqCst), "the onboarding open is spent");
+        let mut auto = quiet.auto.lock().unwrap_or_else(|p| p.into_inner());
+        assert!(!zone_panel_due(&mut auto.zone_panel, &panel), "the ARGB panel stays shut");
+        assert!(auto.onboarding.is_spent(), "the onboarding open is spent");
     }
 
     fn menu_ids(snap: &Snapshot) -> Vec<String> {
@@ -857,5 +1112,23 @@ mod tests {
         };
         assert_eq!(menu_item_text(&offered, "update-check-status"), None);
         assert!(!tooltip(&offered).contains("Up to date"), "{}", tooltip(&offered));
+    }
+
+    #[test]
+    fn failed_tray_actions_are_shown_until_the_next_action_succeeds() {
+        let mut slot: Option<String> = None;
+        assert!(apply_action_outcome(&mut slot, "switch fan profile", Err("the fan service is not reachable")));
+        assert_eq!(slot.as_deref(), Some("Couldn't switch fan profile: the fan service is not reachable"));
+
+        let failed = Snapshot { action_error: slot.clone(), ..snap() };
+        assert_eq!(action_error_notice(&failed), slot.as_deref());
+        assert_eq!(menu_item_text(&failed, "action-error").as_deref(), slot.as_deref());
+        assert!(tooltip(&failed).contains("Couldn't switch fan profile"), "{}", tooltip(&failed));
+
+        assert!(apply_action_outcome(&mut slot, "set lighting power", Ok(())));
+        assert_eq!(slot, None);
+        let recovered = Snapshot { action_error: slot, ..snap() };
+        assert_eq!(menu_item_text(&recovered, "action-error"), None);
+        assert!(!tooltip(&recovered).contains("Couldn't"), "{}", tooltip(&recovered));
     }
 }

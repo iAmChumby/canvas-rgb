@@ -12,13 +12,22 @@ import type { Status } from "@/proto/Status";
 // fault says so in the mark and offers a way back.
 
 const path = vi.hoisted(() => ({ current: "/" }));
+const dismissFault = vi.fn(async (_key?: string) => undefined);
 const showAgain = vi.fn(async (_key?: string) => undefined);
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => undefined, replace: () => undefined }),
   usePathname: () => path.current,
 }));
 vi.mock("@/lib/endpoints", () => ({
-  api: { patchOutput: vi.fn(async () => undefined), showFaultAgain: (key: string) => showAgain(key) },
+  api: {
+    patchOutput: vi.fn(async () => undefined),
+    dismissFault: (key: string) => dismissFault(key),
+    showFaultAgain: (key: string) => showAgain(key),
+  },
+}));
+vi.mock("@/lib/store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/store")>()),
+  refreshStatus: vi.fn(async () => undefined),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,6 +47,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   cleanup();
+  dismissFault.mockClear();
   showAgain.mockClear();
 });
 
@@ -167,6 +177,47 @@ describe("a dismissed fault says so and can be shown again (C2)", () => {
     expect(m.getAttribute("aria-label")).toBe("1 warning, dismissed");
     expect(m.getAttribute("data-tip")).toBe("1 warning, dismissed");
     expect(m.getAttribute("data-dismissed")).toBe("true");
+  });
+});
+
+describe("a dismissed note does not hide a live problem (#920 A-057)", () => {
+  it("names the device that is not connected instead of the dismissed count", () => {
+    patchSnap({
+      status: status({ faults: [fault("1111111111111111", true)], devices_connected: 12, devices_total: 13 }),
+      devices: [{ id: "a", name: "Strip", connected: false, zones: [] }, { id: "b", name: "Stick", connected: true, zones: [] }] as never,
+    });
+    openStrip();
+    expect(mark().textContent).toBe("1 device not connected");
+    expect(mark().getAttribute("data-tone")).toBe("warn");
+    expect(mark().getAttribute("data-dismissed")).toBeNull();
+    expect(mark().querySelector("[data-count]")).toBeNull();
+    // The dismissed note is still in the popover, with its way back.
+    expect(problemText()).toContain("Fan note 1111111111111111");
+    expect(screen.getByRole("button", { name: "Show again" })).toBeTruthy();
+  });
+
+  it("names a red problem in words and color over a dismissed amber note", () => {
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true)], service: "down" }) });
+    openStrip();
+    expect(mark().textContent).toBe("Fan control off");
+    expect(mark().getAttribute("data-tone")).toBe("down");
+    expect(mark().getAttribute("data-dismissed")).toBeNull();
+  });
+
+  it("takes the tone from a live red fault behind a dismissed amber one", () => {
+    const red: Fault = { kind: "open_rgb_down", key: "2222222222222222", affected: "OpenRGB is not connected", fix: "Start OpenRGB.", dismissed: false };
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true), red] }) });
+    openStrip();
+    expect(mark().textContent).toBe("2 warnings");
+    expect(mark().getAttribute("data-tone")).toBe("down");
+  });
+
+  it("keeps the count as it was when a new fault of the same kind is not dismissed", () => {
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true), fault("2222222222222222")] }) });
+    openStrip();
+    expect(mark().textContent).toContain("2 warnings");
+    expect(mark().textContent).not.toContain("dismissed");
+    expect(mark().getAttribute("data-tone")).toBe("warn");
   });
 });
 
@@ -321,5 +372,56 @@ describe("the refused Pause line (#798 follow-up)", () => {
     close.focus();
     leave(close);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause lights" }));
+  });
+});
+
+describe("saved file set aside note in the popover (#909 A-200)", () => {
+  const setAside = (dismissed = false): Fault => ({
+    kind: "saved_file_set_aside",
+    key: "3333333333333333",
+    affected: "config.toml could not be read and was reset.",
+    cause: "It was damaged or written by a newer version of canvas-rgb, so defaults were used.",
+    fix: "The old file is kept as config.toml.20261224-235000.corrupt in the canvas-rgb settings folder.",
+    dismissed,
+  });
+
+  it("shows the file name, copy name and Dismiss button in the popover", () => {
+    patchSnap({ status: status({ faults: [setAside(false)] }) });
+    openStrip();
+    expect(mark().textContent).toContain("1 warning");
+    expect(problemText()).toContain("config.toml could not be read and was reset.");
+    expect(problemText()).toContain("config.toml.20261224-235000.corrupt");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(dismissFault).toHaveBeenCalledWith("3333333333333333");
+  });
+
+  it("shows dismissed and offers Show again after dismissing", () => {
+    patchSnap({ status: status({ faults: [setAside(true)] }) });
+    openStrip();
+    expect(mark().textContent).toContain("1 warning, dismissed");
+    expect(screen.getByRole("button", { name: "Show again" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show again" }));
+    expect(showAgain).toHaveBeenCalledWith("3333333333333333");
+  });
+
+  it("moves focus to the replacement button after Dismiss and after Show again", async () => {
+    patchSnap({ status: status({ faults: [setAside(false)] }) });
+    openStrip();
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    expect(document.activeElement).toBe(dismiss);
+    await act(async () => {
+      fireEvent.click(dismiss);
+      patchSnap({ status: status({ faults: [setAside(true)] }) });
+    });
+    const show = await screen.findByRole("button", { name: "Show again" });
+    expect(document.activeElement).toBe(show);
+
+    await act(async () => {
+      fireEvent.click(show);
+      patchSnap({ status: status({ faults: [setAside(false)] }) });
+    });
+    const back = await screen.findByRole("button", { name: "Dismiss" });
+    expect(document.activeElement).toBe(back);
   });
 });

@@ -59,6 +59,7 @@ function mouseDetail(): PeripheralDetail {
     serial: "",
     location: "",
     connected: true,
+    settings_rev: 0,
   };
   return {
     info,

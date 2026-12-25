@@ -34,4 +34,9 @@ chip_problem?: ChipProblem | null,
  * Issue #580: the service has tried to open the chip and `chip_problem` is its answer. An
  * older service sends no field and reads false, so a missing answer never reads as healthy.
  */
-chip_checked: boolean, };
+chip_checked: boolean, 
+/**
+ * Issue #925: the advanced setting that lets the graphics fans be controlled with no
+ * motherboard fan chip. An older service sends no field and reads false (off).
+ */
+gpu_fans_without_board: boolean, };

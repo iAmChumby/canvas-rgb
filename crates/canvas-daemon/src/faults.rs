@@ -1,9 +1,12 @@
-//! Hardware notes (#580): the words the daemon sends, their dismissal keys, and when a key is
-//! cleared. One place owns all three so the editor never has to guess which note a key belongs to.
+//! Notes in `Status.faults` (#580, #909): the words the daemon sends, their dismissal keys, and
+//! when a key is cleared. One place owns all three so the editor never has to guess which note a
+//! key belongs to.
 //!
-//! A fault is built only from a definite bad state (R3): OpenRGB `Down`, or an NCT open that was
-//! tried and returned a problem. Connecting, unknown and unchecked states are silent. A dismissed
-//! fault stays in `Status.faults` (R14) so the strip still counts it; only the page notes hide.
+//! A note is built only from a definite bad state (R3): OpenRGB `Down`, an NCT open that was tried
+//! and returned a problem, or a saved file that could not be read at load and was copied aside
+//! before defaults took its place. Connecting, unknown and unchecked states are silent. A
+//! dismissed note stays in `Status.faults` (R14) so the strip still counts it; only the page notes
+//! and the expanded popover details hide.
 
 use canvas_proto::api::{Fault, FaultKind, LinkState};
 use canvas_proto::fans::{ChipProblem, FansStatus};
@@ -29,6 +32,7 @@ fn kind_code(kind: FaultKind) -> &'static str {
     match kind {
         FaultKind::FanChip => "fan_chip",
         FaultKind::OpenRgbDown => "open_rgb_down",
+        FaultKind::SavedFileSetAside => "saved_file_set_aside",
     }
 }
 
@@ -75,15 +79,30 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
         return None;
     }
     let problem = fans.chip_problem?;
+    // Issue #925: what the graphics fans can do without the board chip, when there are any.
+    let graphics = fans.headers.iter().any(|h| h.id.starts_with(canvas_proto::fans::GPU_FAN_HEADER_PREFIX));
+    let (affected, graphics_fix) = match (graphics, fans.gpu_fans_without_board) {
+        (false, _) => ("Fan headers can't be driven.", ""),
+        (true, false) => (
+            "Fan headers can't be driven; graphics fans stay on automatic.",
+            " An advanced setting on the Fans page can control the graphics fans without it.",
+        ),
+        (true, true) => (
+            "Motherboard fan headers can't be driven.",
+            " Graphics fans are controlled by the advanced setting.",
+        ),
+    };
+    let driver_fix = format!("Install PawnIO, then restart canvas-rgb.{graphics_fix}");
+    let chip_fix = format!("Nothing to install: this board has no chip canvas-rgb supports.{graphics_fix}");
     Some(match problem {
         ChipProblem::PawnIoUnavailable => note(
             FaultKind::FanChip,
             None,
             "pawn_io_unavailable",
             NoteWords {
-                affected: "Fan headers can't be driven.",
+                affected,
                 cause: Some("The PawnIO driver, which canvas-rgb needs to reach the fan chip, is missing or did not load."),
-                fix: "Install PawnIO, then restart canvas-rgb.",
+                fix: &driver_fix,
                 ignore_if: Some("Your motherboard sets the fans and you do not need canvas-rgb to."),
             },
             dismissed,
@@ -93,18 +112,53 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
             None,
             "chip_not_found",
             NoteWords {
-                affected: "Fan headers can't be driven.",
+                affected,
                 cause: Some("canvas-rgb found no supported fan chip on this board."),
-                fix: "GPU fans can still be set from canvas-rgb.",
-                ignore_if: Some("Your motherboard has no NCT6687D chip; GPU fans are still controlled."),
+                fix: &chip_fix,
+                ignore_if: Some("Your motherboard has no NCT6687D chip."),
             },
             dismissed,
         ),
     })
 }
 
+/// One note for a saved file that was copied aside in this run (#909 A-200). The key includes both
+/// the file name and the copy name, so a different copy made later raises a new note even if an
+/// older one was dismissed. Only bare file names enter the words, never a full path.
+fn saved_file_note(entry: &crate::storage::SetAsideFile, dismissed: &[String]) -> Fault {
+    let cause_code = format!("{}\0{}", entry.file, entry.copy);
+    let affected = format!("{} could not be read and was reset.", entry.file);
+    let fix = format!(
+        "The old file is kept as {} in the canvas-rgb settings folder. Check it there if you need your old settings back, or dismiss this note.",
+        entry.copy
+    );
+    note(
+        FaultKind::SavedFileSetAside,
+        None,
+        &cause_code,
+        NoteWords {
+            affected: &affected,
+            cause: Some("It was damaged or written by a newer version of canvas-rgb, so defaults were used."),
+            fix: &fix,
+            ignore_if: Some("Everything you need is set up again."),
+        },
+        dismissed,
+    )
+}
+
 /// Every note the current state proves. Order is stable: fans first, then OpenRGB.
 pub fn build(openrgb: LinkState, fans: Option<&FansStatus>, dismissed: &[String]) -> Vec<Fault> {
+    build_with_files(openrgb, fans, &[], dismissed)
+}
+
+/// [`build`], plus one note per saved file that was copied aside in this run (#909 A-200).
+/// Order is stable: fans, OpenRGB, then set-aside files in file-name order.
+pub fn build_with_files(
+    openrgb: LinkState,
+    fans: Option<&FansStatus>,
+    set_aside: &[crate::storage::SetAsideFile],
+    dismissed: &[String],
+) -> Vec<Fault> {
     let mut out = Vec::new();
     if let Some(fans) = fans {
         if let Some(fault) = fan_note(fans, dismissed) {
@@ -124,6 +178,9 @@ pub fn build(openrgb: LinkState, fans: Option<&FansStatus>, dismissed: &[String]
             },
             dismissed,
         ));
+    }
+    for entry in set_aside {
+        out.push(saved_file_note(entry, dismissed));
     }
     out
 }
@@ -226,7 +283,24 @@ mod tests {
         let faults = build(LinkState::Connected, Some(&bad), &[]);
         assert_eq!(faults[0].affected, "Fan headers can't be driven.");
         assert!(faults[0].cause.as_deref().unwrap_or("").contains("no supported fan chip on this board"));
-        assert!(faults[0].ignore_if.as_deref().unwrap_or("").contains("GPU fans are still controlled"));
+        assert!(faults[0].fix.starts_with("Nothing to install"));
+    }
+
+    /// Issue #925: with graphics fans present the note says whether the advanced setting drives them.
+    #[test]
+    fn the_fan_note_names_the_advanced_setting_for_graphics_fans() {
+        let mut bad = crate::fakes::fake_fans_status();
+        bad.headers[0].id = "gpu_fan1".into();
+        for problem in [ChipProblem::PawnIoUnavailable, ChipProblem::ChipNotFound] {
+            bad.chip_problem = Some(problem);
+            bad.gpu_fans_without_board = false;
+            let off = build(LinkState::Connected, Some(&bad), &[]).remove(0);
+            assert!(off.affected.contains("graphics fans stay on automatic"), "{}", off.affected);
+            assert!(off.fix.contains("advanced setting"), "{}", off.fix);
+            bad.gpu_fans_without_board = true;
+            let on = build(LinkState::Connected, Some(&bad), &[]).remove(0);
+            assert!(on.fix.contains("Graphics fans are controlled"), "{}", on.fix);
+        }
     }
 
     #[test]
@@ -238,5 +312,27 @@ mod tests {
         let again = build(LinkState::Down, Some(&bad), &keys);
         assert_eq!(again.len(), 2);
         assert!(again.iter().all(|f| f.dismissed));
+    }
+
+    #[test]
+    fn saved_file_notes_key_on_file_and_copy_name() {
+        let first = crate::storage::SetAsideFile {
+            file: "config.toml".into(),
+            copy: "config.toml.20261224-235000.corrupt".into(),
+        };
+        let second = crate::storage::SetAsideFile {
+            file: "config.toml".into(),
+            copy: "config.toml.20261225-000100.corrupt".into(),
+        };
+        let notes = build_with_files(LinkState::Connected, None, std::slice::from_ref(&first), &[]);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].kind, FaultKind::SavedFileSetAside);
+        assert!(notes[0].affected.contains("config.toml"));
+        assert!(notes[0].fix.contains("config.toml.20261224-235000.corrupt"));
+        let again = build_with_files(LinkState::Connected, None, &[first], &[]);
+        assert_eq!(notes[0].key, again[0].key);
+        let newer = build_with_files(LinkState::Connected, None, &[second], std::slice::from_ref(&notes[0].key));
+        assert_ne!(notes[0].key, newer[0].key);
+        assert!(!newer[0].dismissed);
     }
 }

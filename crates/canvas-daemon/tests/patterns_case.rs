@@ -447,7 +447,11 @@ async fn deleting_a_played_pattern_is_refused_until_forced_and_then_darkens_only
     let (status, answer) = send(&rig, "DELETE", &forced, None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let note = answer["note"].as_str().unwrap_or_default();
-    assert!(note.contains("pattern:Exhaust"), "the answer says a group went dark: {answer}");
+    assert_eq!(
+        note,
+        "Exhaust was deleted, so the groups that played it are dark",
+        "the answer names the pattern (not its id) and says the groups went dark: {answer}"
+    );
     assert!(rig.app.patterns.get("pattern:Exhaust").is_none(), "the pattern is gone");
 
     // The exhaust fans go dark; the intake and radiator fans keep their colour in every frame

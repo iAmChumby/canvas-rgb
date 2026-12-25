@@ -70,13 +70,7 @@ pub fn validate_name(name: &str, max: usize, what: &str) -> Result<(), String> {
     if trimmed != name {
         return Err(format!("{name:?} has a space at either end"));
     }
-    for c in name.chars() {
-        if !(c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.') {
-            return Err(format!(
-                "{name:?} may only hold letters, digits, spaces, '-', '_' and '.'"
-            ));
-        }
-    }
+    crate::user_effects::check_ascii_name_chars(name)?;
     if name.contains("..") {
         return Err(format!("{name:?} must not hold '..'"));
     }
@@ -630,7 +624,7 @@ impl Stacks {
     /// schema list use this).
     pub fn reload_with(&self, known: &KnownEffects) {
         let path = self.path();
-        let parsed: Option<StackFile> = match crate::storage::read_parsed(&path, STACKS_SCHEMA, "stacks.json") {
+        let parsed: Option<StackFile> = match crate::storage::read_parsed_recorded(&path, STACKS_SCHEMA, "stacks.json") {
             Ok(value) => value,
             Err(error) => {
                 self.unreadable.store(true, Ordering::SeqCst);
@@ -712,7 +706,7 @@ impl Stacks {
         }
         let path = self.path();
         match crate::storage::quarantine(&path) {
-            Ok(()) => {
+            Ok(_) => {
                 self.dropped_on_load.store(false, Ordering::SeqCst);
                 tracing::warn!(
                     path = %path.display(),
@@ -1722,5 +1716,12 @@ mod tests {
         assert!(store.all().is_empty());
         assert!(store.get("stack:Anything").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_ascii_stack_name_refusal_names_the_english_rule_and_bad_characters() {
+        let err = validate_name("café ✨", 64, "stack").unwrap_err();
+        assert!(err.contains("English letters"), "{err}");
+        assert!(err.contains("'é'") && err.contains("'✨'"), "{err}");
     }
 }

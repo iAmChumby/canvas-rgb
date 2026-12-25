@@ -346,23 +346,19 @@ export function FansShape() {
   );
 }
 
-/** The settings page under its head: two columns of panels, one column on a phone. */
+/** The settings page under its head: the loaded grid's own columns, so the page does not jump. */
 export function SettingsShape() {
   return (
-    <div className="settings-grid">
-      <div className="stack">
-        <SkelRows rows={2} size={[169.3, 239]} row={[46, 46]} />
-        <SkelRows rows={3} size={[207.3, 237]} row={[46, 46]} />
-      </div>
-      <div className="stack">
-        <SkelRows rows={1} size={[120.3, 140.6]} row={[46, 46]} />
-        <SkelRows rows={2} size={[159.3, 159.3]} row={[46, 46]} />
-        <SkelRows rows={2} size={[159.3, 189]} row={[46, 46]} />
-        <SkelPanel size={[179.1, 179.1]}>
-          <Skeleton width="80%" height={14} />
-        </SkelPanel>
-        <SkelRows rows={3} size={[294.6, 294.6]} row={[46, 46]} />
-      </div>
+    <div className="rd-settings-grid settings-shape">
+      <SkelRows rows={2} size={[169.3, 239]} row={[46, 46]} />
+      <SkelRows rows={3} size={[207.3, 237]} row={[46, 46]} />
+      <SkelRows rows={1} size={[120.3, 140.6]} row={[46, 46]} />
+      <SkelRows rows={2} size={[159.3, 159.3]} row={[46, 46]} />
+      <SkelRows rows={2} size={[159.3, 189]} row={[46, 46]} />
+      <SkelPanel size={[179.1, 179.1]}>
+        <Skeleton width="80%" height={14} />
+      </SkelPanel>
+      <SkelRows rows={3} size={[294.6, 294.6]} row={[46, 46]} />
     </div>
   );
 }

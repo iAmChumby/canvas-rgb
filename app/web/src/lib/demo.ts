@@ -247,7 +247,7 @@ interface DemoState {
   /** The preview requests answered, so a test can count them. */
   previews: number;
   /** The draft requests made, so a test can count them and read what they carried. */
-  draftCalls: { method: string; at: number; props?: Props; htmlBytes?: number; pattern?: string }[];
+  draftCalls: { method: string; at: number; props?: Props; htmlBytes?: number; pattern?: string; epoch?: string | null; seq?: number }[];
   /** The sentence the next draft ending carries (a prior that could not be restored). */
   draftNote: string | null;
   /** `?state=draft-running` has put its draft on the lights once. */
@@ -629,7 +629,7 @@ function draftStatus(s: DemoState): DraftStatus {
     lease_remaining_ms: draft ? Math.max(0, draft.leaseUntil - Date.now()) : 0,
     heartbeat_ms: heartbeat,
     lease_ms: fast ? 900 : 15000,
-    ...(stack || pattern ? { epoch: draft?.epoch, seq: draft?.seq } : {}),
+    ...(draft?.epoch !== undefined ? { epoch: draft.epoch, seq: draft.seq } : {}),
   };
 }
 
@@ -864,6 +864,7 @@ function fansStatus(): FansStatus {
     chip: "NCT6687D-R @ 0xA20",
     chip_checked: true,
     chip_problem: null,
+    gpu_fans_without_board: false,
     hardware_watchdog: null,
     headers,
     temps: temperatures,
@@ -1728,6 +1729,7 @@ function displayList(): DisplayStatus[] {
       config,
       // Nothing is written to a display before a source is saved for it.
       shown: s.displayConfig ? displayShown(s, config) : null,
+      saved: s.displayConfig != null,
     },
   ];
 }
@@ -2159,6 +2161,8 @@ export async function demoRequest(method: string, path: string, body: unknown): 
           htmlBytes: req.html.length,
           stack: req.stack,
           pattern: req.pattern?.id,
+          epoch: req.epoch,
+          seq: req.seq,
         };
         s.draftCalls.push(call);
         (globalThis as { __draft?: unknown[] }).__draft?.push(call);
@@ -2242,10 +2246,25 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         // A draft that does not parse leaves a running draft alone, as the daemon's does.
         parseUserEffect(`draft:${hash}`, req.html);
         const lease = scenario().has("fast-draft") ? 900 : 15_000;
-        // A new draft gets its own one refused Stop (`?state=draft-stop-fail`).
-        if (s.draft === null) s.draftStopFailed = false;
-        s.draft = { html: req.html, props: { ...req.props }, hash, leaseUntil: Date.now() + lease };
-        return draftStatus(s);
+        // An HTML draft orders by its epoch and sequence as a stack's does (#917): a dropped
+        // PUT answers 200 `applied: false` and leaves the running draft alone. A caller that
+        // sends no epoch keeps the old unconditional behavior.
+        const epoch = req.epoch ?? "";
+        const seq = req.seq ?? 0;
+        let applied = true;
+        if (req.epoch !== undefined && s.draft?.epoch === epoch && seq <= (s.draft.seq ?? 0)) applied = false;
+        if (applied) {
+          // A new draft gets its own one refused Stop (`?state=draft-stop-fail`).
+          if (s.draft === null) s.draftStopFailed = false;
+          s.draft = {
+            html: req.html,
+            props: { ...req.props },
+            hash,
+            leaseUntil: Date.now() + lease,
+            ...(req.epoch !== undefined ? { epoch, seq } : {}),
+          };
+        }
+        return { ...draftStatus(s), applied };
       }
       if (method === "DELETE") {
         const call = { method, at: Date.now(), epoch: url.searchParams.get("epoch") };
@@ -2688,7 +2707,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     if (seg.length === 2 && method === "DELETE") {
       const stack = stackOrNotFound(id);
       if (s.activeEffect === stack.id && url.searchParams.get("force") !== "true") {
-        fail(409, "conflict", `${stack.id} is on the lights; delete it with ?force=true and the lights will go black`);
+        fail(409, "conflict", `${stack.id.replace(/^stack:/, "")} is on the lights. Delete it anyway and the lights go dark.`);
       }
       delete s.stacks[stack.id];
       delete s.userPresets[stack.id];

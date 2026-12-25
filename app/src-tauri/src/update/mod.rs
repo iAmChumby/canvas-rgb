@@ -688,13 +688,20 @@ impl Controller {
         }
         let mark = state::FailedReport { version: report.version.clone(), modified_ms };
         self.change(|i| {
+            // A report from before the pending update was started is the last update's: it neither
+            // answers nor supersedes this one, which settles in `reconcile`.
+            if i.stored.pending.is_some() && i.stored.pending_since_ms.is_some_and(|since| modified_ms < since) {
+                return;
+            }
             // A pending update for this very version settles in `reconcile_pending`, with its notes.
             if i.stored.pending.as_ref().is_some_and(|p| p.version == report.version) {
                 return;
             }
             // Any other pending update is a stale one (an earlier attempt that ended unknown): this
             // install superseded it.
-            i.stored.pending = None;
+            if i.stored.pending.take().is_some() && i.phase == UpdatePhase::Installing {
+                i.phase = UpdatePhase::Idle;
+            }
             i.stored.pending_since_ms = None;
             if report.ok {
                 i.install_failed_for = None;
@@ -786,8 +793,8 @@ impl Controller {
     /// True when the automatic check should run now: the daily schedule, or once per run when
     /// the last check before this run found an offer that is still an offer on the current
     /// channel. The offer itself is in-memory only, so without this it would stay invisible
-    /// until the daily check; the rediscovery itself is a normal automatic check, so a feed
-    /// that is down starts the day instead of being asked again (A-004).
+    /// until the daily check (A-004). Only from Idle: a start that settled an update shows how
+    /// it ended, and that stays until the daily check or the person's own.
     pub fn auto_due(&self, now: OffsetDateTime) -> bool {
         let failed = self.failed_report();
         let inner = self.lock();
@@ -797,7 +804,7 @@ impl Controller {
         if state::auto_check_due(&inner.stored, now) {
             return true;
         }
-        if inner.checked_this_run || !inner.stored.auto_check {
+        if inner.checked_this_run || !inner.stored.auto_check || inner.phase != UpdatePhase::Idle {
             return false;
         }
         match &inner.stored.last_result {
@@ -970,9 +977,14 @@ impl Controller {
             }
             log::append("update: the channel changed during the check; the feeds are read again");
         };
-        let now = state::rfc3339(OffsetDateTime::now_utc());
+        let checked_at = OffsetDateTime::now_utc();
+        let now = state::rfc3339(checked_at);
         self.change(|i| {
             i.checked_this_run = true;
+            // The look for a remembered offer after a restart, before the day's check is due. The
+            // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
+            // forgets nothing and leaves the day's check where it was.
+            let early = !manual && !state::auto_check_due(&i.stored, checked_at);
             match outcome {
             Ok(None) => {
                 i.stored.last_check = Some(now.clone());
@@ -985,11 +997,13 @@ impl Controller {
                 i.phase = UpdatePhase::UpToDate;
             }
             Ok(Some((update, info))) => {
+                let found = state::LastResult::Available { version: info.version.clone() };
+                let seen_before = early && i.stored.last_result.as_ref() == Some(&found);
                 i.stored.last_check = Some(now.clone());
-                i.stored.last_result = Some(state::LastResult::Available { version: info.version.clone() });
+                i.stored.last_result = Some(found);
                 // The next automatic check ends Later; so does a Check now that finds a version.
                 // A Later pressed while this check ran stands.
-                if !i.put_off {
+                if !i.put_off && !seen_before {
                     i.stored.snoozed_at = None;
                 }
                 i.available = Some(info);
@@ -1000,9 +1014,11 @@ impl Controller {
                 // A failed check withdraws the offer: nothing stale stays installable.
                 i.available = None;
                 i.update = None;
-                i.stored.last_result = Some(state::LastResult::Failed { reason });
+                if !early {
+                    i.stored.last_result = Some(state::LastResult::Failed { reason });
+                }
                 // An automatic check that failed still counts for the day; Check now is not held back.
-                if !manual {
+                if !manual && !early {
                     i.stored.last_attempt = Some(now.clone());
                 }
                 i.phase = UpdatePhase::CheckFailed { reason };

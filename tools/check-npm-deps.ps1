@@ -69,6 +69,7 @@ $matchedIgnores = @{}
 $failures = New-Object System.Collections.ArrayList
 $packageCount = 0
 $scriptCount = 0
+if ($projects.Count -eq 0) { [void]$failures.Add('no package.json found: nothing was checked.') }
 
 foreach ($project in $projects) {
     $dir = Join-Path $Repo ($project.Replace('/', '\'))
@@ -128,7 +129,7 @@ foreach ($project in $projects) {
         if (-not (Test-NpmLicence -Licence $p.Licence -BuildTimeOnly (-not $ships))) {
             $why = if (-not $p.Licence) { 'no license' } else { "license $($p.Licence)" }
             $kind = if ($ships) { 'ships' } else { 'build-time only' }
-            [void]$failures.Add("${project}: $($p.Name) $version $($p.Version): $why is not allowed ($kind).")
+            [void]$failures.Add("${project}: $($p.Name) $($p.Version): $why is not allowed ($kind).")
         }
     }
 }

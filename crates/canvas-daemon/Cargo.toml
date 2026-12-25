@@ -117,6 +117,11 @@ path = "tests/api_fuzz.rs"
 name = "screen_hold"
 path = "tests/screen_hold.rs"
 
+# Sends a resume too (#947).
+[[test]]
+name = "power_state"
+path = "tests/power_state.rs"
+
 # parks a save, which holds the save lock of the whole process
 [[test]]
 name = "output_drag"

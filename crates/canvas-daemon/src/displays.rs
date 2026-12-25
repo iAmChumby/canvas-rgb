@@ -665,6 +665,7 @@ mod tests {
             profile_revs: Default::default(),
             chip_problem: None,
             chip_checked: true,
+            gpu_fans_without_board: false,
             chip: None,
             hardware_watchdog: None,
             headers: headers
