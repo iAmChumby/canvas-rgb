@@ -824,6 +824,32 @@ select,
   color: var(--mute);
 }
 
+/* #909 A-200: a note with no page of its own expands inside the popover so the file copy name
+   and Dismiss sit together without pushing any page down. */
+.strip-details-problems li[data-detail="true"] {
+  display: block;
+}
+
+.strip-details-note {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s1) 0;
+}
+
+.strip-details-note-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.strip-details-note-body {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--t14);
+  overflow-wrap: anywhere;
+}
+
 /* Each link and what it is doing: the three links the app has, named. */
 .strip-details-links {
   margin: var(--s2) 0 0;

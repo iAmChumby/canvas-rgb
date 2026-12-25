@@ -1222,7 +1222,13 @@ impl App {
         // #580: the notes are derived from the current state on every read. A dismissed fault
         // stays in the list so the strip still counts it; only the page notes hide it.
         let fans = self.fans.read().await;
-        let faults = crate::faults::build(openrgb, fans.as_ref(), &store.config.dismissed_faults);
+        let set_aside = crate::storage::set_aside_in(&store.home);
+        let faults = crate::faults::build_with_files(
+            openrgb,
+            fans.as_ref(),
+            &set_aside,
+            &store.config.dismissed_faults,
+        );
         drop(fans);
         let conflicts = self.conflicts.read().await.clone();
         drop(store);

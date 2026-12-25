@@ -204,7 +204,8 @@ export function StatusStrip({
     (p, i, all) => all.indexOf(p) === i,
   );
 
-  const [againError, setAgainError] = useState<Failure | null>(null);
+  const [againError, setAgainError] = useState<{ action: "dismiss" | "show"; error: Failure } | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   // The failed press, with the power and page it failed on: a change of either clears it. `resume`
   // is the key that was pressed, which the line names whatever the power did meanwhile.
   const [powerError, setPowerError] = useState<{ error: Failure; resume: boolean; paused: boolean; at: string } | null>(null);
@@ -221,13 +222,28 @@ export function StatusStrip({
   useEffect(() => {
     open.current = detailsOpen;
   }, [detailsOpen]);
+  const dismissNote = async (key: string) => {
+    setAgainError(null);
+    setBusyKey(key);
+    try {
+      await api.dismissFault(key);
+      await refreshStatus();
+    } catch (e) {
+      againPlace("The note was not dismissed:", e, () => setAgainError({ action: "dismiss", error: caught(e) }), () => open.current);
+    } finally {
+      setBusyKey(null);
+    }
+  };
   const showAgain = async (key: string) => {
     setAgainError(null);
+    setBusyKey(key);
     try {
       await api.showFaultAgain(key);
       await refreshStatus();
     } catch (e) {
-      againPlace("The note was not shown again:", e, () => setAgainError(caught(e)), () => open.current);
+      againPlace("The note was not shown again:", e, () => setAgainError({ action: "show", error: caught(e) }), () => open.current);
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -391,20 +407,52 @@ export function StatusStrip({
         {popoverProblems.length > 0 && (
           <ul className="strip-details-problems">
             {popoverProblems.map((p) => (
-              <li key={`${p.text}:${p.key ?? ""}`} data-tone={p.tone} data-dismissed={p.dismissed ? "true" : undefined}>
-                <span>{p.text}</span>
-                {p.devices && awayNames.length > 0 ? <span>: {awayNames.join(", ")}</span> : null}
-                {p.dismissed && p.key && (
-                  <Button size="sm" variant="ghost" onClick={() => void showAgain(p.key as string)}>
-                    Show again
-                  </Button>
+              <li
+                key={`${p.text}:${p.key ?? ""}`}
+                data-tone={p.tone}
+                data-dismissed={p.dismissed ? "true" : undefined}
+                data-detail={p.kind === "saved_file_set_aside" && !p.dismissed ? "true" : undefined}
+              >
+                {p.kind === "saved_file_set_aside" && !p.dismissed ? (
+                  <div className="strip-details-note">
+                    <div className="strip-details-note-head">
+                      <span>{p.text}</span>
+                      {p.key && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          busy={busyKey === p.key}
+                          onClick={() => void dismissNote(p.key as string)}
+                        >
+                          Dismiss
+                        </Button>
+                      )}
+                    </div>
+                    {p.cause && <p className="strip-details-note-body">{p.cause}</p>}
+                    {p.fix && <p className="strip-details-note-body">{p.fix}</p>}
+                  </div>
+                ) : (
+                  <>
+                    <span>{p.text}</span>
+                    {p.devices && awayNames.length > 0 ? <span>: {awayNames.join(", ")}</span> : null}
+                    {p.dismissed && p.key && (
+                      <Button size="sm" variant="ghost" busy={busyKey === p.key} onClick={() => void showAgain(p.key as string)}>
+                        Show again
+                      </Button>
+                    )}
+                  </>
                 )}
               </li>
             ))}
           </ul>
         )}
         {againError && (
-          <ErrorState compact error={againError} context="The note was not shown again:" next="Press Show again to retry." />
+          <ErrorState
+            compact
+            error={againError.error}
+            context={againError.action === "dismiss" ? "The note was not dismissed:" : "The note was not shown again:"}
+            next={againError.action === "dismiss" ? "Press Dismiss to retry." : "Press Show again to retry."}
+          />
         )}
       </Popover>
     </div>

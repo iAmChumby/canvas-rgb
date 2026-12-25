@@ -299,3 +299,157 @@ async fn a_clear_that_cannot_be_saved_still_lets_the_note_come_back() {
     clear_openrgb_if_healthy(&app, LinkState::Connected).await;
     assert!(app.store.read().await.config.dismissed_faults.is_empty());
 }
+
+/// #909 A-200: damaged files that were copied aside each raise one dismissible note naming the
+/// file and its copy, without any full path. Clean, first-run, empty and locked homes raise none.
+#[tokio::test]
+async fn damaged_saved_files_raise_notes_that_can_be_dismissed() {
+    let home = TempHome::new();
+    std::fs::write(home.path.join("config.toml"), "not = [valid toml").unwrap();
+    std::fs::write(home.path.join("effects.json"), "{ not json").unwrap();
+    std::fs::write(home.path.join("stacks.json"), "{ broken stacks").unwrap();
+
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    let engine = Arc::new(FakeEngine::default());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        store,
+        engine,
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    app.stacks.reload_with(&canvas_daemon::stacks::KnownEffects::default());
+    *app.openrgb.write().await = LinkState::Connected;
+    let router = api::router(app.clone());
+
+    let status = status_of(&router).await;
+    let home_str = home.path.to_string_lossy();
+    let mut keys = std::collections::BTreeMap::new();
+    for file in ["config.toml", "effects.json", "stacks.json"] {
+        let matches: Vec<_> = status
+            .faults
+            .iter()
+            .filter(|f| f.kind == FaultKind::SavedFileSetAside && f.affected.contains(file))
+            .collect();
+        assert_eq!(matches.len(), 1, "expected one note for {file}, got: {:?}", status.faults);
+        let note = matches[0];
+        assert!(
+            note.fix.contains(&format!("{file}.")) && note.fix.contains(".corrupt"),
+            "expected {file} copy name in fix: {}",
+            note.fix
+        );
+        assert!(!note.affected.contains(home_str.as_ref()), "full path leaked in affected");
+        assert!(!note.fix.contains(home_str.as_ref()), "full path leaked in fix");
+        assert!(!note.dismissed);
+        keys.insert(file, note.key.clone());
+    }
+    assert_eq!(status.faults.len(), 3, "no extra notes: {:?}", status.faults);
+
+    // Dismissing one note persists in config.toml and keeps it in the list as dismissed.
+    let effects_key = keys["effects.json"].clone();
+    let response = router
+        .clone()
+        .oneshot(request("POST", &routes::FAULT_DISMISS.replace("{key}", &effects_key)))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let after = status_of(&router).await;
+    let effects_note = after.faults.iter().find(|f| f.key == effects_key).unwrap();
+    assert!(effects_note.dismissed);
+    assert_eq!(after.faults.len(), 3);
+
+    // Reloading status keeps the notes while the daemon runs.
+    let reloaded = status_of(&router).await;
+    assert_eq!(reloaded.faults.len(), 3);
+    assert!(reloaded.faults.iter().find(|f| f.key == effects_key).unwrap().dismissed);
+
+    // A different damaged copy of the same file gets a new key, so the old dismissal does not hide it.
+    std::fs::write(home.path.join("effects.json"), "{ different broken json").unwrap();
+    canvas_daemon::storage::quarantine(&home.path.join("effects.json")).unwrap();
+    let replaced = status_of(&router).await;
+    let new_effects = replaced
+        .faults
+        .iter()
+        .filter(|f| f.affected.contains("effects.json"))
+        .collect::<Vec<_>>();
+    assert_eq!(new_effects.len(), 1, "still one note per file");
+    assert_ne!(new_effects[0].key, effects_key, "new copy must have a new key");
+    assert!(!new_effects[0].dismissed, "old dismissal must not hide the new copy");
+}
+
+/// #909 A-200: a first run, a clean start, an empty file, and a locked file raise no
+/// `SavedFileSetAside` note.
+#[tokio::test]
+async fn clean_first_run_empty_and_locked_files_raise_no_set_aside_note() {
+    // First run (empty home).
+    let first = TempHome::new();
+    let store = canvas_daemon::storage::Store::load_from(&first.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        store,
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    *app.openrgb.write().await = LinkState::Connected;
+    assert!(status_of(&api::router(app)).await.faults.is_empty());
+
+    // Clean start with valid files and an empty effects.json.
+    let clean = TempHome::new();
+    std::fs::write(
+        clean.path.join("config.toml"),
+        "schema_version = 1\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\n\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n",
+    )
+    .unwrap();
+    std::fs::write(clean.path.join("effects.json"), "").unwrap();
+    let store = canvas_daemon::storage::Store::load_from(&clean.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        store,
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    *app.openrgb.write().await = LinkState::Connected;
+    assert!(status_of(&api::router(app)).await.faults.is_empty());
+
+    // Locked file (share mode none on Windows): blocked, not set aside.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let locked_home = TempHome::new();
+        let locked_file = locked_home.path.join("effects.json");
+        std::fs::write(&locked_file, "{ \"schema_version\": 1 }").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&locked_file)
+            .unwrap();
+        let store = canvas_daemon::storage::Store::load_from(&locked_home.path);
+        drop(held);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Arc::new(App::new(
+            store,
+            Arc::new(FakeEngine::default()),
+            Box::new(FakeAdapter::default()),
+            TOKEN.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        ));
+        *app.openrgb.write().await = LinkState::Connected;
+        assert!(
+            status_of(&api::router(app))
+                .await
+                .faults
+                .iter()
+                .all(|f| f.kind != FaultKind::SavedFileSetAside)
+        );
+    }
+}

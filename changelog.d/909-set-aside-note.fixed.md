@@ -1,0 +1,1 @@
+- Show a dismissible warning in the status strip popover when a damaged settings file is copied aside and reset to defaults, naming the file and its backup copy. (#909)

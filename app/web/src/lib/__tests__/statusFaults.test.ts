@@ -73,3 +73,22 @@ describe("an older daemon without faults (C4)", () => {
     expect(list.some((p) => p.text === "OpenRGB down")).toBe(false);
   });
 });
+
+describe("saved file set aside notes (#909 A-200)", () => {
+  it("labels a set-aside file note as Saved file, never Fan chip", () => {
+    const setAside = fault({
+      kind: "saved_file_set_aside",
+      key: "2222222222222222",
+      affected: "config.toml could not be read and was reset.",
+      cause: "It was damaged or written by a newer version of canvas-rgb, so defaults were used.",
+      fix: "The old file is kept as config.toml.20261224-235000.corrupt in the canvas-rgb settings folder.",
+      dismissed: false,
+    });
+    const list = problems(status({ faults: [setAside] }), null);
+    expect(list).toHaveLength(1);
+    expect(list[0]?.short).toBe("Saved file");
+    expect(list[0]?.tone).toBe("warn");
+    expect(list[0]?.kind).toBe("saved_file_set_aside");
+    expect(list[0]?.fix).toContain("config.toml.20261224-235000.corrupt");
+  });
+});

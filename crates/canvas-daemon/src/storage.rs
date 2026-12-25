@@ -916,6 +916,50 @@ fn version_of<T: SchemaVersioned>(value: &T) -> u32 {
     value.schema_version()
 }
 
+/// One file set aside in this run because it could not be read as expected (#909 A-200).
+/// Only bare file names are kept, never a full path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAsideFile {
+    /// The original file name, e.g. `"config.toml"`.
+    pub file: String,
+    /// The copy kept beside it, e.g. `"config.toml.20261224-235000.corrupt"`.
+    pub copy: String,
+}
+
+static SET_ASIDE: std::sync::OnceLock<
+    std::sync::Mutex<BTreeMap<PathBuf, BTreeMap<String, SetAsideFile>>>,
+> = std::sync::OnceLock::new();
+
+fn normalize_dir(dir: &Path) -> PathBuf {
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+fn record_set_aside(dir: &Path, file: &str, copy: &str) {
+    let mut map = SET_ASIDE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(normalize_dir(dir)).or_default().insert(
+        file.to_string(),
+        SetAsideFile {
+            file: file.to_string(),
+            copy: copy.to_string(),
+        },
+    );
+}
+
+/// Every file directly in `home` that [`quarantine`] set aside in this run, ordered by file name.
+/// One entry per file.
+pub fn set_aside_in(home: &Path) -> Vec<SetAsideFile> {
+    let Some(lock) = SET_ASIDE.get() else {
+        return Vec::new();
+    };
+    let map = lock.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(&normalize_dir(home))
+        .map(|entries| entries.values().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// Copies a file that would not parse aside as `<name>.<stamp>.corrupt`, so it is not lost when
 /// the next save replaces the original. The original is never renamed or deleted here: a failed
 /// save after a partly damaged load must leave it in place (#909 A-027). An identical copy
@@ -934,23 +978,27 @@ pub fn quarantine(path: &Path) -> std::io::Result<()> {
             if entry_name.starts_with(&format!("{name}.")) && entry_name.ends_with(".corrupt")
                 && std::fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
             {
+                record_set_aside(dir, &name, &entry_name);
                 return Ok(());
             }
         }
     }
     for attempt in 0..100u32 {
-        let target = path.with_file_name(if attempt == 0 {
+        let copy_name = if attempt == 0 {
             format!("{name}.{stamp}.corrupt")
         } else {
             format!("{name}.{stamp}-{attempt}.corrupt")
-        });
+        };
+        let target = path.with_file_name(&copy_name);
         if target.exists() {
             if std::fs::read(&target).is_ok_and(|kept| kept == bytes) {
+                record_set_aside(dir, &name, &copy_name);
                 return Ok(());
             }
             continue;
         }
         write_atomic(&target, &bytes)?;
+        record_set_aside(dir, &name, &copy_name);
         tracing::warn!(
             path = %path.display(), copy = %target.display(),
             "the damaged file was copied aside before it is replaced"
