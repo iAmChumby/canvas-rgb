@@ -1,0 +1,1 @@
+- The keyboard mapping tool no longer switches paused lights back on. (#947)
