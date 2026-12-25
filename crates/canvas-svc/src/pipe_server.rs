@@ -5,8 +5,7 @@
 //! fail loudly. The DACL grants SYSTEM full control and the interactive user (S-1-5-4)
 //! the rights a client needs to open, read, write and read the owner: generic read and
 //! write without the create-pipe-instance right, so another signed-in user cannot create
-//! a second instance of the pipe (or create it first while the service is stopped).
-//! Remote clients are rejected.
+//! a second instance of the pipe. Remote clients are rejected.
 //!
 //! Per connection, in order:
 //! 1. The client must be in the active console session, and if the service launched a daemon,
@@ -17,8 +16,8 @@
 //!    service launches a daemon that is not it, or after the daemon it was is replaced.
 //! 2. The first message must be `Hello`. Anything else gets a validation error and the
 //!    connection closes.
-//! 3. Refused connections are logged with the client's PID and session, rate-limited by
-//!    [`RefusalLog`] so a client refused every second cannot fill the service log.
+//! 3. Every rejection is logged with the client's PID and session, through [`RefusalLog`], so
+//!    a client that is refused every second cannot fill the service log.
 //!
 //! At most [`MAX_CLIENTS`] connections are served at once; one over the cap is refused with
 //! `service_unavailable` and closed. Every read is bounded (#629): the first frame must finish
@@ -179,112 +178,69 @@ pub fn admit_install(peer: &dyn PeerProbe, launched_daemon: Option<u32>) -> Resu
     admit_daemon(peer, launched_daemon, "InstallUpdate")
 }
 
-/// How often a refusal that keeps repeating earns its next log line.
+/// How long a refusal that repeats is counted before its next log line.
 pub const REFUSAL_SUMMARY_INTERVAL: Duration = Duration::from_secs(600);
-/// How many distinct client pids of one refusal kind (same reason, same session) are logged
-/// at once; further pids share one capped kind, so a program that restarts itself cannot
-/// fill the service log with one line per start.
-pub const REFUSAL_PID_CAP: usize = 8;
-/// How many kinds in all are logged at once before new kinds join the capped bucket.
-const REFUSAL_KIND_CAP: usize = 32;
+/// How many different refusals are told apart at once. Every further one is counted under one
+/// shared entry, so a program that comes back with a new pid each time cannot fill the log.
+const REFUSAL_KIND_CAP: usize = 16;
+/// The text of that shared entry.
+const REFUSAL_OTHERS: &str = "rejected more pipe clients than are listed one by one";
 
-/// One refusal kind: the reason, the client session and the client pid.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct RefusalKind {
-    reason: String,
-    session: Option<u32>,
-    pid: Option<u32>,
+/// One refusal, told apart by its whole text: pid, session and reason.
+struct Refusal {
+    text: String,
+    /// How often it came back since its last line.
+    repeats: u64,
+    line_at: Instant,
 }
 
-struct RefusalLogState {
-    active: Option<RefusalKind>,
-    suppressed: u64,
-    last_line_at: Instant,
-    /// Pids already logged at once, per (reason, session).
-    seen_pids: std::collections::BTreeMap<(String, Option<u32>), std::collections::BTreeSet<Option<u32>>>,
-    immediate_count: usize,
-}
-
-/// Rate-limits the log lines for refused connections. The first refusal of a kind is logged
-/// at once; repeats are counted and reported in one line at [`REFUSAL_SUMMARY_INTERVAL`]
-/// while they go on, or in one line when the kind changes. A kind is the reason, the client
-/// session and the client pid; a different pid with the same reason and session is a new
-/// kind only up to [`REFUSAL_PID_CAP`] pids (and [`REFUSAL_KIND_CAP`] kinds in all), so a
-/// program that restarts itself cannot fill the log. The clock is passed in, so tests use
-/// their own.
+/// Rate-limits the log lines about refused clients. A refusal is logged the first time;
+/// repeats are counted and written as one line per [`REFUSAL_SUMMARY_INTERVAL`], for each
+/// refusal on its own, so two clients that take turns are counted like one that keeps coming.
+/// One that stayed away for an interval is forgotten. That bounds the log to
+/// [`REFUSAL_KIND_CAP`] lines and one per interval, whatever connects. The clock is passed in,
+/// so tests use their own.
+#[derive(Default)]
 pub struct RefusalLog {
-    state: std::sync::Mutex<RefusalLogState>,
+    seen: std::sync::Mutex<Vec<Refusal>>,
 }
 
 impl RefusalLog {
-    pub fn new() -> Self {
-        Self {
-            state: std::sync::Mutex::new(RefusalLogState {
-                active: None,
-                suppressed: 0,
-                last_line_at: Instant::now(),
-                seen_pids: std::collections::BTreeMap::new(),
-                immediate_count: 0,
-            }),
-        }
-    }
-
-    /// Notes one refused connection and returns the lines to log for it (none, one or two).
-    pub fn note(&self, now: Instant, pid: Option<u32>, session: Option<u32>, reason: &str) -> Vec<String> {
-        fn first_line(kind: &RefusalKind) -> String {
-            format!("rejected a pipe client (pid={:?}, session={:?}): {}", kind.pid, kind.session, kind.reason)
-        }
-        fn summary_line(kind: &RefusalKind, count: u64) -> String {
-            format!(
-                "rejected a pipe client (pid={:?}, session={:?}): {}; repeated {count} more time(s) since the last line",
-                kind.pid, kind.session, kind.reason
-            )
-        }
-        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        let bucket = (reason.to_string(), session);
-        let seen_here = state.seen_pids.get(&bucket).map(|pids| pids.len()).unwrap_or(0);
-        let already = state
-            .seen_pids
-            .get(&bucket)
-            .map(|pids| pids.contains(&pid))
-            .unwrap_or(false);
-        let over_cap = !already && (seen_here >= REFUSAL_PID_CAP || state.immediate_count >= REFUSAL_KIND_CAP);
-        let key = if over_cap {
-            RefusalKind { reason: reason.to_string(), session, pid: None }
-        } else {
-            RefusalKind { reason: reason.to_string(), session, pid }
-        };
-        if state.active.as_ref() == Some(&key) {
-            state.suppressed += 1;
-            if now.saturating_duration_since(state.last_line_at) >= REFUSAL_SUMMARY_INTERVAL {
-                let line = summary_line(&key, state.suppressed);
-                state.suppressed = 0;
-                state.last_line_at = now;
-                return vec![line];
-            }
-            return Vec::new();
-        }
+    /// Notes one refusal and returns the lines to log for it.
+    fn note(&self, now: Instant, pid: Option<u32>, session: Option<u32>, reason: &str) -> Vec<String> {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
         let mut lines = Vec::new();
-        if let Some(old) = state.active.take() {
-            if state.suppressed > 0 {
-                lines.push(summary_line(&old, state.suppressed));
+        let mut text = format!("rejected a pipe client (pid={pid:?}, session={session:?}): {reason}");
+        if seen.len() >= REFUSAL_KIND_CAP && !seen.iter().any(|r| r.text == text) {
+            text = REFUSAL_OTHERS.to_string();
+        }
+        match seen.iter_mut().find(|r| r.text == text) {
+            Some(known) => known.repeats += 1,
+            None => {
+                lines.push(text.clone());
+                seen.push(Refusal { text, repeats: 0, line_at: now });
             }
         }
-        if !over_cap && !already {
-            lines.push(first_line(&key));
-            state.seen_pids.entry(bucket).or_default().insert(pid);
-            state.immediate_count += 1;
-        }
-        state.active = Some(key);
-        state.suppressed = 0;
-        state.last_line_at = now;
+        seen.retain_mut(|r| {
+            if now.saturating_duration_since(r.line_at) < REFUSAL_SUMMARY_INTERVAL {
+                return true;
+            }
+            if r.repeats == 0 {
+                return false;
+            }
+            lines.push(format!("{}; repeated {} more time(s) since the last line", r.text, r.repeats));
+            r.repeats = 0;
+            r.line_at = now;
+            true
+        });
         lines
     }
-}
 
-impl Default for RefusalLog {
-    fn default() -> Self {
-        Self::new()
+    /// Notes one refusal now and logs what [`Self::note`] returns for it.
+    fn warn(&self, pid: Option<u32>, session: Option<u32>, reason: &str) {
+        for line in self.note(Instant::now(), pid, session, reason) {
+            tracing::warn!("{line}");
+        }
     }
 }
 
@@ -412,9 +368,8 @@ pub(crate) async fn serve_with_sddl(
     // One permit per served connection, shared by every connection; a permit is held for
     // the connection's whole life and given back when `handle_client` returns (#629).
     let permits = Arc::new(Semaphore::new(MAX_CLIENTS));
-    // Refused connections are logged through this one limiter, shared by every connection,
-    // so a polling client that is refused every second writes a bounded number of lines.
-    let refusals = Arc::new(RefusalLog::new());
+    // Every rejection is logged through this one limiter, shared by every connection.
+    let refusals = Arc::new(RefusalLog::default());
     let mut server = first;
     loop {
         server.connect().await?;
@@ -488,13 +443,9 @@ async fn read_before(pipe: &mut NamedPipeServer, buf: &mut [u8], deadline: tokio
 
 /// Logs a frame read that ended before the frame did. A timeout is a rejection and names the
 /// client; a broken pipe is the client leaving, which the read loop already handles.
-fn log_frame_read(who: &Admitted, e: &io::Error) {
+fn log_frame_read(refusals: &RefusalLog, who: &Admitted, e: &io::Error) {
     if e.kind() == io::ErrorKind::TimedOut {
-        tracing::warn!(
-            pid = who.pid,
-            session = who.session,
-            "closing a pipe client: its frame did not finish in time"
-        );
+        refusals.warn(Some(who.pid), Some(who.session), "its frame did not finish in time; closing");
     }
 }
 
@@ -503,7 +454,7 @@ fn log_frame_read(who: &Admitted, e: &io::Error) {
 /// lock. `permits` caps the connections served at once (#629); the permit is held until this
 /// returns, and a client that cannot get one is refused after it is admitted, so the log line
 /// carries its pid and session like every other rejection. `refusals` rate-limits the log
-/// lines of refused connections, shared by every connection of this server.
+/// lines of every rejection, shared by every connection of this server.
 ///
 /// Admission is checked again for every request, under the same core lock that acts on it
 /// (except `Hello` and `Heartbeat`): a client admitted at connect time — in the console
@@ -527,9 +478,7 @@ pub async fn handle_client(
     let who = match admit(peer.as_ref(), launched) {
         Ok(who) => who,
         Err(rejected) => {
-            for line in refusals.note(Instant::now(), rejected.pid, rejected.session, &rejected.reason) {
-                tracing::warn!("{line}");
-            }
+            refusals.warn(rejected.pid, rejected.session, &rejected.reason);
             let _ = write_response(&mut pipe, &error(error_codes::UNAUTHORIZED, rejected.reason)).await;
             return;
         }
@@ -540,9 +489,7 @@ pub async fn handle_client(
         Ok(permit) => permit,
         Err(_) => {
             let reason = format!("the pipe server is at its client limit ({MAX_CLIENTS})");
-            for line in refusals.note(Instant::now(), Some(who.pid), Some(who.session), &reason) {
-                tracing::warn!("{line}");
-            }
+            refusals.warn(Some(who.pid), Some(who.session), &reason);
             let _ = write_response(&mut pipe, &error(error_codes::SERVICE_UNAVAILABLE, reason)).await;
             return;
         }
@@ -564,12 +511,7 @@ pub async fn handle_client(
             Ok(Ok(_)) => {}
             Ok(Err(_)) => return,
             Err(_) => {
-                tracing::warn!(
-                    pid = who.pid,
-                    session = who.session,
-                    waited_ms = wait.as_millis() as u64,
-                    "closing a pipe client: no frame came in time"
-                );
+                refusals.warn(Some(who.pid), Some(who.session), "no frame came in time; closing");
                 return;
             }
         }
@@ -580,13 +522,13 @@ pub async fn handle_client(
             connected + FIRST_FRAME_TIMEOUT
         };
         if let Err(e) = read_before(&mut pipe, &mut prefix[1..], deadline).await {
-            log_frame_read(&who, &e);
+            log_frame_read(&refusals, &who, &e);
             return;
         }
         let len = match decode_len(prefix) {
             Ok(len) => len as usize,
             Err(e) => {
-                tracing::warn!(pid = who.pid, session = who.session, error = %e, "rejected a pipe frame; closing");
+                refusals.warn(Some(who.pid), Some(who.session), &format!("bad frame, closing: {e}"));
                 let _ = write_response(&mut pipe, &error(error_codes::VALIDATION, e.to_string())).await;
                 return;
             }
@@ -594,18 +536,14 @@ pub async fn handle_client(
         let mut body = vec![0u8; len];
         if len > 0 {
             if let Err(e) = read_before(&mut pipe, &mut body, deadline).await {
-                log_frame_read(&who, &e);
+                log_frame_read(&refusals, &who, &e);
                 return;
             }
         }
         let request = decode_body::<PipeRequest>(&body);
         if !greeted {
             if !matches!(request, Ok(PipeRequest::Hello { .. })) {
-                tracing::warn!(
-                    pid = who.pid,
-                    session = who.session,
-                    "rejected a pipe client: the first message was not Hello; closing"
-                );
+                refusals.warn(Some(who.pid), Some(who.session), "the first message was not Hello; closing");
                 let _ = write_response(&mut pipe, &error(error_codes::VALIDATION, "the first message on the pipe must be Hello")).await;
                 return;
             }
@@ -639,12 +577,7 @@ pub async fn handle_client(
                 match readmit {
                     Ok(_) => (install_update(updates, who, reader, installer, signature).await, false),
                     Err(rejected) => {
-                        tracing::warn!(
-                            pid = ?rejected.pid,
-                            session = ?rejected.session,
-                            reason = %rejected.reason,
-                            "refused InstallUpdate: the client is not the launched daemon in the console session"
-                        );
+                        refusals.warn(rejected.pid, rejected.session, &format!("refused InstallUpdate: {}", rejected.reason));
                         (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
@@ -656,7 +589,7 @@ pub async fn handle_client(
                 // cannot revive it; foreign beats are answered but not counted.
                 let outcome = heartbeats.lock().unwrap_or_else(|p| p.into_inner()).stamp(who.pid, Instant::now());
                 if outcome == Stamp::Foreign && !logged_foreign_beat {
-                    tracing::warn!(pid = who.pid, session = who.session, "ignoring a heartbeat from a pid that is not the launched daemon");
+                    refusals.warn(Some(who.pid), Some(who.session), "ignored a heartbeat: the client is not the launched daemon");
                     logged_foreign_beat = true;
                 }
                 (PipeResponse::Ok, false)
@@ -673,12 +606,7 @@ pub async fn handle_client(
                 match readmit {
                     Ok(_) => (guard.handle(PipeRequest::DaemonQuitting, Instant::now()), false),
                     Err(rejected) => {
-                        tracing::warn!(
-                            pid = ?rejected.pid,
-                            session = ?rejected.session,
-                            reason = %rejected.reason,
-                            "refused DaemonQuitting: the client is not the launched daemon in the console session"
-                        );
+                        refusals.warn(rejected.pid, rejected.session, &format!("refused DaemonQuitting: {}", rejected.reason));
                         (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
@@ -695,12 +623,7 @@ pub async fn handle_client(
                 match admit(peer.as_ref(), None) {
                     Ok(_) => (guard.handle(PipeRequest::StartDaemon, Instant::now()), false),
                     Err(rejected) => {
-                        tracing::warn!(
-                            pid = ?rejected.pid,
-                            session = ?rejected.session,
-                            reason = %rejected.reason,
-                            "refused StartDaemon: the client is not in the console session"
-                        );
+                        refusals.warn(rejected.pid, rejected.session, &format!("refused StartDaemon: {}", rejected.reason));
                         (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
@@ -722,12 +645,7 @@ pub async fn handle_client(
                 match readmit {
                     Ok(_) => (guard.handle(request.unwrap(), Instant::now()), false),
                     Err(rejected) => {
-                        tracing::warn!(
-                            pid = ?rejected.pid,
-                            session = ?rejected.session,
-                            reason = %rejected.reason,
-                            "refused a safe-start mode change: the client is not the launched daemon"
-                        );
+                        refusals.warn(rejected.pid, rejected.session, &format!("refused a safe-start mode change: {}", rejected.reason));
                         (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
@@ -741,12 +659,7 @@ pub async fn handle_client(
                 match admit(peer.as_ref(), launched) {
                     Ok(_) => (guard.handle(request, Instant::now()), false),
                     Err(rejected) => {
-                        tracing::warn!(
-                            pid = ?rejected.pid,
-                            session = ?rejected.session,
-                            reason = %rejected.reason,
-                            "refused a pipe request: the client is no longer admitted"
-                        );
+                        refusals.warn(rejected.pid, rejected.session, &format!("refused a pipe request: {}", rejected.reason));
                         (error(error_codes::UNAUTHORIZED, rejected.reason), true)
                     }
                 }
@@ -2196,49 +2109,56 @@ pub(crate) mod tests {
             .unwrap();
     }
 
-    // ---- G1 item 1: refusal logging is rate-limited ----
+    // ---- the refusal log is rate-limited ----
 
     #[test]
-    fn a_refusal_is_logged_once_then_counted_until_the_interval_or_a_change_of_kind() {
-        let log = RefusalLog::new();
+    fn a_refusal_is_logged_once_and_then_counted_per_interval() {
+        let log = RefusalLog::default();
         let t0 = Instant::now();
+        let at = |seconds| t0 + Duration::from_secs(seconds);
         let first = log.note(t0, Some(10), Some(2), "reason a");
-        assert_eq!(first.len(), 1, "{first:?}");
-        assert!(first[0].contains("reason a") && first[0].contains("10"), "{}", first[0]);
-        for i in 1..50 {
-            let lines = log.note(t0 + Duration::from_secs(i), Some(10), Some(2), "reason a");
-            assert!(lines.is_empty(), "repeat {i} was logged: {lines:?}");
+        assert_eq!(first, ["rejected a pipe client (pid=Some(10), session=Some(2)): reason a"]);
+        for second in 1..600 {
+            assert!(log.note(at(second), Some(10), Some(2), "reason a").is_empty(), "second {second}");
         }
-        let summary = log.note(t0 + REFUSAL_SUMMARY_INTERVAL, Some(10), Some(2), "reason a");
+        let summary = log.note(at(600), Some(10), Some(2), "reason a");
         assert_eq!(summary.len(), 1, "{summary:?}");
-        assert!(summary[0].contains("reason a") && summary[0].contains("50"), "{}", summary[0]);
-        // One more repeat, then the kind changes: the pending count is written at the change.
-        assert!(log.note(t0 + REFUSAL_SUMMARY_INTERVAL + Duration::from_secs(1), Some(10), Some(2), "reason a").is_empty());
-        let changed = log.note(t0 + REFUSAL_SUMMARY_INTERVAL + Duration::from_secs(2), Some(10), Some(2), "reason b");
-        assert_eq!(changed.len(), 2, "{changed:?}");
-        assert!(changed[0].contains("reason a") && changed[0].contains("1 more"), "{}", changed[0]);
-        assert!(changed[1].contains("reason b"), "{}", changed[1]);
+        assert!(summary[0].contains("reason a; repeated 600 more"), "{}", summary[0]);
+        // Another reason is logged at once.
+        assert_eq!(log.note(at(601), Some(10), Some(2), "reason b").len(), 1);
+        // One that stayed away for an interval is new again.
+        assert_eq!(log.note(at(3000), Some(10), Some(2), "reason a").len(), 1);
     }
 
+    /// The daemon and the tray of a user who was switched away both keep asking, each at its own
+    /// pace: a day of that is a few hundred lines, however their refusals interleave.
     #[test]
-    fn a_restarting_program_cannot_fill_the_log_with_new_pids() {
-        let log = RefusalLog::new();
+    fn clients_that_take_turns_cannot_fill_the_log() {
+        let log = RefusalLog::default();
         let t0 = Instant::now();
-        for pid in 0..8u32 {
-            let lines = log.note(t0 + Duration::from_secs(pid as u64), Some(pid), Some(2), "reason");
-            assert_eq!(lines.len(), 1, "pid {pid}: {lines:?}");
-        }
-        // Past the cap, new pids of the same kind are not logged at once, however often they repeat.
-        for pid in 8..20u32 {
-            for _ in 0..5 {
-                let lines = log.note(t0 + Duration::from_secs(60), Some(pid), Some(2), "reason");
-                assert!(lines.is_empty(), "pid {pid} past the cap was logged: {lines:?}");
+        let day = 24 * 60 * 60u64;
+        let mut lines = 0;
+        for second in 0..day {
+            let now = t0 + Duration::from_secs(second);
+            lines += log.note(now, Some(10), Some(2), "from the daemon").len();
+            if second % 3 == 0 {
+                lines += log.note(now, Some(11), Some(2), "from the tray").len();
             }
         }
-        // The capped bucket still reports at the interval, once.
-        let summary = log.note(t0 + Duration::from_secs(60) + REFUSAL_SUMMARY_INTERVAL, Some(25), Some(2), "reason");
-        assert_eq!(summary.len(), 1, "{summary:?}");
-        assert!(summary[0].contains("reason"), "{}", summary[0]);
+        assert!((2..=2 * (day / 600) as usize + 2).contains(&lines), "{lines} lines in a day");
+    }
+
+    /// A program that restarts itself, or is refused for a new reason each time.
+    #[test]
+    fn a_restarting_program_cannot_fill_the_log_with_new_pids() {
+        let log = RefusalLog::default();
+        let t0 = Instant::now();
+        let mut lines = 0;
+        for second in 0..3600u32 {
+            let now = t0 + Duration::from_secs(second.into());
+            lines += log.note(now, Some(second), Some(2), &format!("reason {second}")).len();
+        }
+        assert!(lines <= 7 * (REFUSAL_KIND_CAP + 1), "{lines} lines in an hour");
     }
 
     /// Real Win32, no fake: a client in this process must show this process's PID and session.
