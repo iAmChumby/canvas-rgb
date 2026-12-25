@@ -706,6 +706,12 @@ impl FanController {
         !self.absent_headers.contains(header)
     }
 
+    /// Whether the chip reports `header` right now: a board channel, or a graphics fan when the
+    /// graphics card answers. With no chip, no header is reported.
+    fn header_reported(&self, header: &str) -> bool {
+        self.chip.as_ref().is_some_and(|chip| chip.channels().iter().any(|c| c.id == header))
+    }
+
     /// Marks a header available ("show anyway") or absent ("not on my board") and persists
     /// it in `chip.toml` (issue #128, decision 3). A header marked absent is returned to
     /// BIOS here, and never written afterwards.
@@ -1546,6 +1552,45 @@ impl FanController {
         Ok(())
     }
 
+    /// Like [`check_headers`](Self::check_headers), but a header this chip does not report now is
+    /// left alone: a profile save may carry a stored entry for an absent graphics card or board
+    /// (#910), and only the reported headers are the chip's to check.
+    fn check_profile_headers(&self, headers: &BTreeMap<String, FanMode>) -> Result<(), FanError> {
+        let Some(chip) = self.chip.as_ref() else { return Ok(()) };
+        for (id, mode) in headers {
+            let Some(spec) = chip.channels().iter().find(|c| c.id == id.as_str()) else { continue };
+            if !spec.controllable() && *mode != FanMode::Bios {
+                return Err(FanError::Validation(format!("{id} is tach-only and cannot take a mode")));
+            }
+        }
+        Ok(())
+    }
+
+    /// A whole-config push checks its headers against the chip, and accepts an absent header it
+    /// already stores (sending the config back), a known graphics fan header (the card is absent
+    /// now), or a board header while no board chip can report any (#910). A header from another
+    /// board that is none of these is still refused.
+    fn check_config_headers(&self, headers: &BTreeMap<String, FanMode>, stored: &BTreeSet<&str>) -> Result<(), FanError> {
+        let Some(chip) = self.chip.as_ref() else { return Ok(()) };
+        let board_reported = chip.map_name() != crate::gpu_fans::NVML_ONLY_MAP;
+        for (id, mode) in headers {
+            if let Some(spec) = chip.channels().iter().find(|c| c.id == id.as_str()) {
+                if !spec.controllable() && *mode != FanMode::Bios {
+                    return Err(FanError::Validation(format!("{id} is tach-only and cannot take a mode")));
+                }
+                continue;
+            }
+            let known_gpu = id
+                .strip_prefix(canvas_proto::fans::GPU_FAN_HEADER_PREFIX)
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| (1..=crate::gpu_fans::MAX_GPU_FANS).contains(&n));
+            if !known_gpu && !stored.contains(id.as_str()) && board_reported {
+                return Err(FanError::Validation(format!("unknown header {id}")));
+            }
+        }
+        Ok(())
+    }
+
     /// Switches the active profile and applies it.
     pub fn set_profile(&mut self, name: &str, now: Instant) -> Result<(), FanError> {
         if !self.config.profiles.iter().any(|p| p.name == name) {
@@ -1563,17 +1608,24 @@ impl FanController {
     /// The saved `rev` is the service's own (#473): a `rev` in the request is ignored, and the
     /// daemon sets it before it sends. The daemon reads the same saved profile, so its answer and
     /// this copy carry the same `rev`.
+    ///
+    /// Issue #910: a save only edits the headers the chip reports right now (no chip, no graphics
+    /// card, or a header the chip does not have). An unreported header keeps the entry the saved
+    /// profile holds, so pressing Save on a page showing no headers cannot erase stored curves.
     pub fn put_profile(&mut self, profile: FanProfile, now: Instant) -> Result<(), FanError> {
         validate_profile(&profile, self.config.floor_percent)?;
-        self.check_headers(&profile.headers)?;
-        let active = profile.name == self.config.active_profile;
-        let rev = self
-            .config
-            .profiles
-            .iter()
-            .find(|p| p.name == profile.name)
-            .map_or(1, |saved| saved.rev.saturating_add(1));
+        let saved = self.config.profiles.iter().find(|p| p.name == profile.name).cloned();
         let mut profile = profile;
+        if let Some(saved) = &saved {
+            for (id, mode) in &saved.headers {
+                if !self.header_reported(id) {
+                    profile.headers.insert(id.clone(), mode.clone());
+                }
+            }
+        }
+        self.check_profile_headers(&profile.headers)?;
+        let active = profile.name == self.config.active_profile;
+        let rev = saved.as_ref().map_or(1, |saved| saved.rev.saturating_add(1));
         profile.rev = rev;
         let mut next = self.config.clone();
         match next.profiles.iter_mut().find(|p| p.name == profile.name) {
@@ -1648,9 +1700,15 @@ impl FanController {
         if file.schema_version != FANS_SCHEMA {
             return Err(FanError::Validation(format!("schema_version {} is not {FANS_SCHEMA}", file.schema_version)));
         }
+        let stored: BTreeSet<&str> = self
+            .config
+            .profiles
+            .iter()
+            .flat_map(|p| p.headers.keys().map(String::as_str))
+            .collect();
         for profile in &file.profiles {
             validate_profile(profile, file.floor_percent)?;
-            self.check_headers(&profile.headers)?;
+            self.check_config_headers(&profile.headers, &stored)?;
         }
         // Issue #130: the service validates the hot limits again on receipt; a value
         // outside 40..=max_settable_c is refused here even if the daemon let it through.

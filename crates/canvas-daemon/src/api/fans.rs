@@ -600,7 +600,7 @@ pub async fn put_profile(
     // The base comes BEFORE the first send (issue #295 review): when the service cannot give its
     // config the write is refused with 503, instead of saving the profile and then answering that
     // nothing was changed. Its `floor_percent` is the service's own, so it is kept as is.
-    let mut next = base_fans_config(&app).await?;
+    let next = base_fans_config(&app).await?;
 
     // The saved profile's `rev` is the service's own config, read under this same lock, so two
     // windows cannot both start from the same document (#473). A `rev` in the body is ignored.
@@ -627,16 +627,43 @@ pub async fn put_profile(
     .await?;
     expect_ok(put_response)?;
 
-    // Mirror the profile into the base and push the whole config, so the service and the daemon
-    // agree.
-    match next.profiles.iter_mut().find(|p| p.name == profile.name) {
-        Some(existing) => *existing = profile.clone(),
-        None => next.profiles.push(profile.clone()),
-    }
-    // `PutProfile` above already saved the profile in the service. When only this push fails, the
-    // answer is what the service holds: a failure would say the profile was not saved, and the
-    // editor's next save, from the old `rev`, would be refused as changed elsewhere (#473). A
-    // service that cannot be read back keeps the push's failure.
+    // Issue #910: the service keeps the stored entries of headers the chip does not report now.
+    // Read its config back after `PutProfile` so the daemon's copy, the whole-config push and the
+    // answer carry the profile the service actually saved, not the narrower body.
+    let mut next = match base_fans_config(&app).await {
+        Ok(held) => held,
+        Err(failure) => {
+            // `PutProfile` already saved the profile. Telling the editor nothing was saved would
+            // make its next save from the old `rev` stale, so the answer is the profile as sent;
+            // the daemon's copy is left as it was and the next whole-config push starts from the
+            // service's own config.
+            tracing::warn!(error = %failure.message, profile = %profile.name, "the fan profile was saved, but the service's config could not be read back");
+            refresh_fan_status(&app, |status| {
+                if !status.profiles.contains(&profile.name) {
+                    status.profiles.push(profile.name.clone());
+                }
+                status.profile_revs.insert(profile.name.clone(), profile.rev);
+            })
+            .await;
+            tracing::info!(profile = %profile.name, "the fan profile was saved");
+            return Ok(Json(profile));
+        }
+    };
+    let profile = match next.profiles.iter().find(|p| p.name == profile.name).cloned() {
+        Some(saved) => saved,
+        None => {
+            // A service that answered Ok without showing the profile in its config: keep the body
+            // as sent and mirror it, as before.
+            next.profiles.push(profile.clone());
+            profile
+        }
+    };
+
+    // Push the whole config read back from the service, so the service and the daemon's copy
+    // agree. The service already holds the saved profile (`PutProfile` above saved it). When only
+    // this push fails, the answer is what the service holds: a failure would say the profile was
+    // not saved, and the editor's next save, from the old `rev`, would be refused as changed
+    // elsewhere (#473). A service that cannot be read back keeps the push's failure.
     let pushed = match send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await {
         Ok(response) => expect_ok(response),
         Err(failure) => Err(failure),

@@ -753,6 +753,9 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
   const current = (): Record<string, FanMode> =>
     Object.fromEntries(fans.headers.map((h) => [h.id, h.mode]));
+  // With no header reported (no chip found, or neither a board chip nor a graphics card answers)
+  // there is nothing the page can save, so Save stays off instead of answering "Saved" for nothing.
+  const noHeaders = fans.headers.length === 0;
 
   const snapshotOf = (): string => `${fans.active_profile}\n${JSON.stringify(current())}`;
   const isSaved = savedSnapshot !== null && savedSnapshot === snapshotOf();
@@ -773,6 +776,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
    * next Save names, and the headers on screen, which are this window's, are left alone.
    */
   const saveProfile = async () => {
+    if (noHeaders) return;
     const name = fans.active_profile;
     setErr(null);
     setSaveErr(null);
@@ -848,6 +852,8 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         size="sm"
         icon={<FloppyDisk size={14} />}
         aria-label={`Save ${fans.active_profile}`}
+        disabled={noHeaders}
+        title={noHeaders ? "No fan headers are reported, so there is nothing to save." : undefined}
         onClick={() => void saveProfile()}
       >
         {/* "Save" says what the key does; the profile selected beside it says which one. */}
@@ -892,9 +898,17 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
               label="New profile name"
               placeholder="New name"
               value=""
-              onCommit={(name) =>
+              onCommit={(name) => {
+                const old = fans.active_profile;
+                // Issue #910: a rename is a write under the new name then a delete of the old one.
+                // A name another profile already has would overwrite that profile and then delete
+                // this one, losing both; refuse it before anything is sent.
+                if (name !== old && fans.profiles.includes(name)) {
+                  setSaveErr(null);
+                  setErr(`${name} is already a fan profile. Pick another name.`);
+                  return;
+                }
                 void run(async () => {
-                  const old = fans.active_profile;
                   // A new name is a new document, so it checks no revision; a write under the
                   // name this window has saved before names the revision it saved at.
                   const saved = await api.putFanProfile(
@@ -908,8 +922,8 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                     await api.deleteFanProfile(old);
                     revs.current.delete(old);
                   }
-                })
-              }
+                });
+              }}
             />
           </Field>
           {confirming ? (

@@ -1,0 +1,2 @@
+- A fan profile save keeps the saved curves of fan headers that are not reported right now, such as when the fan chip or graphics card is missing, and Save is off when no header is reported. (#910)
+- Renaming a fan profile to a name another profile already uses is refused, keeping both profiles. (#910)
