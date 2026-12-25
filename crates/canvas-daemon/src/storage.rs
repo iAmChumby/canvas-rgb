@@ -2214,6 +2214,12 @@ fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
             // the load (defaults in use, damaged bytes kept), so the import may replace it.
             Ok(Some(text)) if name == LIGHTS_FILE || name == SCENES_FILE => {
                 let body = without_bom(&text);
+                // An empty file (or one holding only a byte-order mark) is not damaged: the
+                // load starts from defaults without moving anything aside, so the import may
+                // replace it like a missing file.
+                if body.is_empty() {
+                    continue;
+                }
                 let parses = if name == LIGHTS_FILE {
                     serde_json::from_slice::<LightsFile>(body).is_ok()
                 } else {
@@ -3418,6 +3424,34 @@ power = "running"
             assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"{ not json", "the file is untouched");
             assert!(!dir.join(LAYOUTS_FILE).exists(), "nothing was written before the refusal");
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// r969-980 point 1: an empty or byte-order-mark-only lights.json or scenes.json is not
+    /// damaged, so a config import replaces it as it did when main moved it aside first.
+    #[test]
+    fn an_empty_or_bom_only_lights_or_scenes_file_does_not_block_an_import() {
+        let bom = [0xEFu8, 0xBB, 0xBF];
+        for name in [SCENES_FILE, LIGHTS_FILE] {
+            let cases: [(&str, &[u8]); 2] = [("empty", b""), ("bom", &bom)];
+            for (tag, bytes) in cases {
+                let dir = temp_home(&format!("import-{tag}-{name}"));
+                std::fs::write(dir.join(name), bytes).unwrap();
+                let bundle = bundle_of(default_layouts(), None, None);
+                import_bundle(&dir, &bundle, &[bundle_board()])
+                    .unwrap_or_else(|e| panic!("{name} ({tag}) blocks the import: {e}"));
+                let store = Store::load_from(&dir);
+                assert!(
+                    !store.lights_blocked && !store.scenes_blocked,
+                    "{name} ({tag}): the import wrote files the store can read"
+                );
+                assert_ne!(
+                    std::fs::read(dir.join(name)).unwrap(),
+                    bytes,
+                    "{name} ({tag}) is replaced by the import"
+                );
+                let _ = std::fs::remove_dir_all(&dir);
+            }
         }
     }
 

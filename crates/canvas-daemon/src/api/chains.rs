@@ -144,10 +144,9 @@ async fn start_the_setup(app: &Arc<App>, id: String, zone: u32) -> ApiResult<Set
     // is refused only when that fails again.
     let home = app.store.read().await.home.clone();
     if let Err(e) = crate::chain_records::refuse_unreadable(&home) {
-        return Err(ApiFailure::service_unavailable(
-            "a saved chain setup record could not be read, so a new setup cannot start. Restart canvas-rgb, then try again.",
-        )
-        .logged(e));
+        return Err(
+            ApiFailure::service_unavailable(unreadable_record_message(&e)).logged(e)
+        );
     }
     if crate::chain_records::read_restore_async(&home).await.is_some()
         || crate::chain_records::read_intent_async(&home).await.is_some()
@@ -874,6 +873,25 @@ async fn roll_back_intent(
             "the interrupted commit's header could not be put back; both records stay for the next start"
         ),
     }
+}
+
+/// Why a new chain setup cannot start over an unreadable record: the file is named, and the
+/// next step fits the cause (another program holds it, or a too-big file must be moved away).
+fn unreadable_record_message(record: &crate::chain_records::UnreadableRecord) -> String {
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: another program holds the file. The
+    // wording matches the other stores' refusal (#801).
+    const HELD: [i32; 2] = [32, 33];
+    let next = if record.error.raw_os_error().is_some_and(|code| HELD.contains(&code)) {
+        "Close any program that has it open, then try again."
+    } else if record.error.kind() == std::io::ErrorKind::InvalidData {
+        "The file is too big to read. Move it out of canvas-rgb's folder, then try again."
+    } else {
+        "Restart canvas-rgb, then try again."
+    };
+    format!(
+        "The saved chain setup file {} could not be read, so a new setup cannot start. {next}",
+        record.file
+    )
 }
 
 /// Ends nothing and restores nothing unless `session` is the setup that is open on `id`/`zone`:

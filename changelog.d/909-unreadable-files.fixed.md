@@ -1,1 +1,2 @@
 - A saved file that was locked, damaged, saved with a UTF-8 byte-order mark or grown too large to read is handled without losing your work: a byte-order mark loads, a damaged file is copied aside before it is replaced, a locked file is never written over, and a save that would make a file too large to open is refused. (#909)
+- When a saved chain setup record cannot be read, starting a new chain setup says which file it is and what helps: close the program holding it, or move a file that is too big out of canvas-rgb's folder. (#909)

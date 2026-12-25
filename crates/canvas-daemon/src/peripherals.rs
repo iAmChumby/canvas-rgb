@@ -388,6 +388,9 @@ pub struct PeripheralHub {
     progress: Arc<StdMutex<BTreeMap<String, ReadProgress>>>,
     /// Where the kept values survive a restart. `None` in the unit tests that do not need it.
     kept_path: Option<PathBuf>,
+    /// `peripheral-values.json` existed but could not be read at load, so no save may write over
+    /// it: the hub keeps its values in memory and [`PeripheralHub::save_kept_now`] refuses.
+    kept_unreadable: bool,
     /// Serialises the writes of the kept values file (#241): one at a time, each holding the values
     /// as they were when it took its turn, so the last write on disk is the newest.
     kept_writer: Arc<tokio::sync::Mutex<()>>,
@@ -610,20 +613,20 @@ impl PeripheralHub {
         // A file that does not parse, or has another format number, is copied aside to
         // `peripheral-values.json.corrupt`, logged and ignored. Never fatal (#127). A file that
         // exists but cannot be read is left alone and never written over (#626): the hub keeps
-        // its values in memory and has no path to save to.
-        let (reads, kept_path) = match kept_path {
+        // its values in memory and every save refuses until the next start.
+        let (reads, kept_path, kept_unreadable) = match kept_path {
             Some(path) => match load_kept_values(&path) {
-                Ok(reads) => (reads, Some(path)),
+                Ok(reads) => (reads, Some(path), false),
                 Err(error) => {
                     tracing::error!(
                         path = %path.display(),
                         error = %error,
                         "peripheral-values.json exists but could not be read; it is left alone and nothing is written over it"
                     );
-                    (BTreeMap::new(), None)
+                    (BTreeMap::new(), Some(path), true)
                 }
             },
-            None => (BTreeMap::new(), None),
+            None => (BTreeMap::new(), None, false),
         };
         Self {
             adapters: tokio::sync::Mutex::new(adapters),
@@ -635,6 +638,7 @@ impl PeripheralHub {
             backoff_base: BACKOFF_BASE,
             reads_applied: std::sync::Mutex::new(BTreeMap::new()),
             kept_path,
+            kept_unreadable,
             kept_writer: Arc::new(tokio::sync::Mutex::new(())),
             idle,
             batteries: std::sync::Mutex::new(BTreeMap::new()),
@@ -1031,18 +1035,17 @@ impl PeripheralHub {
         readable
     }
 
-    /// Writes the kept values to their file, when the hub has one. A failed save is a warning:
-    /// the daemon keeps answering from memory. The write syncs to disk, so it runs on a blocking
-    /// thread (#241): a stalled disk holds that thread, not a runtime worker.
-    ///
-    /// Three things hold. The writer mutex is taken first and the snapshot of the values is built
-    /// after it, so the last write on disk holds the newest values. The write runs in a spawned
-    /// task that owns the guard, so a caller that is dropped mid-write cannot free the mutex while
-    /// the blocking thread is still on the disk. And two writes never overlap, so they never share
-    /// the temp file name.
-    async fn save_kept(&self) {
+    /// Writes the kept values to their file now, as a device read or write does. A hub started
+    /// without a home keeps its values in memory only and answers `Ok`; one whose file could not
+    /// be read at start refuses, because it is never written over (#626).
+    pub async fn save_kept_now(&self) -> std::io::Result<()> {
+        if self.kept_unreadable {
+            return Err(std::io::Error::other(
+                "peripheral-values.json exists but could not be read at start, so it is not written over",
+            ));
+        }
         let Some(path) = self.kept_path.clone() else {
-            return;
+            return Ok(());
         };
         let writer = Arc::clone(&self.kept_writer).lock_owned().await;
         let devices: BTreeMap<String, KeptValues> = {
@@ -1062,22 +1065,38 @@ impl PeripheralHub {
                 .collect()
         };
         let file = KeptValuesFile { format: KEPT_FORMAT, devices };
+        let target = path.clone();
         let task = tokio::spawn(async move {
             let _writer = writer;
-            let target = path.clone();
-            let written = tokio::task::spawn_blocking(move || crate::storage::write_json(&target, &file))
+            tokio::task::spawn_blocking(move || crate::storage::write_json(&target, &file))
                 .await
-                .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
-            if let Err(error) = written {
-                tracing::warn!(
-                    path = %path.display(),
-                    error = %error,
-                    "the kept peripheral values could not be saved"
-                );
-            }
+                .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
         });
-        if let Err(error) = task.await {
-            tracing::warn!(error = %error, "the kept peripheral values write did not finish");
+        task.await.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+    }
+
+    /// Writes the kept values to their file, when the hub has one. A failed save is a warning:
+    /// the daemon keeps answering from memory. The write syncs to disk, so it runs on a blocking
+    /// thread (#241): a stalled disk holds that thread, not a runtime worker.
+    ///
+    /// Three things hold. The writer mutex is taken first and the snapshot of the values is built
+    /// after it, so the last write on disk holds the newest values. The write runs in a spawned
+    /// task that owns the guard, so a caller that is dropped mid-write cannot free the mutex while
+    /// the blocking thread is still on the disk. And two writes never overlap, so they never share
+    /// the temp file name.
+    async fn save_kept(&self) {
+        if self.kept_unreadable {
+            return;
+        }
+        let Some(path) = self.kept_path.clone() else {
+            return;
+        };
+        if let Err(error) = self.save_kept_now().await {
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "the kept peripheral values could not be saved"
+            );
         }
     }
 

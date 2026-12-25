@@ -579,7 +579,17 @@ or acts as if a step worked without checking that it did.
   `a_locked_stacks_file_refuses_put_delete_and_delete_with_files`,
   `a_pattern_that_would_take_patterns_json_over_the_read_cap_is_refused` and
   `files_written_by_the_released_version_still_load_save_and_delete` (`tests/saved_files.rs`); red on
-  the old code, green after. **Sibling search:** every `serde_json`/`toml` parse of a daemon file
+  the old code, green after. Review r969-980: an empty or byte-order-mark-only `lights.json` or
+  `scenes.json` is not damaged and no longer blocks a config import
+  (`an_empty_or_bom_only_lights_or_scenes_file_does_not_block_an_import` in `storage.rs`); patterns
+  `delete` and `delete_with_files` refuse before looking up when `patterns.json` could not be read at
+  start, as stacks do (`a_locked_patterns_file_refuses_put_delete_and_delete_with_files`); the
+  `tests/saved_files.rs` table covers `peripheral-values.json` through
+  `PeripheralHub::save_kept_now`, which refuses a save over a file unreadable at start; and an
+  unreadable chain record's refusal names the file and the next step
+  (`a_start_over_a_too_big_chain_record_names_the_file_and_what_helps`,
+  `a_start_over_a_held_chain_record_names_the_file_and_what_helps` in `tests/chains.rs`). **Sibling
+  search:** every `serde_json`/`toml` parse of a daemon file
   (including `layouts.json`, `snapshot-skips.json`, `peripheral-values.json` and the config import's
   parse check) and every store save path; the tray's own files are handled separately (A-210).
   **The rule:** a saved file's read tells missing from empty and unreadable, a damaged one is copied

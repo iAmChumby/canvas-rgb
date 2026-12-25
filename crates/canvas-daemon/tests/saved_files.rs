@@ -13,7 +13,10 @@ use canvas_daemon::chain_records::{
 };
 use canvas_daemon::displays::{default_config, DisplaysFile, DISPLAYS_FILE, DISPLAYS_SCHEMA};
 use canvas_daemon::patterns::Patterns;
-use canvas_daemon::peripherals::{PeripheralsFile, PERIPHERALS_FILE};
+use canvas_daemon::peripherals::{
+    KeptValues, KeptValuesFile, PeripheralHub, PeripheralsFile, KEPT_FORMAT, KEPT_VALUES_FILE,
+    PERIPHERALS_FILE,
+};
 use canvas_daemon::stacks::{KnownEffects, Stacks};
 use canvas_daemon::state::App;
 use canvas_daemon::storage::{self, Store};
@@ -26,6 +29,7 @@ use canvas_proto::pattern::{
     BuiltOn, Frame, Motion, Pattern, PatternsFile, PATTERNS_FILE, PATTERNS_SCHEMA, PATTERN_LEDS_MAX,
 };
 use canvas_proto::peripheral::PeripheralAccess;
+use canvas_proto::props::{PropValue, Props};
 use canvas_proto::scene::{
     Arrangement, LightsFile, ScenesFile, CHAIN_INTENT_FILE, CHAIN_RESTORE_FILE, LIGHTS_FILE,
     SCENES_FILE,
@@ -73,6 +77,7 @@ enum Kind {
     Effects,
     Displays,
     Peripherals,
+    PeripheralValues,
     FansLast,
     Lights,
     Scenes,
@@ -84,12 +89,13 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 13] = [
+    const ALL: [Kind; 14] = [
         Kind::Config,
         Kind::Zones,
         Kind::Effects,
         Kind::Displays,
         Kind::Peripherals,
+        Kind::PeripheralValues,
         Kind::FansLast,
         Kind::Lights,
         Kind::Scenes,
@@ -108,6 +114,7 @@ impl Kind {
             Kind::Effects => EFFECTS_FILE,
             Kind::Displays => DISPLAYS_FILE,
             Kind::Peripherals => PERIPHERALS_FILE,
+            Kind::PeripheralValues => KEPT_VALUES_FILE,
             Kind::FansLast => storage::FANS_LAST_FILE,
             Kind::Lights => LIGHTS_FILE,
             Kind::Scenes => SCENES_FILE,
@@ -259,6 +266,24 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
             write(PERIPHERALS_FILE, &bytes);
             bytes
         }
+        Kind::PeripheralValues => {
+            let mut values = Props::new();
+            values.insert("dpi-stage-1".into(), PropValue::Number(1234.0));
+            let kept = KeptValues {
+                adapter: "fake-peripheral".into(),
+                read_at_ms: 1_700_000_000_000,
+                values,
+            };
+            let file = KeptValuesFile {
+                format: KEPT_FORMAT,
+                devices: [("fake-peripheral:0001:0001".to_string(), kept)]
+                    .into_iter()
+                    .collect(),
+            };
+            let bytes = serde_json::to_vec_pretty(&file).unwrap();
+            write(KEPT_VALUES_FILE, &bytes);
+            bytes
+        }
         Kind::FansLast => {
             let fans = FansFile {
                 floor_percent: 33,
@@ -371,6 +396,20 @@ fn load_and_save(kind: Kind, home: &Path) -> Outcome {
                     writes: false,
                 });
             let saved = store.save_peripherals().map_err(|e| e.to_string());
+            Outcome { loaded, saved }
+        }
+        Kind::PeripheralValues => {
+            let hub = PeripheralHub::with_home(Vec::new(), home);
+            let loaded = hub
+                .kept(&DeviceId("fake-peripheral:0001:0001".into()))
+                .and_then(|props| props.get("dpi-stage-1").cloned())
+                == Some(PropValue::Number(1234.0));
+            let saved = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the hub's save")
+                .block_on(hub.save_kept_now())
+                .map_err(|e| e.to_string());
             Outcome { loaded, saved }
         }
         Kind::FansLast => {
@@ -625,6 +664,40 @@ fn a_locked_stacks_file_refuses_put_delete_and_delete_with_files() {
         std::fs::read(&path).unwrap(),
         valid,
         "stacks.json is never written over"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_locked_patterns_file_refuses_put_delete_and_delete_with_files() {
+    let home = TempHome::new("pattern-write-paths");
+    let valid = seed(Kind::Patterns, home.path());
+    let path = home.path().join(PATTERNS_FILE);
+    let held = hold_exclusively(&path);
+    let store = Patterns::new(home.path());
+    store.reload();
+    let new_pattern: PatternsFile = serde_json::from_slice(&pattern_file("New", 12, 1)).unwrap();
+    assert!(
+        store.put(new_pattern.patterns[0].clone()).is_err(),
+        "put refuses"
+    );
+    let delete = store.delete("pattern:Marker").expect_err("delete refuses");
+    assert!(
+        delete.to_string().contains("could not be read at start"),
+        "delete refuses because the file could not be read: {delete}"
+    );
+    let delete_with_files = store
+        .delete_with_files("pattern:Marker", Vec::new())
+        .expect_err("delete_with_files refuses");
+    assert!(
+        delete_with_files.to_string().contains("could not be read at start"),
+        "delete_with_files refuses because the file could not be read: {delete_with_files}"
+    );
+    drop(held);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        valid,
+        "patterns.json is never written over"
     );
 }
 

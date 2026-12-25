@@ -99,19 +99,41 @@ pub fn write_records(home: &Path, r: &RestoreRecord, i: &IntentRecord) -> io::Re
     storage::write_set(&files)
 }
 
+/// A chain record that exists but could not be read at all. The file is named so an answer can
+/// say which one it is, and the underlying error is kept for the log.
+#[derive(Debug)]
+pub struct UnreadableRecord {
+    pub file: &'static str,
+    pub error: io::Error,
+}
+
+impl std::fmt::Display for UnreadableRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} exists but could not be read at start, so it is not written over: {}",
+            self.file, self.error
+        )
+    }
+}
+
+impl std::error::Error for UnreadableRecord {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 /// Refuses while either chain record exists but cannot be read at all: a new setup or commit
 /// must not write over it. Damaged records are allowed here; their writes copy them aside first.
-pub fn refuse_unreadable(home: &Path) -> io::Result<()> {
+pub fn refuse_unreadable(home: &Path) -> Result<(), UnreadableRecord> {
     for name in [CHAIN_RESTORE_FILE, CHAIN_INTENT_FILE] {
         let path = home.join(name);
-        if let Err(e) = paths::read_checked(&path) {
+        if let Err(error) = paths::read_checked(&path) {
             tracing::error!(
-                path = %path.display(), error = %e,
+                path = %path.display(), error = %error,
                 "{name} exists but could not be read; it is left alone and nothing is written over it"
             );
-            return Err(io::Error::other(format!(
-                "{name} exists but could not be read at start, so it is not written over"
-            )));
+            return Err(UnreadableRecord { file: name, error });
         }
     }
     Ok(())

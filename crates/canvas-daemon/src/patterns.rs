@@ -314,6 +314,7 @@ impl Patterns {
     /// and the pattern is still there.
     pub fn delete(&self, id: &str) -> Result<Option<Pattern>, PatternsError> {
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        self.refuse_unreadable()?;
         let guard = read_recovering(&self.file).clone();
         let Some(index) = guard.patterns.iter().position(|pattern| {
             pattern.id.eq_ignore_ascii_case(id) || pattern.name().eq_ignore_ascii_case(id)
@@ -322,7 +323,6 @@ impl Patterns {
         };
         let mut file = guard.clone();
         let removed = file.patterns.remove(index);
-        self.refuse_unreadable()?;
         self.keep_aside_after_a_dropped_load()?;
         crate::storage::write_json(&self.path(), &file)
             .map_err(|e| PatternsError::Io(e.to_string()))?;
@@ -345,6 +345,7 @@ impl Patterns {
         mut files: Vec<(PathBuf, Vec<u8>)>,
     ) -> Result<bool, PatternsError> {
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        self.refuse_unreadable()?;
         let guard = read_recovering(&self.file).clone();
         let Some(index) = guard.patterns.iter().position(|pattern| {
             pattern.id.eq_ignore_ascii_case(id) || pattern.name().eq_ignore_ascii_case(id)
@@ -353,7 +354,6 @@ impl Patterns {
         };
         let mut file = guard.clone();
         file.patterns.remove(index);
-        self.refuse_unreadable()?;
         self.keep_aside_after_a_dropped_load()?;
         files.push((
             self.path(),
