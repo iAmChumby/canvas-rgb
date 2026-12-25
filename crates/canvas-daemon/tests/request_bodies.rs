@@ -333,8 +333,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
             sequence: None,
         }],
     };
-    let mut settings = Settings::default();
-    settings.rev = 3;
+    let settings = Settings { rev: 3, ..Settings::default() };
     let cases: Vec<(&str, &str, String)> = vec![
         ("PUT", "/api/v1/settings", serde_json::to_string(&settings).unwrap()),
         (
