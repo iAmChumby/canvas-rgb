@@ -19,7 +19,6 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetName";
 import { StripSlot } from "@/shell/PageHeader";
 import { fitBar } from "@/shell/barFit";
-import { pageHasBarActions } from "@/shell/pagePaths";
 import styles from "@/shell/StatusStrip.module.css";
 
 /** What the strip says when nothing is wrong: the links are the whole claim (#741). */
@@ -73,19 +72,11 @@ export function StatusStrip({
   const stripRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLButtonElement>(null);
-  // R8: the row count is seeded at render, from whether this page draws keys of its own, so a
-  // phone's bar is its final height before the first measurement runs and nothing below it jumps
-  // between navigation and the effect. `fitBar` publishes the measured count beside it.
   const pathname = usePathname();
-  const seedRows = pageHasBarActions(pathname) ? "2" : "1";
-  const [measured, setMeasured] = useState<{ path: string; rows: "1" | "2" } | null>(null);
-  const rows = measured && measured.path === pathname ? measured.rows : seedRows;
 
   // One rule, measured from the strip's own content box (#586 fix pass 1 B9, B10, B12, B13):
   //  - the context and the secondary keys stay in the bar while they fit; otherwise the page draws
   //    the context at the head of its body and the keys in the overflow (CSS shows one copy);
-  //  - a page with keys of its own holds two rows on a phone in every state (R7); a page without
-  //    them never takes a second row;
   //  - now playing lives in the strip only while the rail's deck is collapsed, never twice; a name
   //    the row cannot hold is said at the head of the page body instead.
   // All of it is decided from the strip's box, never from a viewport guess.
@@ -103,12 +94,10 @@ export function StatusStrip({
       root.dataset.nowWhere = deck && getComputedStyle(deck).display !== "none" ? "rail" : "strip";
       // `data-measure` stops everything shrinking, so what is measured is what each part needs.
       strip.dataset.measure = "";
-      const fit = fitBar(strip, row, pageHasBarActions(pathname));
+      const fit = fitBar(strip, row);
       delete strip.dataset.measure;
       root.dataset.barContext = fit.context;
       root.dataset.barSecondary = fit.secondary;
-      // Same answer, same object: a new one on every measurement would re-render the strip forever.
-      setMeasured((prev) => (prev && prev.path === pathname && prev.rows === fit.rows ? prev : { path: pathname, rows: fit.rows }));
       strip.dataset.barNow = fit.now;
       // B11: one place says the name. The page's copies read this and leave it out.
       if (root.dataset.nowWhere === "strip" && fit.now === "gone") root.dataset.nowWhere = "body";
@@ -308,7 +297,7 @@ export function StatusStrip({
   };
 
   return (
-    <div className="strip" role="status" aria-label="Status" ref={stripRef} data-bar-rows={rows}>
+    <div className="strip" role="status" aria-label="Status" ref={stripRef}>
       <div className="strip-inner">
         <div className="strip-row" ref={rowRef}>
         <span className="strip-brand">
@@ -365,9 +354,8 @@ export function StatusStrip({
           </Crossfade>
         </button>
 
-        {/* The page's keys own their slot: on a phone only a primary action that cannot fit in
-            the first row moves to the second. Pause and search stay in the same place on every
-            page (B12). */}
+        {/* The page's keys own their slot. Pause and search stay in the same place on every page
+            (B12). */}
         <span className="strip-page-actions">
           <StripSlot kind="actions" />
         </span>
@@ -544,7 +532,7 @@ function FailedKey({
       const room = Math.floor(controls.getBoundingClientRect().left - used - 24);
       el.dataset.place = room >= ROOM_PX ? "bar" : "below";
       el.style.setProperty("--room", `${room}px`);
-      // Below means under the whole strip: a phone's second row of keys stays clear.
+      // Below means under the whole strip.
       const strip = el.closest(".strip");
       if (strip) el.style.setProperty("--under", `${strip.getBoundingClientRect().bottom - controls.getBoundingClientRect().top}px`);
     };

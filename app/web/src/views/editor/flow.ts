@@ -22,13 +22,6 @@ import type { SetupRow } from "@/lib/setup";
 import { removeLocal, storeLocal, storeSession } from "@/lib/storage";
 import type { Status } from "@/proto/Status";
 
-export type Step = { kind: "hello" };
-
-/** The one screen of a run. */
-export function buildSteps(): Step[] {
-  return [{ kind: "hello" }];
-}
-
 /** The app opens on Scenes by itself while the owner has not finished the onboarding. */
 export function opensOnScenes(status: Status | null): boolean {
   // A preview stays on the page it was loaded on.

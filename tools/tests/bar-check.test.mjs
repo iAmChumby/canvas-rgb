@@ -214,17 +214,13 @@ test("#816: a caption stacked above its field in the bar is a failure", () => {
   assert.deepEqual(judge(measurement(), state()), []);
 });
 
-test("#816: on one row the title stays on the keys' line; two rows and phones are judged elsewhere", () => {
+test("#816: the title stays on the keys' line", () => {
   const m = measurement();
   m.controlsOff = 16;
   assert.ok(judge(m, state()).some((b) => b.includes("the title left the bar's line by 16px")));
   const near = measurement();
   near.controlsOff = 1;
   assert.deepEqual(judge(near, state()), []);
-  const twoRows = measurement();
-  twoRows.controlsOff = 40;
-  twoRows.barRows = "2";
-  assert.deepEqual(judge(twoRows, state()), []);
 });
 
 test("#816: a part of the bar cut off on any side, and a title that moves with a rename, are failures", () => {

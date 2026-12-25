@@ -27,7 +27,7 @@ const ROOT = process.env.TOKEN_GUARD_ROOT ?? resolve(process.cwd(), "src");
 const COLOURS: Record<string, number> = {
   "components/ColorPicker.tsx": 2, "lib/color.ts": 1, "lib/demo.ts": 20, "lib/demoEffects.ts": 4,
   "lib/demoStacks.ts": 12, "lib/fixtures.ts": 32, "lib/gradient.ts": 1, "lib/peripheralFixtures.ts": 12,
-  "lib/spin.ts": 2, "lib/stackFrame.ts": 5, "styles/app.css": 93, "styles/hardware.css": 12,
+  "lib/spin.ts": 2, "lib/stackFrame.ts": 5, "styles/app.css": 61, "styles/hardware.css": 12,
   "views/chain/LitAnswers.tsx": 1, "views/chain/PartRow.tsx": 1,
   "views/chain/RunDrawing.tsx": 1, "views/chain/partColours.ts": 12, "views/chain/split.ts": 1,
   "views/chain/useChainSetup.ts": 2, "views/effects/Stage.tsx": 2, "views/effects/blankEffect.ts": 3,

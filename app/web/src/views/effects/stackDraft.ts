@@ -6,7 +6,6 @@ import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { LayerArea } from "@/proto/LayerArea";
 import type { LayerMask } from "@/proto/LayerMask";
 import { areaBox, areaOnCanvas, areaWords, type GroupCanvas } from "@/lib/groupCanvas";
-import type { MaskSource } from "@/proto/MaskSource";
 import type { PropKind } from "@/proto/PropKind";
 import type { Props } from "@/proto/props";
 import type { PropValue } from "@/proto/PropValue";
@@ -204,11 +203,6 @@ export function maskRefusal(
     return `A stack holds ${MAX_HTML_LAYERS} HTML layers`;
   }
   return null;
-}
-
-/** The source a mask reads, said as a control's label. */
-export function maskSourceWords(source: MaskSource): string {
-  return source === "alpha" ? "Alpha" : "Brightness";
 }
 
 /** The layer list with a new layer on top (the last one painted). */
