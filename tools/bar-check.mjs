@@ -238,7 +238,6 @@ export const MEASURE = () => {
     const titleBox = userEl?.closest(".rd-title");
     if (!row || !titleBox) return 0;
     const px = (v) => parseFloat(v) || 0;
-    const wraps = getComputedStyle(row).getPropertyValue("--bar-wraps").trim() === "1";
     const used = (box, items) => {
       const shownItems = items.filter((el) => el.offsetWidth > 0);
       return shownItems.reduce((n, el) => {
@@ -247,10 +246,8 @@ export const MEASURE = () => {
         return n + el.offsetWidth + left + px(cs.marginRight);
       }, px(getComputedStyle(box).columnGap) * Math.max(0, shownItems.length - 1));
     };
-    const nowBelow = row.closest(".strip")?.dataset.barNow === "second";
     const items = [...row.children]
-      .flatMap((el) => (el.classList.contains("strip-slot") ? [...el.children] : [el]))
-      .filter((el) => !(wraps && (el.classList.contains("strip-page-actions") || (nowBelow && el.classList.contains("strip-now")))));
+      .flatMap((el) => (el.classList.contains("strip-slot") ? [...el.children] : [el]));
     return Math.round(userEl.offsetWidth + Math.max(0, row.clientWidth - used(row, items)));
   };
   let fullWidth = 0;

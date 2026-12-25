@@ -12,7 +12,7 @@ import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { GroupCanvas } from "@/lib/groupCanvas";
 import type { StackLayer } from "@/proto/StackLayer";
 import { CANVAS_H, CANVAS_W, moveLayer } from "@/views/effects/stackDraft";
-import { dropTargetWords, type DragPayloadKind, type DropBoxes, type DropRow, type DropTarget } from "@/lib/dropTargets";
+import { dropTargetWords, type DropBoxes, type DropRow, type DropTarget } from "@/lib/dropTargets";
 
 /** A press that travels this far is a drag; below it, it is still a tap or a click. */
 export const DRAG_SLOP_PX = 4;
@@ -216,9 +216,4 @@ export function reorderToSlot(layers: StackLayer[], id: string, at: number): Sta
   if (from < 0) return layers;
   const to = at > from ? at - 1 : at;
   return moveLayer(layers, id, to);
-}
-
-/** The kind of payload a source carries, as dropTargets names it. */
-export function payloadOf(source: DragSource): DragPayloadKind {
-  return source.kind;
 }

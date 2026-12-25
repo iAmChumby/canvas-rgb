@@ -4,9 +4,8 @@ import { useCallback } from "react";
 import { api } from "@/lib/endpoints";
 import { refreshScenes, refreshStatus } from "@/lib/store";
 
-/** The two built-in effects the flow plays on the real lights (hidden from the Effects page). */
+/** The built-in effect the flow plays on the real lights (hidden from the Effects page). */
 export const HELLO_EFFECT = "onboard-hello";
-export const SWEEP_EFFECT = "onboard-sweep";
 
 /**
  * The effects the onboarding plays. The daemon plays one as a takeover: it holds the lights for

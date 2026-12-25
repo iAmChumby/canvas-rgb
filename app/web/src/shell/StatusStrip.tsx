@@ -103,7 +103,7 @@ export function StatusStrip({
       root.dataset.nowWhere = deck && getComputedStyle(deck).display !== "none" ? "rail" : "strip";
       // `data-measure` stops everything shrinking, so what is measured is what each part needs.
       strip.dataset.measure = "";
-      const fit = fitBar(strip, row, pageHasBarActions(pathname));
+      const fit = fitBar(strip, row);
       delete strip.dataset.measure;
       root.dataset.barContext = fit.context;
       root.dataset.barSecondary = fit.secondary;

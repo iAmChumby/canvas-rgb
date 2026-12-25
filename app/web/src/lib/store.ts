@@ -541,7 +541,6 @@ export async function refreshDisplays(n?: number): Promise<void> {
 }
 
 /** Asks for a load again, the way the Try again button does. */
-export const retryStatus = (): Promise<void> => retryArea("status", refreshStatus);
 export const retryFans = (): Promise<void> => retryArea("fans", refreshFans);
 /** Try again on the Devices page: a rescan, with the placeholder while it runs (issue #230). */
 export const retryDevices = (): Promise<void> =>

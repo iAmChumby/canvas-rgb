@@ -10,7 +10,6 @@ import { onFrame } from "@/lib/preview";
 import { useSnap } from "@/lib/store";
 import { previewingEffect } from "@/lib/status";
 import { loadThumb, blit, type Surface, type Thumb } from "@/lib/thumbs";
-import type { PropValue } from "@/proto/PropValue";
 
 /**
  * The preview of one effect, drawn from what the daemon renders and nothing else.
@@ -22,8 +21,6 @@ import type { PropValue } from "@/proto/PropValue";
  *
  * It holds no per-effect code. Each effect declares its properties once; the daemon draws it.
  */
-
-export type PreviewValues = { [key: string]: PropValue };
 
 /** The loop the daemon's thumbnails run on. */
 const THUMB_FPS = 12;

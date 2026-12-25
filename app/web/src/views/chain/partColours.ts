@@ -12,9 +12,7 @@
 // Which colour is which on real fans is checked in the hardware session (Task 12): the owner looks
 // at seven fans and answers whether two neighbours look the same.
 
-import { parseHex } from "@/lib/color";
 import type { ChainPartKind } from "@/proto/ChainPartKind";
-import type { Rgb8 } from "@/proto/Rgb8";
 
 export const PART_COLOURS: readonly string[] = [
   "#ff4d00", // orange: the last LED of step 1, as far from white and the blue chrome as it gets
@@ -30,17 +28,6 @@ export const PART_COLOURS: readonly string[] = [
   "#f5ff00", // yellow
   "#00e5d0", // turquoise
 ];
-
-/**
- * A colour as the wire takes it: `#rrggbb`, lower case (canvas-proto's `Rgb8` is that string).
- * A value that is not a colour is a mistake in the code that made it, so it is refused rather
- * than drawn black.
- */
-export function hexToRgb8(hex: string): Rgb8 {
-  const full = parseHex(hex);
-  if (!full) throw new Error(`${hex} is not a #rrggbb color`);
-  return full;
-}
 
 /** The word a kind is named with: "Fan 1", "Strip 2", and "Device 3" for what the owner called other. */
 function nounOf(kind: ChainPartKind): string {

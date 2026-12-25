@@ -1,18 +1,8 @@
 // Number formatting for figures. Every figure is mono; these only fix the decimals.
 
-export function fmtInt(n: number | null | undefined): string {
-  if (n === null || n === undefined || Number.isNaN(n)) return "—";
-  return Math.round(n).toLocaleString("en-US");
-}
-
 export function fmt1(n: number | null | undefined): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   return n.toFixed(1);
-}
-
-export function fmtCelsius(n: number | null | undefined): string {
-  if (n === null || n === undefined) return "no reading";
-  return `${n.toFixed(1)} °C`;
 }
 
 export function fmtSeconds(ms: number): string {
