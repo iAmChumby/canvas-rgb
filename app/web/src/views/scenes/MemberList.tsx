@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import { ArrowDown, ArrowUp, DotsSixVertical, X } from "@phosphor-icons/react";
 import { IconButton } from "@/components/Button";
 import { Tooltip } from "@/components/Tooltip";
-import { notify } from "@/components/Notify";
+import { dismissNotification, notify } from "@/components/Notify";
 import { shownWords } from "@/views/chain/limits";
 import { groupGoneMessage, takeLightOut } from "@/views/scenes/groupEdit";
 import type { FitKind } from "@/proto/FitKind";
@@ -208,6 +208,18 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
     row?.querySelector<HTMLElement>("button")?.focus();
   }, []);
 
+  /** The toast this list last offered, with the step it belongs to (#916 A-238). */
+  const goneToast = useRef<{ id: string; step: object | null } | null>(null);
+
+  // The toast goes when its step is no longer the top one.
+  useEffect(() => {
+    const toast = goneToast.current;
+    if (!toast) return;
+    if (use.undoStep?.() === toast.step) return;
+    goneToast.current = null;
+    dismissNotification(toast.id);
+  }, [use.undoLabel, use]);
+
   /** Takes a device out of the group. The last one out takes the group with it. */
   const remove = useCallback(
     (id: string) => {
@@ -216,10 +228,19 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
         gone = takeLightOut(draft, groupId, id);
       }, "Take a device out of the group");
       if (gone.length > 0) {
-        notify(groupGoneMessage(gone), "warn", { label: "Undo", onClick: () => undo() });
+        const step = use.undoStep?.() ?? null;
+        if (goneToast.current) dismissNotification(goneToast.current.id);
+        const id2 = notify(groupGoneMessage(gone), "warn", {
+          label: "Undo",
+          onClick: () => {
+            if (use.undoStep?.() !== step) return;
+            undo();
+          },
+        });
+        goneToast.current = { id: id2, step };
       }
     },
-    [edit, groupId, undo],
+    [edit, groupId, undo, use],
   );
 
   if (!group) return null;

@@ -34,12 +34,29 @@ export function isHtmlEffect(effect: string): boolean {
   return effect.startsWith("html:");
 }
 
-/** The HTML layers a stack runs: its own HTML layers plus its HTML masks (#256), which share the
- *  same cap. */
-export function htmlLayers(layers: StackLayer[]): number {
-  return layers.filter(
-    (layer) => isHtmlEffect(layer.effect) || (layer.mask !== undefined && isHtmlEffect(layer.mask.effect)),
-  ).length;
+/** Known effect ids from a loaded list (lowercased), or undefined before the list loads. */
+export function knownEffectIds(
+  effects: ReadonlyArray<{ id: string }> | null | undefined,
+): ReadonlySet<string> | undefined {
+  if (!effects) return undefined;
+  return new Set(effects.map((effect) => effect.id.toLowerCase()));
+}
+
+/** Whether an HTML mask id resolves against `knownIds` (assumed yes while `knownIds` is unloaded). */
+function maskResolves(effect: string, knownIds?: ReadonlySet<string>): boolean {
+  return isHtmlEffect(effect) && (knownIds === undefined || knownIds.has(effect.toLowerCase()));
+}
+
+/** The HTML slots one layer takes, matching the daemon's `html_slots` (`crates/canvas-daemon/src/stacks.rs`):
+ *  one for its own HTML effect and one for its HTML mask when that mask's effect resolves. */
+export function layerHtmlSlots(layer: StackLayer, knownIds?: ReadonlySet<string>): number {
+  const mask = layer.mask !== undefined && maskResolves(layer.mask.effect, knownIds);
+  return (isHtmlEffect(layer.effect) ? 1 : 0) + (mask ? 1 : 0);
+}
+
+/** The HTML slots a stack runs: the sum of `layerHtmlSlots` over every layer (#256). */
+export function htmlLayers(layers: StackLayer[], knownIds?: ReadonlySet<string>): number {
+  return layers.reduce((total, layer) => total + layerHtmlSlots(layer, knownIds), 0);
 }
 
 /** The next free layer id (`l1` … `l8`), or null when the stack is full. */
@@ -52,9 +69,32 @@ export function nextLayerId(layers: StackLayer[]): string | null {
 }
 
 /** Why a layer cannot be added, or null when one can. */
-export function addLayerRefusal(layers: StackLayer[], effect?: string): string | null {
+export function addLayerRefusal(
+  layers: StackLayer[],
+  effect?: string,
+  knownIds?: ReadonlySet<string>,
+): string | null {
   if (layers.length >= MAX_LAYERS) return `A stack holds ${MAX_LAYERS} layers`;
-  if (effect && isHtmlEffect(effect) && htmlLayers(layers) >= MAX_HTML_LAYERS) {
+  if (effect && isHtmlEffect(effect) && htmlLayers(layers, knownIds) >= MAX_HTML_LAYERS) {
+    return `A stack holds ${MAX_HTML_LAYERS} HTML layers`;
+  }
+  return null;
+}
+
+/** Why changing a layer's effect to `effect` is refused, or null when it is allowed. */
+export function layerEffectRefusal(
+  layers: StackLayer[],
+  id: string,
+  effect: string,
+  knownIds?: ReadonlySet<string>,
+): string | null {
+  const layer = layers.find((entry) => entry.id === id);
+  const current = layer?.effect;
+  if (
+    isHtmlEffect(effect) &&
+    !(current !== undefined && isHtmlEffect(current)) &&
+    htmlLayers(layers, knownIds) >= MAX_HTML_LAYERS
+  ) {
     return `A stack holds ${MAX_HTML_LAYERS} HTML layers`;
   }
   return null;
@@ -150,11 +190,17 @@ export function maskEffectAllowed(effect: string): boolean {
 }
 
 /** Why `effect` cannot be a mask on `layers`, or null when it can: the HTML cap counts masks. */
-export function maskRefusal(layers: StackLayer[], id: string, effect: string): string | null {
+export function maskRefusal(
+  layers: StackLayer[],
+  id: string,
+  effect: string,
+  knownIds?: ReadonlySet<string>,
+): string | null {
   if (!maskEffectAllowed(effect)) return "A stack cannot be a mask";
   const layer = layers.find((entry) => entry.id === id);
   const current = layer?.mask?.effect;
-  if (isHtmlEffect(effect) && !(current !== undefined && isHtmlEffect(current)) && htmlLayers(layers) >= MAX_HTML_LAYERS) {
+  const currentTakesSlot = current !== undefined && maskResolves(current, knownIds);
+  if (maskResolves(effect, knownIds) && !currentTakesSlot && htmlLayers(layers, knownIds) >= MAX_HTML_LAYERS) {
     return `A stack holds ${MAX_HTML_LAYERS} HTML layers`;
   }
   return null;
@@ -199,13 +245,15 @@ export function moveLayer(layers: StackLayer[], id: string, to: number): StackLa
 export function duplicateLayer(
   layers: StackLayer[],
   id: string,
+  knownIds?: ReadonlySet<string>,
 ): { layers: StackLayer[]; id: string | null } {
   const from = layers.findIndex((layer) => layer.id === id);
   const source = layers[from];
   if (!source) return { layers, id: null };
   const fresh = nextLayerId(layers);
   if (!fresh) return { layers, id: null };
-  if (isHtmlEffect(source.effect) && htmlLayers(layers) >= MAX_HTML_LAYERS) {
+  const added = layerHtmlSlots(source, knownIds);
+  if (added > 0 && htmlLayers(layers, knownIds) + added > MAX_HTML_LAYERS) {
     return { layers, id: null };
   }
   const copy: StackLayer = {

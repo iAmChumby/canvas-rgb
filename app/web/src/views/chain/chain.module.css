@@ -629,42 +629,6 @@
   width: 100%;
 }
 
-/* ---------- narrow: a phone in the hand ---------- */
-
-@media (max-width: 640px) {
-  .root {
-    align-items: flex-start;
-    padding: var(--s4);
-  }
-
-  .bar {
-    padding: var(--s3) var(--s4);
-  }
-
-  .why {
-    padding: var(--s2) var(--s4);
-  }
-
-  /* The stage takes the height the phone has (the frame's other rows and the padding come to 289px),
-     so the long screens scroll less; it stays one height on every screen. */
-  .chainStage {
-    height: max(400px, calc(100dvh - 289px));
-    padding: var(--s4);
-  }
-
-  .foot {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "later primary";
-    grid-template-rows: var(--control-h);
-    padding: var(--s3) var(--s4);
-  }
-
-  .steps {
-    gap: var(--s4);
-    padding: 0 var(--s4);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .stepWrap {
     animation: none;

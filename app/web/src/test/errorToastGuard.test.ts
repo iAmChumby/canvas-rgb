@@ -20,19 +20,21 @@ const CARRIES_ERROR =
 
 /** File, a piece of the call that names it, how many calls it names, and why it stays a toast. */
 const ALLOWED: [string, string, number, string][] = [
+  ["components/ColorField.tsx", "is not a full color code", 1, "a click outside: the picker that held the field is closing"],
   ["views/DevicesView.tsx", "Undo skipped", 4, "undo: the step is gone from the page"],
   ["views/DevicesView.tsx", 'toastText(e), "warn"', 1, "undo: the step is gone from the page"],
   ["views/EffectsView.tsx", 'message, "warn"', 1, "another window removed the preset: its chip is gone"],
   ["views/EffectsView.tsx", "toastText(e), \"down\"", 2, "undo of a delete: the effect is gone"],
+  ["views/EffectsView.tsx", "could not be put back", 2, "undo of a delete: the effect is back under a new id, its old row is gone"],
   ["views/EffectsView.tsx", "saved.startError", 1, "the code editor that saved has closed"],
   ["views/FanBulk.tsx", "summaryOf", 1, "the selection bar has left the page"],
   ["views/SettingsView.tsx", "CONFLICT_MESSAGE", 1, "another window's change; this one was saved"],
   ["views/effects/useSaveAndLeave.ts", "did not start", 1, "Save and leave: the builder is closing"],
   ["views/effects/useStackEdits.ts", "words", 1, "a refused layer while the inspector or list is off screen"],
+  ["views/effects/useStackEdits.ts", "was not put back", 1, "undo of a delete: the row is gone and the stack is full"],
   ["lib/useInlinePlace.ts", "toastText(e, lead)", 1, "the surface closed while the request ran"],
   ["views/scenes/ScenesView.tsx", "was not saved:", 1, "live writes from any control, a finished drag included"],
   ["views/scenes/ScenesView.tsx", 'text,\n        "warn"', 1, "an offer to undo a delete; the row is gone"],
-  ["views/scenes/ScenesView.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["views/scenes/GroupSheet.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["views/scenes/MemberList.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["shell/Shell.tsx", "messageOf", 3, "a command palette or keyboard action; the palette has closed"],

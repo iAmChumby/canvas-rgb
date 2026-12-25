@@ -14,7 +14,7 @@ use canvas_proto::display::{DisplayConfig, DisplayInfo, DisplaySource};
 use std::sync::Arc;
 
 use crate::api::{ApiFailure, ApiResult};
-use crate::displays::{default_config, save, validate};
+use crate::displays::{default_config, validate};
 use crate::state::App;
 
 /// What a configured display that the enumeration has not found reports.
@@ -103,7 +103,7 @@ pub async fn put_display(
         },
         |store, changed| {
             if *changed {
-                save(&store.home, &store.displays).map_err(|e| {
+                store.save_displays().map_err(|e| {
                     ApiFailure::internal(
                         "Couldn't save this display's settings. Windows would not let canvas-rgb \
                          write its settings file. Press Save to try again. If it keeps failing, \
@@ -148,7 +148,7 @@ pub async fn delete_display(
             Ok(())
         },
         |store, ()| {
-            save(&store.home, &store.displays).map_err(|e| {
+            store.save_displays().map_err(|e| {
                 ApiFailure::internal(
                     "Couldn't remove this display's settings. Windows would not let canvas-rgb \
                      write its settings file. Press Stop and forget to try again. If it keeps failing, \

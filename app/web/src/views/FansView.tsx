@@ -3,11 +3,11 @@
 import { scrollFocus } from "@/lib/scrollFocus";
 import { storeLocal } from "@/lib/storage";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { KeyLabel } from "@/components/AccessKeyRow";
 import { Button, ButtonLink, IconButton, WaitMark } from "@/components/Button";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
-import { Checkbox } from "@/components/Checkbox";
+import { Checkbox, TickGlyph } from "@/components/Checkbox";
 import { Chip } from "@/components/Chip";
 import { Popover } from "@/components/Popover";
 import { NumberField, TextField } from "@/components/NumberField";
@@ -681,9 +681,7 @@ function FanCard({
       }}
     >
       {selectMode && (
-        <span className="tick-box" data-checked={checked ? "true" : "false"} aria-hidden="true">
-          {checked ? <Check size={12} weight="bold" /> : blocked ? <Minus size={12} weight="bold" /> : null}
-        </span>
+        <TickGlyph checked={checked} />
       )}
       <span className="fan-card-head">
         <span className="fig fan-card-name">{header.label}</span>
@@ -1248,10 +1246,26 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   }
 
   // The last committed list follows the service's curve when the service's curve changes (#737):
-  // an adopted curve (or the confirmation of our own commit) is what an undo would replace.
+  // an adopted curve (or the confirmation of our own commit) is what an undo would replace, and
+  // it is synced exactly once per adopted key, tracked in this one ref (#916 round 2). While a
+  // write of ours is in flight or a curve edit waits for its timer, the draft is ahead of the
+  // service, so a poll landing then is stale (#916): the sync waits for idle rather than taking
+  // it, and a write merely settling never re-applies a key already synced — a failed refresh
+  // after a good write must not rewind the baseline to the stale status (#916 review). A refused
+  // write clears `applied` beside `setAdopted(null)` in `apply`, so when the draft snaps back
+  // to the service's curve the baseline re-syncs with it, key unchanged or not.
+  const baselineSync = useRef<{ key: string; applied: boolean }>({ key: serverKey, applied: true });
   useEffect(() => {
+    if (adopted !== serverKey) return;
+    const sync = baselineSync.current;
+    if (sync.key === serverKey && sync.applied) return;
+    if (writing > 0 || unsent) {
+      baselineSync.current = { key: serverKey, applied: false };
+      return;
+    }
+    baselineSync.current = { key: serverKey, applied: true };
     if (mode.mode === "curve") committedPoints.current = mode.points.map((p) => ({ ...p }));
-  }, [serverKey]); // eslint-disable-line react-hooks/exhaustive-deps -- serverKey names the mode
+  }, [adopted, serverKey, writing, unsent]); // eslint-disable-line react-hooks/exhaustive-deps -- adopted and serverKey name the mode
 
   useEffect(
     () => () => {
@@ -1283,9 +1297,11 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     try {
       await writeFanMode(header.id, next, (e) => {
         setErr(caught(e));
-        // A refused write: the draft goes back to whatever the service says.
+        // A refused write: the draft goes back to whatever the service says, and the baseline
+        // sync re-applies to that curve when it snaps back (#916 round 2).
         setSentKey(null);
         setAdopted(null);
+        baselineSync.current = { ...baselineSync.current, applied: false };
       });
       await refreshFans();
     } finally {

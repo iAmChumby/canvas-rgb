@@ -283,13 +283,3 @@
 .rd-peri-keys .peripheral-row:nth-child(even) .peripheral-skel-name {
   width: 239px;
 }
-
-/* On a phone the read's stage chip sits inside the top of the detail frame, over the placeholder's
-   head, and not above it, where it would cover a device key. */
-@media (max-width: 720px) {
-  .rd-peripherals .load-stage {
-    bottom: auto;
-    top: var(--s2);
-    right: var(--s2);
-  }
-}

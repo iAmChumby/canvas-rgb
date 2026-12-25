@@ -97,7 +97,7 @@ function target(): EditorTarget {
 /** The editor, open on that target. The code layer is closed, so no editor is loaded. */
 function editor() {
   return render(
-    <EffectEditor target={target()} narrow onClose={() => {}} onSaved={() => {}} />,
+    <EffectEditor target={target()} onClose={() => {}} onSaved={() => {}} />,
   );
 }
 

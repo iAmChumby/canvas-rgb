@@ -1,0 +1,1 @@
+- Effect search and the docs search match what you type: a one-letter search lists only effects whose name or description holds that letter, and a word from a docs page's description finds the page. (#939)

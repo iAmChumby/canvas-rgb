@@ -23,11 +23,12 @@ import { BLENDS, layerLabel } from "@/views/effects/layerText";
 import {
   areaName,
   areaPosition,
-  htmlLayers,
   isHtmlEffect,
+  knownEffectIds,
+  layerEffectRefusal,
   layerValues,
+  maskRefusal,
   maskValues,
-  MAX_HTML_LAYERS,
 } from "@/views/effects/stackDraft";
 import type { BlendMode } from "@/proto/BlendMode";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
@@ -104,7 +105,7 @@ export function Inspector({
   onMaskAmountCommit: () => void;
   onMaskProp: (key: string, value: PropValue) => void;
 }) {
-  const html = htmlLayers(draft.layers);
+  const knownIds = knownEffectIds(effects);
   const mask = layer.mask;
   // What each folded heading still says (#746): the setting it holds, so checking a layer
   // never means reopening every section on the way down.
@@ -178,7 +179,7 @@ export function Inspector({
                   .map((effect) => ({
                     value: effect.id,
                     label:
-                      html && !isHtmlEffect(layer.effect) && isHtmlEffect(effect.id)
+                      layerEffectRefusal(draft.layers, layer.id, effect.id, knownIds) !== null
                         ? `${effect.name} (HTML layers full)`
                         : effect.name,
                   })),
@@ -324,10 +325,8 @@ export function Inspector({
                       .map((effect) => ({
                         value: effect.id,
                         label:
-                          html > 0 &&
-                          !isHtmlEffect(mask.effect) &&
                           isHtmlEffect(effect.id) &&
-                          htmlLayers(draft.layers) >= MAX_HTML_LAYERS
+                          maskRefusal(draft.layers, layer.id, effect.id, knownIds) !== null
                             ? `${effect.name} (HTML layers full)`
                             : effect.name,
                       })),

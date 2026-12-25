@@ -85,7 +85,7 @@ changes only at a release. Versions belong to releases, not to fixes: fixes ship
 
 ## UI changes
 
-A UI change needs screenshots of the editor at 1440 px and 390 px wide. Put them in the pull request.
+A UI change needs screenshots of the editor at 1440 px and 900 px wide. Put them in the pull request.
 
 ## Effects
 

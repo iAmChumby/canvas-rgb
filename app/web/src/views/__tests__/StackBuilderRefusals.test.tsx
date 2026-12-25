@@ -260,4 +260,49 @@ describe("the stack builder says a refusal where the control refused", () => {
     // The layer was not added.
     expect(layerNames()).toHaveLength(4);
   });
+
+  it("does not label HTML effects full when only one of two slots is used", async () => {
+    await openBuilder("Sunset glow");
+    await waitFor(() => expect(layerNames()).toHaveLength(3));
+    await addLayer("Sample HTML");
+    await waitFor(() => expect(layerNames()).toHaveLength(4));
+
+    await pickLayer("Sunset");
+    fireEvent.click(screen.getByRole("combobox", { name: "Effect" }));
+    const listbox = await screen.findByRole("listbox", { name: "Effect" });
+    const inkDrop = within(listbox).getByRole("option", { name: /Ink Drop/ });
+    expect(inkDrop.textContent).not.toContain("HTML layers full");
+  });
+
+  it("counts an HTML effect and its HTML mask on the same layer as both slots", async () => {
+    await openBuilder("Sunset glow");
+    await waitFor(() => expect(layerNames()).toHaveLength(3));
+    await addLayer("Sample HTML");
+    await waitFor(() => expect(layerNames()).toHaveLength(4));
+
+    // Give the HTML layer an HTML mask too: that uses both HTML slots.
+    await pickLayer("Sample HTML");
+    fireEvent.click(within(layerPanel()).getByRole("button", { name: "Add mask" }));
+    const maskList = await screen.findByRole("listbox", { name: "Effects to use as a mask" });
+    fireEvent.click(within(maskList).getByRole("option", { name: /Ink Drop/ }));
+    await waitFor(() => expect(within(layerPanel()).getByRole("combobox", { name: "Mask effect" })).toBeTruthy());
+
+    // A third HTML slot must be refused everywhere: Library, Inspector Effect dropdown, and duplicate.
+    const wetSmearTile = screen.getByRole("button", { name: "Add Wet Smear" });
+    expect(within(wetSmearTile).getByText("A stack holds 2 HTML layers")).toBeTruthy();
+    expect(wetSmearTile).toHaveProperty("disabled", true);
+
+    fireEvent.click(within(layerPanel()).getByRole("button", { name: "Duplicate Sample HTML" }));
+    const dupProblem = await within(layerPanel()).findByText("A stack holds 2 HTML layers");
+    expect(dupProblem.getAttribute("role")).toBe("alert");
+
+    await pickLayer("Sunset");
+    fireEvent.click(screen.getByRole("combobox", { name: "Effect" }));
+    const listbox = await screen.findByRole("listbox", { name: "Effect" });
+    const wetSmearOpt = within(listbox).getByRole("option", { name: /Wet Smear/ });
+    expect(wetSmearOpt.textContent).toContain("HTML layers full");
+    fireEvent.click(wetSmearOpt);
+    const effectProblem = await within(layerPanel()).findByText("A stack holds 2 HTML layers");
+    expect(effectProblem.getAttribute("role")).toBe("alert");
+  });
 });

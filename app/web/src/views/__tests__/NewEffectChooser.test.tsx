@@ -13,7 +13,7 @@ describe("a failed read from New from code > Copy (#794)", () => {
       details: "Gale.html: (os error 32)",
     });
     render(
-      <NewEffectChooser effects={[]} busy={null} error={failure} narrow={false}
+      <NewEffectChooser effects={[]} busy={null} error={failure}
         onBlank={() => {}} onCopy={() => {}} onCancel={() => {}} />,
     );
     expect(screen.queryByText(/os error/)).toBeNull();

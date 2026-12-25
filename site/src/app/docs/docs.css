@@ -1716,6 +1716,21 @@
     padding: 0 var(--s4) var(--s8);
   }
 
+  /* The docs search palette as a sheet from the bottom. The editor dropped its phone layout
+     with its 900x600 minimum (#934); the site keeps its own, so the block the editor's
+     motion.css used to carry lives here, scoped to the docs root it renders inside. */
+  .docs-root .cmdk-backdrop {
+    align-items: end;
+    padding-top: 0;
+  }
+
+  .docs-root .cmdk {
+    width: 100%;
+    max-height: 86vh;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    animation: sheet-up var(--dur) var(--ease) both;
+  }
+
   .docs-root .c-hero {
     padding-top: var(--s6);
   }

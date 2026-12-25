@@ -93,6 +93,7 @@ struct ChipOpen {
     chip: Result<Box<dyn FanChip>, String>,
     threshold: Option<f32>,
     problem: Option<ChipProblem>,
+    nct_error: Option<String>,
 }
 
 /// Opens the fan headers: the NCT6687D-R's, then the GPU's through NVML, as one chip. Either
@@ -102,11 +103,18 @@ pub fn open_chip() -> Result<Box<dyn FanChip>, String> {
     open_chip_and_threshold().chip
 }
 
+/// Like [`open_chip`], also returning the motherboard chip error when only the GPU half opened.
+pub(crate) fn open_chip_with_nct_error() -> (Result<Box<dyn FanChip>, String>, Option<String>) {
+    let opened = open_chip_and_threshold();
+    (opened.chip, opened.nct_error)
+}
+
 /// Like [`open_chip`], with the GPU's slowdown threshold (issue #130) read from the
 /// NVML instance before it is boxed into the composite chip, and the NCT's problem.
 fn open_chip_and_threshold() -> ChipOpen {
     let nct = open_nct();
     let problem = nct.as_ref().err().map(chip_problem_from);
+    let nct_error = nct.as_ref().err().map(ToString::to_string);
     let (gpu, threshold): (Option<Box<dyn GpuFanApi>>, Option<f32>) = match NvmlFans::open() {
         Ok(mut fans) => {
             let threshold = match fans.slowdown_threshold_c() {
@@ -136,7 +144,7 @@ fn open_chip_and_threshold() -> ChipOpen {
             Ok(Box::new(CompositeChip::new(nct, gpu)))
         }
     };
-    ChipOpen { chip, threshold, problem }
+    ChipOpen { chip, threshold, problem, nct_error }
 }
 
 /// Opens the NCT6687D-R through PawnIO's LpcIO module and checks it with the detect path. Both

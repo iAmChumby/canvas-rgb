@@ -6,15 +6,14 @@
 // its own error.
 
 import { useRef } from "react";
-import { CaretLeft, CopySimple, FilePlus } from "@phosphor-icons/react";
-import { BusyIcon, Button, IconButton } from "@/components/Button";
+import { CopySimple, FilePlus } from "@phosphor-icons/react";
+import { BusyIcon, Button } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Mnemonic } from "@/components/Mnemonic";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { Panel } from "@/components/Panel";
 import { Thumb } from "@/components/Thumb";
-import { useFocusTrap } from "@/components/useFocusTrap";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import { ErrorState } from "@/components/ErrorState";
 import { detailsOf, type Failure } from "@/lib/errors";
@@ -23,7 +22,6 @@ export function NewEffectChooser({
   effects,
   busy,
   error,
-  narrow,
   onBlank,
   onCopy,
   onCancel,
@@ -32,16 +30,11 @@ export function NewEffectChooser({
   /** The effect whose source is being read now. */
   busy: string | null;
   error: Failure | null;
-  narrow: boolean;
   onBlank: () => void;
   onCopy: (id: string) => void;
   onCancel: () => void;
 }) {
   const html = effects.filter((effect) => effect.id.startsWith("html:"));
-  // The phone's code chooser is a dialog over the editor (#722): the keyboard goes into it when
-  // it opens, Tab stays inside, Escape goes back, and it gives the keyboard back when it goes.
-  const layer = useRef<HTMLDivElement>(null);
-  useFocusTrap({ panelRef: layer, capture: false, enabled: narrow, onEscape: onCancel });
   // The chooser's own keys under Alt (#796, AK-25): B starts blank, C cancels, underlined only
   // while Alt is held. The copy rows carry no keys of their own, so no letter is spent twice.
   const root = useRef<HTMLDivElement>(null);
@@ -50,17 +43,12 @@ export function NewEffectChooser({
   const body = (
     <div className="eff-choose" data-testid="new-effect" ref={root}>
       <div className="eff-choose-head">
-        {narrow ? (
-          <IconButton label="Back to the effects" icon={<CaretLeft size={18} />} onClick={onCancel} />
-        ) : null}
         <h2 className="effect-title">New HTML effect</h2>
-        {!narrow && (
-          <span className="eff-choose-cancel">
-            <Button size="sm" variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onCancel}>
-              {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
-            </Button>
-          </span>
-        )}
+        <span className="eff-choose-cancel">
+          <Button size="sm" variant="ghost" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={onCancel}>
+            {alt ? <Mnemonic text="Cancel" letter="c" /> : "Cancel"}
+          </Button>
+        </span>
       </div>
 
       <Panel title="Copy an effect" className="eff-choose-panel">
@@ -122,10 +110,5 @@ export function NewEffectChooser({
     </div>
   );
 
-  if (!narrow) return body;
-  return (
-    <div className="eff-layer" role="dialog" aria-label="New HTML effect" ref={layer} tabIndex={-1}>
-      <div className="eff-layer-body eff-layer-chooser">{body}</div>
-    </div>
-  );
+  return body;
 }

@@ -100,6 +100,16 @@ anywhere.
   check, green after) and `the_owner_check_verifies_the_base_the_client_talks_to`
   (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
   check that gates a second value takes that value from its one producer, never a constant beside it.
+- [#952](https://github.com/iAmChumby/canvas-rgb/issues/952): the daemon bound its API and its
+  OpenRGB client to the ports named in `config.toml`, while every client, the Host guard and the
+  service used the fixed ports, so changing the file cut the app off from itself. Fixed: the port
+  keys of `ConfigFile` are never read; the daemon uses `consts::api_port()` and
+  `consts::OPENRGB_PORT` (a debug test takes its ports from `CANVAS_RGB_TEST_API_PORT` and
+  `CANVAS_RGB_FAKE_OPENRGB_PORT`), a file with other ports loads with one log line, and a save
+  writes the fixed ones, which an older version needs in the file. Tests:
+  `a_config_with_other_ports_loads_logs_once_and_saves_the_fixed_ones` in
+  `crates/canvas-daemon/src/storage.rs`. **The rule:** a value every other part reads from a
+  constant is not a setting; do not store a second copy of it where a hand edit can change it.
 
 **A fifth mechanism, same cause: a document filled from a source that does not hold the values.**
 
@@ -240,6 +250,28 @@ The same shape with a guard instead of a control: the piece exists and a screen 
   the reason. It sees the names `dirty`, `setDraft`, `setStagedBy` and `setDirty` only. Left: chain
   setup still drops its answers on Back and the command palette (its answers cannot be saved partway,
   so the prompt's Save has nothing to do there).
+
+**A ninth mechanism, same cause: one comparison written twice, so a name finds its thing in one
+route and not in another.**
+
+Creating a preset refused a second name that differed only in ASCII case, and activating one
+matched ignoring case, but renaming and deleting compared exactly. A preset saved as `Night`
+was answered `no preset named night` on rename: every route compared the name its own way, so
+the routes disagreed about which preset the name meant.
+
+- [#946](https://github.com/iAmChumby/canvas-rgb/issues/946): one lookup
+  (`preset_named` and `preset_index` in `crates/canvas-daemon/src/api/effects.rs`) now serves
+  the clash check, activation, rename and delete. The comparison stays ASCII-only, as create
+  and activate already were, so a saved file whose name differs from another only in a
+  non-ASCII letter still lists and opens. Test:
+  `a_preset_can_be_renamed_and_deleted_under_a_different_case` drives awkward names (a space,
+  capitals, accents, Japanese, `#`, `%`, `?`) through create, rename and delete.
+  **Sibling search:** fan profiles compare exactly on create as well as on lookup
+  (`crates/canvas-svc/src/fans.rs`, `put_profile`), so they have no create-versus-lookup
+  mismatch; every other name lookup in `crates/canvas-daemon/src/api` already ignored case.
+- **The rule:** a name comparison that decides whether two names are the same thing is one
+  function, used by the create route, the lookup routes and the rename and delete routes.
+  When a route compares a name exactly, check that the route that creates the thing does too.
 
 ## A test that CI never runs on the change that breaks it (#689, #693)
 

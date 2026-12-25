@@ -143,6 +143,8 @@ export function Stage({
   schema,
   onPropChange,
   onPropChangeEnd,
+  onHandleDragStart,
+  onHandleCancel,
   onDragActive,
   onDelete,
   onDuplicate,
@@ -174,6 +176,10 @@ export function Stage({
   onPropChange?: (layerId: string, key: string, value: PropValue, run: string, hold: boolean) => void;
   /** The handle's gesture is over: the next change is a new undo step. */
   onPropChangeEnd?: () => void;
+  /** A handle drag/scrub began, before its first change: the caller snapshots for a possible cancel (#916). */
+  onHandleDragStart?: () => void;
+  /** A handle drag was abandoned (Escape, or the browser took the pointer): the caller restores its snapshot. */
+  onHandleCancel?: () => void;
   /** A pointer drag or resize began (true) or ended (false): undo and redo wait for it. */
   onDragActive?: (active: boolean) => void;
   onDelete?: (id: string) => void;
@@ -729,6 +735,8 @@ export function Stage({
                     }}
                     onChange={(key, value, run, hold) => onPropChange?.(layer.id, key, value, run, hold)}
                     onChangeEnd={onPropChangeEnd}
+                    onDragStart={onHandleDragStart}
+                    onDragCancel={onHandleCancel}
                   />
                 )}
               </div>

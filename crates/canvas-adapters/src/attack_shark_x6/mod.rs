@@ -1475,7 +1475,13 @@ impl PeripheralAdapter for AttackSharkX6 {
                 .map_err(not_opened)?
                 .ok_or(AdapterError::NotConnected)?;
             // The status collection is a bonus: a mouse that only answers the read-back still works.
-            let events = opener.open_events().map_err(not_opened)?;
+            let events = match opener.open_events() {
+                Ok(events) => events,
+                Err(e) => {
+                    tracing::warn!(error = %e, "the mouse status collection could not be opened; continuing without it");
+                    None
+                }
+            };
             Ok::<_, AdapterError>((config, events))
         })
         .await
@@ -1787,6 +1793,8 @@ mod tests {
         unplug_after: Option<usize>,
         /// The status collection's handle is dead: every status read fails.
         events_dead: bool,
+        /// The status collection fails to open while the config collection succeeds (#922).
+        fail_events_open: bool,
         /// Every request the adapter tried to send, the failed ones too.
         attempts: usize,
         /// Requests still go out, but every get_feature fails (the answer side of a dead handle).
@@ -1883,6 +1891,9 @@ mod tests {
             let s = self.0.lock().unwrap();
             if !s.present {
                 return Ok(None);
+            }
+            if s.fail_events_open {
+                return Err("COL03 status collection busy (fake)".into());
             }
             Ok(Some(Box::new(FakeEvents(self.0.clone()))))
         }
@@ -3311,5 +3322,16 @@ mod tests {
             a.write_settings(&a.device_id(), &choice(&[("polling", "500")])).await,
             Err(AdapterError::NotConnected)
         ));
+    }
+
+    #[tokio::test]
+    async fn issue922_a197_failed_events_open_still_connects_mouse() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().fail_events_open = true;
+        a.connect().await.expect("mouse must still connect when optional status collection fails to open");
+        assert!(a.is_connected());
+        assert!(a.events.is_none());
+        let props = a.read_settings(&a.device_id()).await.expect("settings read-back still works without events");
+        assert!(!props.is_empty());
     }
 }

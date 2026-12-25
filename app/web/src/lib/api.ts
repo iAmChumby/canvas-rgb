@@ -317,7 +317,9 @@ async function send<T>(
         const message =
           typeof parsed.message === "string" && parsed.message.length > 0
             ? parsed.message
-            : `HTTP ${res.status}`;
+            : res.status === 413
+              ? "This file is too large for canvas-rgb to read."
+              : `HTTP ${res.status}`;
         // The preview route says how long to wait while both render slots are busy. Seconds
         // in the header; milliseconds everywhere in the editor.
         const retry = Number(res.headers.get("retry-after"));
