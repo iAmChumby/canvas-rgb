@@ -1260,6 +1260,8 @@ impl PeripheralHub {
         // could not be opened now is opened by a later read or write. Writes need reads, so an
         // access that says otherwise keeps the writes off.
         adapter.set_config_writes(access.writes && access.reads);
+        // A read may have opened the device since, so closing one always counts as a change.
+        let closing = !access.reads && adapter.is_connected();
         let moved = match (access.reads, adapter.is_connected()) {
             (true, false) => adapter.connect().await,
             (false, true) => adapter.disconnect().await,
@@ -1284,7 +1286,7 @@ impl PeripheralHub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(device.clone(), access.reads);
-        if previous.is_some_and(|reads| reads != access.reads) {
+        if closing || previous.is_some_and(|reads| reads != access.reads) {
             self.forget_read(device).await;
             self.clear_backoff(device);
         }

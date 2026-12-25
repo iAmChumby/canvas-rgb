@@ -2186,6 +2186,28 @@ async fn a_failed_connect_keeps_the_kept_values_and_the_gate_follows_the_access(
     assert!(hub.kept(&fake.id()).is_none(), "a real open forgets the kept readings");
 }
 
+/// A device that refused to open and was opened by a later read still loses its kept readings
+/// when reading is turned off.
+#[tokio::test]
+async fn turning_reads_off_forgets_what_a_later_read_brought_in() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake.clone());
+    let path = reads_on(&router, &fake, true).await;
+    let access = access_path_of(&fake.id().0);
+    let off = r#"{"reads":false,"writes":false}"#;
+    assert_eq!(call_with_body(&router, "PUT", &access, off).await.status(), StatusCode::OK);
+
+    fake.0.lock().unwrap().fail_connect = 1;
+    let on = r#"{"reads":true,"writes":false}"#;
+    let refused = call_with_body(&router, "PUT", &access, on).await;
+    assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    call(&router, "GET", &format!("{path}?fresh=true")).await;
+    assert!(app.peripherals.kept(&fake.id()).is_some(), "the later read opened the device");
+
+    assert_eq!(call_with_body(&router, "PUT", &access, off).await.status(), StatusCode::OK);
+    assert!(app.peripherals.kept(&fake.id()).is_none(), "the readings went with the switch");
+}
+
 /// A-204: a client that leaves while the mouse write is still going does not lose the kept
 /// values, and the next write waits for the first one to finish.
 #[tokio::test]
