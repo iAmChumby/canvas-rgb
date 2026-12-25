@@ -83,6 +83,8 @@ function Remove-ItemProperty {
     if ($existing) { $t.Remove($existing) }
     Write-FakeRun $t
 }
+# The real one first asks whether this account has a Run key; a fresh account has none.
+function Get-RunValueTable { return Read-FakeRun }
 function Set-UserPathEntry { param([string]$Entry, [switch]$Remove) return $false }
 function Get-UserStartupFiles {
     if (-not (Test-Path -LiteralPath $script:FakeStartup)) { return @() }
