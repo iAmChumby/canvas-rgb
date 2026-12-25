@@ -398,6 +398,35 @@ fn a_timer_that_reregistered_before_stalling_is_not_retried_twice() {
     assert_eq!(px8(&canvas, 50, 50), [3, 0, 0], "the timer ran more than once per frame");
 }
 
+/// #921: an effect that queues its next run through a new function each time, or a frame
+/// through a timer, has queued it already when it stalls: a retry beside it would run the
+/// effect twice a frame from then on.
+#[test]
+fn a_stalled_callback_that_queued_its_next_run_another_way_is_not_retried_beside_it() {
+    for (name, queue) in [
+        ("a new function on a timer", "setTimeout(function () { draw(); }, 0);"),
+        ("a new function on a frame", "window.requestAnimationFrame(function () { draw(); });"),
+        (
+            "a frame behind a timer",
+            "setTimeout(function () { window.requestAnimationFrame(draw); }, 0);",
+        ),
+    ] {
+        let frames = if name == "a frame behind a timer" { 5 } else { 4 };
+        let script = |stall: &str| {
+            format!(
+                "var calls = 0; function draw() {{ calls++; {queue} {stall} \
+                   ctx.fillStyle = 'rgb(' + calls + ',0,0)'; ctx.fillRect(0, 0, 100, 100); }} \
+                 window.requestAnimationFrame(draw);"
+            )
+        };
+        let (smooth, _) = run_frames(&script(""), frames);
+        let (stalled, errors) = run_frames(&script("if (calls === 1) { while (true) {} }"), frames);
+        assert_eq!(errors.len(), 1, "{name}: {errors:?}");
+        let (smooth, stalled) = (px8(&smooth, 50, 50)[0], px8(&stalled, 50, 50)[0]);
+        assert!(stalled <= smooth, "{name}: {stalled} calls after a stall, {smooth} without one");
+    }
+}
+
 /// #921: a timer callback that loops for ever is retried ten times and then dropped,
 /// so later frames return at once instead of the render thread stalling on it.
 #[test]
