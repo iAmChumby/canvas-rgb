@@ -2106,10 +2106,10 @@ async fn a_missing_device_is_named_on_one_sentence() {
     }
 }
 
-/// A-185: a failed access toggle leaves the kept readings, the writes gate and the toggle as they
-/// were, and the readings go only once the device really closes.
+/// A-185: a failed access toggle leaves the kept readings, and they go only once the device
+/// really closes. The writes gate follows the saved access at once.
 #[tokio::test]
-async fn a_failed_disconnect_keeps_the_kept_values_and_the_writes_gate() {
+async fn a_failed_disconnect_keeps_the_kept_values_and_closes_the_writes_gate() {
     let fake = FakePeripheral::default();
     let (router, app, _home) = build(fake.clone());
     let path = reads_on(&router, &fake, true).await;
@@ -2127,10 +2127,10 @@ async fn a_failed_disconnect_keeps_the_kept_values_and_the_writes_gate() {
     assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let log = fake.log();
     assert!(log.connected, "the device did not close, so it still reads as open");
-    assert!(log.writes_enabled, "the failed toggle changed no gate");
+    assert!(!log.writes_enabled, "changes are off from now on, whatever the device answers");
     assert!(app.peripherals.kept(&fake.id()).is_some(), "the kept readings survived a failed close");
 
-    // The next toggle succeeds because the failed one left the applied state where it was.
+    // The next toggle still counts as a change, so it forgets the readings.
     let off = call_with_body(
         &router,
         "PUT",
@@ -2145,10 +2145,10 @@ async fn a_failed_disconnect_keeps_the_kept_values_and_the_writes_gate() {
     assert!(app.peripherals.kept(&fake.id()).is_none(), "a real close forgets the kept readings");
 }
 
-/// A-185: a failed open keeps the kept readings and the writes gate too; the next toggle opens
-/// and then forgets them.
+/// A-185: a failed open keeps the kept readings too; the next toggle opens the device and then
+/// forgets them.
 #[tokio::test]
-async fn a_failed_connect_keeps_the_kept_values_and_the_writes_gate() {
+async fn a_failed_connect_keeps_the_kept_values_and_the_gate_follows_the_access() {
     let fake = FakePeripheral::default();
     let home = TempHome::new();
     let id = fake.id().0.clone();
@@ -2176,7 +2176,7 @@ async fn a_failed_connect_keeps_the_kept_values_and_the_writes_gate() {
     assert!(failed.is_err(), "the device refused to open");
     let log = fake.log();
     assert!(!log.connected);
-    assert!(!log.writes_enabled, "the failed toggle changed no gate");
+    assert!(log.writes_enabled, "a later read opens the device, and changes are on for it");
     assert!(hub.kept(&fake.id()).is_some(), "the kept readings survived a failed open");
 
     hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: true }).await.unwrap();

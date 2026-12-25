@@ -1256,14 +1256,24 @@ impl PeripheralHub {
         let mut adapters = self.adapters.lock().await;
         let (index, _) = owner_of(&mut adapters, device).await?;
         let adapter = adapters[index].as_mut();
-        // Open or close the device first: when it fails, the toggle, the writes gate and the
-        // kept readings stay exactly as they were.
-        if access.reads {
-            if !adapter.is_connected() {
-                adapter.connect().await?;
-            }
-        } else if adapter.is_connected() {
-            adapter.disconnect().await?;
+        // The gate follows the saved access, whether or not the device answers: a device that
+        // could not be opened now is opened by a later read or write. Writes need reads, so an
+        // access that says otherwise keeps the writes off.
+        adapter.set_config_writes(access.writes && access.reads);
+        let moved = match (access.reads, adapter.is_connected()) {
+            (true, false) => adapter.connect().await,
+            (false, true) => adapter.disconnect().await,
+            _ => Ok(()),
+        };
+        if let Err(error) = moved {
+            // The device did not open or close: the kept readings stay, and the change still
+            // counts as one when it is made again (#915).
+            self.reads_applied
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(device.clone())
+                .or_insert(access.reads);
+            return Err(error);
         }
         // Only a change of `reads` makes the kept values stale: the device is opened or closed.
         // A repeat of the same access, or a change of `writes` alone, keeps them. The first
@@ -1278,9 +1288,6 @@ impl PeripheralHub {
             self.forget_read(device).await;
             self.clear_backoff(device);
         }
-        // The gate follows the access, whatever the access is. Writes need reads, so an
-        // access that says otherwise keeps the writes off.
-        adapter.set_config_writes(access.writes && access.reads);
         Ok(())
     }
 }
