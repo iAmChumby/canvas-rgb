@@ -118,10 +118,11 @@ async fn put_the_display(
     let persisted = config.clone();
     // The config is published to memory only after the file is written: a failed save changes
     // nothing (`GET` and the display task see what they saw before the PUT).
-    let changed = crate::store_io::store_publish(
+    // The answer is the config as stored (#913), kept fields included, not the stripped body.
+    let (changed, stored) = crate::store_io::store_publish(
         &app,
         |store| {
-            let changed = match store.displays.displays.iter_mut().find(|c| c.device == persisted.device) {
+            let outcome = match store.displays.displays.iter_mut().find(|c| c.device == persisted.device) {
                 Some(existing) => {
                     // The replacement keeps the saved config's fields this build does not
                     // know (#913); the body's own values win where both name one.
@@ -130,20 +131,20 @@ async fn put_the_display(
                         next.extra.entry(key.clone()).or_insert_with(|| value.clone());
                     }
                     if *existing == next {
-                        false
+                        (false, existing.clone())
                     } else {
                         *existing = next;
-                        true
+                        (true, existing.clone())
                     }
                 }
                 None => {
                     store.displays.displays.push(persisted.clone());
-                    true
+                    (true, persisted.clone())
                 }
             };
-            Ok(changed)
+            Ok(outcome)
         },
-        |store, changed| {
+        |store, (changed, _)| {
             if *changed {
                 store.save_displays().map_err(|e| {
                     ApiFailure::internal(
@@ -165,7 +166,7 @@ async fn put_the_display(
         app.displays.changed();
     }
     tracing::info!(device = %id, source = ?config.source, "the display config was saved");
-    Ok(Json(config))
+    Ok(Json(stored))
 }
 
 /// `DELETE /api/v1/displays/{id}`. Removes the saved config, stops writing and closes the device so

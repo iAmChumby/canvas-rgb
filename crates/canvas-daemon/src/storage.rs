@@ -1747,11 +1747,19 @@ impl Store {
                 .unwrap_or(LEFTOVER_ARRANGEMENT)
         };
         let placeholder = |light: &Light| is_untouched_with(light, default_arrangement(light));
-        for light in migrated.lights {
+        for mut light in migrated.lights {
             match lights.lights.iter_mut().find(|l| l.id == light.id) {
                 Some(held) => {
                     if layouts.is_some() && placeholder(held) {
+                        // The replacement carries the held light's kept fields over (#913):
+                        // the placeholder being replaced is untouched in every field this
+                        // build knows, but a newer build's fields on it are the owner's.
+                        let mut carried = std::mem::take(&mut held.extra);
+                        for (key, value) in std::mem::take(&mut light.extra) {
+                            carried.entry(key).or_insert(value);
+                        }
                         *held = light;
+                        held.extra = carried;
                     }
                 }
                 None => lights.lights.push(light),
@@ -3091,6 +3099,31 @@ power = "running"
             zones,
             connected: true,
         }
+    }
+
+    /// #913: the scenes migration replacing an untouched held light with the migrated one
+    /// carries the held light's kept fields over, instead of dropping them with the
+    /// placeholder it replaces.
+    #[test]
+    fn build_scenes_carries_a_replaced_lights_kept_fields_over() {
+        let mut held = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut held, &[bundle_board()]);
+        let light_id = held.lights[0].id.clone();
+        held.lights[0].extra.insert("future_light".to_string(), serde_json::json!(1));
+        let mut layouts = default_layouts();
+        layouts.layouts[0].zones = vec![bundle_placed("openrgb:board", 0)];
+
+        let (lights, _) = Store::build_scenes(&held, Some(&layouts), &[bundle_board()]);
+        let replaced = lights
+            .lights
+            .iter()
+            .find(|l| l.id == light_id)
+            .expect("the migrated light is held");
+        assert_eq!(
+            replaced.extra.get("future_light"),
+            Some(&serde_json::json!(1)),
+            "the kept field survives the replacement"
+        );
     }
 
     /// A board with a 30-LED strip and a 20-LED strip.

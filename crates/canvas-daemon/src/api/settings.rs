@@ -53,16 +53,12 @@ pub async fn put_settings(
         &stored.extra,
     )?;
     let has_warmth = body.get("warmth").is_some();
-    let mut settings: Settings = serde_json::from_value(body)
+    let settings: Settings = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the settings do not parse: {e}")))?;
-    if !has_warmth {
-        settings.warmth = stored.warmth;
-    }
-    // A whole-object write from a client that does not know a field a later version wrote
-    // keeps that field, as the warmth above is kept (#913).
-    for (key, value) in &stored.extra {
-        settings.extra.entry(key.clone()).or_insert_with(|| value.clone());
-    }
+    // The warmth and the kept fields are merged from the stored settings inside the save
+    // below, under its lock, not from the copy read here (#913): a save that lands between
+    // this read and that one (an import, say) must not have its warmth or its kept fields
+    // overwritten by the older copy.
     crate::storage::validate_settings(&settings).map_err(ApiFailure::validation)?;
 
     // The rev is checked under the store write lock the save holds, so two windows cannot both
@@ -86,6 +82,17 @@ pub async fn put_settings(
                     )
                 })?;
                 let mut next = settings;
+                if !has_warmth {
+                    next.warmth = store.config.settings.warmth;
+                }
+                // A whole-object write from a client that does not know a field a later
+                // version wrote keeps that field, as the warmth above is kept (#913). Read
+                // from the store this save holds, so the merge cannot resurrect kept fields
+                // an import landing after the route's first read replaced.
+                let saved_extra = store.config.settings.extra.clone();
+                for (key, value) in &saved_extra {
+                    next.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
                 next.rev = rev;
                 store.config.settings = next.clone();
                 Ok(next)

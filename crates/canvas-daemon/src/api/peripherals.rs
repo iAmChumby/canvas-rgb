@@ -210,7 +210,8 @@ pub async fn put_peripheral_access(
         // Published to memory only after the file is written: an access that failed to save never
         // takes effect, which is the fail-closed direction.
         let key = device.clone();
-        crate::store_io::store_publish(
+        // The answer is the access as stored (#913), kept fields included, not the stripped body.
+        let stored = crate::store_io::store_publish(
             &app,
             |store| {
                 // The decision runs under the writer mutex, so two PUTs cannot both find the map
@@ -232,9 +233,9 @@ pub async fn put_peripheral_access(
                     )));
                 }
                 store.peripherals.set(&key, access.clone());
-                Ok(())
+                Ok(store.peripherals.access(&key))
             },
-            |store, ()| {
+            |store, _stored| {
                 store.save_peripherals().map_err(|e| {
                     ApiFailure::internal(
                         "The change could not be saved. In Settings, choose Open logs folder to see why.",
@@ -260,7 +261,7 @@ pub async fn put_peripheral_access(
             }
         }
         tracing::info!(device = %id, reads = access.reads, writes = access.writes, "the peripheral access was saved");
-        Ok(Json(access))
+        Ok(Json(stored))
     })
     .await
 }

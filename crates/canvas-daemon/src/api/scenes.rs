@@ -321,6 +321,8 @@ pub async fn create_scene(
     let mut taken: Vec<&str> = store.scenes.scenes.iter().map(|s| s.id.as_str()).collect();
     taken.push(RESERVED_SCENE_ID);
     let id = fresh_id(&slug(&name), taken);
+    // A copy carries the source scene's kept fields (#913), as the store's own copy does.
+    let mut copied_extra = serde_json::Map::new();
     let groups = match (copy_of.as_deref(), asked.as_deref()) {
         (Some(source), _) => {
             let source = store
@@ -329,6 +331,7 @@ pub async fn create_scene(
                 .iter()
                 .find(|s| s.id == source)
                 .ok_or_else(|| ApiFailure::not_found(format!("no scene with the id {source}")))?;
+            copied_extra = source.extra.clone();
             // Fresh group ids: none of them is a group id any scene has.
             let mut used: Vec<String> =
                 store.scenes.scenes.iter().flat_map(|s| s.groups.iter().map(|g| g.id.clone())).collect();
@@ -346,7 +349,7 @@ pub async fn create_scene(
             .into_iter()
             .collect(),
     };
-    let mut scene = Scene { id, name, rev: 1, groups, extra: Default::default() };
+    let mut scene = Scene { id, name, rev: 1, groups, extra: copied_extra };
     if asked.is_some() {
         scenes::check_saveable(&app, &scene, &store.lights.lights)?;
         fit_group_props(&app, &mut scene)?;

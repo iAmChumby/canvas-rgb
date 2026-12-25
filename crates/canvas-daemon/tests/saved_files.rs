@@ -1460,6 +1460,18 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         let saved = read_text(home.path(), CONFIG_FILE);
         assert!(saved.contains("future_setting = 913") && !saved.contains("999"), "saved value kept: {saved}");
 
+        // A write whose body does not mention the kept field at all (an older client) keeps it.
+        let (status, shown) = call(&router, "GET", routes::SETTINGS.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let rev = shown["rev"].as_u64().unwrap();
+        let mut body = shown;
+        body.as_object_mut().unwrap().remove("future_setting");
+        body["brightness"] = serde_json::json!(44);
+        let (status, _) = call(&router, "PUT", format!("{}?expected_rev={rev}", routes::SETTINGS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "a write silent about the kept field saves");
+        let saved = read_text(home.path(), CONFIG_FILE);
+        assert!(saved.contains("future_setting = 913"), "kept: {saved}");
+
         // A typo is still refused by name.
         let (status, shown) = call(&router, "GET", routes::SETTINGS.to_string(), None).await;
         assert_eq!(status, StatusCode::OK);
@@ -1485,8 +1497,9 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         assert_eq!(config["future_config"], 1, "the kept field is in the GET answer: {listed}");
         config["decimals"] = serde_json::json!(0);
         config["future_config"] = serde_json::json!(999);
-        let (status, _) = call(&router, "PUT", format!("{}/openrgb:board", routes::DISPLAYS), Some(config)).await;
+        let (status, answer) = call(&router, "PUT", format!("{}/openrgb:board", routes::DISPLAYS), Some(config)).await;
         assert_eq!(status, StatusCode::OK, "the echoed display config saves");
+        assert_eq!(answer["future_config"], 1, "the PUT answers what was stored, kept field included: {answer}");
         let saved = file_json(home.path(), DISPLAYS_FILE);
         assert_eq!(saved["displays"][0]["future_config"], 1, "saved value kept: {saved}");
         assert_eq!(saved["displays"][0]["decimals"], 0, "the change landed: {saved}");
@@ -1513,8 +1526,9 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         std::fs::write(home.path().join(PERIPHERALS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
         let router = app_at(home.path());
         let body = serde_json::json!({"reads": true, "writes": true, "future_access": 999});
-        let (status, _) = call(&router, "PUT", format!("{}/fake:pad/access", routes::PERIPHERALS), Some(body)).await;
+        let (status, answer) = call(&router, "PUT", format!("{}/fake:pad/access", routes::PERIPHERALS), Some(body)).await;
         assert_eq!(status, StatusCode::OK, "the echoed access saves");
+        assert_eq!(answer["future_access"], 1, "the PUT answers what was stored, kept field included: {answer}");
         let saved = file_json(home.path(), PERIPHERALS_FILE);
         assert_eq!(saved["peripherals"]["fake:pad"]["future_access"], 1, "saved value kept: {saved}");
         assert_eq!(saved["peripherals"]["fake:pad"]["writes"], true, "the change landed: {saved}");
@@ -1564,6 +1578,29 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         let (status, refused) = call(&router, "PUT", path, Some(body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "bulk={bulk}: {refused}");
         assert!(refused.to_string().contains("future_typo"), "{refused}");
+    }
+
+    // A copy made with `copy_of` keeps the source scene's kept fields, as the store's own
+    // copy does.
+    {
+        let home = TempHome::new("echo-scene-copy");
+        seed(Kind::Scenes, home.path());
+        rewrite_json(home.path(), SCENES_FILE, &|file| {
+            file["scenes"][0]["future_scene"] = serde_json::json!(1);
+        });
+        let router = app_at(home.path());
+        let (status, answer) = call(
+            &router,
+            "POST",
+            routes::SCENES.to_string(),
+            Some(serde_json::json!({"name": "Copy of everything", "copy_of": "everything"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the copy saves: {answer}");
+        assert_eq!(answer["future_scene"], 1, "the copy answers with the source's kept field: {answer}");
+        let saved = file_json(home.path(), SCENES_FILE);
+        let copy = saved["scenes"].as_array().unwrap().iter().find(|s| s["name"] == "Copy of everything").expect("the copy is saved");
+        assert_eq!(copy["future_scene"], 1, "the copy holds the kept field in the file: {saved}");
     }
 
     // Stacks: the whole saved stack echoed back.
