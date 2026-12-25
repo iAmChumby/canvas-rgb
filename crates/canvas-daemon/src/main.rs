@@ -157,15 +157,15 @@ async fn daemon_main(fakes: bool) -> Exit {
     let pad_handle = canvas_adapters::eightbitdo_ultimate2::VendorHandle::new();
     pad_handle.set_idle_source(std::sync::Arc::new(canvas_daemon::peripherals::windows_idle_for));
 
-    // The OpenRGB adapter, on the port the config names, with the native adapters beside it.
-    // In fakes mode it talks to the fake OpenRGB server on the fake port, and
-    // the composite's keyboard is disabled: no HID is ever touched.
+    // The OpenRGB adapter, on the fixed port, with the native adapters beside it (#952: the
+    // port is not a setting). In fakes mode it talks to the fake OpenRGB server on the fake
+    // port, and the composite's keyboard is disabled: no HID is ever touched.
     let openrgb_adapter = canvas_adapters::openrgb::OpenRgbAdapter::new(
         canvas_proto::consts::OPENRGB_HOST,
         if fakes {
             canvas_daemon::fakes::fake_openrgb_port()
         } else {
-            store.config.openrgb_port
+            canvas_proto::consts::OPENRGB_PORT
         },
     );
     let adapter = if fakes {
@@ -333,12 +333,9 @@ async fn daemon_main(fakes: bool) -> Exit {
     // running for as long as the daemon runs.
     let _engine_watch = canvas_daemon::state::watch_engine(app.clone());
 
-    // The API. Fakes mode binds the spine's test port, never the config port.
-    let api_port = if fakes {
-        canvas_proto::consts::api_port()
-    } else {
-        app.store.read().await.config.api_port
-    };
+    // The API. The port is fixed (#952): `api_port()` is the fixed port, or the debug test
+    // port a test or fake-daemon run asked for through `CANVAS_RGB_TEST_API_PORT`.
+    let api_port = canvas_proto::consts::api_port();
     let router = canvas_daemon::api::router(app.clone());
     let address = format!("{}:{}", canvas_proto::consts::API_HOST, api_port);
     let listener = match tokio::net::TcpListener::bind(&address).await {
@@ -566,7 +563,11 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
         // not own it. The app keeps it, and the quit path stops it.
         // Fakes mode never launches the real OpenRGB and never asks the real
         // service: the fake server is started by the launcher instead.
-        let port = app_for_supervisor.store.read().await.config.openrgb_port;
+        let port = if fakes {
+            canvas_daemon::fakes::fake_openrgb_port()
+        } else {
+            canvas_proto::consts::OPENRGB_PORT
+        };
         let launched = if canvas_daemon::fakes::real_openrgb_launch_enabled(fakes) {
             canvas_daemon::openrgb_supervisor::ensure_openrgb_running(port).await
         } else {

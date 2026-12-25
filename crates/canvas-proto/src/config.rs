@@ -92,8 +92,10 @@ impl Default for Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfigFile {
     pub schema_version: u32,
-    pub api_port: u16,
-    pub openrgb_port: u16,
+    // Issue #952: `api_port` and `openrgb_port` are not settings. The daemon always uses
+    // `consts::API_PORT` (or the debug test port) and `consts::OPENRGB_PORT`, because every
+    // client uses those fixed ports. Files saved before this still load: the old keys are
+    // unknown fields, ignored on read and dropped on the next save.
     /// G7: false until first run has auto-placed devices and activated the first-run effect.
     pub first_run_done: bool,
     /// G7: the "size your ARGB headers" panel was dismissed.
@@ -123,8 +125,6 @@ impl Default for ConfigFile {
     fn default() -> Self {
         Self {
             schema_version: CONFIG_SCHEMA,
-            api_port: crate::consts::API_PORT,
-            openrgb_port: crate::consts::OPENRGB_PORT,
             first_run_done: false,
             zone_panel_dismissed: false,
             onboarding_complete: false,
