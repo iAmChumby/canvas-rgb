@@ -8,6 +8,7 @@ use crate::chip::{
     Channel, PortIo, RegisterMap, BOARD_SENSORS, CMD_DONE, CMD_REQUEST, COMMAND_REG, ENGINE_STS_REG,
     STS_CHECK_DONE, STS_LOCK, STS_PHASE, TEMP_BASE_REG,
 };
+use crate::daemon::NO_USER_ENVIRONMENT;
 use crate::gpu_fans::GpuFanApi;
 use crate::process::{ChildProcess, ProcessSpawner};
 use crate::temps::TempReader;
@@ -832,7 +833,7 @@ impl FakeProcesses {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "no user session yet (fake)"));
         }
         if self.no_environment.load(Ordering::SeqCst) {
-            return Err(io::Error::new(crate::daemon::NO_USER_ENVIRONMENT, "no environment block (fake)"));
+            return Err(io::Error::new(NO_USER_ENVIRONMENT, "no environment block (fake)"));
         }
         let pending = self.fail_spawns.load(Ordering::SeqCst);
         if pending > 0 {

@@ -1217,7 +1217,7 @@ pub use windows_launcher::{launch_as_console_user, WtsLauncher};
 
 #[cfg(windows)]
 mod windows_launcher {
-    use super::{RunningDaemon, SessionLauncher};
+    use super::{RunningDaemon, SessionLauncher, NO_USER_ENVIRONMENT};
     use crate::process::ChildProcess;
     use std::ffi::c_void;
     use std::io;
@@ -1318,7 +1318,7 @@ mod windows_launcher {
     /// never the service's. The daemon launch uses it, and so do the update steps that must run as
     /// the user (#43). `dir` is the working directory. An error of kind [`io::ErrorKind::NotConnected`]
     /// means no user is logged on in the console session. A failed `CreateEnvironmentBlock` is an
-    /// error of kind [`super::NO_USER_ENVIRONMENT`] and nothing starts (#948): without the block the
+    /// error of kind [`NO_USER_ENVIRONMENT`] and nothing starts (#948): without the block the
     /// child would inherit the service's own environment and look for the person's settings under
     /// SYSTEM's profile.
     pub fn launch_as_console_user(command_line: &str, dir: Option<&Path>) -> io::Result<Box<dyn ChildProcess>> {
@@ -1342,7 +1342,7 @@ mod windows_launcher {
             if CreateEnvironmentBlock(&mut env, token, FALSE) == 0 {
                 let error = io::Error::last_os_error();
                 CloseHandle(token);
-                return Err(io::Error::new(super::NO_USER_ENVIRONMENT, format!("cannot build the user's environment block: {error}")));
+                return Err(io::Error::new(NO_USER_ENVIRONMENT, format!("cannot build the user's environment block: {error}")));
             }
             let mut command: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
             let mut desktop: Vec<u16> = "winsta0\\default".encode_utf16().chain(Some(0)).collect();
