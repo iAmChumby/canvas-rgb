@@ -104,6 +104,28 @@ describe("the store's answers", () => {
     expect(getSnap().status).not.toBeNull();
   });
 
+  it("breaks the fan history across a long absence, but not across one slow poll (A-266)", async () => {
+    vi.useFakeTimers();
+    api.fans.mockResolvedValue({ headers: [{ id: "cpu_fan", rpm: 1200 }] });
+    await refreshFans();
+    expect(getSnap().rpm["cpu_fan"]).toEqual([1200]);
+
+    // One slow poll (about two poll intervals): no gap is drawn.
+    await vi.advanceTimersByTimeAsync(2000);
+    await refreshFans();
+    expect(getSnap().rpm["cpu_fan"]).toEqual([1200, 1200]);
+
+    // The window was hidden (or the daemon away) for ten minutes: the old readings are not
+    // joined to the new one as if a minute apart; the gap stands between them.
+    await vi.advanceTimersByTimeAsync(600_000);
+    await refreshFans();
+    const history = getSnap().rpm["cpu_fan"] ?? [];
+    expect(history[history.length - 1]).toBe(1200);
+    // Empty slots stand between the old readings and the new one: the line breaks there.
+    expect(history[history.length - 2]).toBeNull();
+    expect(history.includes(null)).toBe(true);
+  });
+
   it("does not start a second load while the first one is running", async () => {
     let release!: () => void;
     api.effects.mockImplementation(
