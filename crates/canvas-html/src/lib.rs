@@ -56,12 +56,14 @@ fn thrown_message(ctx: &rquickjs::Ctx<'_>, error: &rquickjs::Error) -> String {
 
 /// The most distinct error messages an instance keeps.
 const MAX_REPORTED: usize = 32;
-/// How many times a frame callback stopped by the deadline is run again on a later
-/// frame (#921). One busy moment on the PC must not freeze a playing effect for good,
-/// so a timed-out callback is queued again behind the callbacks that were already
-/// waiting; after this many retries in a row it is dropped, so a callback that loops
-/// for ever stalls the render thread a few frames and then no more.
-const MAX_TIMEOUT_RETRIES: usize = 3;
+/// How many times a callback stopped by the deadline is run again on a later frame
+/// (#921). One busy moment on the PC must not freeze a playing effect for good, so a
+/// timed-out animation-frame or timer callback is queued again behind the callbacks
+/// that were already waiting. Ten retries cover a stall of about a second (a game
+/// loading, say) at the 100 ms budget; after that many in a row the callback is
+/// dropped, so a callback that loops for ever stalls the render thread ten frames
+/// once and then no more.
+const MAX_TIMEOUT_RETRIES: usize = 10;
 /// The largest canvas edge an effect file may declare. A bigger canvas is a parse error,
 /// so a bad file cannot ask for a multi-gigabyte pixel buffer.
 const MAX_CANVAS_EDGE: u32 = 4096;
@@ -486,8 +488,8 @@ impl HtmlEffect {
                 ));
             }
         }
-        // A callback stopped by the deadline may run again on a later frame, a few
-        // times in a row (#921); the count is reset below by any frame that finishes.
+        // A callback stopped by the deadline may run again on a later frame, up to
+        // ten times in a row (#921); the count is reset below by any frame that finishes.
         let retry_timed_out = self.consecutive_timeouts < MAX_TIMEOUT_RETRIES;
         self.runtime.deadline.start(budget_ms);
         let result = self.runtime.context.with(|ctx| (|| -> rquickjs::Result<Option<String>> {
@@ -577,6 +579,24 @@ impl HtmlEffect {
                             fresh.set(fresh.len(), rest)?;
                         }
                         if self.runtime.deadline.timed_out() {
+                            // The stopped timer itself runs again on a later frame
+                            // (#921), behind the entries already queued, unless the
+                            // retries are used up or the timer re-registered itself
+                            // before it stalled (then the fresh registration already
+                            // in `fresh` is its next run).
+                            if retry_timed_out {
+                                let mut already_queued = false;
+                                for k in 0..fresh.len() {
+                                    let queued_entry = fresh.get::<rquickjs::Array<'_>>(k)?;
+                                    if queued_entry.get::<Value<'_>>(1)?.as_function() == Some(func) {
+                                        already_queued = true;
+                                        break;
+                                    }
+                                }
+                                if !already_queued {
+                                    fresh.set(fresh.len(), entry)?;
+                                }
+                            }
                             return Err(e);
                         }
                         let message = thrown_message(&ctx, &e);

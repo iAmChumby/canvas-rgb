@@ -365,7 +365,55 @@ fn a_callback_that_reregistered_before_stalling_is_not_retried_twice() {
     assert_eq!(px8(&canvas, 50, 50), [3, 0, 0], "the callback ran more than once per frame");
 }
 
-/// #921: a callback that loops for ever is retried a few times and then dropped, so
+/// #921: a timer callback stopped by the deadline runs again on the next frame, the
+/// same as an animation-frame callback, instead of the `setTimeout` loop freezing.
+#[test]
+fn a_timer_stopped_once_by_the_budget_runs_again_on_the_next_frame() {
+    let (canvas, errors) = run_frames(
+        "var calls = 0; \
+         function draw() { calls++; if (calls === 1) { while (true) {} } \
+           ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, 100, 100); \
+           setTimeout(draw, 0); } \
+         setTimeout(draw, 0);",
+        2,
+    );
+    assert_eq!(errors.len(), 1, "reported: {errors:?}");
+    assert!(errors[0].contains("ran longer than"), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [0, 255, 0], "the retried timer never painted");
+}
+
+/// #921: a timer that re-registered itself before stalling is not queued twice by
+/// the retry: it runs once per frame, as it did before the stall.
+#[test]
+fn a_timer_that_reregistered_before_stalling_is_not_retried_twice() {
+    let (canvas, errors) = run_frames(
+        "var calls = 0; \
+         function draw() { calls++; setTimeout(draw, 0); \
+           if (calls === 1) { while (true) {} } \
+           ctx.fillStyle = 'rgb(' + calls + ',0,0)'; ctx.fillRect(0, 0, 100, 100); } \
+         setTimeout(draw, 0);",
+        3,
+    );
+    assert_eq!(errors.len(), 1, "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [3, 0, 0], "the timer ran more than once per frame");
+}
+
+/// #921: a timer callback that loops for ever is retried ten times and then dropped,
+/// so later frames return at once instead of the render thread stalling on it.
+#[test]
+fn a_timer_that_loops_for_ever_stops_being_retried() {
+    let (canvas, errors) = run_frames(
+        "var calls = 0; \
+         function draw() { calls++; ctx.fillStyle = 'rgb(' + calls + ',0,0)'; \
+           ctx.fillRect(0, 0, 100, 100); while (true) {} } \
+         setTimeout(draw, 0);",
+        25,
+    );
+    assert_eq!(px8(&canvas, 50, 50), [11, 0, 0], "the timer was not attempted 11 times and dropped");
+    assert_eq!(errors.len(), 1, "one distinct error: {errors:?}");
+}
+
+/// #921: a callback that loops for ever is retried ten times and then dropped, so
 /// later frames return at once instead of the render thread stalling on it every frame.
 #[test]
 fn a_callback_that_loops_for_ever_stops_being_retried() {
@@ -379,19 +427,24 @@ fn a_callback_that_loops_for_ever_stops_being_retried() {
     let mut effect = HtmlEffect::from_source("loop", html, &Props::new()).expect("loads");
     let mut canvas = Canvas::new(16, 16);
     let inputs = Inputs::default();
+    for _ in 0..15 {
+        effect.update(DT, &mut canvas, &inputs);
+    }
+    // One first attempt and ten retries paint the attempt count 1 through 11.
+    let attempts = (canvas.pixels[0][0] * 255.0).round() as u32;
+    assert_eq!(attempts, 11, "the callback was attempted {attempts} times in 15 frames");
+    assert_eq!(effect.errors().len(), 1, "one distinct error: {:?}", effect.errors());
+    // Ten more frames attempt the dropped callback no further: the painted
+    // attempt count stays at 11, so later frames never stall on it again.
     for _ in 0..10 {
         effect.update(DT, &mut canvas, &inputs);
     }
-    // One first attempt and three retries paint the attempt count 1, 2, 3, 4.
-    let attempts = (canvas.pixels[0][0] * 255.0).round() as u32;
-    assert_eq!(attempts, 4, "the callback was attempted {attempts} times in 10 frames");
-    assert_eq!(effect.errors().len(), 1, "one distinct error: {:?}", effect.errors());
-    let started = std::time::Instant::now();
-    effect.update(DT, &mut canvas, &inputs);
-    assert!(
-        started.elapsed().as_millis() < u128::from(canvas_html::FRAME_BUDGET_MS),
-        "a later frame stalled on the dropped callback again"
+    let attempts_after_more_frames = (canvas.pixels[0][0] * 255.0).round() as u32;
+    assert_eq!(
+        attempts_after_more_frames, 11,
+        "a later frame ran the dropped callback again: {attempts_after_more_frames} attempts"
     );
+    assert_eq!(effect.errors().len(), 1, "still one distinct error: {:?}", effect.errors());
 }
 
 // ---------------------------------------------------------------- the memory limit
