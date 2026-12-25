@@ -280,6 +280,45 @@ the routes disagreed about which preset the name meant.
   function, used by the create route, the lookup routes and the rename and delete routes.
   When a route compares a name exactly, check that the route that creates the thing does too.
 
+**A tenth mechanism, same cause: a whole-document save that skips the checks the single-item
+routes make.**
+
+`PUT /api/v1/effects/{id}` (`effects edit`) replaced an effect's saved values and presets
+verbatim, so a script could store more than the preset limit, two names differing only in
+case, an over-long or control-carrying name, a name a built-in preset already has, and values
+the schema would never keep, while every sibling route refused each of those.
+
+- [#912](https://github.com/iAmChumby/canvas-rgb/issues/912): `put_effect` in
+  `crates/canvas-daemon/src/api/effects.rs` now runs the preset and defaults routes' own
+  helpers (`clean_preset_name`, `check_preset_caps`, `fit_props_to_schema`, the `clash`
+  comparison through `preset_named`, and the per-effect count) and refuses patterns and
+  stacks as the defaults route does. Entries a saved file already holds keep their standing:
+  an unchanged entry passes as it is, a changed preset entry keeps a stored name's standing
+  but is checked for caps and fitting, a case group is refused only when the request holds
+  more of an exact name than the file does (or a new name takes a built-in's), and the
+  starting values are split into entries equal to what `GET` prints now, which pass as they
+  are caps and all, and entries that differ, which take the defaults route's caps and
+  fitting counted on their own. A saved starting value the schema no longer knows therefore
+  stays saved while a request leaves it unchanged, and a document `effects show --json`
+  prints can always be saved back. Tests:
+  `effects_edit_refuses_names_and_values_the_preset_route_refuses`,
+  `effects_edit_refuses_case_clashes_and_too_many_presets`,
+  `effects_edit_fits_values_and_caps_starting_values`,
+  `effects_edit_refuses_patterns_and_stacks`,
+  `effects_edit_keeps_saved_rule_breaking_presets_editable`,
+  `effects_edit_deleting_one_case_variant_while_editing_another`,
+  `effects_edit_round_trips_a_document_with_65_properties`,
+  `effects_edit_round_trips_a_default_over_the_byte_cap`,
+  `effects_edit_keeps_a_saved_value_the_schema_no_longer_knows` and
+  `effects_edit_still_refuses_65_hand_added_properties` in
+  `crates/canvas-daemon/tests/api.rs` drive each refusal through the route and compare the
+  status and sentence with the preset or defaults route.
+- **The rule:** a route that writes a list whole runs the same checks as the route that adds
+  one item to it, and a refusal changes nothing. When saved data already breaks a rule,
+  refuse only what the request adds or changes — counted each way in the request's own
+  terms (more of an exact name than the file holds; caps tallied over differing entries
+  only) — so the saved data stays editable.
+
 ## A test that CI never runs on the change that breaks it (#689, #693)
 
 The same mistake in CI's wiring: a job's tests read a file that the job's path filter does not
