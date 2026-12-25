@@ -781,6 +781,7 @@
 
 /* The group's live lights: the biggest thing in the sheet, as on the page. */
 .sheetRun {
+  flex: none;
   height: 72px;
   margin-bottom: var(--s4);
   overflow: hidden;
@@ -1542,6 +1543,7 @@
 
 .addName {
   display: flex;
+  flex: 1 0.25 auto;
   flex-direction: column;
   min-width: 0;
   gap: 2px;
@@ -1553,11 +1555,15 @@
   font-size: var(--t14);
 }
 
-/* Where the light is now: the group it would leave. */
+/* Where the light is now: the group it would leave. It gives up room before the device name
+   does, so a long group name truncates here instead of hiding which device the row takes. */
 .addWhere {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--mute);
   font-size: var(--t14);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

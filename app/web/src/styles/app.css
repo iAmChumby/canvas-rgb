@@ -690,6 +690,16 @@ select,
   }
 }
 
+/* The same swap, by measurement (#933 A-050): the strip fit (shell/barFit.ts) sets this when the
+   profile names do not fit the row at a wider strip than the 900 px rule above knows about. */
+:root[data-bar-profiles="dropdown"] .rd-actions .rd-profile-segments {
+  display: none;
+}
+
+:root[data-bar-profiles="dropdown"] .rd-actions .rd-profile-dropdown {
+  display: inline-flex;
+}
+
 /* Rank 7: the power words. The key keeps its icon and its own label ("Pause lights"). */
 @container strip (max-width: 838px) {
   .strip-power-text {
@@ -995,6 +1005,19 @@ select,
 /* The forms the strip switches between: one is drawn at a time by the container rules above. */
 .rd-profile-dropdown {
   display: none;
+}
+
+/* The dropdown names the active profile only, so it is capped and the name truncates (#933
+   A-050): a long name must not push Save off the strip. The full name stays in the list. */
+.rd-profile-dropdown .select-trigger {
+  max-width: 220px;
+}
+
+.rd-profile-dropdown .select-value > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* B10: one attribute, set by the strip's measurement, moves the secondary keys: they are in the
@@ -4976,9 +4999,15 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   gap: var(--s2);
 }
 
-/* R6: at regular width the controls sit in two columns - Source | Unit, Decimals | Blink - and
+/* Each display panel is its own size container, so the rules below read the card's width, not
+   the page's (#933 A-052): two cards side by side are each far narrower than the page. */
+.rd-displays .display-panel {
+  container: display-card / inline-size;
+}
+
+/* R6: in a wide card the controls sit in two columns - Source | Unit, Decimals | Blink - and
    the readout keeps the left of the card. */
-@container page (min-width: 1000px) {
+@container display-card (min-width: 900px) {
   .rd-displays .display-controls {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5352,6 +5381,22 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--s4);
   align-items: start;
+}
+
+/* The settings placeholder in the loaded grid's own columns, also where the loaded rule's
+   `.rd-settings` ancestor is absent (the shell's frame while the page loads). */
+.settings-shape {
+  columns: 340px auto;
+  column-gap: var(--s4);
+}
+
+.settings-shape > .panel {
+  break-inside: avoid;
+  margin: 0 0 var(--s4);
+}
+
+.settings-shape > .panel:last-child {
+  margin-bottom: 0;
 }
 
 /* What's new (#124): in two columns the grid fills the page and only the notes column
@@ -7459,6 +7504,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: visible;
   flex: 0 0 auto;
   height: auto;
+}
+
+/* Only the onboarding page draws its own full-window layout, so only it gives up the content
+   padding (#933 A-047). A takeover over a page (the light setup) keeps the page where it
+   normally sits, dimmed behind the flow, instead of sliding it into the corner. */
+.app[data-takeover="on"] .content:has(.onboarding-page) {
   padding: 0;
 }
 
@@ -9964,9 +10015,14 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   font-size: var(--t14);
   line-height: 1.4;
   /* GO TO addresses are full URLs: wrap them instead of cutting them (U11). The title carries
-     the whole address as well, but a reader should not have to hover to see it. */
+     the whole address as well, but a reader should not have to hover to see it. keep-all with
+     normal overflow-wrapping gives no break inside a segment (not at its hyphen), and the
+     markup offers a break after each slash, so the address wraps at a slash with canvas-rgb
+     whole: anywhere and break-word both let the line fill up and split it mid-word (#933
+     A-049). */
   white-space: normal;
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: normal;
 }
 
 .help-key-arrow {
