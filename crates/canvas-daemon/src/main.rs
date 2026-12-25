@@ -162,11 +162,7 @@ async fn daemon_main(fakes: bool) -> Exit {
     // port, and the composite's keyboard is disabled: no HID is ever touched.
     let openrgb_adapter = canvas_adapters::openrgb::OpenRgbAdapter::new(
         canvas_proto::consts::OPENRGB_HOST,
-        if fakes {
-            canvas_daemon::fakes::fake_openrgb_port()
-        } else {
-            canvas_proto::consts::OPENRGB_PORT
-        },
+        canvas_daemon::fakes::openrgb_port(fakes),
     );
     let adapter = if fakes {
         canvas_daemon::composite::CompositeAdapter::openrgb_only(openrgb_adapter)
@@ -563,11 +559,7 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
         // not own it. The app keeps it, and the quit path stops it.
         // Fakes mode never launches the real OpenRGB and never asks the real
         // service: the fake server is started by the launcher instead.
-        let port = if fakes {
-            canvas_daemon::fakes::fake_openrgb_port()
-        } else {
-            canvas_proto::consts::OPENRGB_PORT
-        };
+        let port = canvas_daemon::fakes::openrgb_port(fakes);
         let launched = if canvas_daemon::fakes::real_openrgb_launch_enabled(fakes) {
             canvas_daemon::openrgb_supervisor::ensure_openrgb_running(port).await
         } else {

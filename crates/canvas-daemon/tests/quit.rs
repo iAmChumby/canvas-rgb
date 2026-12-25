@@ -6,7 +6,8 @@
 //! it off the config file, whose port keys are ignored), so the test never needs
 //! 127.0.0.1:9430 and never touches a running daemon. The Host check wants 9430, so
 //! requests carry an explicit `Host: 127.0.0.1:9430` header while connecting to the free
-//! port.
+//! port. The OpenRGB port is a free port too (`CANVAS_RGB_FAKE_OPENRGB_PORT`), so the test never
+//! reaches a real OpenRGB server.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -104,6 +105,7 @@ fn start(home: &Path) -> Start {
     let child = Command::new(env!("CARGO_BIN_EXE_canvas-rgbd"))
         .env("CANVAS_RGB_HOME", home)
         .env(canvas_proto::consts::TEST_API_PORT_ENV, api_port.to_string())
+        .env(canvas_daemon::fakes::FAKE_OPENRGB_PORT_ENV, free_port().to_string())
         .env("CANVAS_RGB_OPENRGB", home.join("no-such-OpenRGB.exe"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -155,8 +157,8 @@ fn quit_makes_the_daemon_exit_with_code_zero_within_three_seconds() {
     std::fs::create_dir_all(&home).expect("the temporary home is created");
     let home = TempHome(home);
 
-    // The API port is a free port nothing listens on, so no real daemon is touched (#88). A
-    // free port is taken by the daemon a moment later, so one that
+    // The API and OpenRGB ports are free ports nothing listens on, so no real daemon or
+    // server is touched (#88). A free port is taken by the daemon a moment later, so one that
     // another process took first is not this test's verdict (#328).
     let mut attempt = 1;
     let (mut daemon, api_port) = loop {

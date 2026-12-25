@@ -3,7 +3,7 @@
 //!
 //! The API port comes from `CANVAS_RGB_TEST_API_PORT` for the child (#952: the config
 //! file's port keys are ignored), so this test never needs 127.0.0.1:9430 and never reaches
-//! the user's running daemon.
+//! the user's running daemon. The OpenRGB port is a free port nothing listens on.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,7 @@ fn a_taken_api_port_leaves_an_exiting_line_that_names_the_holder() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_canvas-rgbd"))
         .env("CANVAS_RGB_HOME", &home.0)
         .env(canvas_proto::consts::TEST_API_PORT_ENV, port.to_string())
+        .env(canvas_daemon::fakes::FAKE_OPENRGB_PORT_ENV, free_port().to_string())
         .env("CANVAS_RGB_OPENRGB", home.0.join("no-such-OpenRGB.exe"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())

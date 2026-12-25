@@ -103,10 +103,11 @@ anywhere.
 - [#952](https://github.com/iAmChumby/canvas-rgb/issues/952): the daemon bound its API and its
   OpenRGB client to the ports named in `config.toml`, while every client, the Host guard and the
   service used the fixed ports, so changing the file cut the app off from itself. Fixed: the port
-  keys are gone from `ConfigFile`; the daemon uses `consts::api_port()` and `consts::OPENRGB_PORT`
-  (a debug test port still comes from `CANVAS_RGB_TEST_API_PORT`), an old file loads with the keys
-  ignored and one log line, and a save drops them. Tests:
-  `a_config_with_other_ports_loads_logs_once_and_saves_without_them` in
+  keys of `ConfigFile` are never read; the daemon uses `consts::api_port()` and
+  `consts::OPENRGB_PORT` (a debug test takes its ports from `CANVAS_RGB_TEST_API_PORT` and
+  `CANVAS_RGB_FAKE_OPENRGB_PORT`), a file with other ports loads with one log line, and a save
+  writes the fixed ones, which an older version needs in the file. Tests:
+  `a_config_with_other_ports_loads_logs_once_and_saves_the_fixed_ones` in
   `crates/canvas-daemon/src/storage.rs`. **The rule:** a value every other part reads from a
   constant is not a setting; do not store a second copy of it where a hand edit can change it.
 

@@ -703,8 +703,8 @@ fn load_checked<T: DeserializeOwned + SchemaVersioned>(
 }
 
 /// Issue #952: one plain line when a config file that loaded names a port other than the fixed
-/// one. The keys are ignored (see `ConfigFile`) and dropped by the next save; everything else
-/// in the file is kept.
+/// one. The values are ignored (see `ConfigFile`) and the next save writes the fixed ones;
+/// everything else in the file is kept.
 fn warn_ignored_config_ports(path: &Path) {
     let Ok(Some(bytes)) = crate::paths::read_checked(path) else { return };
     let Ok(text) = std::str::from_utf8(&bytes) else { return };
@@ -2497,9 +2497,9 @@ power = "running"
     }
 
     /// #952: a config naming other ports still loads, keeps everything else, logs one line
-    /// naming the ignored ports, and saves without the port keys.
+    /// naming the ignored ports, and saves the fixed ones, which an older version needs in the file.
     #[test]
-    fn a_config_with_other_ports_loads_logs_once_and_saves_without_them() {
+    fn a_config_with_other_ports_loads_logs_once_and_saves_the_fixed_ones() {
         let dir = temp_home("other-ports");
         std::fs::write(
             dir.join(CONFIG_FILE),
@@ -2515,8 +2515,7 @@ power = "running"
         assert!(port_lines[0].contains("9500") && port_lines[0].contains("6799"), "{logs}");
         store.save_config().unwrap();
         let saved = std::fs::read_to_string(dir.join(CONFIG_FILE)).unwrap();
-        assert!(!saved.contains("api_port"), "a save drops the ignored key:\n{saved}");
-        assert!(!saved.contains("openrgb_port"), "a save drops the ignored key:\n{saved}");
+        assert!(saved.contains("api_port = 9430\nopenrgb_port = 6742\n"), "{saved}");
         assert!(saved.contains("brightness = 42"), "a save keeps the rest:\n{saved}");
         let reloaded = Store::load_from(&dir);
         assert_eq!(reloaded.config.settings.brightness, 42, "the saved file loads again");
@@ -2629,6 +2628,8 @@ power = "running"
             .into_iter()
             .collect(),
             schema_version: CONFIG_SCHEMA,
+            api_port: canvas_proto::consts::API_PORT,
+            openrgb_port: canvas_proto::consts::OPENRGB_PORT,
             first_run_done: true,
             zone_panel_dismissed: true,
             onboarding_complete: true,
