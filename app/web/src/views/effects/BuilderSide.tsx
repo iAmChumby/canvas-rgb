@@ -1,11 +1,9 @@
 "use client";
 
-// The builder's right column (#257 phase 4): the picked layer's inspector and the stack's presets,
-// or the phone's Tune sheet around them. Moved out of StackBuilder.tsx unchanged.
+// The builder's right column (#257 phase 4): the picked layer's inspector and the stack's presets.
+// Moved out of StackBuilder.tsx unchanged.
 
 import type { RefObject } from "react";
-import { CaretLeft } from "@phosphor-icons/react";
-import { IconButton } from "@/components/Button";
 import { endRun, type History } from "@/lib/draftHistory";
 import { Inspector, InspectorEmpty } from "@/views/effects/Inspector";
 import { PresetStrip } from "@/views/effects/PresetStrip";
@@ -20,9 +18,6 @@ import type { Stack } from "@/proto/Stack";
 import type { StackLayer } from "@/proto/StackLayer";
 
 export function BuilderSide({
-  narrow,
-  sheetOpen,
-  sheetRef,
   pickedLayer,
   draft,
   count,
@@ -38,15 +33,11 @@ export function BuilderSide({
   presets,
   load,
   setEdit,
-  setSheetOpen,
   chooseRef,
   onOpenArea,
   onChooseEffectOpen,
   onPropChange,
 }: {
-  narrow: boolean;
-  sheetOpen: boolean;
-  sheetRef: RefObject<HTMLDivElement | null>;
   pickedLayer: StackLayer | null;
   draft: Stack;
   count: number;
@@ -63,7 +54,6 @@ export function BuilderSide({
   presets: ReturnType<typeof usePresets>;
   load: ReturnType<typeof useStackLoad>;
   setEdit: (update: (history: History<Stack>) => History<Stack>) => number;
-  setSheetOpen: (open: boolean) => void;
   /** Wraps the Choose effect key: the popover hangs under it and Escape hands focus back to it. */
   chooseRef: RefObject<HTMLSpanElement | null>;
   onOpenArea: (id: string, opener: HTMLElement) => void;
@@ -71,22 +61,7 @@ export function BuilderSide({
   onPropChange: (id: string, key: string, value: import("@/proto/PropValue").PropValue) => void;
 }) {
   return (
-    <div
-      ref={narrow ? sheetRef : undefined}
-      className={narrow ? "effect-sheet rd-layer-sheet" : "rd-stack-side"}
-      data-open={narrow ? (sheetOpen ? "true" : "false") : undefined}
-      role={narrow ? "dialog" : undefined}
-      aria-modal={narrow && sheetOpen ? true : undefined}
-      aria-label={narrow && pickedLayer ? `Tune ${pickedLayer.name}` : undefined}
-      tabIndex={narrow ? -1 : undefined}
-      hidden={narrow ? !sheetOpen : undefined}
-    >
-      {narrow && (
-        <div className="effect-sheet-head">
-          <IconButton label="Back to the stack" icon={<CaretLeft size={18} />} onClick={() => setSheetOpen(false)} />
-          <span>{pickedLayer ? `Tune ${pickedLayer.name}` : "Tune"}</span>
-        </div>
-      )}
+    <div className="rd-stack-side">
       {pickedLayer ? (
         <Inspector
           layer={pickedLayer}
@@ -123,8 +98,7 @@ export function BuilderSide({
         <InspectorEmpty />
       )}
 
-      {!narrow && (
-        <PresetStrip
+      <PresetStrip
           builtIn={load.presets.builtIn}
           user={load.presets.user}
           appliedPreset={presets.appliedPreset}
@@ -144,7 +118,6 @@ export function BuilderSide({
           onSave={() => void presets.savePreset()}
           onEscape={() => presets.setPresetName(null)}
         />
-      )}
     </div>
   );
 }

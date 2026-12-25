@@ -236,7 +236,19 @@ or acts as if a step worked without checking that it did.
   program holds it, as with the X6's `not_opened`); a short write stays `Protocol` (a length
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board color is what recovers the
-  board (#312), and the color write that follows reports `Io`.
+  board (#312), and the color write that follows reports `Io`. One more instance of the same
+  rule: the X6's pre-write DPI refresh (`refresh_dpi`) mapped every failure to a `Protocol`
+  refusal, so a transport failure there never reopened the device; it now maps
+  `ReadFailure::Transport` to `Io` and keeps the refusal for refused or malformed replies.
+  Tests: `a_transport_failure_in_the_pre_write_dpi_read_is_an_io_failure` and
+  `a_refused_pre_write_dpi_read_stays_a_refusal`. The same write path judged a DPI change
+  against the cached frame before refreshing it, so turning off the stage the app last saw
+  active stayed refused after the mouse's own button moved on; it now refreshes first
+  (`a_dpi_write_after_the_button_moved_off_the_cached_active_stage_succeeds`).
+- [#920](https://github.com/iAmChumby/canvas-rgb/issues/920): the 8BitDo DInput battery byte
+  carries 0 to 127 in its low seven bits, and the value was shown as-is, over 100% included.
+  `decode_dinput` now caps any reading at 100 at the decode, the one place a DInput percent
+  enters the app. Test: `a_dinput_battery_reading_above_full_is_capped_at_100`.
 - [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
   file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
   daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
@@ -398,6 +410,11 @@ or acts as if a step worked without checking that it did.
   the API fuzz pins the 422 for a 300-byte id (`crates/canvas-daemon/tests/api_fuzz.rs`).
   **The rule:** a route that stores a caller-chosen key in a saved file bounds the key and the
   map, applies the bound to new keys only, and removes a key whose value means "absent".
+- [#912](https://github.com/iAmChumby/canvas-rgb/issues/912): a save could still write a file over
+  the read cap (six long animated patterns do), and the next start then refused the whole file.
+  `write_atomic` and `write_set` (`crates/canvas-daemon/src/storage.rs`) now refuse to write one, so
+  the file that is there stays. Test:
+  `a_save_that_would_outgrow_the_read_cap_is_refused_and_the_rest_still_loads`.
 - [#632](https://github.com/iAmChumby/canvas-rgb/issues/632): a save that writes several files
   wrote them one after another, so a write error or a full disk left a mixed set no version of
   the app ever made: a new `config.toml` beside an old `effects.json`. Fixed:
@@ -562,3 +579,128 @@ or acts as if a step worked without checking that it did.
   `update_install` (`app/src-tauri/src/update/mod.rs`) reads the feed first and installs what it offers.
   **Sibling search:** the tray menu's Update row and the editor's banner and Updates page all go through
   that command or open the page; no other caller installs a stored release.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), saved files: a locked, damaged, empty or
+  oddly encoded file was treated as empty or fine, and the next save wrote over it. Fixed: one
+  load-and-save rule in `storage.rs` covers every saved file (stacks, patterns, displays, chain
+  records, scenes, lights, effects, config, peripherals, fans.last and agent runs). Missing, empty and
+  unreadable are told apart; a file that exists but cannot be read at load is never written over
+  (`stacks.json`'s put, delete and delete-with-files, the displays routes, the chain records and an
+  agent run's record now refuse it too); a damaged file is copied aside as `*.corrupt` and its
+  original left in place until a save replaces it, so a failed save never takes the old file with it
+  (patterns and stacks used to rename it away first); a leading UTF-8 byte-order mark is skipped by
+  every JSON and TOML reader; and `write_atomic` and `write_set` refuse a save over
+  `paths::MAX_CONFIG_BYTES` (8 MiB), which used to make `patterns.json` unreadable after a restart.
+  Tests: `every_saved_file_keeps_its_bytes_and_tells_damage_from_missing`,
+  `a_failed_save_after_a_partly_damaged_load_keeps_the_original_file`,
+  `saves_through_the_api_refuse_stores_that_were_locked_at_start`,
+  `a_locked_stacks_file_refuses_put_delete_and_delete_with_files`,
+  `a_pattern_that_would_take_patterns_json_over_the_read_cap_is_refused` and
+  `files_written_by_the_released_version_still_load_save_and_delete` (`tests/saved_files.rs`); red on
+  the old code, green after. Review r969-980: an empty or byte-order-mark-only `lights.json` or
+  `scenes.json` is not damaged and no longer blocks a config import
+  (`an_empty_or_bom_only_lights_or_scenes_file_does_not_block_an_import` in `storage.rs`); patterns
+  `delete` and `delete_with_files` refuse before looking up when `patterns.json` could not be read at
+  start, as stacks do (`a_locked_patterns_file_refuses_put_delete_and_delete_with_files`); the
+  `tests/saved_files.rs` table covers `peripheral-values.json` through
+  `PeripheralHub::save_kept_now`, which refuses a save over a file unreadable at start; and an
+  unreadable chain record's refusal names the file and the next step
+  (`a_start_over_a_too_big_chain_record_names_the_file_and_what_helps`,
+  `a_start_over_a_held_chain_record_names_the_file_and_what_helps` in `tests/chains.rs`). **Sibling
+  search:** every `serde_json`/`toml` parse of a daemon file
+  (including `layouts.json`, `snapshot-skips.json`, `peripheral-values.json` and the config import's
+  parse check) and every store save path; the tray's own files are handled separately (A-210).
+  Review round 2: the branch keeps main's one size check (`refuse_too_large`, `ErrorKind::FileTooLarge`, #912/#983)
+  and drops the second one, so `patterns.rs`'s plain-word "8 MB" refusal and main's
+  `a_save_that_would_outgrow_the_read_cap_is_refused_and_the_rest_still_loads` stay green; every
+  saved-file reader treats whitespace-only bytes as empty through `storage::is_blank` (the table's
+  blank row and the import `blank` case); and a permission-denied chain record says to check that
+  the file may be read by the user
+  (`a_start_over_a_permission_denied_chain_record_says_how_to_allow_it` in `tests/chains.rs`).
+  **The rule:** a saved file's read tells missing from empty and unreadable, a damaged one is copied
+  aside before it is replaced, and a save that would exceed the read cap is refused.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), chain recovery and snapshots: a chain
+  recovery with no snapshot folder treated every missing source as a removal and deleted the lights,
+  scenes and header sizes; it now checks the folder first and changes nothing. A commit whose files
+  were put back but whose header resize failed replayed the snapshot at every start over newer edits;
+  `IntentRecord.files_restored` (additive, default false for records already on disk) is written
+  after the files are back, and a later start only retries the resize. `storage::snapshot_required`
+  takes the files the action writes (light delete: lights and scenes; chain commit: lights, scenes
+  and zones), and the startup `storage::snapshot` is best effort, skipping and recording unreadable
+  files in `snapshot-skips.json`. Tests:
+  `a_restore_with_no_snapshot_folder_changes_nothing` (`chain_records.rs`),
+  `a_snapshot_needs_only_the_files_the_action_writes_and_startup_is_best_effort` (`storage.rs`),
+  `a_locked_layouts_file_does_not_stop_removing_a_light` (`tests/lights.rs`) and
+  `a_recovery_that_already_put_the_files_back_only_retries_the_resize` (`tests/chains.rs`); red on
+  the old code, green after. **Sibling search:** every `storage::snapshot` caller was given the files
+  its action writes (`api/lights.rs`, `api/chains.rs`, the leftover-light cleanup and the
+  before-scenes snapshot in `storage.rs`); the startup call stays best effort. Review r969-980: a
+  snapshot folder that is gone can never come back, so the live files stay, the header goes to the
+  live `zones.json` size (or is left when `zones.json` holds none), and both records are removed so
+  the next setup starts
+  (`a_leftover_intent_with_a_missing_snapshot_folder_keeps_the_live_files_and_lets_a_setup_start`,
+  `a_leftover_intent_with_a_missing_snapshot_and_no_saved_zone_size_leaves_the_header`); when a
+  rollback marked `files_restored` but the store reload fails, `Store::recovery_stale` refuses
+  saves until a later reload works and retries the reload on the next recovery attempt
+  (`a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_works`). Round 2: the same
+  give-up path runs when the snapshot folder holds none of `lights.json`, `scenes.json` and
+  `zones.json` and no skip record names one, or when `snapshot-skips.json` cannot be read.
+  `chain_records::snapshot_state` tells that from a snapshot that legitimately lacks a file,
+  including a 0.24.0 snapshot with no skip record: it holds at least one of the three files, or its
+  valid skip record accounts for one. Tests:
+  `a_leftover_intent_with_an_empty_snapshot_folder_keeps_the_live_files_and_lets_a_setup_start`,
+  `a_leftover_intent_with_a_damaged_skip_record_keeps_the_live_files_and_lets_a_setup_start` and
+  `a_snapshot_with_a_file_or_a_valid_skip_is_recoverable_and_an_empty_or_damaged_one_is_not`; when
+  marking `files_restored` fails after the files were put back, `recovery_stale` is set too
+  (`a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recovery_works`). **The rule:** a
+  snapshot requires only what the action will write, a missing or unrecoverable backup folder changes nothing
+  permanent, a finished recovery is recorded so it never runs twice, and stale memory never saves
+  over restored files.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), export and light settings: the config
+  export filled in defaults for a blocked settings file (config, zones, effects, displays, stacks,
+  patterns, fans.last) and only filtered lights and scenes; it now refuses (503, "nothing was
+  exported") whenever a file it would export could not be read at start, and `last_fans` refuses
+  instead of defaulting. An import whose bundle has no lights, no scenes and no layouts (an export
+  made when both files were unreadable) now leaves this machine's `lights.json` and `scenes.json`
+  alone instead of writing an empty lights file and a default scene; the import snapshot and
+  unreadable-file guard likewise only require the files it will write. `Store::build_scenes` keeps
+  held lights and only adds missing ones, so a damaged or deleted `scenes.json` no longer resets a
+  light's name, arrangement or `reversed`, and an old `layouts.json` cannot override a light the
+  owner named or changed (an untouched placeholder still takes the layout's label). Tests:
+  `an_export_refuses_when_a_saved_file_was_locked_at_start` (`tests/saved_files.rs`),
+  `an_import_with_no_lights_or_scenes_leaves_this_machines_files_alone` (`storage.rs`),
+  `a_damaged_scenes_file_keeps_the_held_lights_names_shape_and_direction` and
+  `an_old_layouts_file_does_not_replace_a_held_lights_settings` (`scene_migration.rs`); red on the
+  old code, green after. Round 2: the placeholder check is shared (`is_untouched_with`) with the
+  leftover cleanup, compares every field the light edit route's `LightPatch` can change (`name`,
+  `arrangement`, `reversed`, `kind`, `first_led`) plus the app-set `leds`/`copies` through an
+  exhaustive `Light` destructuring, and compares `arrangement` with the zone's default from
+  `scenes::default_arrangement` (the stick ring's `first_led` already marks it changed). Test:
+  `an_old_layouts_file_does_not_reset_a_shape_only_change` (`scene_migration.rs`); plus the
+  existing `a_light_the_owner_touched_is_kept_and_no_file_is_rewritten` covers every owner field.
+  **Sibling search:** only the HTTP export builds a bundle for a person
+  (`storage::export_bundle` has no production caller and keeps its omission shape for lights and
+  scenes); every import path goes through `import_bundle_with_saved`. **The rule:** a backup never
+  carries defaults for a file that was not read, and a missing section means leave that part alone.
+  Left: A-200 (a dismissible notice naming a damaged settings file that was copied aside) needs a
+  new `FaultKind` variant or a `Status` notice field in `canvas-proto`; the existing faults path
+  cannot carry it without that spine change.
+- [#945](https://github.com/iAmChumby/canvas-rgb/issues/945): what a playing stack needed was worked
+  out when it started and trusted from then on. A deleted effect stayed on the lights, a skipped
+  layer's mask kept the capture on, a layer shown later was read on a strip the old way, and a mask
+  broken by a live value was not reported. Fixed: each running instance keeps what its layers were
+  built from and is compared with the effect files after an import or a delete; only what changed
+  is replaced, at the next frame (`follow_effects` in `crates/canvas-daemon/src/stacks.rs`). The
+  strip read and the statuses are worked out again with the areas, and a skipped layer's mask is not
+  built. Tests: `crates/canvas-daemon/tests/stack_follow.rs`, all red on the old code. **Not
+  covered:** a file edited or removed in the effects folder by hand reaches a playing stack at its
+  next start, as it does for an effect a group plays directly.
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): a failed service update started the
+  service without asking how far setup got, so a copy that broke half way ran old and new programs
+  together. Every unfinished install now asks one function, `Get-InstallRestartDecision`
+  (`installer/lib.ps1`), and a mix of files is also kept from starting with Windows. In the service,
+  `check_tree` (`crates/canvas-svc/src/secure.rs`) read "listed" as "still there": a setup temp file
+  deleted under the walk distrusted the whole home. An entry that is gone is now skipped; every
+  other failure still refuses, and a resume with a pending update tries a refused folder again.
+  **Sibling search:** every start of the service after an install (`restart-canvas.ps1`, the catch
+  in `setup-elevated.ps1`, whose own script-install copy had the same half-copied case, and the
+  uninstall paths, which start nothing from a half-copied folder).

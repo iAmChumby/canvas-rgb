@@ -119,6 +119,27 @@ describe("the direction handle", () => {
     await waitFor(() => expect(dial().getAttribute("aria-valuenow")).toBe("112"));
   });
 
+  it("Escape mid-drag leaves no undo step behind (#916 A-284)", async () => {
+    await openBuilder();
+    pickRow("l1");
+    const grip = await screen.findByRole("slider", { name: "Direction of Sunset" });
+    // A real change first: one nudge to 113 is the previous step.
+    act(() => void fireEvent.keyDown(grip, { key: "ArrowRight" }));
+    act(() => void fireEvent.keyUp(grip, { key: "ArrowRight" }));
+    expect(dial().getAttribute("aria-valuenow")).toBe("113");
+
+    // Drag to 0, then Escape: the direction goes back to 113 at once...
+    act(() => void fireEvent.pointerDown(grip, { ...mouse, clientX: CENTRE.x + 16, clientY: CENTRE.y }));
+    act(() => void fireEvent.pointerMove(grip, { ...mouse, clientX: CENTRE.x + 60, clientY: CENTRE.y }));
+    expect(dial().getAttribute("aria-valuenow")).toBe("0");
+    act(() => void fireEvent.keyDown(grip, { key: "Escape" }));
+    expect(dial().getAttribute("aria-valuenow")).toBe("113");
+
+    // ...and Undo steps straight to the nudge (112), not onto the abandoned drag's own snapshot.
+    act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
+    await waitFor(() => expect(dial().getAttribute("aria-valuenow")).toBe("112"));
+  });
+
   it("snaps to 15° while Shift is held", async () => {
     await openBuilder();
     pickRow("l1");
@@ -164,6 +185,95 @@ describe("the speed pill", () => {
     // One scrub is one step.
     act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
     await waitFor(() => expect(pill.getAttribute("aria-valuenow")).toBe("120"));
+  });
+
+  it("a pointercancel mid-scrub puts the speed back and leaves no undo step (#916 A-284)", async () => {
+    await openBuilder();
+    pickRow("l3");
+    const pill = await screen.findByRole("slider", { name: "Speed of Sparkles" });
+    // A real change first: one step to 121 is the previous step.
+    act(() => void fireEvent.keyDown(pill, { key: "ArrowRight" }));
+    act(() => void fireEvent.keyUp(pill, { key: "ArrowRight" }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("121");
+
+    // Scrub toward 315, then the browser takes the pointer away: the speed goes back to 121...
+    act(() => void fireEvent.pointerDown(pill, { ...mouse, clientX: 400, clientY: 500 }));
+    act(() => void fireEvent.pointerMove(pill, { ...mouse, clientX: 480, clientY: 500 }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("316");
+    act(() => void fireEvent.pointerCancel(pill, { ...mouse, clientX: 480, clientY: 500 }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("121");
+
+    // ...and Undo steps straight to 120, not onto the cancelled scrub's own snapshot.
+    act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
+    await waitFor(() => expect(pill.getAttribute("aria-valuenow")).toBe("120"));
+  });
+
+  it("a lost pointer capture mid-scrub puts the speed back and leaves no undo step (#916 review)", async () => {
+    await openBuilder();
+    pickRow("l3");
+    const pill = await screen.findByRole("slider", { name: "Speed of Sparkles" });
+    // A real change first: one step to 121 is the previous step.
+    act(() => void fireEvent.keyDown(pill, { key: "ArrowRight" }));
+    act(() => void fireEvent.keyUp(pill, { key: "ArrowRight" }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("121");
+
+    // Scrub toward 315, then the browser takes the pointer (capture lost): the speed goes back...
+    act(() => void fireEvent.pointerDown(pill, { ...mouse, clientX: 400, clientY: 500 }));
+    act(() => void fireEvent.pointerMove(pill, { ...mouse, clientX: 480, clientY: 500 }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("316");
+    act(() => {
+      pill.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 7 }));
+    });
+    expect(pill.getAttribute("aria-valuenow")).toBe("121");
+
+    // ...and Undo steps straight to 120, not onto the abandoned scrub's own snapshot.
+    act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
+    await waitFor(() => expect(pill.getAttribute("aria-valuenow")).toBe("120"));
+  });
+
+  it("a lost pointer capture mid-drag puts the direction back and leaves no undo step (#916 review)", async () => {
+    await openBuilder();
+    pickRow("l1");
+    const grip = await screen.findByRole("slider", { name: "Direction of Sunset" });
+    // A real change first: one nudge to 113 is the previous step.
+    act(() => void fireEvent.keyDown(grip, { key: "ArrowRight" }));
+    act(() => void fireEvent.keyUp(grip, { key: "ArrowRight" }));
+    expect(dial().getAttribute("aria-valuenow")).toBe("113");
+
+    // Drag to 0, then the capture is lost: the direction goes back to 113 at once...
+    act(() => void fireEvent.pointerDown(grip, { ...mouse, clientX: CENTRE.x + 16, clientY: CENTRE.y }));
+    act(() => void fireEvent.pointerMove(grip, { ...mouse, clientX: CENTRE.x + 60, clientY: CENTRE.y }));
+    expect(dial().getAttribute("aria-valuenow")).toBe("0");
+    act(() => {
+      grip.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 7 }));
+    });
+    expect(dial().getAttribute("aria-valuenow")).toBe("113");
+
+    // ...and Undo steps straight to the nudge (112).
+    act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
+    await waitFor(() => expect(dial().getAttribute("aria-valuenow")).toBe("112"));
+  });
+
+  it("Ctrl+Z during a handle drag does nothing, and works again after the release (#916 review note)", async () => {
+    await openBuilder();
+    pickRow("l3");
+    const pill = await screen.findByRole("slider", { name: "Speed of Sparkles" });
+    // A real change first: one step to 121 is the previous step.
+    act(() => void fireEvent.keyDown(pill, { key: "ArrowRight" }));
+    act(() => void fireEvent.keyUp(pill, { key: "ArrowRight" }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("121");
+
+    // Mid-scrub, Ctrl+Z must not undo under the pointer...
+    act(() => void fireEvent.pointerDown(pill, { ...mouse, clientX: 400, clientY: 500 }));
+    act(() => void fireEvent.pointerMove(pill, { ...mouse, clientX: 480, clientY: 500 }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("316");
+    act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
+    expect(pill.getAttribute("aria-valuenow")).toBe("316");
+
+    // ...and after the release commits the scrub as one step, Undo takes it back to 121.
+    act(() => void fireEvent.pointerUp(pill, { ...mouse, buttons: 0, clientX: 480, clientY: 500 }));
+    act(() => void fireEvent.keyDown(document.body, { key: "z", ctrlKey: true }));
+    await waitFor(() => expect(pill.getAttribute("aria-valuenow")).toBe("121"));
   });
 
   it("steps with Left and Right, and one press is one step", async () => {

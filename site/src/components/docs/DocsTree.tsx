@@ -54,7 +54,7 @@ export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], se
         .map((group) => ({
           ...group,
           routes: group.routes.filter((route) =>
-            `${route.methods.join(" ")} ${route.path} ${route.area}`.toLowerCase().includes(query),
+            `${route.methods.join(" ")} ${route.path} ${route.area} ${route.title} ${Object.values(route.descriptions).join(" ")}`.toLowerCase().includes(query),
           ),
         }))
         .filter((group) => group.routes.length > 0),

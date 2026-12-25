@@ -41,6 +41,12 @@ pub fn is_update_experimental(current: &Version, release: &Version) -> bool {
     core(release) > core(current)
 }
 
+/// The running version again, only when setup reported that its install did not finish: never
+/// an older one. The signature check is the same as for any update.
+pub fn is_repair(current: &Version, release: &Version, failed: Option<&Version>) -> bool {
+    core(release) == core(current) && failed.is_some_and(|f| core(f) == core(current))
+}
+
 /// Is `a` newer than `b`? Build metadata (`+abc`) never counts toward the order.
 pub fn is_newer(a: &Version, b: &Version) -> bool {
     core(a) > core(b)

@@ -4,18 +4,15 @@ import { cutFocus } from "@/components/AppTooltip";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowCounterClockwise,
-  Check,
   CopySimple,
   DotsThree,
   PencilSimple,
   Plus,
   Trash,
-  X,
 } from "@phosphor-icons/react";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { useSuccessPulse } from "@/components/Motion";
-import { useMediaQuery } from "@/components/MediaQuery";
 import { NameField } from "@/components/NameField";
 import { Panel } from "@/components/Panel";
 import { Popover } from "@/components/Popover";
@@ -81,7 +78,6 @@ export function PresetStrip({
   onDuplicate: (name: string) => Promise<void>;
   onDelete: (name: string) => Promise<void>;
 }) {
-  const narrow = useMediaQuery("(max-width: 720px)");
   const errorId = useId();
   const [naming, setNaming] = useState<Naming | null>(null);
   const [value, setValue] = useState("");
@@ -96,7 +92,7 @@ export function PresetStrip({
   const scroller = useRef<HTMLDivElement>(null);
   const busy = working !== null;
 
-  // On a phone the keys sit in one scrolling line: the lit key is brought into view.
+  // The keys sit in one scrolling line when they overflow: the lit key is brought into view.
   useEffect(() => {
     const box = scroller.current;
     const lit = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
@@ -110,8 +106,18 @@ export function PresetStrip({
   }, [running?.name, user.length]);
 
   const everyName = [builtIn, user];
-  const runningUser = running ? user.find((p) => p.name === running.name) : undefined;
-  const runningAny = running ? [...builtIn, ...user].find((p) => p.name === running.name) : undefined;
+  // A built-in wins over a user preset of the same name, in any case (#936 A-120): the
+  // daemon looks built-ins up first, so the shadowed user preset is never the running
+  // one. It must not light, and Update must never be offered for it.
+  const shadowedOf = (p: Preset) =>
+    builtIn.some((b) => b.name.toLowerCase() === p.name.toLowerCase());
+  const runningBuiltIn = running
+    ? (builtIn.find((p) => p.name === running.name) ??
+      builtIn.find((p) => p.name.toLowerCase() === running.name.toLowerCase()))
+    : undefined;
+  const runningUser =
+    running && !runningBuiltIn ? user.find((p) => p.name === running.name) : undefined;
+  const runningAny = runningBuiltIn ?? runningUser;
   const changes = running?.modified && runningAny ? diffProps(defs, runningAny.props, live) : [];
   const changeText = (() => {
     const shown = changes
@@ -185,14 +191,14 @@ export function PresetStrip({
   };
 
   const chipFor = (p: Preset, mine: boolean) => {
-    const lit = running?.name === p.name;
-    const marked = lit && running.modified;
     // A built-in preset added under a name this owner's preset already uses wins: the daemon
     // looks up built-ins first, so the user's key cannot be reached until it is renamed.
-    const shadowed = mine && builtIn.some((b) => b.name.toLowerCase() === p.name.toLowerCase());
+    const shadowed = mine && shadowedOf(p);
+    const lit = !shadowed && running?.name === p.name;
+    const marked = lit && running.modified;
     const chip = (
       <Chip
-        key={p.name}
+        key={`${mine ? "user" : "builtin"}:${p.name}`}
         label={`Apply preset ${p.name}${marked ? " (modified)" : ""}${shadowed ? " (shadowed)" : ""}`}
         pressed={lit}
         marked={marked}
@@ -208,7 +214,7 @@ export function PresetStrip({
     );
     if (!mine) return chip;
     return (
-      <span className="preset-key" key={p.name} data-lit={lit ? "true" : "false"}>
+      <span className="preset-key" key={`user:${p.name}`} data-lit={lit ? "true" : "false"}>
         {chip}
         <span className="preset-more" onClickCapture={(e) => (menuAnchor.current = e.currentTarget)}>
           <IconButton
@@ -252,21 +258,14 @@ export function PresetStrip({
         </span>
         {/* The keys stay where they are while the save is sent: Save wears the busy spinner and
             Cancel waits, so nothing under the pointer is replaced by a word. */}
-        {narrow ? (
-          <>
-            <IconButton tip={false} label={verb} busy={saveWord} icon={<Check size={16} weight="bold" />} onClick={() => void submit()} />
-            <IconButton tip={false} label="Cancel" disabled={saveWord} icon={<X size={16} />} onClick={close} />
-          </>
-        ) : (
-          <>
-            <Button variant="primary" size="sm" busy={saveWord} onClick={() => void submit()}>
-              {verb}
-            </Button>
-            <Button variant="ghost" size="sm" disabled={saveWord} onClick={close}>
-              Cancel
-            </Button>
-          </>
-        )}
+        <>
+          <Button variant="primary" size="sm" busy={saveWord} onClick={() => void submit()}>
+            {verb}
+          </Button>
+          <Button variant="ghost" size="sm" disabled={saveWord} onClick={close}>
+            Cancel
+          </Button>
+        </>
       </>
     );
   } else if (running?.modified) {

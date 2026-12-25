@@ -25,7 +25,7 @@ const ROOT = process.env.TOKEN_GUARD_ROOT ?? resolve(process.cwd(), "src");
 
 /** Colour literals per file, comments excluded. Lower a number when you remove one. */
 const COLOURS: Record<string, number> = {
-  "components/ColorPicker.tsx": 2, "lib/color.ts": 1, "lib/demo.ts": 20, "lib/demoEffects.ts": 10,
+  "components/ColorPicker.tsx": 2, "lib/color.ts": 1, "lib/demo.ts": 20, "lib/demoEffects.ts": 4,
   "lib/demoStacks.ts": 12, "lib/fixtures.ts": 32, "lib/gradient.ts": 1, "lib/peripheralFixtures.ts": 12,
   "lib/spin.ts": 2, "lib/stackFrame.ts": 5, "styles/app.css": 93, "styles/hardware.css": 12,
   "views/chain/LitAnswers.tsx": 1, "views/chain/PartRow.tsx": 1,
@@ -96,8 +96,7 @@ const RAW: Record<string, [number, string]> = {
   "views/editor/onboarding.module.css | animation-delay: 360ms": [1, "the waiting dots' phase within their loop"],
   "views/editor/onboarding.module.css | animation-delay: 480ms": [1, "the waiting dots' phase within their loop"],
   "views/editor/onboarding.module.css | font-size: 64px": [1, "the hello, a display size used nowhere else"],
-  "views/editor/onboarding.module.css | font-size: 52px": [1, "the hello on a phone"],
-  "styles/app.css | font-size: 17px": [1, "text in the pad drawing's own units, sized to reach 14 px on a phone"],
+  "views/editor/onboarding.module.css | font-size: 52px": [1, "the hello at a narrow width"],
   "styles/app.css | font: 500 8px var(--fm)": [1, "text in the desk drawing's own units"],
   "styles/app.css | border-radius: 1px": [1, "a hairline mark"],
   "views/patterns/patterns.module.css | border-radius: 1px": [1, "a hairline mark"],
@@ -113,7 +112,11 @@ function sources(dir: string): string[] {
   });
 }
 
-const files = sources(ROOT).map((path) => ({
+// The app's built-in effect files, copied whole for the website demo (#929): effect code with
+// colors of its own, not the editor's styling.
+const EFFECT_SOURCES = "stockEffects.generated.ts";
+
+const files = sources(ROOT).filter((path) => !path.endsWith(EFFECT_SOURCES)).map((path) => ({
   name: relative(ROOT, path).replace(/\\/g, "/"),
   // Line comments first: a `/*` inside one would open a block that hides the code under it.
   text: readFileSync(path, "utf8")

@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { CaretLeft } from "@phosphor-icons/react";
 import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
@@ -14,11 +13,9 @@ import type { StackDetail } from "@/proto/StackDetail";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let phone = false;
-
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
-    matches: query.includes("max-width: 720px") ? phone : false,
+    matches: false,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -46,7 +43,6 @@ beforeAll(() => {
 
 afterEach(async () => {
   cleanupHistory();
-  phone = false;
   vi.restoreAllMocks();
   // A guard entry dropped with `history.back()` lands a turn later: let it land here.
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -157,21 +153,6 @@ describe("the mask amount's typed value is a step of its own (A4)", () => {
     await waitFor(() => expect(amount()).toBe("30"));
     fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
     await waitFor(() => expect(amount()).toBe("60"));
-  });
-});
-
-describe("the phone sheet's back key (A5)", () => {
-  it("draws a CaretLeft at 18, as it did before the move", async () => {
-    phone = true;
-    await open("?stack=Sunset%20glow&state=complete,stack");
-    await waitFor(() => expect(layerNames()).toHaveLength(3));
-    const sheet = document.querySelector<HTMLElement>(".rd-layer-sheet");
-    expect(sheet).not.toBeNull();
-    const icon = within(sheet as HTMLElement).getByRole("button", { hidden: true, name: "Back to the stack" }).querySelector("svg");
-    expect(icon).not.toBeNull();
-    const caret = render(<CaretLeft size={18} />).container.querySelector("svg");
-    expect(icon?.innerHTML).toBe(caret?.innerHTML);
-    expect(icon?.getAttribute("width")).toBe("18");
   });
 });
 

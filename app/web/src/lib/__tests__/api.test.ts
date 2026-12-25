@@ -437,3 +437,78 @@ describe("the demo backend and a request the caller lets go of", () => {
     expect(error?.name).toBe("AbortError");
   });
 });
+
+describe("a 413 answer with no JSON message", () => {
+  beforeEach(() => {
+    (window as unknown as { __TAURI__?: unknown }).__TAURI__ = trayThatAnswers();
+    dropApiConfig();
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    dropApiConfig();
+    vi.unstubAllGlobals();
+  });
+
+  it("explains that the file is too large instead of saying HTTP 413", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 413,
+        headers: new Headers(),
+        json: async () => {
+          throw new SyntaxError("Unexpected token F in JSON");
+        },
+      }) as unknown as Response),
+    );
+    const error = await request("POST", "/api/v1/config/import", {}).then(
+      () => null,
+      (e: unknown) => e as { status?: number; message?: string },
+    );
+    expect(error?.status).toBe(413);
+    expect(error?.message).not.toBe("HTTP 413");
+    expect(error?.message).toMatch(/too large/i);
+  });
+});
+
+describe("requests while the background service is not answering (#928)", () => {
+  beforeEach(() => {
+    (window as unknown as { __TAURI__?: unknown }).__TAURI__ = trayThatAnswers();
+    dropApiConfig();
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    dropApiConfig();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends every request out: no local hold stands between a kept page and the service", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        seen.push(url);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true }),
+          json: async () => ({ ok: true }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }),
+    );
+
+    // A kept page's own polling, heartbeat and save all really leave: while the service is down
+    // they fail the way any unanswered request does, and the page shows its normal message.
+    await expect(request("GET", "/api/v1/effects")).resolves.toEqual({ ok: true });
+    await expect(request("POST", "/api/v1/effects/draft", {})).resolves.toEqual({ ok: true });
+    await expect(request("GET", "/api/v1/status")).resolves.toEqual({ ok: true });
+    expect(seen).toEqual([
+      "http://127.0.0.1:9430/api/v1/effects",
+      "http://127.0.0.1:9430/api/v1/effects/draft",
+      "http://127.0.0.1:9430/api/v1/status",
+    ]);
+  });
+});

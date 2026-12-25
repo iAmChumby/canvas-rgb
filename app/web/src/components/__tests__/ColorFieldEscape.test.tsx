@@ -11,6 +11,9 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { ColorField } from "@/components/ColorField";
+import { notify } from "@/components/Notify";
+
+vi.mock("@/components/Notify", () => ({ notify: vi.fn() }));
 
 const OPEN = "#ff0000";
 const PICKED = "#00ff00";
@@ -188,6 +191,38 @@ describe("#719: Escape in the colour picker backs out", () => {
     fireEvent.pointerDown(document.body);
     expect(onCommit, "black that was picked and backed out is never saved").not.toHaveBeenCalled();
     expect(shown(container)).toBe("None");
+  });
+
+  it("a short code left by a click outside is refused out loud in a notice, and the old color stays (#992 review)", () => {
+    vi.mocked(notify).mockClear();
+    const onCommit = vi.fn();
+    const { container } = render(<Host onCommit={onCommit} />);
+    fireEvent.click(container.querySelector(".color-swatch") as HTMLButtonElement);
+    const field = document.querySelector(".picker-hex") as HTMLInputElement;
+    field.focus();
+    fireEvent.change(field, { target: { value: "#FF" } });
+
+    fireEvent.pointerDown(document.body);
+
+    expect(notify).toHaveBeenCalledWith("#FF is not a full color code. The color is still #ff0000.", "warn");
+    expect(held(container), "the caller still holds the old color").toBe(OPEN);
+    expect(shown(container), "the field still shows the old color").toBe(OPEN);
+  });
+
+  it("Escape with a short code stays silent: no notice, nothing committed (#992 review)", () => {
+    vi.mocked(notify).mockClear();
+    const onCommit = vi.fn();
+    const { container } = render(<Host onCommit={onCommit} />);
+    fireEvent.click(container.querySelector(".color-swatch") as HTMLButtonElement);
+    const field = document.querySelector(".picker-hex") as HTMLInputElement;
+    field.focus();
+    fireEvent.change(field, { target: { value: "#FF" } });
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(notify).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(held(container)).toBe(OPEN);
   });
 
   it("a click outside still commits the colour that was picked", () => {

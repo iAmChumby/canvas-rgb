@@ -95,12 +95,12 @@ if ($Stop) {
 }
 
 # --- test home + config ------------------------------------------------------
+# The ports come from CANVAS_RGB_TEST_API_PORT / CANVAS_RGB_FAKE_OPENRGB_PORT below, never
+# from the config file: the port keys are ignored (#952).
 New-Item -ItemType Directory -Force -Path $homeDir | Out-Null
 $configPath = Join-Path $homeDir 'config.toml'
 $config = @"
 schema_version = 1
-api_port = $testApiPort
-openrgb_port = $fakeOpenRgbPort
 first_run_done = true
 zone_panel_dismissed = true
 onboarding_complete = true

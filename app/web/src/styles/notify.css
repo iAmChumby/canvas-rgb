@@ -20,13 +20,6 @@
   font-family: var(--fu);
 }
 
-@media (max-width: 720px) {
-  .notify-lane[data-sonner-toaster] {
-    /* The phone's dock is 65 px tall: the lane clears it, so no control is covered. */
-    --offset-bottom: calc(var(--dock-h) + 12px) !important;
-    --mobile-offset-bottom: calc(var(--dock-h) + 12px) !important;
-  }
-}
 
 /* The card. The library's own bubble is not used: the app draws the message itself, so the
    card is the app's own panel, with the editor's line, radius and shadow. */

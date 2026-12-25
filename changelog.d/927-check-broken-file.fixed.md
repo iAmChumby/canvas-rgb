@@ -1,0 +1,1 @@
+- Checking a broken effect that recurses into itself now reports the script error instead of crashing the check. (#927)

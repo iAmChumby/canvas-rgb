@@ -89,6 +89,28 @@ describe("one list, one Tab stop", () => {
     expect(key(2).tabIndex).toBe(-1);
   });
 
+  it("remembers the item holding a focused descendant, not only the item itself (#930 A-283)", () => {
+    // Items that hold a button of their own (a gallery tile): a mouse click focuses the
+    // button inside the tile, and Tab must come back to that tile.
+    function Tiles() {
+      const ref = useRef<HTMLDivElement | null>(null);
+      const roving = useRovingList({ container: ref, count: 3, active: 0 });
+      return (
+        <div ref={ref} onKeyDown={roving.onKeyDown}>
+          {[0, 1, 2].map((i) => (
+            <div key={i} data-roving-item="">
+              <button type="button">{`Tile ${i + 1} key`}</button>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    render(<Tiles />);
+    const tiles = screen.getAllByRole("button").map((b) => b.parentElement as HTMLElement);
+    act(() => screen.getByRole("button", { name: "Tile 3 key" }).focus());
+    expect(tiles.map((t) => t.tabIndex)).toEqual([-1, -1, 0]);
+  });
+
   it("wraps at the ends of a strip", () => {
     render(<List />);
     act(() => key(1).focus());

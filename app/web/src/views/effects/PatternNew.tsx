@@ -21,7 +21,7 @@ import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { refreshAll } from "@/lib/store";
-import { PatternEditor } from "@/views/patterns/PatternEditor";
+import { PatternEditor, type PatternEditorHandle } from "@/views/patterns/PatternEditor";
 import { patternName } from "@/views/effects/PatternTile";
 import type { Pattern } from "@/proto/Pattern";
 import s from "@/views/effects/newEffect.module.css";
@@ -72,6 +72,8 @@ export function PatternNew({
    * pattern has none, so its first save is a create and is never checked.
    */
   const rev = useRef<number | undefined>(fresh ? undefined : pattern.rev);
+  /** The editor's guarded Cancel, reached by the name field's Escape (#928). */
+  const editorRef = useRef<PatternEditorHandle>(null);
 
   /**
    * The daemon's answer, or its refusal thrown to the editor's own row.
@@ -145,12 +147,13 @@ export function PatternNew({
               invalid={trimmed.length === 0}
               onChange={setName}
               onEnter={doneNaming}
-              onEscape={onClose}
+              onEscape={() => editorRef.current?.requestLeave()}
             />
           </span>
         </div>
       )}
       <PatternEditor
+        ref={editorRef}
         // One pattern is one editor: the document is read once, and its history lives with it.
         key={patternName(pattern.id)}
         pattern={{ ...pattern, id }}

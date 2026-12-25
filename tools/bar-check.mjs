@@ -47,7 +47,7 @@ let CHECK_STATES;
 
 export const SIZES = [
   { w: 1920, h: 1040 }, { w: 1440, h: 900 }, { w: 1280, h: 800 },
-  { w: 1024, h: 768 }, { w: 768, h: 1024 }, { w: 390, h: 844 }, { w: 360, h: 780 },
+  { w: 1024, h: 768 }, { w: 900, h: 600 },
 ];
 export const ROUTES = [
   { name: "scenes", url: "/" }, { name: "effects", url: "/effects/" },
@@ -72,8 +72,8 @@ export const STATES = [
   { name: "builder", url: builder("loaded"), state: "loaded" },
   { name: "builder", url: builder("long-name"), state: "long-name" },
   { name: "peripherals", url: "/peripherals/?state=reads-on", state: "pending" },
-  // #591: a change staged, then the page scrolled to its bottom: the bar's primary key must stay
-  // in the viewport at phone width.
+  // #591: a change staged, then the page scrolled to its bottom (the phone-width checks that
+  // read this state are gone with the phone layout, #934; the states still walk the bar).
   { name: "fans", url: "/fans/", state: "sticky" },
   { name: "peripherals", url: "/peripherals/?state=reads-on", state: "sticky" },
   // B6: a draft that differs from what is saved, and a name being typed.
@@ -582,11 +582,11 @@ export const PROBE = () => {
   delete strip.dataset.probe;
   style.remove();
   return out;
-};/** At 960 px and up a page must fit; at phone width only these pages fit on main (B14). */
-const NO_SCROLL_AT_PHONE = new Set(["scenes", "displays"]);
+};/** At 960 px and up a page must fit; below that only these pages fit on main (B14). */
+const ALWAYS_FIT = new Set(["scenes", "displays"]);
 /** The secondary keys each page's overflow state must find a home for. */
 const OVERFLOW_ACTIONS = { effects: ["Import", "Back to"], builder: ["Revert", "Back to"], peripherals: ["Revert"] };
-const REGROW = { narrow: { width: 390, height: 844 }, wide: { width: 1920, height: 1040 } };
+const REGROW = { narrow: { width: 900, height: 600 }, wide: { width: 1920, height: 1040 } };
 
 /** How far the title's middle may sit from the keys' middle on one row: baseline alignment of two type sizes. */
 const TITLE_LINE_SLACK = 4;
@@ -596,7 +596,7 @@ export function judge(m, state) {
   if (!m) return [`${where}: no measurement`];
   // B1: both directions of page scroll are real measurements now.
   if (m.docOverflow > 0) bad.push(`${where}: page scrolls sideways by ${m.docOverflow}px`);
-  const mustFit = m.vw >= 960 || NO_SCROLL_AT_PHONE.has(state.name);
+  const mustFit = m.vw >= 960 || ALWAYS_FIT.has(state.name);
   if (mustFit && m.docHidden > 0) bad.push(`${where}: page scrolls down by ${m.docHidden}px`);
   for (const c of m.clip) {
     if (c.userTitle) {
@@ -624,19 +624,12 @@ export function judge(m, state) {
   for (const c of m.stackedCaptions ?? []) bad.push(`${where}: the "${c}" caption is stacked above its field in the bar`);
   if ((m.titleMoved ?? 0) > 1) bad.push(`${where}: the title moved ${m.titleMoved}px when the rename opened`);
   // #816: on one row the title stays on the line of the keys, whatever the row holds beside it.
-  if (m.vw > 720 && m.barRows !== "2" && (m.controlsOff ?? 0) > TITLE_LINE_SLACK) bad.push(`${where}: the title left the bar's line by ${m.controlsOff}px`);
+  if (m.barRows !== "2" && (m.controlsOff ?? 0) > TITLE_LINE_SLACK) bad.push(`${where}: the title left the bar's line by ${m.controlsOff}px`);
   // The `cause:css-layout` class check (#591, #596, #597): clipped with no way to reach it, or
   // two rows drawn over each other.
   for (const c of m.classIssues ?? []) bad.push(`${where}: ${c}`);
   // B8: status words that left the strip are under it.
   if (m.statusLost && state.state !== "loading") bad.push(`${where}: the status words left the strip and have no home in the page`);
-  // A phone with a staged peripheral change says so in words, and holds Revert in the overflow.
-  if (m.vw <= 720 && state.name === "peripherals" && (state.state === "pending" || state.state === "overflow")) {
-    if (!m.pendingWords) bad.push(`${where}: the unsent changes are not said in words in the bar`);
-    if (state.state === "overflow" && !(m.menuActions ?? []).some((a) => a.includes("Revert"))) {
-      bad.push(`${where}: Revert is not in the overflow menu on a phone`);
-    }
-  }
   // B6: each driven state is really on screen.
   if (state.name === "builder" && state.state === "dirty" && !m.dirty) bad.push(`${where}: the builder's Save does not say the draft is unsaved`);
   if (state.name === "builder" && state.state === "renaming" && !m.naming) bad.push(`${where}: the name dialog is not open`);
@@ -650,17 +643,11 @@ export function judge(m, state) {
   }
   // B6: a fixture that cannot load is a failure, never a quiet error-panel capture.
   // The builder's preview was 0 px high on a tall, narrow desktop window.
-  if (m.vw > 720 && m.canvasH !== null && m.canvasH < 100) bad.push(`${where}: the builder's preview is ${Math.round(m.canvasH)}px high`);
+  if (m.canvasH !== null && m.canvasH < 100) bad.push(`${where}: the builder's preview is ${Math.round(m.canvasH)}px high`);
   if ((m.keysMoved ?? 0) > 1) bad.push(`${where}: Undo, Redo or Save moved ${m.keysMoved}px on the first edit`);
   if (state.name === "builder" && m.fixtureError) bad.push(`${where}: the builder fixture did not load (error panel)`);
   // B2: a required primary must be drawn inside the window, not merely present in the DOM.
   if ((["fans", "effects", "builder"].includes(state.name) || state.state === "pending") && !m.primaryPresent) bad.push(`${where}: the primary action is not visible in the bar`);
-  // #591: at phone width the bar is sticky, so a staged change's primary key is still in the
-  // viewport at the page's bottom, and the page really scrolled to get there.
-  if (state.state === "sticky" && m.vw <= 720) {
-    if (!(m.scrollY > 0)) bad.push(`${where}: the page did not scroll, so the bar was not tested at the bottom`);
-    if (!m.primaryPresent) bad.push(`${where}: the primary action left the viewport when the page scrolled to its bottom`);
-  }
   if (state.state === "long-name" && (!m.userTitle.present || !m.userTitle.visible)) bad.push(`${where}: the user-named title is not visible in the bar`);
   if (state.state === "long-name" && !m.userTitle.full) bad.push(`${where}: the user-named title has no full name in its title or accessible name`);
   // B5: a title may only shorten when the full name cannot fit the room that is there.
@@ -673,13 +660,11 @@ export function judge(m, state) {
       bad.push(`${where}: user title is below its ${USER_TITLE_FLOOR}-character floor`);
     }
   }
-  // B11: at sizes where the rail is collapsed the playing name is on screen exactly once.
-  if (m.vw <= 768 && state.state !== "loading" && m.nameCopies && m.nameCopies.length !== 1) {
+  // B11: at the narrowest window, where the rail is collapsed, the playing name is on screen exactly once.
+  if (m.vw <= 900 && state.state !== "loading" && m.nameCopies && m.nameCopies.length !== 1) {
     bad.push(`${where}: the playing name "${m.playing}" is on screen ${m.nameCopies.length} times (${m.nameCopies.join(", ") || "nowhere"})`);
   }
   if (state.state === "long-scene" && m.playing !== LONG_SCENE) bad.push(`${where}: the long scene name is not the one playing`);
-  // B12: the phone bar is one pattern; Pause and search stay on the title's line on every page.
-  if (m.vw <= 720 && (m.controlsOff ?? 0) > 12) bad.push(`${where}: Pause and search left the title's line by ${m.controlsOff}px`);
   return bad;
 }
 
@@ -722,6 +707,29 @@ const keysAt = (page) => page.evaluate(() =>
     [...document.querySelectorAll(".strip-inner .rd-actions button")]
       .find((b) => b.offsetWidth > 0 && (b.getAttribute("aria-label") ?? "").startsWith(word))?.getBoundingClientRect().left ?? null));
 
+/** Keeps the last presses and scrolls of the page, for the report on a state that could not be driven. */
+const RECORD_PRESSES = () => {
+  const log = (window.__presses = []);
+  for (const type of ["pointerdown", "pointerup", "click", "scroll"]) {
+    addEventListener(type, (event) => {
+      const el = event.target instanceof Element ? event.target : null;
+      const at = Math.round(performance.now());
+      if (type === "scroll" && log.at(-1)?.startsWith("scroll")) log.pop();
+      log.push(type === "scroll" ? `scroll @${at}` : `${type} ${(el?.closest("button") ?? el)?.getAttribute("aria-label") ?? el?.tagName} @${at}`);
+      if (log.length > 12) log.shift();
+    }, true);
+  }
+};
+
+/** What the page held when a state could not be driven: a rare miss in CI explains itself. */
+const PAGE_AT_MISS = () => ({
+  now: Math.round(performance.now()),
+  presses: window.__presses ?? [],
+  undoKeys: [...document.querySelectorAll('button[aria-label^="Undo"]')].map((b) => b.getAttribute("aria-label")),
+  open: [...document.querySelectorAll('button[aria-expanded="true"]')].map((b) => b.getAttribute("aria-label") ?? b.textContent.trim()),
+  says: [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.textContent.trim().slice(0, 80)).filter(Boolean),
+});
+
 /** Back to the top: the bar is measured where it starts. */
 const scrollHome = (page) => page.evaluate(() => {
   for (const el of [document.scrollingElement, document.querySelector(".content")]) el?.scrollTo(0, 0);
@@ -732,6 +740,26 @@ const scrollBottom = (page) => page.evaluate(() => {
   const el = document.scrollingElement ?? document.documentElement;
   el.scrollTo(0, el.scrollHeight);
 });
+
+/**
+ * Waits until an element has stood still for a quarter of a second. A panel that opens scrolls the
+ * page to show itself, and on a slow runner that scroll moved a key between the press and the
+ * release: the click then belongs to neither place. Playwright's own wait covers two frames only.
+ */
+const standsStill = (locator) => locator.evaluate((el) => new Promise((resolve, reject) => {
+  const giveUp = performance.now() + 5000;
+  let last = "";
+  let since = performance.now();
+  const look = () => {
+    const now = performance.now();
+    const { x, y } = el.getBoundingClientRect();
+    if (`${x},${y}` !== last) [last, since] = [`${x},${y}`, now];
+    if (now - since >= 250) resolve();
+    else if (now > giveUp) reject(new Error("the element never stood still"));
+    else requestAnimationFrame(look);
+  };
+  look();
+}), undefined, { timeout: 5000 });
 
 /** One change that is not on the device yet: writes are allowed, then one setting is picked. */
 async function stageChange(page) {
@@ -746,7 +774,9 @@ export async function driveState(page, state) {
   }
   if (state.name === "devices" && state.state === "undo") {
     await page.getByRole("button", { name: "Details for Front fan", exact: true }).click({ timeout: 5000 });
-    await page.getByRole("button", { name: "Move the start on one LED" }).click({ timeout: 5000 });
+    const step = page.getByRole("button", { name: "Move the start on one LED" });
+    await standsStill(step);
+    await step.click({ timeout: 5000 });
     // From 1180 px the keys are in the bar; narrower, above the list.
     const home = page.viewportSize().width >= 1180 ? ".strip-inner" : ".rd-devices";
     await page.locator(`${home} button[aria-label^="Undo LED 1"]`).waitFor({ timeout: 5000 });
@@ -845,7 +875,6 @@ async function main() {
     const walk = async ({ size, scheme }) => {
       const ctx = await browser.newContext({
         viewport: { width: size.w, height: size.h }, colorScheme: scheme, deviceScaleFactor: 1,
-        isMobile: size.w <= 720, hasTouch: size.w <= 720,
       });
       await ctx.addInitScript((s) => {
         try {
@@ -856,6 +885,7 @@ async function main() {
           localStorage.setItem("canvas-rgb.demo-onboarded", "1");
         } catch { /* storage blocked */ }
       }, scheme);
+      await ctx.addInitScript(RECORD_PRESSES);
       const page = await ctx.newPage();
       for (const state of CHECK_STATES) {
         let url = state.url;
@@ -884,7 +914,9 @@ async function main() {
           }
           await driveState(page, state);
         } catch (e) {
-          note(await page.evaluate(MEASURE), state, size, scheme, [`${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 120)}`]);
+          note(await page.evaluate(MEASURE), state, size, scheme, [
+            `${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 400)}\n         the page: ${JSON.stringify(await page.evaluate(PAGE_AT_MISS))}`,
+          ]);
           continue;
         }
         await page.waitForTimeout(350);
@@ -906,17 +938,6 @@ async function main() {
           const after = await keysAt(page);
           if (!keys || keys.includes(null) || after.includes(null)) extra.push(`${state.name}/${state.state}: Undo, Redo and Save could not be measured`);
           else m.keysMoved = Math.round(Math.max(...after.map((x, i) => Math.abs(x - keys[i]))));
-        }
-        // (3) of the class check: at phone width the bar's primary key stays in the viewport
-        // with the page at its bottom. Every view is walked; only pages that draw a primary
-        // have one to lose.
-        if (size.w <= 720 && state.state === "loaded") {
-          await scrollBottom(page);
-          await page.waitForTimeout(100);
-          const bottom = await page.evaluate(MEASURE);
-          if (bottom.primary && !bottom.primary.visible) {
-            extra.push(`${state.name}/${state.state}: the primary action left the viewport at the page's bottom`);
-          }
         }
         note(m, state, size, scheme, extra, await page.evaluate(PROBE));
         if (state.state === "regrow") await page.setViewportSize({ width: size.w, height: size.h });

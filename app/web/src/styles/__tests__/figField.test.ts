@@ -1,6 +1,6 @@
-// The readout's touch size (#257 phase 4, fix pass 1). jsdom does no layout, so this reads the
-// stylesheet: at 720px and under the readout and its field are 44px tall, and the desktop rule keeps
-// its own size. The measured heights come from a real browser (.build/screens/257-p4, gitignored).
+// The readout's size (#257 phase 4, fix pass 1). jsdom does no layout, so this reads the
+// stylesheet: the desktop rule keeps its own size. (The 44px touch size at phone width went
+// away with the phone layout, #934.)
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -15,28 +15,7 @@ function desktopRule(): string | null {
   return /\n\.fig-field \{([^}]*)\}/.exec(css)?.[1] ?? null;
 }
 
-/** The 720px media block that holds the readout's rules, or "" when there is none. */
-function phoneBlock(): string {
-  const at = css.indexOf("@media (max-width: 720px) {\n  .fig-field,");
-  if (at === -1) return "";
-  let depth = 0;
-  for (let i = css.indexOf("{", at); i < css.length; i += 1) {
-    if (css[i] === "{") depth += 1;
-    if (css[i] === "}") {
-      depth -= 1;
-      if (depth === 0) return css.slice(at, i + 1);
-    }
-  }
-  return "";
-}
-
-describe(".fig-field touch size", () => {
-  it("is 44px tall for the readout and the open field at 720px and under", () => {
-    const block = phoneBlock();
-    expect(block).toContain(".fig-field-input");
-    expect(block).toMatch(/min-height:\s*44px/);
-  });
-
+describe(".fig-field size", () => {
   it("keeps the desktop rule's own size", () => {
     const base = desktopRule();
     expect(base).not.toBeNull();

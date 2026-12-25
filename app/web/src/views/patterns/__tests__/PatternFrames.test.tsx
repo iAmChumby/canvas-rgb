@@ -313,6 +313,30 @@ describe("the frame strip", () => {
     expect(api.putPatternDraft).not.toHaveBeenCalled();
   });
 
+  it("Escape during a lifted frame drag swallows the release's click, and the next click works (#931 A-230)", async () => {
+    show(framed([RED, GREEN, BLUE]));
+    await settle();
+    keys().forEach((k, i) => {
+      k.getBoundingClientRect = () => ({ left: i * 100, right: i * 100 + 60, top: 0, bottom: 48, width: 60, height: 48, x: i * 100, y: 0, toJSON() {} }) as DOMRect;
+    });
+    api.putPatternDraft.mockClear();
+    fireEvent.pointerDown(key(1), { clientX: 30, clientY: 20, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 });
+    fireEvent.pointerMove(window, { clientX: 290, clientY: 20, pointerId: 1, buttons: 1 });
+    expect(screen.getByTestId("frame-marker")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    // The click the browser sends at the end of that press must not select a frame.
+    fireEvent.click(key(2));
+    expect(key(1).getAttribute("aria-pressed")).toBe("true");
+    expect(key(2).getAttribute("aria-pressed")).toBe("false");
+    expect(api.putPatternDraft).not.toHaveBeenCalled();
+    // The next ordinary click (a press first) chooses the frame.
+    fireEvent.pointerDown(key(2), { clientX: 130, clientY: 20, pointerId: 1, pointerType: "mouse", button: 0, buttons: 1 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    fireEvent.click(key(2));
+    expect(key(2).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("paints the selected frame only", async () => {
     const { canvas, dots } = show(framed([RED, GREEN]));
     await settle();

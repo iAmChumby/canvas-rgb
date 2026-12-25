@@ -32,7 +32,6 @@ import { EffectPreview } from "@/components/EffectPreview";
 import { EmptyState } from "@/components/EmptyState";
 import { Enter, useSuccessPulse } from "@/components/Motion";
 import { Highlighted, matchEffect } from "@/components/Search";
-import { useMediaQuery } from "@/components/MediaQuery";
 import { ErrorPanel, LoadFrame, type LoadState } from "@/components/Loading";
 import { EffectDetailShape, EffectGalleryShape } from "@/components/LoadShapes";
 import { notify } from "@/components/Notify";
@@ -56,7 +55,6 @@ import { SLOW_POLL_MS, getSnap, refreshAll, retryEffects, useSnap } from "@/lib/
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
 import { Popover } from "@/components/Popover";
 import { diffProps, fillDefaults, nextFreeName } from "@/lib/presetMatch";
-import { requestNavigation } from "@/lib/navigationGuard";
 import { stackLayerNames } from "@/lib/stackLayers";
 import { kindWords } from "@/lib/patternFit";
 import { appliedName, runningOf, setApplied, setShown } from "@/lib/runningPreset";
@@ -84,13 +82,6 @@ const PATTERN_ID_PREFIX = "pattern:";
 type PatternStep =
   | { kind: "choose" }
   | { kind: "open"; pattern: Pattern; fresh: boolean };
-
-/** The height the shell published for the status strip. */
-function currentStripHeight(): string {
-  if (typeof document === "undefined") return "0px";
-  const value = getComputedStyle(document.documentElement).getPropertyValue("--strip-h").trim();
-  return value || "0px";
-}
 
 /**
  * What the groups of the playing scene run for the effect whose starting values are being
@@ -142,6 +133,28 @@ function AppliedValues({
     </div>
   );
 }
+
+/** The names of the saved stacks that use the effect, as a layer or as a layer's mask. */
+async function stacksUsing(effect: string): Promise<string[]> {
+  const id = effect.toLowerCase();
+  const { stacks } = await api.stacks();
+  const details = await Promise.all(stacks.map((stack) => api.stack(stack.id)));
+  return details.flatMap(({ stack }) =>
+    stack.layers.some((layer) => layer.effect.toLowerCase() === id || layer.mask?.effect.toLowerCase() === id)
+      ? [stack.id.replace(/^stack:/, "")]
+      : [],
+  );
+}
+
+/** What the delete question says about those stacks. */
+function stackUse(names: string[] | null): string {
+  if (names === null) return "Which stacks use it could not be checked. ";
+  if (names.length === 0) return "";
+  if (names.length === 1) return `The stack ${names[0]} uses it and will play without it. `;
+  const list = `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `The stacks ${list} use it and will play without it. `;
+}
+
 
 export function EffectsView() {
   const effects = useSnap((s) => s.effects);
@@ -263,7 +276,9 @@ export function EffectsView() {
   // A file is over the page: the drop overlay shows.
   const [dragging, setDragging] = useState(false);
   // The user effect that is about to be deleted.
-  const [deleting, setDeleting] = useState<string | null>(null);
+  /** The effect whose delete is being asked about, and the stacks that use it (`null`: not known). */
+  const [deleting, setDeleting] = useState<{ id: string; stacks: string[] | null } | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
   // The starting-values autosave: what the last write is doing, shown beside the controls (#740).
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   // The write that failed, kept so "Try again" sends the same values (#740).
@@ -303,24 +318,6 @@ export function EffectsView() {
   }, [effectParam]);
   // The sheet's Back reaches the editor's unsaved prompt through this.
   const editorRef = useRef<EffectEditorHandle | null>(null);
-  // On a phone the detail is pushed over the gallery.
-  const narrow = useMediaQuery("(max-width: 720px)");
-  // A phone opens the sheet when the page was asked for one effect by name ("Edit effect" from
-  // a group): the effect must not sit behind the library. Read once, at mount.
-  const opensEffect = effectParam !== null && !effectParam.startsWith("stack:");
-  const [pushed, setPushed] = useState(
-    () =>
-      opensEffect &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 720px)").matches,
-  );
-  const [closing, setClosing] = useState(false);
-  // Set when the push has settled: the gallery is then out of the way and out of the tab order.
-  const [settled, setSettled] = useState(pushed);
-  // The height of the status strip when the sheet opened.
-  const [sheetTop, setSheetTop] = useState<string | null>(() =>
-    pushed ? currentStripHeight() : null,
-  );
 
   const pending = useRef<Values>({});
   /** The effect the waiting values were edited on. */
@@ -330,6 +327,9 @@ export function EffectsView() {
   const valuesRef = useRef<Values>({});
   // The values the daemon has: a failed edit goes back to these.
   const saved = useRef<Values>({});
+  // The effect whose detail is on screen, for handlers defined above the detail state (#918).
+  const loadedIdRef = useRef<string | null>(null);
+  loadedIdRef.current = loaded?.id ?? null;
   useEffect(() => {
     selectedRef.current = selectedId;
   }, [selectedId]);
@@ -344,6 +344,26 @@ export function EffectsView() {
   const startActivating = () => setActivations((n) => n + 1);
   const endActivating = () => setActivations((n) => Math.max(0, n - 1));
 
+  // Writes already on their way — a debounced flush whose patch is out, a star toggle — and
+  // their promises, so a delete can wait for them before capturing what is true at the delete
+  // (#916 round 2): `flush` clears `pending` before its write answers, so awaiting nothing but
+  // it would read the old values.
+  const writesInFlight = useRef<Array<Promise<unknown>>>([]);
+  const trackWrite = (write: Promise<unknown>): Promise<unknown> => {
+    writesInFlight.current.push(write);
+    void write.finally(() => {
+      writesInFlight.current = writesInFlight.current.filter((w) => w !== write);
+    });
+    return write;
+  };
+
+  /** Waits until every write already on its way has settled. */
+  const settleWrites = async () => {
+    while (writesInFlight.current.length > 0) {
+      await Promise.allSettled([...writesInFlight.current]);
+    }
+  };
+
   /** Sends the waiting values to the effect they were edited on, and to no other. */
   const flush = async () => {
     if (timer.current) clearTimeout(timer.current);
@@ -354,26 +374,48 @@ export function EffectsView() {
     pendingFor.current = null;
     if (!id || Object.keys(batch).length === 0) return;
     if (selectedRef.current === id) setSaveState("saving");
-    try {
-      // The Effects page's controls are the effect's starting values: what the next group to
-      // play it starts from. A group that already plays it keeps its own values.
-      await api.patchEffectDefaults(id, batch);
-      if (selectedRef.current === id) {
-        saved.current = { ...saved.current, ...batch };
-        // The write landed: the panel says so beside the values (#740).
-        setSaveState("saved");
-      }
-      failedSave.current = null;
-      clearWrite(id);
-    } catch (e) {
-      failWrite(id, e);
-      // The control goes back to the value the daemon has: nothing fails silently.
-      if (selectedRef.current === id) {
-        setValues(saved.current);
-        setSaveState("failed");
-        failedSave.current = { id, batch };
-      }
-    }
+    const sending = trackWrite(
+      (async () => {
+        try {
+          // The Effects page's controls are the effect's starting values: what the next group to
+          // play it starts from. A group that already plays it keeps its own values.
+          await api.patchEffectDefaults(id, batch);
+          if (selectedRef.current === id) {
+            saved.current = { ...saved.current, ...batch };
+            // The write landed: the panel says so beside the values (#740).
+            setSaveState("saved");
+          }
+          failedSave.current = null;
+          clearWrite(id);
+        } catch (e) {
+          failWrite(id, e);
+          // The control goes back to the value the daemon has: nothing fails silently. Only the
+          // keys nobody edited again since this batch went out roll back (#918 A-114): an edit made
+          // while the save was in flight is waiting in `pending` (or already on its way), and
+          // resetting it would erase the person's newest change from the screen.
+          if (selectedRef.current === id) {
+            const waiting = pendingFor.current === id ? pending.current : {};
+            const rolledBack: Values = {};
+            const next = { ...valuesRef.current };
+            for (const [key, value] of Object.entries(batch)) {
+              const reedited =
+                key in waiting || JSON.stringify(valuesRef.current[key]) !== JSON.stringify(value);
+              if (reedited) continue;
+              rolledBack[key] = value;
+              const savedValue = saved.current[key];
+              if (savedValue !== undefined) next[key] = savedValue;
+              else delete next[key];
+            }
+            setValues(next);
+            const hasWaiting = Object.keys(waiting).length > 0;
+            setSaveState(hasWaiting ? "saving" : "failed");
+            failedSave.current =
+              Object.keys(rolledBack).length > 0 ? { id, batch: rolledBack } : null;
+          }
+        }
+      })(),
+    );
+    await sending;
   };
 
   /** Sends the values of a failed write again, from the panel that made them (#740). */
@@ -381,8 +423,11 @@ export function EffectsView() {
     const failed = failedSave.current;
     if (!failed) return;
     failedSave.current = null;
+    // A newer edit for the same effect may already be waiting: the retry goes under it, so it
+    // cannot be lost when the retry batch replaces `pending` (#918 A-114).
+    pending.current =
+      pendingFor.current === failed.id ? { ...failed.batch, ...pending.current } : failed.batch;
     pendingFor.current = failed.id;
-    pending.current = failed.batch;
     void flush();
   };
 
@@ -395,7 +440,22 @@ export function EffectsView() {
       .then((d) => {
         if (stop) return;
         setLoaded({ id: selectedId, detail: d });
-        setValues(d.props);
+        // A reload of the same effect (a preset landed, say) must not wipe an edit made while
+        // the answer was out: keys edited since the last load keep the person's value, over
+        // the answer's (#918). A different effect's values are never carried over.
+        const sameEffect = loadedIdRef.current === selectedId;
+        const carried: Values = {};
+        if (sameEffect) {
+          for (const [key, value] of Object.entries(valuesRef.current)) {
+            if (JSON.stringify(value) !== JSON.stringify(saved.current[key])) carried[key] = value;
+          }
+          for (const [key, value] of Object.entries(
+            pendingFor.current === selectedId ? pending.current : {},
+          )) {
+            carried[key] = value;
+          }
+        }
+        setValues({ ...d.props, ...carried });
         saved.current = d.props;
         // A new effect's values: the last write's state was about another panel (#740).
         setSaveState("idle");
@@ -412,8 +472,11 @@ export function EffectsView() {
       void flush();
     };
     // flush reads refs and stable setters only (failWrite/clearWrite are stable callbacks).
+    // `activeId` is deliberately not a dependency (#918 A-113): when this window picked its own
+    // effect, another window starting a different one must not reload this effect's values
+    // under the person's hands. When nothing is picked, `selectedId` already follows it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, activeId, reloadTick]);
+  }, [selectedId, reloadTick]);
 
   useEffect(
     () => () => {
@@ -424,6 +487,9 @@ export function EffectsView() {
 
   const onChange = (key: string, value: PropValue) => {
     const id = selectedRef.current;
+    // The panel still shows the previous effect while the next one loads (#918 A-122): an edit
+    // made now belongs to neither and must not be sent to the effect whose name is not shown.
+    if (loadedIdRef.current !== null && loadedIdRef.current !== id) return;
     // Values waiting for another effect go to it first; they never mix into this one's batch.
     if (pendingFor.current && pendingFor.current !== id) void flush();
     pendingFor.current = id;
@@ -444,6 +510,8 @@ export function EffectsView() {
 
   const activate = async (onGroups: string[] | null = null, preset: string | null = null) => {
     if (!selectedId) return;
+    // Running is held while the next effect loads, for the same reason as the sliders (#918 A-122).
+    if (loadedIdRef.current !== null && loadedIdRef.current !== selectedId) return;
     const id = selectedId;
     clearWrite(id);
     startActivating();
@@ -597,12 +665,18 @@ export function EffectsView() {
     setFavPop(id);
     setTimeout(() => setFavPop(null), 260);
     clearWrite(null);
-    try {
-      await api.setFavorite(id, { favorite });
-      await refreshAll();
-    } catch (e) {
-      failWrite(null, e);
-    }
+    // Tracked like a flush (#916 round 2): a delete right after the star must wait for it.
+    const sending = trackWrite(
+      (async () => {
+        try {
+          await api.setFavorite(id, { favorite });
+          await refreshAll();
+        } catch (e) {
+          failWrite(null, e);
+        }
+      })(),
+    );
+    await sending;
   };
 
   /** Sends an HTML effect to the daemon. A clash asks for a replace first. */
@@ -636,11 +710,54 @@ export function EffectsView() {
     }
   };
 
+  /** Opens the delete question, which names the stacks that will be drawn without the effect. */
+  const askDelete = async (id: string) => {
+    // Held while another effect's detail is still the one on screen (#918 A-122): the question
+    // names the effect shown, so it must never open for the id selected behind it.
+    if (loadedIdRef.current !== null && loadedIdRef.current !== id) return;
+    setAsking(id);
+    let stacks: string[] | null = null;
+    try {
+      stacks = await stacksUsing(id);
+    } catch {
+      // The question says the stacks could not be checked; the delete is still the person's.
+    }
+    setAsking(null);
+    setDeleting({ id, stacks });
+  };
+
   /** Removes a user effect. The one that is playing asks first. */
   const deleteEffect = async (id: string, keepPresets = false) => {
+    // The delete goes only to the effect whose detail is on screen (#918 A-122).
+    if (loadedIdRef.current !== null && loadedIdRef.current !== id) return;
     setDeleting(null);
     clearWrite(null);
-    const name = detailRef.current?.schema.name ?? id;
+    // What is true at the delete is captured, not the detail as it loaded: edits since then may
+    // still be in their debounce (flushed here first) and the star may have been toggled since,
+    // so the loaded detail's values would reverse both on Undo (#916 review). A write already
+    // on its way is waited for too (#916 round 2): flushing sends what is pending, but a patch
+    // or a star whose debounce already fired is in flight and `pending` no longer holds it.
+    await flush();
+    await settleWrites();
+    let fresh: EffectDetail | null = null;
+    try {
+      fresh = await api.effect(id);
+    } catch {
+      fresh = null;
+    }
+    const name = fresh?.schema.name ?? detailRef.current?.schema.name ?? id;
+    // What the delete takes with the file — starting values, the star, the presets — is held
+    // here so Undo can replay it onto the re-imported effect (#916). `props` is the saved values
+    // over the schema defaults, which is what the defaults write expects. A detail that could
+    // not be read leaves Undo to say which pieces it could not put back.
+    const heldDetail = fresh
+      ? {
+          props: { ...fresh.props },
+          favorite: fresh.favorite,
+          user_presets: fresh.user_presets.map((p) => ({ name: p.name, props: { ...p.props } })),
+        }
+      : null;
+    const detailLost = fresh === null;
     // The file's source is read before the delete, so the offer to Undo can put the effect
     // back exactly as it was (#737). Without a source the delete still goes, with no offer.
     let held: { file_name: string; source: string } | null = null;
@@ -659,7 +776,6 @@ export function EffectsView() {
         setPicked(null);
         setLoaded(null);
         setValues({});
-        if (narrow) close();
       }
       const keep = held;
       if (keep) {
@@ -674,6 +790,42 @@ export function EffectsView() {
               html: keep.source,
               replace: false,
             });
+            // The import brings the file back; its starting values, star and presets were
+            // deleted with it, so they are replayed onto the new id (#916). A piece that
+            // fails is named in a warning rather than failing the whole put-back.
+            if (heldDetail) {
+              const newId = r.effect.id;
+              const missing: string[] = [];
+              try {
+                await api.patchEffectDefaults(newId, heldDetail.props);
+              } catch {
+                missing.push("starting values");
+              }
+              if (heldDetail.favorite) {
+                try {
+                  await api.setFavorite(newId, { favorite: true });
+                } catch {
+                  missing.push("star");
+                }
+              }
+              if (!keepPresets) {
+                for (const preset of heldDetail.user_presets) {
+                  try {
+                    await api.createPreset(newId, { name: preset.name, props: preset.props });
+                  } catch {
+                    missing.push(`preset “${preset.name}”`);
+                  }
+                }
+              }
+              if (missing.length > 0) {
+                notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
+              }
+            } else if (detailLost) {
+              // The detail could not be read before the delete, so nothing was captured to
+              // replay: the file is back, and what went with it is named rather than silent.
+              const missing = ["starting values", "star", ...(keepPresets ? [] : ["presets"])];
+              notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
+            }
             setPicked(r.effect.id);
             await refreshAll();
           } catch (e) {
@@ -730,29 +882,6 @@ export function EffectsView() {
   const libraryIds = (effects ?? []).map((e) => e.id);
 
   /**
-   * On a phone the pushed sheet starts under the status strip. If the page behind has been
-   * scrolled (a card far down the gallery), the strip has scrolled away and a band of the page
-   * shows above the sheet. The edit mode puts the page back at the top first.
-   */
-  const pinTop = () => {
-    if (narrow && typeof window !== "undefined") window.scrollTo({ top: 0 });
-  };
-
-  /** On a phone the sheet is the detail view: a new editor opens in it, never behind it. */
-  const pushSheet = () => {
-    if (!narrow) return;
-    pinTop();
-    setPushed(true);
-    setSettled(false);
-    setSheetTop(currentStripHeight());
-    setTimeout(() => setSettled(true), 240);
-  };
-
-  // "Edit effect" from a group (`?effect=<id>`) opens that effect: on a phone the sheet it
-  // lives in opens too (its initial state above), so the page does not land on the library
-  // with the effect behind it.
-
-  /**
    * Switches the inspector into the code editor for one effect (D2.2). The detail is optional:
    * Try again after a failed read asks for the effect itself, so it retries what failed even
    * when the list has moved on.
@@ -764,7 +893,6 @@ export function EffectsView() {
     timer.current = null;
     pending.current = {};
     pendingFor.current = null;
-    pinTop();
     setNewOpen(false);
     setEditError(null);
     setEditFailed({ id, name: detail?.schema.name ?? id });
@@ -803,7 +931,6 @@ export function EffectsView() {
   const startBlank = () => {
     setNewOpen(false);
     setNewError(null);
-    pushSheet();
     setEditorTarget({
       id: null,
       name: "My effect",
@@ -826,7 +953,6 @@ export function EffectsView() {
         const name = `${titleOf(source.source) || "Effect"} copy`;
         setNewBusy(null);
         setNewOpen(false);
-        pushSheet();
         setEditorTarget({
           id: null,
           name,
@@ -844,14 +970,13 @@ export function EffectsView() {
       });
   };
 
-  /** The editor is done: the page shows the saved effect, or the library again on a phone. */
+  /** The editor is done: the page shows the saved effect. */
   const closeEditor = () => {
     setEditorTarget(null);
     setEditBusy(null);
     setEditError(null);
     setEditFailed(null);
     setNewOpen(false);
-    if (narrow) close();
   };
 
   /** Save succeeded: the library reads again and the saved effect is the one on screen. */
@@ -936,6 +1061,19 @@ export function EffectsView() {
   // is never blank; the Activate button waits for the real one.
   const detail = loaded ? loaded.detail : null;
   const stale = loaded !== null && loaded.id !== selectedId;
+  // The hold on the panel's controls while the next effect loads (#918 A-122). It arrives after
+  // a short delay, so a load that answers quickly never flashes it; when it does arrive it
+  // holds through `busy`/`aria-disabled` and the guards above, never through `disabled` on a
+  // control that holds the keyboard focus (the #993 rule).
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!stale) {
+      setHeld(false);
+      return;
+    }
+    const timer = setTimeout(() => setHeld(true), 200);
+    return () => clearTimeout(timer);
+  }, [stale]);
   /** The groups of the active scene that play this effect, with their own values (#741). */
   const appliedGroups: { id: string; name: string; props: Props }[] =
     selectedId === null
@@ -984,8 +1122,6 @@ export function EffectsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.schema.id, stale, runningKey]);
 
-  // On a phone the detail becomes its own view: the gallery slides left and the detail comes
-  // in from the right, with a back control.
   const pick = (id: string) => {
     setSelectedId(id);
     // A read that failed belongs to the effect it was for: picking anything else drops it.
@@ -993,23 +1129,6 @@ export function EffectsView() {
     setEditFailed(null);
     // A failed favourite or delete was said on the page the user has now moved on from.
     clearWrite(null);
-    if (narrow) {
-      setPushed(true);
-      setSettled(false);
-      // The sheet's top edge is fixed when it opens: the strip may change height later.
-      setSheetTop(currentStripHeight());
-      setTimeout(() => setSettled(true), 240);
-    }
-  };
-
-  // The back control plays the push in reverse before the sheet goes.
-  const close = () => {
-    setClosing(true);
-    setSettled(false);
-    setTimeout(() => {
-      setClosing(false);
-      setPushed(false);
-    }, 240);
   };
 
   /** A saved pattern, whole, by its id: the gallery tile and the inspector are drawn from it. */
@@ -1025,14 +1144,12 @@ export function EffectsView() {
       pick(id);
       return;
     }
-    pushSheet();
     setNewOpen(false);
     setPatternStep({ kind: "open", pattern: document, fresh: false });
   };
 
   /** A pattern from the device step: all off, built on the kind that was chosen. */
   const startPattern = (builtOn: BuiltOn) => {
-    pushSheet();
     setPatternStep({ kind: "open", pattern: emptyPattern(builtOn), fresh: true });
   };
 
@@ -1041,6 +1158,8 @@ export function EffectsView() {
    * scenes, so the refusal is shown beside a key that sends the forced delete.
    */
   const deletePattern = async (id: string, force = false) => {
+    // Held while the panel shows another effect than the one selected (#918 A-122).
+    if (selectedRef.current !== id) return;
     setPatternDeleting(true);
     clearWrite(null);
     try {
@@ -1298,28 +1417,29 @@ export function EffectsView() {
                   </div>
                 )}
               </div>
-              <div className="rd-eff-head-text">
-                <div className="rd-eff-name-row">
-                  <h2 className="effect-title">{detail.schema.name}</h2>
-                  <div className="row-wrap">
-                    {detail.schema.needs.screen && <Chip icon={<MonitorPlay size={14} />}>Screen capture</Chip>}
-                    {detail.schema.needs.audio && <Chip icon={<Waveform size={14} />}>Audio input</Chip>}
-                    {selectedId?.startsWith("html:") && <Chip html>HTML effect</Chip>}
-                    {isStack && <Chip className="chip-stack">Stack</Chip>}
-                    {isPattern && <Chip className="chip-pattern">Pattern</Chip>}
-                    <StateDot tone={running && !outputPaused ? "ok" : "mute"}>
-                      {running ? (outputPaused ? "Paused" : "Running") : "Idle"}
-                    </StateDot>
-                  </div>
+              {/* The name gets its own row across the head (#933 A-278): beside the picture a very
+                  long name was squeezed to about a word per line, pushing Play far down. */}
+              <div className="rd-eff-name-row">
+                <h2 className="effect-title">{detail.schema.name}</h2>
+                <div className="row-wrap">
+                  {detail.schema.needs.screen && <Chip icon={<MonitorPlay size={14} />}>Screen capture</Chip>}
+                  {detail.schema.needs.audio && <Chip icon={<Waveform size={14} />}>Audio input</Chip>}
+                  {selectedId?.startsWith("html:") && <Chip html>HTML effect</Chip>}
+                  {isStack && <Chip className="chip-stack">Stack</Chip>}
+                  {isPattern && <Chip className="chip-pattern">Pattern</Chip>}
+                  <StateDot tone={running && !outputPaused ? "ok" : "mute"}>
+                    {running ? (outputPaused ? "Paused" : "Running") : "Idle"}
+                  </StateDot>
                 </div>
+              </div>
+              <div className="rd-eff-head-text">
                 <PlayOn
                   effect={detail.schema.id}
                   groups={groups}
                   playing={playingHere}
                   groupsKnown={groupsKnown}
                   html={(selectedId?.startsWith("html:") ?? false) || stackHtml}
-                  busy={activating}
-                  disabled={stale}
+                  busy={activating || held}
                   pulseRef={applyPulseEl}
                   onPlay={(names) => void activate(names)}
                 />
@@ -1357,7 +1477,7 @@ export function EffectsView() {
                       <Button
                         variant="danger"
                         size="sm"
-                        busy={patternDeleting}
+                        busy={patternDeleting || held}
                         data-access-key="d"
                         aria-keyshortcuts="Alt+D"
                         onClick={() => void deletePattern(detail.schema.id, true)}
@@ -1376,7 +1496,7 @@ export function EffectsView() {
                         variant="ghost"
                         size="sm"
                         icon={<PencilSimple size={16} />}
-                        disabled={stale}
+                        busy={held}
                         onClick={() => openPattern(detail.schema.id)}
                       >
                         Edit pattern
@@ -1389,7 +1509,7 @@ export function EffectsView() {
                         variant="danger"
                         size="sm"
                         icon={<Trash size={16} />}
-                        busy={patternDeleting}
+                        busy={patternDeleting || held}
                         onClick={() => void deletePattern(detail.schema.id)}
                       >
                         Delete pattern
@@ -1401,13 +1521,14 @@ export function EffectsView() {
             )}
             {selectedId?.startsWith("html:") && (
                 <div className="effect-delete">
-                  {deleting === selectedId ? (
+                  {deleting?.id === selectedId ? (
                     <>
                       <span>
                         {running ? `${detail.schema.name} is playing. ` : ""}
+                        {`Delete ${detail.schema.name}? ${stackUse(deleting.stacks)}`}
                         {detail.user_presets.length > 0
-                          ? `Delete ${detail.schema.name}? It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
-                          : `Delete ${detail.schema.name}? Its file is removed from the effects folder; the message after it offers Undo.`}
+                          ? `It has ${detail.user_presets.length} preset${detail.user_presets.length === 1 ? "" : "s"} of yours, and its file is removed from the effects folder.`
+                          : "Its file is removed from the effects folder; the message after it offers Undo."}
                       </span>
                       <AccessKeyRow className="row-wrap">
                         <Button
@@ -1444,7 +1565,7 @@ export function EffectsView() {
                           variant="ghost"
                           size="sm"
                           icon={<PencilSimple size={16} />}
-                          disabled={stale}
+                          busy={held}
                           onClick={() => startEdit(selectedId, detail)}
                         >
                           Edit code
@@ -1457,7 +1578,8 @@ export function EffectsView() {
                           variant="danger"
                           size="sm"
                           icon={<Trash size={16} />}
-                          onClick={() => setDeleting(selectedId)}
+                          busy={asking === selectedId || held}
+                          onClick={() => void askDelete(selectedId)}
                         >
                           Delete effect
                         </Button>
@@ -1476,7 +1598,7 @@ export function EffectsView() {
               defs={detail.schema.properties}
               live={{ ...detail.props, ...values }}
               running={runningPreset}
-              disabled={stale}
+              disabled={held}
               onApply={applyPreset}
               onSave={savePreset}
               onUpdate={updatePreset}
@@ -1494,33 +1616,23 @@ export function EffectsView() {
                   A color for every LED of one device. Every device of its kind plays it whole,
                   and one built for another count or shape is fitted and says so.
                 </p>
-                <p className="dim rd-eff-desc">
+                {/* Not clamped (#933 A-110): the sentence ends mid-word under the two-line class,
+                    with no way to read the rest. Edit pattern is in the head, once. */}
+                <p className="dim" style={{ margin: 0 }}>
                   Group brightness and the master controls apply as they do to any effect; there
                   are no settings of the pattern&apos;s own.
                 </p>
-                <div className="row-wrap">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={stale}
-                    onClick={() => openPattern(detail.schema.id)}
-                    icon={<PencilSimple size={14} />}
-                  >
-                    Edit pattern
-                  </Button>
-                </div>
               </div>
             ) : isStack ? (
               <div className="stack" style={{ gap: 10 }}>
-                <p className="dim" style={{ margin: 0 }}>
-                  {detail.schema.description}
-                </p>
+                {/* The layer list is shown once, here (#933 A-280): the head already carries the
+                    description line, so printing it again above the chips named the layers twice. */}
                 <div className="row-wrap">
                   {stackLayerNames(detail.schema).map((name) => (
                     <Chip key={name}>{name}</Chip>
                   ))}
                 </div>
-                <p className="dim rd-eff-desc">
+                <p className="dim" style={{ margin: 0 }}>
                   A stack keeps its layers, blends and areas in its own builder; the values have
                   no controls here.
                 </p>
@@ -1528,7 +1640,7 @@ export function EffectsView() {
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={stale}
+                    busy={held}
                     onClick={() => openStack(detail.schema.id.slice("stack:".length))}
                     icon={<PencilSimple size={14} />}
                   >
@@ -1540,8 +1652,7 @@ export function EffectsView() {
                     playing={playingHere}
                     groupsKnown={groupsKnown}
                     html={stackHtml}
-                    busy={activating}
-                    disabled={stale}
+                    busy={activating || held}
                     size="sm"
                     pulseRef={applyPulseSheetEl}
                     onPlay={(names) => void activate(names)}
@@ -1561,6 +1672,7 @@ export function EffectsView() {
                   schema={detail.schema}
                   values={values}
                   onChange={onChange}
+                  busy={held}
                 />
               </>
             )}
@@ -1634,7 +1746,6 @@ export function EffectsView() {
           key={editorTarget.id ?? `new:${editorTarget.fileName}`}
           ref={editorRef}
           target={editorTarget}
-          narrow={narrow}
           onClose={closeEditor}
           onSaved={finishSave}
         />
@@ -1643,7 +1754,6 @@ export function EffectsView() {
           effects={effects ?? []}
           busy={newBusy}
           error={newError}
-          narrow={narrow}
           onBlank={startBlank}
           onCopy={startCopy}
           onCancel={() => setNewOpen(false)}
@@ -1711,9 +1821,11 @@ export function EffectsView() {
         }
       />
       <BarContextMirror className="fig">
-        {effects === null || listStale
-          ? "Effects could not be read"
-          : `${countShown} ${effectWord(countShown)}`}
+        {effects === null && !effectsError
+          ? "Loading the effects"
+          : effects === null || listStale
+            ? "Effects could not be read"
+            : `${countShown} ${effectWord(countShown)}`}
       </BarContextMirror>
       <PageActions>
         {groupHref && (
@@ -1788,13 +1900,11 @@ export function EffectsView() {
           setNewMenu(false);
           setNewError(null);
           setNewOpen(false);
-          pushSheet();
           setPatternStep({ kind: "choose" });
         }}
         onCode={() => {
           setNewMenu(false);
           setNewError(null);
-          pushSheet();
           setNewOpen(true);
         }}
       />
@@ -2006,68 +2116,6 @@ export function EffectsView() {
         onRetry={() => void retryEffects()}
       />
 
-      {narrow ? (
-        <div
-          className="effects-push"
-          data-pushed={pushed ? "true" : "false"}
-          data-closing={closing ? "true" : "false"}
-          data-settled={settled ? "true" : "false"}
-        >
-          <div
-            className={`effect-gallery-wrap ${styles.region}`}
-            inert={pushed}
-            data-f6-region="gallery"
-            role="region"
-            aria-label="Effects gallery"
-          >
-            {gallery}
-          </div>
-          {pushed && (
-            <div
-              className={`effect-sheet ${styles.region}`}
-              data-f6-region="inspector"
-              role="region"
-              aria-label="Inspector"
-              data-closing={closing ? "true" : "false"}
-              style={{ "--sheet-top": sheetTop ?? "0px" } as React.CSSProperties}
-            >
-              <div className="effect-sheet-head">
-                <IconButton
-                  label="Back to the effects"
-                  icon={<CaretLeft size={18} />}
-                  onClick={() => {
-                    // The pattern panel asks before its unsaved strokes are dropped, as a rail link does:
-                    // the editor registers a guard while it has strokes, and this goes through it.
-                    if (patternStep) requestNavigation(() => setPatternStep(null));
-                    // The editor asks before unsaved work is left (D2.2).
-                    else if (editing) editorRef.current?.requestLeave();
-                    else if (newOpen) setNewOpen(false);
-                    else if (editError) {
-                      // A source read that failed is this effect's, not the sheet's: Back drops it.
-                      setEditError(null);
-                      setEditFailed(null);
-                      close();
-                    } else close();
-                  }}
-                />
-                <span>Effects</span>
-                {groupHref && (
-                  <ButtonLink
-                    href={groupHref}
-                    variant="ghost"
-                    size="sm"
-                    className="effect-sheet-group"
-                    label={groupName ? `Back to ${groupName}` : "Back to the scene"}
-                  >
-                    {groupName ? `Back to ${groupName}` : "Back to the scene"}
-                  </ButtonLink>
-                )}
-              </div>
-              {detailPane}
-            </div>
-          )}
-        </div>
-      ) : (
         <div className="rd-eff-body" data-editing={editing ? "true" : "false"}>
           <div
             className={`rd-eff-gallery ${styles.region}`}
@@ -2087,7 +2135,6 @@ export function EffectsView() {
             {detailPane}
           </div>
         </div>
-      )}
     </div>
   );
 }

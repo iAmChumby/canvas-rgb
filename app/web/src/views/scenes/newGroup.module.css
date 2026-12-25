@@ -89,13 +89,6 @@
   background: var(--panel);
 }
 
-@media (max-width: 720px) {
-  .actions {
-    bottom: calc(-1 * var(--s3));
-    margin: 0 calc(-1 * var(--s3));
-    padding: var(--s3) var(--s3) var(--s3);
-  }
-}
 
 .buttons {
   display: flex;

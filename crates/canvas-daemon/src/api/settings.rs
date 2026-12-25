@@ -271,12 +271,27 @@ fn setting_words(file: &str) -> &str {
 /// daemon started is not asked: the fans are then the last config the daemon pushed.
 pub async fn config_export(State(app): State<Arc<App>>) -> ApiResult<Json<ExportBundle>> {
     let service_is_up = app.fans.read().await.is_some();
+    // #909 A-199: an export with defaults for a file that could not be read at start would look
+    // like a whole backup and wipe the real values on import. Refuse, as the fan-service answer
+    // does when it is out of reach.
+    let stacks_unreadable = app.stacks.unreadable();
+    let patterns_unreadable = app.patterns.unreadable();
+    {
+        let store = app.store.read().await;
+        let blocked = export_blocker(&store, stacks_unreadable, patterns_unreadable, !service_is_up);
+        if let Some(name) = blocked {
+            return Err(ApiFailure::service_unavailable(format!(
+                "The saved {} could not be read at start, so nothing was exported. Restart canvas-rgb, then export again.",
+                setting_words(name)
+            )));
+        }
+    }
     let fans = if service_is_up {
         crate::api::fans::base_fans_config(&app).await.map_err(|_| {
             ApiFailure::service_unavailable("the service's fan config could not be read, so nothing was exported")
         })?
     } else {
-        last_fans(&app).await
+        last_fans(&app).await?
     };
 
     let store = app.store.read().await;
@@ -301,21 +316,57 @@ pub async fn config_export(State(app): State<Arc<App>>) -> ApiResult<Json<Export
     Ok(Json(bundle))
 }
 
-/// The last fan config the daemon pushed, or the default.
-async fn last_fans(app: &Arc<App>) -> canvas_proto::config::FansFile {
+/// The first file the export would fill with defaults because it could not be read at start, if
+/// any (#909 A-199). When the service is up the fans come from it, so `fans.last.toml` is not
+/// consulted; otherwise a blocked copy refuses the export too.
+fn export_blocker(
+    store: &crate::storage::Store,
+    stacks_unreadable: bool,
+    patterns_unreadable: bool,
+    fans_from_file: bool,
+) -> Option<&'static str> {
+    use canvas_proto::{config, pattern, scene, stack};
+    for name in [config::CONFIG_FILE, config::ZONES_FILE, config::EFFECTS_FILE, crate::displays::DISPLAYS_FILE] {
+        if store.blocked.contains(name) {
+            return Some(name);
+        }
+    }
+    if store.lights_blocked {
+        return Some(scene::LIGHTS_FILE);
+    }
+    if store.scenes_blocked {
+        return Some(scene::SCENES_FILE);
+    }
+    if stacks_unreadable {
+        return Some(stack::STACKS_FILE);
+    }
+    if patterns_unreadable {
+        return Some(pattern::PATTERNS_FILE);
+    }
+    if fans_from_file && store.blocked.contains(crate::storage::FANS_LAST_FILE) {
+        return Some(crate::storage::FANS_LAST_FILE);
+    }
+    None
+}
+
+/// The last fan config the daemon pushed, or the default when there is none. A file that exists
+/// but could not be read refuses the export instead of exporting defaults (#909 A-199).
+async fn last_fans(app: &Arc<App>) -> Result<canvas_proto::config::FansFile, ApiFailure> {
     let home = app.store.read().await.home.clone();
-    app.fans_last
-        .read()
-        .await
-        .clone()
-        .or_else(|| {
-            crate::storage::load_fans_last(&home)
-                .unwrap_or_else(|e| {
-                    tracing::error!(error = %e, "fans.last.toml could not be read; it is left alone");
-                    None
-                })
-        })
-        .unwrap_or_default()
+    if let Some(fans) = app.fans_last.read().await.clone() {
+        return Ok(fans);
+    }
+    match crate::storage::load_fans_last(&home) {
+        Ok(Some(fans)) => Ok(fans),
+        Ok(None) => Ok(canvas_proto::config::FansFile::default()),
+        Err(e) => {
+            tracing::error!(error = %e, "fans.last.toml could not be read; it is left alone");
+            Err(ApiFailure::service_unavailable(format!(
+                "The saved {} could not be read, so nothing was exported. Restart canvas-rgb, then export again.",
+                setting_words(crate::storage::FANS_LAST_FILE)
+            )))
+        }
+    }
 }
 
 /// A seam in the config import, for the tests.
@@ -366,8 +417,13 @@ impl ImportSeam {
 /// service has them, and a service that is down or refuses them does not fail the import.
 pub async fn config_import(
     State(app): State<Arc<App>>,
-    Json(bundle): Json<ExportBundle>,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<ConfigImported>> {
+    // The body is read as bytes, so an oversized backup is answered with the API's own error
+    // shape and not axum's plain text.
+    let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
+    let bundle: ExportBundle = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a config bundle: {e}")))?;
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.

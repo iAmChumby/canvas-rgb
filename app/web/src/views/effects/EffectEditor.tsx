@@ -9,7 +9,6 @@ import { cutFocus } from "@/components/AppTooltip";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   ArrowCounterClockwise,
-  CaretLeft,
   Code,
   FloppyDisk,
   Lightbulb,
@@ -24,7 +23,6 @@ import { LoopPreview } from "@/components/LoopPreview";
 import { Mnemonic } from "@/components/Mnemonic";
 import { NameField } from "@/components/NameField";
 import { Panel, StateDot } from "@/components/Panel";
-import { useFocusTrap } from "@/components/useFocusTrap";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
@@ -39,7 +37,7 @@ import { notify } from "@/components/Notify";
 import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
-import { refreshAll, useSnap } from "@/lib/store";
+import { refreshAll, useServiceReturn, useSnap } from "@/lib/store";
 import styles from "./EffectEditor.module.css";
 import { thumbFromBase64, type Thumb } from "@/lib/thumbs";
 import type { DraftStatus } from "@/proto/DraftStatus";
@@ -96,19 +94,17 @@ function clockOf(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-/** The width class a show/hide-code choice belongs to: the phone layout is its own. */
-function codeKey(narrow: boolean): string {
-  return `canvas-rgb.effect-editor.code.${narrow ? "narrow" : "wide"}`;
-}
+/** Where the show/hide-code choice is remembered. */
+const CODE_KEY = "canvas-rgb.effect-editor.code.wide";
 
-/** The remembered show/hide-code choice for a width class, or null when none is stored. */
-function readCodeChoice(narrow: boolean): boolean | null {
+/** The remembered show/hide-code choice, or null when none is stored. */
+function readCodeChoice(): boolean | null {
   try {
-    const stored = window.localStorage.getItem(codeKey(narrow));
+    const stored = window.localStorage.getItem(CODE_KEY);
     if (stored === "shown") return true;
     if (stored === "hidden") return false;
   } catch {
-    // A refused read leaves the width's own default.
+    // A refused read leaves the default.
   }
   return null;
 }
@@ -145,13 +141,11 @@ export type EffectEditorHandle = { requestLeave: () => void };
  */
 export function EffectEditor({
   target,
-  narrow,
   onClose,
   onSaved,
   ref,
 }: {
   target: EditorTarget;
-  narrow: boolean;
   onClose: () => void;
   onSaved: (saved: SavedEffect) => void;
   ref?: Ref<EffectEditorHandle>;
@@ -172,11 +166,9 @@ export function EffectEditor({
     const kept = readKept(draftKey);
     return kept && kept.source !== target.source ? kept : null;
   });
-  // The last show/hide-code choice, with the width class it was made in: a phone layout and a
-  // wide one remember separately, and !narrow is only the default before any choice is stored.
-  const [codeChoice, setCodeChoice] = useState<{ narrow: boolean; shown: boolean } | null>(null);
-  const showCode =
-    codeChoice?.narrow === narrow ? codeChoice.shown : (readCodeChoice(narrow) ?? !narrow);
+  // The last show/hide-code choice; the stored choice, else shown, before any choice is made.
+  const [codeChoice, setCodeChoice] = useState<boolean | null>(null);
+  const showCode = codeChoice ?? (readCodeChoice() ?? true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<Failure | null>(null);
   // A new file whose name is taken: the same replace prompt the import uses, said as "file
@@ -285,17 +277,14 @@ export function EffectEditor({
     valuesRef.current = values;
   }, [values]);
 
-  const setCodeVisible = useCallback(
-    (next: boolean) => {
-      setCodeChoice({ narrow, shown: next });
-      try {
-        storeLocal(codeKey(narrow), next ? "shown" : "hidden");
-      } catch {
-        // A refused write keeps the choice for this open only.
-      }
-    },
-    [narrow],
-  );
+  const setCodeVisible = useCallback((next: boolean) => {
+    setCodeChoice(next);
+    try {
+      storeLocal(CODE_KEY, next ? "shown" : "hidden");
+    } catch {
+      // A refused write keeps the choice for this open only.
+    }
+  }, []);
 
   // The code is kept as it is typed, so a crash, a kill or a power cut loses at most the last
   // few keystrokes instead of the whole draft (#740). It is cleared when it equals the file on
@@ -323,9 +312,11 @@ export function EffectEditor({
     if (!dirty) {
       setNavigationGuard(null);
       // A guard entry that was never used is taken back, so one Back still leaves the page.
+      // A leave that came from the browser's Back already holds that step: goAfterLeave goes
+      // back past the guard entry, so taking it back here too lands one page too far (#928).
       if (sentinelPushed.current) {
         sentinelPushed.current = false;
-        window.history.back();
+        if (!backAsked.current) window.history.back();
       }
       return;
     }
@@ -537,6 +528,7 @@ export function EffectEditor({
       });
       if (!mounted.current || !draftOn.current) return;
       applyStatus(status);
+      restoreStarted.current = false;
       setDraftState("running");
       setDraftError(null);
       scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
@@ -552,6 +544,13 @@ export function EffectEditor({
   useEffect(() => {
     beatRef.current = beat;
   }, [beat]);
+
+  // The service answering again resends what it missed while it was away (#928): a preview that
+  // stopped with its error, and a draft beat whose lease ran out in the outage.
+  useServiceReturn(() => {
+    if ((previewState === "error" && previewError) || previewState === "busy") void runPreview();
+    if (draftOn.current) void beat();
+  });
 
   const startDraft = async () => {
     setDraftState("starting");
@@ -924,14 +923,7 @@ export function EffectEditor({
   const codePane = (
     <div className="eff-code" data-testid="code-panel">
       <div className="eff-code-head" ref={toolbarRef}>
-        {narrow && (
-          <IconButton
-            label="Back to the effect"
-            icon={<CaretLeft size={18} />}
-            onClick={() => setCodeVisible(false)}
-          />
-        )}
-        {!narrow && <Code size={15} aria-hidden="true" />}
+        <Code size={15} aria-hidden="true" />
         <span className="eff-code-title">Code</span>
         <span className="eff-code-count fig">{lineCount} lines</span>
         <div className="eff-code-actions">
@@ -946,20 +938,6 @@ export function EffectEditor({
           >
             {alt ? <Mnemonic text="Revert" letter="r" /> : "Revert"}
           </Button>
-          {narrow && (
-            // The Save reachable while the code layer covers the actions behind it.
-            <Button
-              size="sm"
-              variant={leaving || running ? "default" : "primary"}
-              disabled={!canSave}
-              title={saveScope}
-              data-access-key="s"
-              aria-keyshortcuts="Alt+S"
-              onClick={() => void save()}
-            >
-              {alt ? <Mnemonic text="Save" letter="s" /> : "Save"}
-            </Button>
-          )}
         </div>
       </div>
       <div className="eff-code-body">
@@ -997,27 +975,7 @@ export function EffectEditor({
     </div>
   );
 
-  // The phone's code layer is a dialog over the editor (#722): the keyboard goes into it when it
-  // opens, Tab stays inside, Escape closes it (the unsaved prompt first, if that is what is up),
-  // and it gives the keyboard back to Show code when it goes.
-  const codeLayer = useRef<HTMLDivElement>(null);
-  useFocusTrap({
-    panelRef: codeLayer,
-    capture: false,
-    enabled: narrow && showCode,
-    onEscape: () => {
-      if (leaving) {
-        setLeaving(false);
-        backAsked.current = false;
-        cancelNavigation();
-        return;
-      }
-      setCodeVisible(false);
-    },
-  });
-
-  // The prompt sits with the actions, or over the phone's code layer when that is what is open:
-  // a Back while the code layer is up must not ask a question behind it.
+  // The prompt sits with the actions.
   const leavePrompt = (
     <div className="eff-leave" role="alertdialog" aria-label="Unsaved changes" ref={leaveRef}>
       <span>Save your changes?</span>
@@ -1071,7 +1029,6 @@ export function EffectEditor({
     <div
       className="eff-editor"
       data-testid="effect-editor"
-      data-narrow={narrow ? "true" : "false"}
       data-leaving={leaving ? "true" : "false"}
     >
       {recoverable && (
@@ -1139,7 +1096,7 @@ export function EffectEditor({
         <ErrorState compact error={draftError} />
       )}
 
-      <div className="eff-edit-main" data-code={showCode && !narrow ? "true" : "false"}>
+      <div className="eff-edit-main" data-code={showCode ? "true" : "false"}>
         <div className="eff-edit-side">
           <div className="eff-live" data-preview={previewState}>
             <div className="eff-live-frame">
@@ -1218,7 +1175,7 @@ export function EffectEditor({
                       if (next !== source) setSource(next);
                     }}
                     onEnter={() => void save()}
-                    onEscape={() => setLeaving(true)}
+                    onEscape={askLeave}
                   />
                 </label>
                 <span
@@ -1291,17 +1248,15 @@ export function EffectEditor({
                   >
                     Save without playing
                   </Button>
-                  {!narrow && (
-                    <Button
-                      size="sm"
-                      className={styles.saveKey}
-                      variant="ghost"
-                      icon={<X size={15} />}
-                      onClick={askLeave}
-                    >
-                      Close
-                    </Button>
-                  )}
+                  <Button
+                    size="sm"
+                    className={styles.saveKey}
+                    variant="ghost"
+                    icon={<X size={15} />}
+                    onClick={askLeave}
+                  >
+                    Close
+                  </Button>
                 </div>
               </div>
               <p className={styles.saveNote}>{saveScope}</p>
@@ -1350,7 +1305,7 @@ export function EffectEditor({
                 </div>
               </div>
             )}
-            {leaving && !(narrow && showCode) && leavePrompt}
+            {leaving && leavePrompt}
           </div>
 
           <div className="eff-side-panels">
@@ -1359,7 +1314,7 @@ export function EffectEditor({
                 <div className="preset-chips" role="group" aria-label="Presets">
                   {target.presets.map((preset) => (
                     <Chip
-                      key={preset.name}
+                      key={`builtin:${preset.name}`}
                       pressed={presetPressed(preset)}
                       label={`Try ${preset.name} on the draft`}
                       onClick={() => tryPreset(preset)}
@@ -1373,8 +1328,8 @@ export function EffectEditor({
                     );
                     return (
                       <Chip
-                        key={preset.name}
-                        pressed={presetPressed(preset)}
+                        key={`user:${preset.name}`}
+                        pressed={!shadowed && presetPressed(preset)}
                         label={`Try ${preset.name} on the draft${shadowed ? " (shadowed)" : ""}`}
                         title={shadowed ? "A built-in preset now has this name; the built-in wins" : undefined}
                         onClick={() => tryPreset(preset)}
@@ -1407,15 +1362,8 @@ export function EffectEditor({
           </div>
         </div>
 
-        {showCode && !narrow && codePane}
+        {showCode && codePane}
       </div>
-
-      {showCode && narrow && (
-        <div className="eff-layer" role="dialog" aria-label="The effect's code" ref={codeLayer} tabIndex={-1}>
-          {leaving && <div className="eff-layer-leave">{leavePrompt}</div>}
-          <div className="eff-layer-body">{codePane}</div>
-        </div>
-      )}
     </div>
   );
 }

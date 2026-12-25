@@ -63,6 +63,19 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
     expect(screen.getByRole("alert").textContent).toBe("");
   });
 
+  it("links the Details key to the panel it opens (#932 A-062)", () => {
+    render(<ErrorState compact error={refusal} details />);
+    const key = screen.getByRole("button", { name: "Details" });
+    expect(key.getAttribute("aria-expanded")).toBe("false");
+    const controls = key.getAttribute("aria-controls");
+    expect(controls).toBeTruthy();
+
+    fireEvent.click(key);
+    expect(key.getAttribute("aria-expanded")).toBe("true");
+    // The id the key names is the revealed card's own id.
+    expect(document.getElementById(controls!)?.getAttribute("data-anatomy")).toBe("error-state");
+  });
+
   it("keeps the logs key's name outside the tray and says why it is disabled", () => {
     render(<ErrorState error={refusal} />);
     const logs = screen.getByRole("button", { name: "Open logs folder" }) as HTMLButtonElement;

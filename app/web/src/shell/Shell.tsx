@@ -8,13 +8,13 @@ import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
 import { onNavigate } from "@/lib/host";
 import { installBrowserGuard } from "@/lib/browserGuard";
-import { requestNavigation } from "@/lib/navigationGuard";
+import { hasNavigationGuard, requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
 import { Rail, NAV } from "@/shell/Rail";
 import { RegionNav } from "@/shell/RegionNav";
 import { StatusStrip } from "@/shell/StatusStrip";
-import { GlobalBanners, StandingNotices } from "@/shell/GlobalBanners";
+import { GlobalBanners, ServiceDownNotice, StandingNotices } from "@/shell/GlobalBanners";
 import { applyMotion, applyTheme, nextTheme, readMotion, readTheme } from "@/shell/prefs";
 import { NotifyHost, notify } from "@/components/Notify";
 import { CommandPalette, type Command } from "@/components/CommandPalette";
@@ -25,7 +25,7 @@ import { links, playing, playingLine } from "@/lib/status";
 import { missingDeviceCommand, sceneCommands } from "@/shell/commands";
 import { useTakeover } from "@/views/editor/takeover";
 import { StripSlotsProvider, useBarFlag } from "@/shell/PageHeader";
-import { PAGE_PATHS } from "@/shell/pagePaths";
+import { PAGE_PATHS, routePageName } from "@/shell/pagePaths";
 import { PreviewMarker } from "@/shell/PreviewMarker";
 import { keepPreviewInAddress } from "@/lib/previewMode";
 import { LoadFrame } from "@/components/Loading";
@@ -41,16 +41,22 @@ import {
 } from "@/components/LoadShapes";
 import { SkeletonLines } from "@/components/Skeleton";
 
-/** Pages outside the rail, named for the title the same way (#749). */
-const EXTRA_PAGE_TITLES: Record<string, string> = {
-  "/updates/": "Updates",
-  "/credits/": "Credits",
-  "/patterns/": "Patterns",
-};
+/**
+ * What a quick-search run will do (#936 A-005): it puts the effect on every group of the
+ * active scene, which replaces what each group was playing. With several groups the row
+ * says so; with one group, or no scene playing, plain "Run" already says it all.
+ */
+export function runEffectLabel(
+  name: string,
+  scenes: { active: string; scenes: { id: string; groups: unknown[] }[] } | null,
+): string {
+  const active = scenes?.scenes.find((s) => s.id === scenes.active);
+  return active && active.groups.length > 1 ? `Run ${name} on every group` : `Run ${name}`;
+}
 
 /** The window title for a route: "<Page> — canvas-rgb", so Alt-Tab and a screen reader say where you are (#749). */
 export function pageTitleFor(pathname: string): string | null {
-  const name = NAV.find((item) => item.href === pathname)?.label ?? EXTRA_PAGE_TITLES[pathname];
+  const name = routePageName(pathname);
   return name ? `${name} — canvas-rgb` : null;
 }
 
@@ -129,6 +135,23 @@ function Frame({ children }: { children: ReactNode }) {
   // The page is not drawn until the daemon has answered once. The standing notices depend on that
   // first answer, so drawing the page first would push it down after it had been painted.
   const answered = status !== null || statusError !== null;
+  const current = pathname.endsWith("/") || pathname === "" ? pathname : `${pathname}/`;
+
+  // Unsaved work survives an outage (#928): at the moment the service is declared down, ask once
+  // whether the page holds work (its navigation guard). No guard: the down panel replaces the
+  // page, exactly as before. A guard: the page simply stays, visible and usable, under one
+  // standing notice until the service answers or the person leaves it. The answer is latched
+  // for the outage, so undoing the last stroke does not flip the page to the panel mid-outage;
+  // leaving the guarded page does hand the panel its place back.
+  const [outage, setOutage] = useState<{ keepPage: boolean; pathname: string } | null>(null);
+  if (daemonDown && outage === null) {
+    setOutage({ keepPage: hasNavigationGuard(), pathname: current });
+  } else if (!daemonDown && outage !== null) {
+    setOutage(null);
+  } else if (daemonDown && outage !== null && outage.keepPage && current !== outage.pathname) {
+    setOutage({ keepPage: false, pathname: current });
+  }
+  const keepPage = daemonDown && outage?.keepPage === true;
 
   useEffect(() => startSync(), []);
 
@@ -304,40 +327,12 @@ function Frame({ children }: { children: ReactNode }) {
       list.push({
         id: `run-${e.id}`,
         group: "Effects",
-        label: `Run ${e.name}`,
+        label: runEffectLabel(e.name, scenes),
         run: () => void runEffect(e.id),
       });
     }
     return list;
   }, [router, status, statusError, statusFault, effects, scenes, togglePower, runEffect, runScene]);
-
-  // A phone opens the palette with what is going on, the pages, the lights and the effects
-  // you would switch to. The palette shows this list below the phone breakpoint; a desktop
-  // window shows every command. Typing still searches the whole list.
-  const shortCommands = useMemo<Command[]>(() => {
-    const list = commands.filter((c) => c.group === "Pages" || c.group === "Lights");
-    const runningId = status?.active_effects?.[0] ?? null;
-    const running = (effects ?? []).find((e) => e.id === runningId);
-    const wanted = [running, ...(effects ?? []).filter((e) => e.favorite)].filter(
-      (e): e is NonNullable<typeof e> => e !== undefined,
-    );
-    const seen = new Set<string>();
-    for (const e of wanted) {
-      if (seen.has(e.id)) continue;
-      seen.add(e.id);
-      list.push({
-        id: `run-${e.id}`,
-        group: "Effects",
-        label: `Run ${e.name}`,
-        run: () => void runEffect(e.id),
-      });
-    }
-    // The status comes first: it is what the reader wants to know before they pick anything.
-    const statusRows = commands.filter((c) => c.group === "Status");
-    return [...statusRows, ...list];
-  }, [commands, effects, status, runEffect]);
-
-  const current = pathname.endsWith("/") || pathname === "" ? pathname : `${pathname}/`;
 
   // #749: the window title names the page, agreeing with the heading and the marked rail item.
   useEffect(() => {
@@ -384,7 +379,7 @@ function Frame({ children }: { children: ReactNode }) {
         <main className="content" id="workspace" tabIndex={-1}>
           {/* canvas-rgb is up and its render engine is not answering (#241): the daemon's
               own words are shown, and starting it again would not help. */}
-          {daemonDown ? (
+          {daemonDown && !keepPage ? (
             statusFault === "engine" ? (
               <EngineDown
                 onRetry={retryDaemon}
@@ -401,18 +396,27 @@ function Frame({ children }: { children: ReactNode }) {
             )
           ) : !answered ? (
             <ShellLoadingFrame pathname={current} />
-          ) : (
-            <>
-              {!takeover && <StandingNotices />}
-              <div className="page-enter" key={current}>
-                {children}
+          ) : keepPage ? (
+            !takeover && (
+              <div className="banners-flow">
+                <ServiceDownNotice engine={statusFault === "engine"} />
               </div>
-            </>
+            )
+          ) : (
+            !takeover && <StandingNotices />
+          )}
+          {/* The page itself, in the same place whatever the outage does, so it is never
+              remounted by the service stopping or answering (#928). While the panel stands
+              alone (no guard when the outage began) the page is not drawn, as before. */}
+          {((daemonDown && keepPage) || (!daemonDown && answered)) && (
+            <div className="page-enter" key={current}>
+              {children}
+            </div>
           )}
         </main>
       </div>
       {paletteOpen && (
-        <CommandPalette commands={commands} short={shortCommands} onClose={closePalette} />
+        <CommandPalette commands={commands} onClose={closePalette} />
       )}
     </div>
   );

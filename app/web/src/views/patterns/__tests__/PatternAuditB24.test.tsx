@@ -43,6 +43,7 @@ vi.mock("@/lib/store", () => ({
   refreshLights,
   refreshAll,
   useSnap: (pick: (state: { lights: null; devices: null }) => unknown) => pick({ lights: null, devices: null }),
+  useServiceReturn: () => undefined,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
 
@@ -297,11 +298,5 @@ describe("the stylesheet (#725, #743)", () => {
     expect(stop).toMatch(/height:\s*16px/);
     const hit = /\.stop::after\s*\{([^}]*)\}/.exec(css)![1]!;
     expect(hit).toMatch(/inset:\s*-8px/);
-  });
-
-  it("keeps the tool and key words on a phone", () => {
-    const phone = /@media \(max-width: 520px\)\s*\{([\s\S]*?)\n\}/.exec(css)![1]!;
-    expect(phone).not.toMatch(/\.toolWord/);
-    expect(phone).not.toMatch(/\.keyWord/);
   });
 });

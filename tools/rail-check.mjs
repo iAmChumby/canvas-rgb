@@ -44,9 +44,9 @@ const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
 const shotsDir = flag("--shots");
 const shotTag = shotsDir ? args[args.indexOf("--shots") + 2] : null;
 const sizesOf = (list) => list.split(",").map((s) => s.split("x").map(Number));
-const SIZES = sizesOf(flag("--sizes") ?? "1920x1040,1440x900,1280x800,1024x768,768x1024,390x844,1440x600,1280x500,1440x400");
+const SIZES = sizesOf(flag("--sizes") ?? "1920x1040,1440x900,1280x800,1024x768,900x600,1440x600,1280x600");
 // The LED 1 handle's sizes: the six of the Devices redesign, and two between its column widths.
-const HANDLE_SIZES = sizesOf(flag("--sizes") ?? "1920x1040,1440x900,1280x800,1180x800,1100x800,1024x768,768x1024,390x844");
+const HANDLE_SIZES = sizesOf(flag("--sizes") ?? "1920x1040,1440x900,1280x800,1180x800,1100x800,1024x768,900x600");
 const SCHEMES = ["dark", "light"];
 const doSweep = args.includes("--sweep");
 // The slack a scrollbar or a subpixel rounding can cost without being a real sideways scroll.
@@ -220,8 +220,6 @@ async function newPage(browser, w, h, scheme) {
   const ctx = await browser.newContext({
     viewport: { width: w, height: h },
     colorScheme: scheme,
-    isMobile: w <= 720,
-    hasTouch: w <= 720,
   });
   await ctx.addInitScript((s) => {
     try {

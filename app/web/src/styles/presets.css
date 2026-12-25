@@ -235,30 +235,4 @@ button.chip.chip-add:hover {
   vertical-align: middle;
 }
 
-@media (max-width: 720px) {
-  .preset-chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: 1px 1px 5px;
-    margin: -1px -1px -5px;
-    scrollbar-width: none;
-    overscroll-behavior-x: contain;
-  }
 
-  .preset-chips::-webkit-scrollbar {
-    display: none;
-  }
-
-  .preset-chips > * {
-    flex: none;
-  }
-
-  /* On a phone "Save current" is the first key, so it is never scrolled out of reach. */
-  .preset-chips .chip-add {
-    order: -1;
-  }
-
-  .preset-line .name-field {
-    max-width: none;
-  }
-}

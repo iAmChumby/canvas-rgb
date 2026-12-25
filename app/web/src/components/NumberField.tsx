@@ -63,7 +63,8 @@ export function NumberField({
   // the value as it is, never a tween under the cursor.
   const counted = useCounter(value ?? min, decimals).shown;
   const shown = draft ?? (value === null ? "" : focused ? value.toFixed(decimals) : counted.toFixed(decimals));
-  const parsed = draft === null ? null : Number(draft);
+  const blank = draft !== null && draft.trim() === "";
+  const parsed = draft === null || blank ? null : Number(draft);
   const rangeInvalid = parsed !== null && (Number.isNaN(parsed) || parsed < min || parsed > max);
   const invalid = rejected || rangeInvalid;
   const hintId = useId();
@@ -72,6 +73,11 @@ export function NumberField({
   const commit = () => {
     if (draft === null) return;
     if (busy) {
+      setDraft(null);
+      return;
+    }
+    // A blank field cancels: Number("") is 0, which would commit the minimum.
+    if (blank) {
       setDraft(null);
       return;
     }
