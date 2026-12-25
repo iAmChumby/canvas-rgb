@@ -93,6 +93,15 @@ pub async fn put_display(
     let config: DisplayConfig = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the display config does not parse: {e}")))?;
     validate(&id, &config).map_err(ApiFailure::validation)?;
+    crate::unit::on_its_own("saving the display config", put_the_display(app, id, config)).await
+}
+
+/// The save and its wake, on its own task: the wake happens after the request leaves.
+async fn put_the_display(
+    app: Arc<App>,
+    id: String,
+    config: DisplayConfig,
+) -> ApiResult<Json<DisplayConfig>> {
     let persisted = config.clone();
     // The config is published to memory only after the file is written: a failed save changes
     // nothing (`GET` and the display task see what they saw before the PUT).
@@ -143,6 +152,13 @@ pub async fn delete_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let device_id = id.clone();
+    crate::unit::on_its_own("removing the display config", delete_the_display(app, id)).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "device_id": device_id })))
+}
+
+/// The delete and the close, on their own task: the device closes after the request leaves.
+async fn delete_the_display(app: Arc<App>, id: String) -> ApiResult<()> {
     let device = DeviceId(id.clone());
     let key = device.clone();
     let label = id.clone();
@@ -194,7 +210,7 @@ pub async fn delete_display(
     }
     drop(adapter);
     tracing::info!(device = %id, "the display config was removed");
-    Ok(Json(serde_json::json!({ "ok": true, "device_id": id })))
+    Ok(())
 }
 
 /// `PUT /api/v1/displays/{id}/value`. The number a display with `DisplaySource::Api` shows.

@@ -1,0 +1,1 @@
+- canvas-rgb now starts on PCs with UAC turned off, and under the built-in Administrator account, instead of refusing to run. (#949)

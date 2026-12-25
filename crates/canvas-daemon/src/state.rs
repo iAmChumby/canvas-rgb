@@ -920,6 +920,12 @@ impl App {
         self.start_mode.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
     }
 
+    /// True once the daemon has been asked to quit: a unit that is still running finishes its
+    /// store work and lights nothing more.
+    pub fn quitting(&self) -> bool {
+        self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) != 0
+    }
+
     /// The latched verdict for Help & About. `Unknown` until the first `Hello` arrives.
     pub fn last_exit(&self) -> LastExit {
         *self.last_exit.lock().unwrap_or_else(|e| e.into_inner())
@@ -1178,7 +1184,7 @@ impl App {
         let store = self.store.read().await;
         let (power, brightness) = self.effective_output(&store.config.settings);
         let fps_target = store.config.settings.fps;
-        let scene = crate::scenes::active_scene(&store.scenes);
+        let scene = crate::scenes::active_scene(&store.scenes).clone();
         let active_scene = Some(canvas_proto::api::SceneRef { id: scene.id.clone(), name: scene.name.clone() });
         // One entry per distinct effect the active scene's groups play, in the scene's order.
         let mut active_effects: Vec<String> = Vec::new();
@@ -1218,6 +1224,7 @@ impl App {
         } else {
             (active_scene, active_effects)
         };
+        let safe_active = safe.as_ref().is_some_and(|s| s.active);
         let openrgb = *self.openrgb.read().await;
         // #580: the notes are derived from the current state on every read. A dismissed fault
         // stays in the list so the strip still counts it; only the page notes hide it.
@@ -1232,6 +1239,16 @@ impl App {
         drop(fans);
         let conflicts = self.conflicts.read().await.clone();
         drop(store);
+        let built = self.scene.failures();
+        let running = self.engine_group_states().await;
+        let (preview_effect, failed_effects) = if safe_active {
+            (active_effects.first().cloned(), Vec::new())
+        } else {
+            (
+                crate::scenes::preview_effect(&scene, &built, running.as_deref()),
+                crate::scenes::failed_effects(&scene, &built, running.as_deref()),
+            )
+        };
         let down = self.service_down_ms.load(Ordering::SeqCst);
         Some(Status {
             faults,
@@ -1251,6 +1268,8 @@ impl App {
                 + self.scene.feed.watchers() as u32,
             active_scene,
             active_effects,
+            preview_effect,
+            failed_effects: Some(failed_effects),
             openrgb,
             service: if down == 0 { LinkState::Connected } else { LinkState::Down },
             service_down_ms: if down == 0 { None } else { Some(down) },

@@ -102,8 +102,13 @@ fn failed_effects(user: &UserEffects, scrubber: &crate::scrub::Scrubber) -> Vec<
 /// (0.16.0): the picker's fit marks and the library's dot tile read that, and the page offers
 /// one list rather than a second library.
 pub async fn list_effects(State(app): State<Arc<App>>) -> Json<EffectsResponse> {
-    let store = app.store.read().await;
-    let favorites = store.effects.favorites.clone();
+    let (favorites, scene) = {
+        let store = app.store.read().await;
+        (
+            store.effects.favorites.clone(),
+            crate::scenes::active_scene(&store.scenes).clone(),
+        )
+    };
     let patterns = app.patterns.all();
     let effects: Vec<EffectSummary> = schemas(&app.user_effects, &app.stacks, &app.patterns)
         .into_iter()
@@ -125,10 +130,12 @@ pub async fn list_effects(State(app): State<Arc<App>>) -> Json<EffectsResponse> 
         .collect();
     // The first effect the active scene plays, in the scene's order: what the library marks as
     // running. Every group plays its own, so this is a summary and not one engine effect.
-    let scene = crate::scenes::active_scene(&store.scenes);
-    let active = crate::scenes::running_effect(scene).map(|(id, _)| id);
+    let active = crate::scenes::running_effect(&scene).map(|(id, _)| id);
     let failed = failed_effects(&app.user_effects, &app.scrubber.lock().unwrap_or_else(|e| e.into_inner()));
-    Json(EffectsResponse { effects, active, failed })
+    let built = app.scene.failures();
+    let running = app.engine_group_states().await;
+    let failed_effects = crate::scenes::failed_effects(&scene, &built, running.as_deref());
+    Json(EffectsResponse { effects, active, failed, failed_effects: Some(failed_effects) })
 }
 
 /// `GET /api/v1/effects/{id}`.
@@ -170,6 +177,17 @@ pub async fn activate(
     Path(id): Path<String>,
     ObjectJson(request): ObjectJson<ActivateEffect>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let (effect_id, applied_props) =
+        crate::unit::on_its_own("activating the effect", activate_the_effect(app, id, request)).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "id": effect_id, "props": applied_props })))
+}
+
+/// The activation itself, on its own task: its save and apply finish after the request leaves.
+async fn activate_the_effect(
+    app: Arc<App>,
+    id: String,
+    request: ActivateEffect,
+) -> ApiResult<(String, Props)> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
 
@@ -302,7 +320,7 @@ pub async fn activate(
             crate::transient::arm(&app, &schema.id);
         }
         tracing::info!(effect = %schema.id, "the effect was activated");
-        Ok::<Json<serde_json::Value>, ApiFailure>(Json(serde_json::json!({ "ok": true, "id": schema.id, "props": props })))
+        Ok::<(String, Props), ApiFailure>((schema.id.clone(), props))
     }
     .await;
     if answer.is_err() {
@@ -1092,7 +1110,14 @@ pub async fn import_effect(
     }
     let request: ImportEffect = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
+    crate::unit::on_its_own("importing the effect", import_the_effect(app, request)).await
+}
 
+/// The import itself, on its own task: the write and the follow-up stay after the request leaves.
+async fn import_the_effect(
+    app: Arc<App>,
+    request: ImportEffect,
+) -> ApiResult<Json<ImportEffectResponse>> {
     // The file name's safety is checked below, once it is known whether the name is new:
     // a new name gets the new-name length rule, an existing one only the safety rules.
     // Neither check joins the request to a path before it passes.
@@ -1300,6 +1325,15 @@ pub async fn delete_effect(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Query(query): Query<DeleteEffectQuery>,
+) -> ApiResult<Json<DeleteEffectResponse>> {
+    crate::unit::on_its_own("deleting the effect", delete_the_effect(app, id, query)).await
+}
+
+/// The delete itself, on its own task: the file work, the store and the apply finish together.
+async fn delete_the_effect(
+    app: Arc<App>,
+    id: String,
+    query: DeleteEffectQuery,
 ) -> ApiResult<Json<DeleteEffectResponse>> {
     // A stack is not a file: it lives in `stacks.json` and has its own route (D95.4.2).
     if let Some(name) = id.strip_prefix(canvas_proto::stack::STACK_ID_PREFIX) {

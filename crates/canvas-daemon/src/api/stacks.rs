@@ -162,6 +162,20 @@ pub async fn put_stack(
             crate::stacks::StackRefusal::Invalid(message) => ApiFailure::validation(message),
         },
     )?;
+    crate::unit::on_its_own(
+        "saving the stack",
+        put_the_stack(app, stack, known, query.expected_rev),
+    )
+    .await
+}
+
+/// The save and the live update, on their own task: the update finishes after the request leaves.
+async fn put_the_stack(
+    app: Arc<App>,
+    stack: Stack,
+    known: KnownEffects,
+    expected_rev: Option<u64>,
+) -> Result<Json<Stack>, WriteFailure> {
     // The scene must not start more HTML runtimes than a scene may: a save is refused only when
     // it puts a scene that plays this stack over the limit (crate::scenes::check_stack_html_limit).
     // The scene lock is held from the check to the end of the save, as every scene write holds
@@ -172,7 +186,6 @@ pub async fn put_stack(
         .map_err(ApiFailure::validation)?;
     // The file is written on a blocking thread: the write syncs to disk (#241).
     let stacks = Arc::clone(&app.stacks);
-    let expected_rev = query.expected_rev;
     let saved = tokio::task::spawn_blocking(move || stacks.put_checked(stack, &known, expected_rev))
         .await
         .map_err(|e| ApiFailure::internal(format!("the stack save did not finish: {e}")))?

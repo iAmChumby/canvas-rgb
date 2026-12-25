@@ -198,6 +198,10 @@ pub(crate) struct UserState {
     pub hang: AtomicBool,
     /// Set when the service ended a started step.
     pub killed: AtomicBool,
+    /// The exit code a started step reports. `None` is the fake's usual 1.
+    pub exit_code: Mutex<Option<i32>>,
+    /// While set, starting a step fails outright.
+    pub fail_start: AtomicBool,
 }
 
 struct FakeUser(Arc<UserState>, FakeProcesses);
@@ -226,11 +230,14 @@ impl UserCommands for FakeUser {
         if self.0.no_user.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "nobody is logged on (fake)"));
         }
+        if self.0.fail_start.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the user step could not be started (fake)"));
+        }
         self.0.commands.lock().unwrap().push(command_line.to_string());
         // A child that has already exited.
         let child = crate::process::ProcessSpawner::spawn(&mut crate::fakes::FakeSpawner(self.1.clone()), Path::new("user-step.exe"), &[])?;
         if !self.0.hang.load(Ordering::SeqCst) {
-            self.1.exit_last();
+            self.1.exit_last_with(self.0.exit_code.lock().unwrap().unwrap_or(1));
         }
         Ok(Box::new(KillSpy { inner: child, state: Arc::clone(&self.0) }))
     }
@@ -1765,6 +1772,70 @@ fn a_setup_user_that_hits_the_step_limit_is_logged_as_a_warning_and_the_tray_sti
     assert_eq!(r.commands().len(), 2, "the tray started after the hung script");
     let line = logs.lines().find(|l| l.contains("did not finish within the wait limit")).unwrap_or_else(|| panic!("no warning in: {logs}"));
     assert!(line.contains("WARN"), "{line}");
+}
+
+/// A-161: a per-user step that fails must reach the tray. Setup already wrote `ok:true`, so the
+/// service rewrites that same result file to not-ok with the failure before it starts the tray;
+/// the released tray reads the same file the same way.
+#[test]
+fn a_failed_setup_user_step_rewrites_the_result_file_before_the_tray_starts() {
+    let r = rig("0.1.1");
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    // The fake step exits with code 1 (its usual exit).
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(r.commands().len(), 2, "the tray still starts, after the failing script");
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("version").and_then(|v| v.as_str()), Some("0.1.1"), "{text}");
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
+    let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
+    assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
+}
+
+#[test]
+fn a_timed_out_setup_user_step_rewrites_the_result_file() {
+    let r = rig_with("0.1.1", PUB_TEST, |c| c.user_step_limit = Duration::from_millis(30), |i| i);
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    r.user.hang.store(true, Ordering::SeqCst);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(r.commands().len(), 2, "the tray still starts");
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
+    let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
+    assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
+}
+
+#[test]
+fn a_setup_user_step_that_cannot_start_rewrites_the_result_file() {
+    let r = rig("0.1.1");
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    r.user.fail_start.store(true, Ordering::SeqCst);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(false), "{text}");
+    let message = result.get("message").and_then(|v| v.as_str()).unwrap_or_default();
+    assert!(message.contains("could not set up canvas-rgb for your account"), "{message}");
+    assert!(message.contains("Download canvas-rgb and run its setup to finish"), "{message}");
+}
+
+#[test]
+fn a_successful_setup_user_step_leaves_the_result_file_ok() {
+    let r = rig("0.1.1");
+    r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    *r.user.exit_code.lock().unwrap() = Some(0);
+    assert_eq!(r.installer.resume_once(), Some(Finish::Done));
+    assert_eq!(r.commands().len(), 2);
+    let text = std::fs::read_to_string(r.app.join("update-result.json")).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result.get("ok").and_then(|v| v.as_bool()), Some(true), "{text}");
 }
 
 /// Real Win32, no fake: the folder Inno installed on this PC must pass the install-folder check, or

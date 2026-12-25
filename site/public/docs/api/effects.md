@@ -40,6 +40,7 @@ No field list is published for this body.
 | `effects` | `array of EffectSummary` | The effects in the library. |
 | `active` | `string or null` | The id of the active effect, or null when none is active. |
 | `failed` | `array of FailedEffect` | User effect files in the effects folder that did not load, with the reason why. |
+| `failed_effects` | `array of EffectFailure or null` | The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails. Optional. |
 
 ## Route index
 

@@ -77,30 +77,39 @@ pub async fn put_source(
     crate::api::strict_object_keys(&body, "audio source", allowed)?;
     let source: AudioSource = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the audio source does not parse: {e}")))?;
-    let persisted = source.clone();
-    crate::store_io::store_save(
-        &app,
-        |store| {
-            store.config.audio_source = persisted;
-            Ok(())
-        },
-        |store| {
-            store
-                .save_config()
-                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the audio source")).logged(e))
-        },
-    )
-    .await?;
-    // Resolve the new pick first (nit), then apply it, so the answer and the
-    // just-opened capture cannot disagree across two different enumerations.
-    let inputs = Arc::clone(&app.inputs);
-    let pick = source.clone();
-    let resolved = tokio::task::spawn_blocking(move || inputs.backend().resolve(&pick))
-        .await
-        .map_err(|e| ApiFailure::internal(format!("the audio resolve did not finish: {e}")))?;
-    app.inputs.set_requested(source);
-    app.inputs.record_resolved_public(&resolved);
-    Ok(Json(resolved))
+    crate::unit::on_its_own("saving the audio source", async move {
+        let persisted = source.clone();
+        crate::store_io::store_save(
+            &app,
+            |store| {
+                store.config.audio_source = persisted;
+                Ok(())
+            },
+            |store| {
+                store
+                    .save_config()
+                    .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the audio source")).logged(e))
+            },
+        )
+        .await?;
+        // Resolve the new pick first (nit), then apply it, so the answer and the
+        // just-opened capture cannot disagree across two different enumerations.
+        let inputs = Arc::clone(&app.inputs);
+        let pick = source.clone();
+        let resolved = tokio::task::spawn_blocking(move || inputs.backend().resolve(&pick))
+            .await
+            .map_err(|e| ApiFailure::internal(format!("the audio resolve did not finish: {e}")))?;
+        // Only the pick that is still the saved one is applied: a slow device can answer after a
+        // later pick was saved. The store is held for reading so none is saved in between.
+        let store = app.store.read().await;
+        if store.config.audio_source == source {
+            app.inputs.set_requested(source);
+            app.inputs.record_resolved_public(&resolved);
+        }
+        drop(store);
+        Ok(Json(resolved))
+    })
+    .await
 }
 
 /// `PUT /api/v1/audio/test`: takes a test lease.

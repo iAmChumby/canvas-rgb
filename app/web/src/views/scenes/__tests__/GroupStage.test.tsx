@@ -209,6 +209,18 @@ describe("the stage", () => {
     ).toBeTruthy();
   });
 
+  it("keeps the live picture of a script that keeps failing and still says why", async () => {
+    render(stage({ failed: "script: Error: oops is not defined", stillDrawing: true }));
+    await settle();
+    act(() => {
+      FakeSocket.opened[0]!.onmessage?.({ data: frame() } as MessageEvent);
+    });
+    expect(paints).toBe(1);
+    const stageEl = screen.getByTestId("group-stage");
+    expect(stageEl.getAttribute("data-state")).toBe("live");
+    expect(screen.getByText("script: Error: oops is not defined")).toBeTruthy();
+  });
+
   it("says the picture is the group's own", async () => {
     render(stage());
     expect(screen.getByText("Group brightness only.")).toBeTruthy();
