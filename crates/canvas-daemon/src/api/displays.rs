@@ -8,6 +8,7 @@
 
 use axum::extract::{Path, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{DisplayStatus, SetDisplayValue};
 use canvas_proto::device::DeviceId;
 use canvas_proto::display::{DisplayConfig, DisplayInfo, DisplaySource};
@@ -80,8 +81,17 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
 pub async fn put_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(config): Json<DisplayConfig>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<DisplayConfig>> {
+    // `DisplayConfig` is also the shape saved in `displays.json`, so it stays lenient
+    // for files; the route refuses an unknown field by name (#913 A-256).
+    crate::api::strict_object_keys(
+        &body,
+        "display",
+        &["device", "source", "unit", "decimals", "blink_above"],
+    )?;
+    let config: DisplayConfig = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the display config does not parse: {e}")))?;
     validate(&id, &config).map_err(ApiFailure::validation)?;
     crate::unit::on_its_own("saving the display config", put_the_display(app, id, config)).await
 }
@@ -212,7 +222,7 @@ async fn delete_the_display(app: Arc<App>, id: String) -> ApiResult<()> {
 pub async fn put_display_value(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(body): Json<SetDisplayValue>,
+    ObjectJson(body): ObjectJson<SetDisplayValue>,
 ) -> ApiResult<Json<SetDisplayValue>> {
     if body.value.is_some_and(|v| !v.is_finite()) {
         return Err(ApiFailure::validation("the value must be a finite number"));

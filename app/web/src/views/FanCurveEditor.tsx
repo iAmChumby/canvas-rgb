@@ -262,9 +262,10 @@ export function FanCurveEditor({
   const commitHot = async (v: number) => {
     const c = clamp(Math.round(v), HOT_MIN, hotMax);
     setHotDrag(c);
-    // A failed PUT (a 422) clears the drag so the line snaps back to the status.
-    const ok = (await onHotCommit?.(c)) ?? true;
-    if (!ok) setHotDrag(null);
+    // Whatever the PUT answers, the drag ends here so the line follows the status from now
+    // on (a failed PUT snaps back to the status in force).
+    await onHotCommit?.(c);
+    setHotDrag((v) => (v === c ? null : v));
   };
 
   const onHotDown = (e: PointerEvent<SVGRectElement>) => {

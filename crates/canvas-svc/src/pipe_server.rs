@@ -376,7 +376,13 @@ pub async fn handle_client(
     heartbeats: Arc<std::sync::Mutex<HeartbeatClock>>,
     permits: Arc<Semaphore>,
 ) {
-    let launched = core.lock().await.daemon.daemon_pid();
+    // A daemon that quit and exited is reaped before admission (#949): its dead pid must
+    // not make the pipe refuse the tray, which connects precisely to ask for a fresh start.
+    let (launched, after_a_quit) = {
+        let mut guard = core.lock().await;
+        guard.daemon.reap_exited_quitting_daemon();
+        (guard.daemon.daemon_pid(), guard.daemon.quit_and_gone())
+    };
     let who = match admit(peer.as_ref(), launched) {
         Ok(who) => who,
         Err(rejected) => {
@@ -476,6 +482,16 @@ pub async fn handle_client(
             }
             greeted = true;
         }
+        // After a quit no daemon runs, and the only client with something to ask is the tray, for a
+        // fresh start (#949). That stays so for this connection once the daemon runs again.
+        let asks_for_a_start = matches!(request, Ok(PipeRequest::Hello { .. } | PipeRequest::StartDaemon) | Err(_));
+        if after_a_quit && !asks_for_a_start {
+            let refusal = error(error_codes::UNAUTHORIZED, "the daemon was quit; only a start is taken");
+            if write_response(&mut pipe, &refusal).await.is_err() {
+                return;
+            }
+            continue;
+        }
         let response = match request {
             Ok(PipeRequest::InstallUpdate { installer, signature }) => {
                 // Everything that touches the probe happens before the first await: it is not `Sync`.
@@ -514,6 +530,28 @@ pub async fn handle_client(
                             session = ?rejected.session,
                             reason = %rejected.reason,
                             "refused DaemonQuitting: the client is not the launched daemon in the console session"
+                        );
+                        error(error_codes::UNAUTHORIZED, rejected.reason)
+                    }
+                }
+            }
+            Ok(PipeRequest::StartDaemon) => {
+                // #949: the tray asks for a fresh daemon after a quit. Any client already
+                // accepted in the console session may ask — the initial admission checked
+                // exactly that, and this re-checks the session under the same lock that
+                // acts, so a client from another session or user stays refused. It starts
+                // something as the signed-in user only through the supervisor's own
+                // launched-daemon path, never as the client directs.
+                let mut guard = core.lock().await;
+                guard.daemon.reap_exited_quitting_daemon();
+                match admit(peer.as_ref(), None) {
+                    Ok(_) => guard.handle(PipeRequest::StartDaemon, Instant::now()),
+                    Err(rejected) => {
+                        tracing::warn!(
+                            pid = ?rejected.pid,
+                            session = ?rejected.session,
+                            reason = %rejected.reason,
+                            "refused StartDaemon: the client is not in the console session"
                         );
                         error(error_codes::UNAUTHORIZED, rejected.reason)
                     }
@@ -1229,6 +1267,68 @@ pub(crate) mod tests {
             1,
             "the daemon that quit was started again"
         );
+    }
+
+    // ---- StartDaemon over a real pipe (#949) ----
+
+    /// After a quit and exit, a console-session client (the tray, reopened) is admitted —
+    /// the dead daemon is reaped at admission, no tick needed — and its ask starts a fresh
+    /// daemon. Asking again while it runs starts nothing more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_console_client_may_ask_for_the_daemon_after_a_quit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, processes) = test_core_with_processes(dir.path().to_path_buf());
+        core.daemon.start(Instant::now());
+        core.daemon.on_quitting();
+        processes.exit_last();
+        // No tick: the stale child is still there when the tray connects.
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("start-after-quit");
+        let first = create_instance(&name, true).unwrap();
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        // Until then the pipe takes nothing else, as when the daemon that quit was still named.
+        let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        let response = round_trip(&mut client, &PipeRequest::StartDaemon).await;
+        assert_eq!(response, PipeResponse::Ok, "{response:?}");
+        assert_eq!(processes.spawns().len(), 2, "the ask did not start a daemon");
+        assert!(core.lock().await.daemon.daemon_pid().is_some(), "no daemon is running after the ask");
+        // The start opens nothing else to this connection.
+        let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        let response = round_trip(&mut client, &PipeRequest::StartDaemon).await;
+        assert_eq!(response, PipeResponse::Ok, "{response:?}");
+        assert_eq!(processes.spawns().len(), 2, "asking while running started a second daemon");
+    }
+
+    /// A client outside the console session never gets admitted, so it cannot ask (#949):
+    /// another user's session cannot start a daemon as the signed-in user.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_ask_from_another_session_is_refused_at_admission() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, processes) = test_core_with_processes(dir.path().to_path_buf());
+        core.daemon.start(Instant::now());
+        core.daemon.on_quitting();
+        processes.exit_last();
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("start-wrong-session");
+        let first = create_instance(&name, true).unwrap();
+        tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE + 1, 77))));
+        let mut client = connect(&name).await;
+        let response = read_response(&mut client).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        assert_eq!(processes.spawns().len(), 1, "the refused client started a daemon");
     }
 
     // ---- safe-start mode changes over a real pipe (#577 section 6) ----

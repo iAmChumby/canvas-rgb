@@ -1,0 +1,1 @@
+- The fan graphs now break across a long pause (a hidden window or the daemon away) instead of joining old readings to new ones as if a minute apart. (#919)

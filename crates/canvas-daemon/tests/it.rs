@@ -47,6 +47,7 @@ mod peripherals_fakes;
 mod pipe_timeouts;
 mod preview_cli;
 mod preview_group;
+mod request_bodies;
 mod rescan_supervisor;
 mod ring_black_paint;
 mod ring_route;

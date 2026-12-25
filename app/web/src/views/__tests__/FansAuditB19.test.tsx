@@ -373,6 +373,24 @@ describe("the fans page words and states (B19)", () => {
     expect(region.textContent).not.toContain("nothing is overriding it");
   });
 
+  it("a stopped curve fan with no temperature reading names no percentage (A-290)", async () => {
+    await page({ cpu_fan: CURVE });
+    const fans = getSnap().fans!;
+    act(() => {
+      patchSnap({
+        fans: {
+          ...fans,
+          temps: fans.temps.map((t) => ({ ...t, celsius: null })),
+          headers: fans.headers.map((h) => (h.id === "cpu_fan" ? { ...h, rpm: 0, pwm_percent: 0 } : h)),
+        },
+      });
+    });
+    await waitFor(() => expect(screen.getAllByText("Stopped").length).toBeGreaterThan(0));
+    const region = document.querySelector("[data-slot='fan-status-reason']")!;
+    expect(region.textContent).toContain("The curve has no temperature reading; this header is at 0%.");
+    expect(region.textContent).not.toMatch(/curve asks for \d+%/);
+  });
+
   it("a fan at 0 RPM is not called Stopped when its duty is unread or BIOS took it back", async () => {
     for (const change of [{ pwm_percent: null }, { pwm_percent: 0, on_bios: true }]) {
       cleanup();

@@ -48,6 +48,12 @@ pub enum PipeRequest {
     FailSensor { source: TempSource, failed: bool },
     /// Daemon is quitting on purpose; do not restart it (G3).
     DaemonQuitting,
+    /// The tray asks the service to start the daemon again after a quit (#949, A-022): the
+    /// person opened the app, so they want it running. Admitted from any client in the
+    /// console session, once no launched daemon is running — the same rule as every other
+    /// non-daemon request. It ends a quit only: a crash stop is not cleared by it, and a
+    /// running daemon makes it a no-op. An older service answers with a validation error.
+    StartDaemon,
     /// The owner chose safe start (#577). Admitted only from the daemon this service launched,
     /// like `DaemonQuitting`. The service records it, holds the fans on BIOS, and restarts the
     /// daemon in safe start with a planned kill.
@@ -185,6 +191,15 @@ mod tests {
         .unwrap();
         assert_eq!(old.override_available, None);
         assert!(old.available);
+    }
+
+    #[test]
+    fn start_daemon_wire_shape() {
+        // The tray's ask after a quit (#949): a plain op the console session may send.
+        let req = PipeRequest::StartDaemon;
+        let json = serde_json::to_value(&req).unwrap();
+        assert_eq!(json["op"], "start_daemon");
+        assert_eq!(decode::<PipeRequest>(&encode(&req).unwrap()).unwrap(), req);
     }
 
     #[test]

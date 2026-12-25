@@ -508,6 +508,7 @@ pub struct SafeStart {
 /// `PUT /api/v1/safe-start`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SafeStartPut {
     pub mode: SafeStartMode,
 }
@@ -629,6 +630,7 @@ fn warmth_off() -> u16 {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct PatchOutput {
     pub power: Option<Power>,
     pub brightness: Option<u8>,
@@ -652,6 +654,7 @@ pub struct WhiteBalances {
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct PatchZone {
     pub led_count: u32,
 }
@@ -659,6 +662,7 @@ pub struct PatchZone {
 /// Body of `POST /api/v1/update/install` (#43).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct InstallUpdateRequest {
     /// Absolute path of the installer, readable by the calling user.
     pub installer: String,
@@ -680,6 +684,7 @@ pub struct InstallUpdateResponse {
 /// closed window can never leave the PC dark.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct IdentifyRequest {
     pub zone: u32,
     pub led: u32,
@@ -781,6 +786,7 @@ pub struct FailedEffect {
 /// `POST /effects/import`: a SignalRGB-format HTML effect to add to the effects folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct ImportEffect {
     /// The file name to save it as: letters, digits, space, `-`, `_` and `.`, ending in
     /// `.html`. No folders. The effect's id becomes `html:` + the stem.
@@ -813,6 +819,7 @@ pub struct EffectDetail {
 /// A new user preset: props only, never a copy of the effect.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct PresetCreate {
     pub name: String,
     pub props: Props,
@@ -821,6 +828,7 @@ pub struct PresetCreate {
 /// Overwrite and/or rename a user preset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct PresetReplace {
     /// The new name, or none to keep it.
     #[serde(default)]
@@ -964,6 +972,7 @@ pub struct DeleteStackResponse {
 /// the stored one is superseded: it answers 200 with `applied: false`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct StackPreviewRequest {
     pub stack: crate::stack::Stack,
     pub epoch: String,
@@ -1021,6 +1030,7 @@ pub struct EffectSource {
 /// `POST /effects/preview`: the draft's HTML and the props the editor has set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct EffectPreviewRequest {
     /// The draft, at most [`crate::consts::EFFECT_IMPORT_MAX_BYTES`].
     pub html: String,
@@ -1074,6 +1084,7 @@ pub struct EffectPreviewResponse {
 /// `PUT /effects/draft`: the draft to put on the lights.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct DraftRequest {
     /// The draft HTML, at most [`crate::consts::EFFECT_IMPORT_MAX_BYTES`]. Sent on every beat
     /// by #2's editor. A stack draft leaves it out (which reads as empty); exactly one of
@@ -1152,6 +1163,7 @@ pub struct DraftStatus {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct ActivateEffect {
     /// Overrides on top of the saved values or defaults (or on top of the preset).
     #[serde(default)]
@@ -1168,6 +1180,7 @@ pub struct ActivateEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SetFavorite {
     pub favorite: bool,
 }
@@ -1177,6 +1190,7 @@ pub type PatchFanHeader = FanMode;
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct FanProfileName {
     pub name: String,
 }
@@ -1261,6 +1275,7 @@ pub struct DisplayStatus {
 /// Body of `PUT /displays/{id}/value`. `value: None` blanks the display.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SetDisplayValue {
     pub value: Option<f32>,
 }
@@ -1282,6 +1297,7 @@ pub struct ScenesResponse {
 /// group of every light, set to Off. `copy_of` and `groups` together are refused with `422`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SceneCreate {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1299,6 +1315,10 @@ pub struct SceneCreate {
 }
 
 /// One group of a scene being made with [`SceneCreate::groups`]: a [`Group`] without its id.
+/// Deliberately not strict about unknown fields: the command line also reads this shape from a
+/// local `groups.json` file, and one copied from a `GET /scenes` answer carries the group's
+/// `id`, which has always been ignored there. The scene-create route itself still refuses an
+/// unknown top-level field (#913 review).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct NewGroup {
@@ -1327,6 +1347,7 @@ fn default_new_group_brightness() -> u8 {
 /// `PUT` [`routes::SCENE`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct ScenePut {
     pub scene: Scene,
     /// The `rev` the change was made from.
@@ -1426,6 +1447,7 @@ mod scene_skill_tests {
 /// `PUT` [`routes::SCENE_ACTIVE`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SceneActivePut {
     pub id: String,
 }
@@ -1433,6 +1455,7 @@ pub struct SceneActivePut {
 /// `PUT` [`routes::GROUP_BRIGHTNESS`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct GroupBrightnessPut {
     /// 0..=100.
     pub brightness: u8,
@@ -1441,6 +1464,7 @@ pub struct GroupBrightnessPut {
 /// `POST` [`routes::GROUP_MOVE`] (#368).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct GroupMove {
     /// The id of the scene the group goes to.
     pub to: String,
@@ -1493,6 +1517,7 @@ pub struct GroupMoved {
 /// One scene of a [`ScenesWrite`]: the whole scene and the `rev` it was made from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SceneWrite {
     pub scene: Scene,
     #[ts(type = "number")]
@@ -1503,6 +1528,7 @@ pub struct SceneWrite {
 /// is written, then ONE save writes the lot. Each written scene lands at `rev` = current + 1.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct ScenesWrite {
     /// Scenes to replace whole. Left out (or empty) for an order-only write.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1649,6 +1675,7 @@ pub struct LightDeleted {
 /// `PATCH` [`routes::LIGHT`]. A field left out is unchanged; `name: null` clears the name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct LightPatch {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string | null")]
@@ -1674,6 +1701,7 @@ pub struct LightPatch {
 /// `POST` [`routes::LIGHTS_FLASH`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct FlashRequest {
     #[serde(default)]
     pub lights: Vec<LightId>,
@@ -1729,6 +1757,7 @@ pub struct SetupStarted {
 /// One coloured run, by LED index inside the zone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SetupRun {
     pub start: u32,
     pub count: u32,
@@ -1738,6 +1767,7 @@ pub struct SetupRun {
 /// `POST` [`routes::CHAIN_SETUP_LIGHT`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SetupLight {
     pub session: String,
     pub runs: Vec<SetupRun>,
@@ -1746,6 +1776,7 @@ pub struct SetupLight {
 /// One part as the owner described it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SetupPart {
     pub name: String,
     pub kind: ChainPartKind,
@@ -1791,6 +1822,7 @@ mod chain_copies_tests {
 /// length.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SetupCommit {
     pub session: String,
     pub parts: Vec<SetupPart>,
@@ -1799,6 +1831,7 @@ pub struct SetupCommit {
 /// `POST` [`routes::CHAIN_SETUP_EMPTY`], and the body of a cancel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[serde(deny_unknown_fields)]
 pub struct SetupEmpty {
     pub session: String,
 }

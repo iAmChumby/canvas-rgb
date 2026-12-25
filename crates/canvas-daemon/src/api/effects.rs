@@ -3,6 +3,7 @@
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{
     ActivateEffect, DeleteEffectQuery, DeleteEffectResponse, DraftEnded, EffectDetail, EffectSummary,
     EffectsResponse, FailedEffect, ImportEffect, ImportEffectResponse, PresetCreate, PresetReplace,
@@ -174,7 +175,7 @@ fn printed_props(saved: &Props, schema: &PropertySchema) -> Props {
 pub async fn activate(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<ActivateEffect>,
+    ObjectJson(request): ObjectJson<ActivateEffect>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let (effect_id, applied_props) =
         crate::unit::on_its_own("activating the effect", activate_the_effect(app, id, request)).await?;
@@ -353,7 +354,7 @@ fn check_settings_target(schema: &PropertySchema) -> Result<(), ApiFailure> {
 pub async fn patch_defaults(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(props): Json<Props>,
+    ObjectJson(props): ObjectJson<Props>,
 ) -> ApiResult<Json<serde_json::Value>> {
     check_preset_caps(&props)?;
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
@@ -383,7 +384,7 @@ pub async fn patch_defaults(
 pub async fn put_favorite(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<SetFavorite>,
+    ObjectJson(request): ObjectJson<SetFavorite>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -418,8 +419,17 @@ pub async fn put_favorite(
 pub async fn put_effect(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(detail): Json<EffectDetail>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // `EffectDetail` is the GET answer type as well as this PUT's body, so the route
+    // refuses an unknown top-level field by name itself (#913 A-256).
+    crate::api::strict_object_keys(
+        &body,
+        "effect",
+        &["schema", "favorite", "user_presets", "props"],
+    )?;
+    let detail: EffectDetail = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the effect does not parse: {e}")))?;
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
     check_settings_target(&schema)?;
@@ -711,7 +721,7 @@ fn restore_presets(store: &mut crate::storage::Store, id: &str, before: Option<V
 pub async fn create_preset(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<PresetCreate>,
+    ObjectJson(request): ObjectJson<PresetCreate>,
 ) -> ApiResult<Json<PresetsResponse>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -762,7 +772,7 @@ pub async fn create_preset(
 pub async fn replace_preset(
     State(app): State<Arc<App>>,
     Path((id, name)): Path<(String, String)>,
-    Json(request): Json<PresetReplace>,
+    ObjectJson(request): ObjectJson<PresetReplace>,
 ) -> ApiResult<Json<PresetsResponse>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -1093,7 +1103,12 @@ pub async fn import_effect(
     // The body is read as bytes, so an oversized body is answered with the API's own
     // error shape and not with axum's plain text.
     let bytes = crate::api::limited_body(body, IMPORT_BODY_LIMIT)?;
-    let request: ImportEffect = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: ImportEffect = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
     crate::unit::on_its_own("importing the effect", import_the_effect(app, request)).await
 }

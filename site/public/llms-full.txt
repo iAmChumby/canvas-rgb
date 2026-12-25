@@ -132,7 +132,7 @@ The daemon's own failures use one JSON shape:
 
 `error` is one of `unauthorized`, `forbidden_origin`, `bad_host`, `not_found`, `validation`, `service_unavailable`, `request_timeout`, `daemon_busy`, `conflict`, `stale`, `gone` or `internal`. A `stale` answer is HTTP 409: the write named an `expected_rev` that is no longer the saved one, or the document was removed, and the body carries the saved document in `current` (`null` when it was removed). A `gone` answer is HTTP 410 and means an audio test lease is unknown or expired. `line` and `column` appear only when a script runtime gave a position. `hint` is the next step, and `details`, when present, is the raw error behind `message` (an operating-system error, a path) for a problem report; the user name in it is replaced. A `service_unavailable` or `daemon_busy` answer can carry `Retry-After` in seconds. Every request runs under a time bound (#636): a handler that has not answered within it is given up on and the answer is 503 `request_timeout`; when the daemon is already serving its limit of requests at once, the next is answered at once with 503 `daemon_busy`, so a client is never queued without bound — the status health route is outside that cap and always answers, though it keeps the time bound. The request head has its own bound, 10 seconds: a client that connects and does not finish its request head in that time, or sends nothing at all, has its connection closed, and an idle connection is closed at the same bound, so the next request opens a new one. The slow jobs by design (the diagnostics bundle, the config import, an effect import, the effect thumbnails and the update install) keep the time their work needs and are exempt from the bound. The `error` field gives the reason; the HTTP code gives the class.
 
-Some failures never reach that code. A route that parses its body as a JSON object answers 415 when `Content-Type: application/json` is missing or wrong, 400 when the JSON is malformed, and 422 when it does not fit the request shape. Those answers are plain text with no `error` field. An oversized body on such a route gets a plain-text 413.
+Some failures never reach that code. A route that parses its body as a JSON object answers 415 when `Content-Type: application/json` is missing or wrong, and 400 when the JSON is malformed; those two answers are plain text with no `error` field, as is a plain-text 413 for an oversized body on such a route. When the JSON does fit but not the request shape — a field the route does not know, a value of the wrong type, a body that is not an object — the answer is 422 in the JSON shape above, with `error` set to `validation` and the reason in `message`.
 
 A route that reads its body as bytes uses the daemon's JSON error shape for both failures. A body it cannot parse gets 422 with `error` set to `validation` and the reason in `message`. An oversized body gets 413 in the same shape, with the byte limit named in the message. An unknown path gets 404 and a known path with the wrong method gets 405; both come from the HTTP layer. Check the HTTP status and the body before assuming the JSON shape.
 
@@ -3757,7 +3757,7 @@ Area: Fans.
 
 **PUT /api/v1/fans/hot**
 
-Sets the temperatures at which fans are driven at full duty.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -3784,9 +3784,9 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `cpu_c` | `number or null` | The CPU temperature for the hot limit, in degrees Celsius. Optional. |
-| `gpu_c` | `number or null` | The GPU temperature for the hot limit, in degrees Celsius. Optional. |
-| `board_c` | `number or null` | The board temperature for the hot limit, in degrees Celsius. Optional. |
+| `cpu_c` | `number or null` | The CPU temperature for the hot limit, in degrees Celsius. |
+| `gpu_c` | `number or null` | The GPU temperature for the hot limit, in degrees Celsius. |
+| `board_c` | `number or null` | The board temperature for the hot limit, in degrees Celsius. |
 
 **Answer body**: `FansStatus`.
 
@@ -3824,7 +3824,7 @@ const data = await response.json();
 
 **PUT**
 
-Sets the temperatures at which fans are driven at full duty.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
 
 ```json
 {

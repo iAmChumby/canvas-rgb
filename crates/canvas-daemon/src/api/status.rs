@@ -11,8 +11,12 @@ use crate::state::App;
 /// `GET /api/v1/status`. The only route that needs no token.
 ///
 /// A daemon whose render engine has never answered says so (a 503) instead of
-/// answering zeros that look like a measurement (#241).
+/// answering zeros that look like a measurement (#241). So does one that is stopping: the app,
+/// opened again right after a quit, must not take it for a daemon that is up (#949).
 pub async fn status(State(app): State<Arc<App>>) -> Response {
+    if app.shutting_down.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        return crate::api::ApiFailure::service_unavailable("the daemon is stopping").into_response();
+    }
     match app.status().await {
         Some(status) => axum::Json(status).into_response(),
         None => crate::api::ApiFailure::service_unavailable(crate::state::ENGINE_NOT_ANSWERING)
