@@ -3532,6 +3532,46 @@ fn preset_names(body: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// Names a person might type, shared with the other #946 tests: a space, capitals, accents,
+/// Japanese, and the characters that change a URL path.
+const AWKWARD_NAMES: &[&str] = &[
+    "Night Storm",
+    "CAFÉ NOIR",
+    "夜の光",
+    "a#b",
+    "a%b",
+    "a?b",
+    "My Effect 2",
+];
+
+/// One path segment, as a client sends it: every byte but an unreserved one percent-encoded.
+fn segment(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The same name with its ASCII letters the other way round.
+fn other_case(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_ascii_uppercase() {
+                c.to_ascii_lowercase()
+            } else if c.is_ascii_lowercase() {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_preset_is_applied_on_the_defaults_not_on_the_saved_values() {
     // D9.1. Before the fix the saved values (here speed 77, set by a patch) were laid over the
@@ -3750,6 +3790,44 @@ async fn deleting_a_user_preset_removes_it_and_a_missing_one_is_a_404() {
     let (status, _) =
         send(&router, "DELETE", "/api/v1/effects/aurora/presets/Ember", serde_json::json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// #946 (A-087): create and activate ignore ASCII case, so rename and delete must too. A look
+/// saved as Night is renamed and deleted as night, through percent-encoded awkward names.
+#[tokio::test]
+async fn a_preset_can_be_renamed_and_deleted_under_a_different_case() {
+    let (router, _app, _home) = build();
+    for (i, name) in AWKWARD_NAMES.iter().enumerate() {
+        let (status, body) = send(
+            &router,
+            "POST",
+            "/api/v1/effects/aurora/presets",
+            serde_json::json!({ "name": name, "props": { "speed": num(1.0) } }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "create {name:?}: {body}");
+
+        let renamed = format!("Renamed {i}");
+        let path = format!("/api/v1/effects/aurora/presets/{}", segment(&other_case(name)));
+        let (status, body) = send(
+            &router,
+            "PUT",
+            &path,
+            serde_json::json!({
+                "props": { "speed": num(2.0) },
+                "expected": { "speed": num(1.0) },
+                "rename_to": renamed,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "rename {name:?} as {:?}: {body}", other_case(name));
+        assert_eq!(preset_names(&body), [renamed.as_str()]);
+
+        let path = format!("/api/v1/effects/aurora/presets/{}", segment(&other_case(&renamed)));
+        let (status, body) = send(&router, "DELETE", &path, serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK, "delete {renamed:?} in other case: {body}");
+        assert!(preset_names(&body).is_empty(), "delete {renamed:?}: {body}");
+    }
 }
 
 #[tokio::test]
