@@ -3603,3 +3603,135 @@ fn issue923_a145_gpu_curve_to_fixed_does_not_keep_gpu_ceiling_latch() {
         "GPU Curve -> Fixed with cool CPU must reset the GPU latch: {h:?}"
     );
 }
+
+// ---- Issue #922 PR 3: one failing fan stops the rest ----
+
+/// Delegates to `inner` and fails `set_manual(ch, false)` only for `fail_ch`.
+struct FailOneRestore {
+    inner: Box<dyn FanChip>,
+    fail_ch: usize,
+    fail: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FanChip for FailOneRestore {
+    fn chip_name(&self) -> String { self.inner.chip_name() }
+    fn map_name(&self) -> &'static str { self.inner.map_name() }
+    fn channels(&self) -> &'static [crate::chip::Channel] { self.inner.channels() }
+    fn board_sensor_names(&self) -> &'static [&'static str] { self.inner.board_sensor_names() }
+    fn read_rpm(&mut self, ch: usize) -> std::io::Result<Option<u32>> { self.inner.read_rpm(ch) }
+    fn read_duty_percent(&mut self, ch: usize) -> std::io::Result<Option<u8>> { self.inner.read_duty_percent(ch) }
+    fn read_manual(&mut self, ch: usize) -> std::io::Result<bool> { self.inner.read_manual(ch) }
+    fn set_manual(&mut self, ch: usize, manual: bool) -> std::io::Result<()> {
+        if !manual && ch == self.fail_ch && self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::Error::other("injected single-header restore failure"));
+        }
+        self.inner.set_manual(ch, manual)
+    }
+    fn write_duty_percent(&mut self, ch: usize, percent: u8) -> std::io::Result<()> {
+        self.inner.write_duty_percent(ch, percent)
+    }
+    fn min_duty_percent(&self, ch: usize) -> u8 { self.inner.min_duty_percent(ch) }
+    fn read_board_temp(&mut self, name: &str) -> std::io::Result<Option<f32>> { self.inner.read_board_temp(name) }
+}
+
+#[test]
+fn issue922_a018_restore_chip_only_continues_past_first_failure() {
+    use crate::gpu_fans::GpuFanApi;
+    let nct = FakeChip::new(MSI_ALT1_MAP);
+    let mut gpu = crate::fakes::FakeGpuFans::new(1);
+    let mut inner = crate::gpu_fans::CompositeChip::new(
+        Some(Box::new(Nct6687::detect(nct.clone(), MSI_ALT1_MAP).unwrap())),
+        Some(Box::new(gpu.clone())),
+    );
+    // Put sys_fan1 and gpu_fan1 into manual mode first.
+    inner.write_duty_percent(SYS_FAN1, 60).unwrap();
+    gpu.set_speed(0, 60).unwrap();
+    assert!(nct.manual(SYS_FAN1) && gpu.manual_of(0));
+
+    let fail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut chip = FailOneRestore { inner: Box::new(inner), fail_ch: CPU_FAN, fail };
+    let res = FanController::restore_chip_only(&mut chip);
+    assert!(res.is_err(), "restore_chip_only must still report the cpu_fan failure: {res:?}");
+    assert!(!nct.manual(SYS_FAN1), "sys_fan1 after the failing cpu_fan must still be restored");
+    assert!(!gpu.manual_of(0), "gpu_fan1 after the failing cpu_fan must still be restored");
+}
+
+#[test]
+fn issue922_a142_hot_limit_save_works_when_gpu_or_board_is_missing() {
+    let t0 = Instant::now();
+    // Case 1: profile names gpu_fan1 and gpu_fan2, card now reports only gpu_fan1.
+    let mut cfg = FansFile::default();
+    cfg.profiles[0].headers.insert("gpu_fan1".into(), FanMode::Fixed { percent: 50 });
+    cfg.profiles[0].headers.insert("gpu_fan2".into(), FanMode::Fixed { percent: 55 });
+    let dir = tempfile::tempdir().unwrap();
+    let nct = FakeChip::new(MSI_ALT1_MAP);
+    let gpu = crate::fakes::FakeGpuFans::new(1);
+    let chip = crate::gpu_fans::CompositeChip::new(
+        Some(Box::new(Nct6687::detect(nct, MSI_ALT1_MAP).unwrap())),
+        Some(Box::new(gpu)),
+    );
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(chip)), None, BTreeMap::new(), cfg.clone(), confirmed());
+    fans.startup(t0);
+    let mut updated = fans.config().clone();
+    updated.hot_limits.cpu_c = Some(72.0);
+    fans.put_config(updated, t0).unwrap();
+    assert_eq!(fans.config().hot_limits.cpu_c, Some(72.0));
+    assert_eq!(fans.config().profiles[0].headers.get("gpu_fan2"), Some(&FanMode::Fixed { percent: 55 }));
+
+    // Case 2 (mirror): profile names sys_fan1, NCT absent, GPU works.
+    let mut cfg2 = FansFile::default();
+    cfg2.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 50 });
+    let dir2 = tempfile::tempdir().unwrap();
+    let gpu2 = crate::fakes::FakeGpuFans::new(1);
+    let chip2 = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu2)));
+    let mut fans2 = FanController::new(
+        dir2.path().to_path_buf(),
+        Some(Box::new(chip2)),
+        Some("NCT missing".into()),
+        BTreeMap::new(),
+        cfg2,
+        Some(crate::gpu_fans::NVML_ONLY_MAP.to_string()),
+    );
+    fans2.startup(t0);
+    let mut updated2 = fans2.config().clone();
+    updated2.hot_limits.gpu_c = Some(75.0);
+    fans2.put_config(updated2, t0).unwrap();
+    assert_eq!(fans2.config().hot_limits.gpu_c, Some(75.0));
+    assert_eq!(fans2.config().profiles[0].headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 50 }));
+}
+
+#[test]
+fn issue922_a143_one_failed_startup_restore_skips_only_that_fan_and_retries() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let fail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let boxed: Box<dyn FanChip> = Box::new(FailOneRestore {
+        inner: Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap()),
+        fail_ch: CPU_FAN,
+        fail: fail.clone(),
+    });
+    let mut config = FansFile::default();
+    config.profiles[0].headers.insert("cpu_fan".into(), FanMode::Fixed { percent: 60 });
+    config.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 55 });
+    let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
+        BTreeMap::from([(TempSource::Cpu, Box::new(FakeTemp::new(40.0)) as Box<dyn TempReader>)]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config, confirmed());
+    fans.startup(t0);
+
+    // sys_fan1 restored cleanly so it should follow the profile.
+    assert!(chip.manual(SYS_FAN1), "healthy sys_fan1 must still follow the profile");
+    // cpu_fan failed startup restore so it stays marked not on BIOS with a reason.
+    let status = fans.status();
+    let cpu = header(&status, "cpu_fan");
+    assert!(!cpu.on_bios, "failed cpu_fan must stay marked not on BIOS: {cpu:?}");
+    assert!(cpu.override_reason.is_some(), "failed cpu_fan must say why it is held: {cpu:?}");
+
+    // Once cpu_fan stops failing, the bounded retry returns it to BIOS (still not re-engaged).
+    fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    for s in 1..=5 {
+        fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(!chip.manual(CPU_FAN));
+    assert!(header(&fans.status(), "cpu_fan").on_bios);
+}

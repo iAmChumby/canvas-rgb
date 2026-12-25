@@ -873,12 +873,27 @@ impl FanController {
             self.enter_hold(now);
             return;
         }
-        if !restored {
-            tracing::error!("BIOS restore incomplete: the profile is not applied");
+        if !self.writes_allowed {
+            if !restored {
+                self.schedule_stuck_retries(now);
+            }
+            tracing::warn!("channel map unconfirmed: BIOS restored, profile not applied");
             return;
         }
-        if !self.writes_allowed {
-            tracing::warn!("channel map unconfirmed: BIOS restored, profile not applied");
+        if !restored {
+            // Issue #922: one header failing to hand back at startup no longer turns off the
+            // whole profile. Failed headers stay marked not on BIOS with their reason and retry
+            // on a bounded schedule; headers that restored cleanly still follow the profile.
+            self.schedule_stuck_retries(now);
+            tracing::error!(
+                stuck = ?self.stuck,
+                "BIOS restore incomplete: failed header(s) stay held and retrying; applying the profile to the rest"
+            );
+            for ch in 0..self.slots.len() {
+                if !self.stuck.contains(&ch) {
+                    self.apply_header(ch, now);
+                }
+            }
             return;
         }
         self.apply_profile(now);
@@ -954,7 +969,7 @@ impl FanController {
     pub fn restore_all(&mut self, reason: &str) -> bool {
         let mut any_failed = self.chip.is_none();
         let mut released = Vec::new();
-        let mut failed = Vec::new();
+        let mut failed: Vec<(usize, String)> = Vec::new();
         let mut missing = Vec::new();
         if let Some(chip) = self.chip.as_mut() {
             for (ch, spec) in chip.channels().iter().enumerate() {
@@ -968,7 +983,7 @@ impl FanController {
                     }
                     Err(e) => {
                         any_failed = true;
-                        failed.push(ch);
+                        failed.push((ch, e.clone()));
                         tracing::error!(header = spec.id, error = %e, reason, "could not return header to BIOS");
                     }
                 }
@@ -1002,7 +1017,12 @@ impl FanController {
             self.slots[ch].handback_reason = None;
             self.stuck.remove(&ch);
         }
-        self.stuck.extend(failed);
+        for (ch, err) in failed {
+            self.stuck.insert(ch);
+            if let Some(slot) = self.slots.get_mut(ch) {
+                slot.override_reason = Some(format!("could not return to BIOS: {err}"));
+            }
+        }
         if any_failed {
             // A header may still be manual: keep bios-state.json so the next start restores it.
             tracing::error!(reason, "keeping bios-state.json: nothing or not every header was handed back");
@@ -1038,16 +1058,31 @@ impl FanController {
 
     /// Hands every controllable header to auto and touches no file. Used when the machine home
     /// could not be secured (it may be a junction), so no file operation happens there.
+    /// Tries every header even if an earlier one fails, and reports all failures at the end (#922).
     pub fn restore_chip_only(chip: &mut dyn FanChip) -> io::Result<usize> {
         // The saved state is not read here: every controllable header is set to auto regardless.
         let mut count = 0;
+        let mut failures = Vec::new();
         for (ch, spec) in chip.channels().iter().enumerate() {
             if !spec.controllable() {
                 continue;
             }
-            chip.set_manual(ch, false)?;
-            count += 1;
-            tracing::info!(header = spec.id, "restored BIOS control");
+            match return_to_bios(chip, ch) {
+                Ok(()) => {
+                    count += 1;
+                    tracing::info!(header = spec.id, "restored BIOS control");
+                }
+                Err(e) => {
+                    tracing::error!(header = spec.id, error = %e, "could not restore BIOS control");
+                    failures.push(format!("{}: {e}", spec.id));
+                }
+            }
+        }
+        if !failures.is_empty() {
+            return Err(io::Error::other(format!(
+                "could not restore BIOS control on {}",
+                failures.join("; ")
+            )));
         }
         Ok(count)
     }
@@ -1201,6 +1236,16 @@ impl FanController {
         };
         if let Err(e) = res {
             tracing::error!(error = %e, "could not update bios-state.json");
+        }
+    }
+
+    /// Schedules bounded automatic BIOS-return retries for every currently stuck header.
+    fn schedule_stuck_retries(&mut self, now: Instant) {
+        for &ch in &self.stuck {
+            if let Some(slot) = self.slots.get_mut(ch) {
+                slot.stuck_retries = 0;
+                slot.stuck_retry_at = Some(now + Duration::from_secs(1));
+            }
         }
     }
 
